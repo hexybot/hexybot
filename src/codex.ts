@@ -181,6 +181,7 @@ export async function deviceLogin(
   signal: AbortSignal,
   current = () => true,
   manual?: (signal: AbortSignal) => Promise<string>,
+  verify?: () => Promise<void>,
 ) {
   return withAccount(
     scope,
@@ -224,6 +225,7 @@ export async function deviceLogin(
       });
       const value = await store.read(provider);
       if (value?.type !== "oauth") throw Error("No credential.");
+      await verify?.();
       signal.throwIfAborted();
       if (!current()) throw Error("Stale enrollment.");
       save(value);

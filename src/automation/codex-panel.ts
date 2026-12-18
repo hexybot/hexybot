@@ -25,6 +25,7 @@ type Entry = {
     signal: AbortSignal,
     current: () => boolean,
     manual: (signal: AbortSignal) => Promise<string>,
+    verify?: () => Promise<void>,
   ) => Promise<void>;
   disconnect: (current: () => boolean) => Promise<void>;
   test: (signal: AbortSignal, model: string) => Promise<void>;
@@ -67,7 +68,8 @@ export function codexEntry(
     async disconnect(current) {
       await account("logout", scope, current);
     },
-    connect: (show, signal, current, manual) => deviceLogin(scope, show, signal, current, manual),
+    connect: (show, signal, current, manual, verify) =>
+      deviceLogin(scope, show, signal, current, manual, verify),
     async test(signal, selected) {
       const engine = codex(selected, [scope]);
       reserve();
@@ -108,7 +110,13 @@ export function codexPanel(
   const tokenFor = (owner: string, bucket = Math.floor(Date.now() / 300000)) =>
     createHmac("sha256", key).update(`${owner}:${bucket}`).digest("hex");
   let closed = false;
-  function start(entry: Entry, owner: string, action: string, model: string) {
+  function start(
+    entry: Entry,
+    owner: string,
+    action: string,
+    model: string,
+    verify?: () => Promise<void>,
+  ) {
     ok(!states.get(entry.name)?.controller && (action === "connect" || action === "test"));
     const controller = new AbortController();
     const state: State = {
@@ -141,6 +149,7 @@ export function codexPanel(
                 state.submit = resolve;
                 signal.addEventListener("abort", () => reject(Error("Cancelled")), { once: true });
               }),
+            verify,
           );
           state.message = "Sign-in complete";
         } else {
@@ -162,7 +171,11 @@ export function codexPanel(
       }
     })();
   }
-  async function handle(req: IncomingMessage, res: ServerResponse) {
+  async function handle(
+    req: IncomingMessage,
+    res: ServerResponse,
+    session?: { origin: string; id: string; verify: () => Promise<void> },
+  ) {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader(
@@ -170,18 +183,19 @@ export function codexPanel(
       "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     );
     try {
-      const host = `127.0.0.1:${req.socket.localPort}`;
+      const host = session ? new URL(session.origin).host : `127.0.0.1:${req.socket.localPort}`;
       ok(!closed && req.url === path && req.headers.host === host && current());
-      if (!authenticated(password, req.headers.authorization)) {
+      if (!session && !authenticated(password, req.headers.authorization)) {
         res.writeHead(401, { "WWW-Authenticate": 'Basic realm="HexyBot"' }).end();
         return;
       }
-      const cookie = req.headers.cookie?.match(/(?:^|; *)hexy_codex=([a-f0-9]{64})(?:;|$)/)?.[1];
+      const cookie =
+        session?.id ?? req.headers.cookie?.match(/(?:^|; *)hexy_codex=([a-f0-9]{64})(?:;|$)/)?.[1];
       const owner = cookie ?? random();
       if (req.method === "POST") {
         ok(
           cookie &&
-            req.headers.origin === `http://${host}` &&
+            req.headers.origin === (session?.origin ?? `http://${host}`) &&
             req.headers["content-type"]?.split(";")[0] === "application/x-www-form-urlencoded",
         );
         let body = "";
@@ -223,7 +237,7 @@ export function codexPanel(
           if (action === "test") ok((await entry.status()) === "connected" && current());
           const model = form.get("model") ?? entry.model;
           ok((entry.models ?? [entry.model]).includes(model));
-          start(entry, owner, action, model);
+          start(entry, owner, action, model, session?.verify);
         }
         res.writeHead(303, { Location: path }).end();
         return;

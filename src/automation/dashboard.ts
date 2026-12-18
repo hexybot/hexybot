@@ -7,7 +7,10 @@ function htmlText(value: unknown) {
   return String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
-export function authenticated(secret: string, authorization?: string) {
+export const githubAdmin = Symbol("verified GitHub repository admin");
+type Authorization = string | typeof githubAdmin;
+export function authenticated(secret: string, authorization?: Authorization) {
+  if (authorization === githubAdmin) return true;
   if (secret.length < 32 || !authorization) return;
   const expected = Buffer.from(`Basic ${Buffer.from(`operator:${secret}`).toString("base64")}`);
   const actual = Buffer.from(authorization);
@@ -22,7 +25,7 @@ function nonce(q: Queue, secret: string, minute = Math.floor(Date.now() / 60000)
 export function operator(
   q: Queue,
   secret: string,
-  authorization: string | undefined,
+  authorization: Authorization | undefined,
   form: URLSearchParams,
 ) {
   ok(authenticated(secret, authorization));
@@ -112,7 +115,7 @@ function modelActivity(q: Queue) {
 export function dashboard(
   q: Queue,
   secret: string,
-  authorization?: string,
+  authorization?: Authorization,
   settings: { admin?: boolean; price?: number; codex?: boolean } = {},
 ) {
   if (!authenticated(secret, authorization)) return;
@@ -177,6 +180,7 @@ export function dashboard(
  <title>HexyBot · ${htmlText(q.p.repo)}</title>
  <style>body{font:16px system-ui;color:#19293c;background:#f7f7f5;margin:5vw}table{width:100%;border-collapse:collapse;background:white}td,th{padding:.8rem;text-align:left;border-bottom:1px solid #ddd}td:last-child{font:13px monospace}div{overflow:auto}small{color:#566377}meter{width:12rem}</style>
  <small>HexyBot / Operations</small><h1>${htmlText(q.p.repo)}</h1>
+ ${authorization === githubAdmin ? '<form method="post" action="/operator/logout"><button>Sign out of GitHub session</button></form>' : ""}
  <p>${health.paused ? "Paused" : health.alert ? "Needs attention" : "Active"} · ${health.failed} failed · ${health.overdue} overdue · ${health.expired} expired · ${health.stale} stale</p>
  <p><meter value="${q.cost()}" max="${q.p.maxCalls}"></meter> ${q.cost()} of ${q.p.maxCalls} model calls reserved today (UTC)</p>
  ${settings.admin && !health.paused ? form(button("pause")) : ""}

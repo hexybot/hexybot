@@ -24,6 +24,42 @@ node dist/cli.js gateway /srv/hexy/policy.json /srv/hexy/tasks.sqlite
 
 The gateway checks the [webhook signature](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries) before parsing. It queues work on disk and responds with HTTP 202. Inspect `admin status` for the outcome. A successful delivery alone does not establish that the job ran. A policy revision change stops processing. Restart after reviewing changes. Jobs and signed decisions remain tied to their original policy.
 
+## One gateway container
+
+For one repository, a single Node container runs the App webhook, durable
+queue, job processing, operator dashboard and model sign-in. You can omit
+the relay. The Cloudflare Worker in [self-hosting](self-hosting.md) handles
+relay traffic only. It cannot run this SQLite and subprocess service.
+Use one private data volume and hostname per repository. The base image
+supports triage. Draft verification still needs a separate isolated Docker
+environment. Keep the host Docker socket out of the gateway. Native agent
+profiles require installing and pinning their clients separately.
+
+Build from a trusted checkout. Make the policy readable by container UID
+1000. Inject the secrets above at runtime. For a multiline App key, pass
+the exported variable directly. Keep the policy mount read-only and keep
+the data volume private across upgrades.
+
+```sh
+docker build -f deploy/gateway.Dockerfile -t hexybot-gateway .
+docker run --name hexybot --restart unless-stopped \
+  -p 127.0.0.1:8484:8484 \
+  -v /srv/hexy/policy.json:/config/installation.json:ro \
+  -v hexybot-data:/data \
+  -e HEXYBOT_APP_ID -e HEXYBOT_PRIVATE_KEY -e HEXYBOT_STATE_SECRET \
+  -e HEXYBOT_WEBHOOK_SECRET -e HEXYBOT_CODEX_SECRET -e CMD_API_KEY \
+  -e HEXYBOT_GITHUB_CLIENT_ID -e HEXYBOT_GITHUB_CLIENT_SECRET \
+  -e HEXYBOT_DASHBOARD_ORIGIN -e HEXYBOT_DASHBOARD_ADMIN \
+  hexybot-gateway
+```
+
+## GitHub sign-in for repository administrators
+
+1. In the same GitHub App, register the [user authorization callback](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/about-the-user-authorization-callback-url) at `https://bot.example.org/operator/callback`. Substitute your dedicated hostname. Set `HEXYBOT_DASHBOARD_ORIGIN=https://bot.example.org` with no trailing slash. Inject the App client ID and a separate client secret as `HEXYBOT_GITHUB_CLIENT_ID` and `HEXYBOT_GITHUB_CLIENT_SECRET`. Leave `HEXYBOT_DASHBOARD_PASSWORD` unset.
+2. Proxy `/operator` and its subpaths over HTTPS preserving Host and Origin. Rate limit login requests. Disable caching and logging of query strings, cookies, request bodies and authorization headers. Keep the backend private. Set `HEXYBOT_DASHBOARD_ADMIN=true` for model enrollment and queue controls.
+3. Visit `/operator` and choose **Sign in with GitHub**. HexyBot uses the [GitHub App user authorization flow](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app) with PKCE. It checks [repositories accessible through that installation](https://docs.github.com/en/rest/apps/installations#list-repositories-accessible-to-the-user-access-token) for the configured ID, name and current admin permission on each request and before saving a login. The installer has no permanent privilege. Repository write access alone is insufficient. The policy owner list still controls issue approvals.
+4. Choose **Manage model connections** to [connect subscriptions](codex.md#connect-other-subscriptions). **Sign out of GitHub session** removes the in-memory dashboard session. Sessions expire after 30 minutes or restart. GitHub errors, missing permissions or a repository beyond the first 1,000 accessible results deny access. Recheck the installation, then sign in again.
+
 ## Ask about an issue
 
 Start on a regular open issue. Post one command as the entire comment from a configured human owner with current write access. The gateway re-reads the comment and issue from GitHub. Requests on pull requests and bot-authored issues are ignored.
@@ -111,7 +147,8 @@ edit authority. See [draft controls](drafts.md#context-and-revisions).
 
 ## Monitor the queue
 
-Set `HEXYBOT_DASHBOARD_PASSWORD` to a separate random password of at least
+For a local process without [GitHub login](#github-sign-in-for-repository-administrators),
+set `HEXYBOT_DASHBOARD_PASSWORD` to a separate random password of at least
 32 characters. Open `http://127.0.0.1:8484/operator` on the gateway host
 with username `operator` and that password. Keep this route on loopback or
 use an SSH tunnel. Expose only the webhook path through the public proxy.
@@ -459,7 +496,7 @@ Set `HEXYBOT_CALL_MICRO_USD` to the estimated cost per call in millionths
 of a US dollar. This applies one rate to the displayed history, including
 failed attempts. Check actual billing with your provider.
 
-Set `HEXYBOT_DASHBOARD_ADMIN=true` with a separate dashboard password to
+Set `HEXYBOT_DASHBOARD_ADMIN=true` with GitHub login or a local password to
 enable pause, cancel, retry and redirect controls on the loopback address
 `http://127.0.0.1:8484/operator` (adjust the port as configured). Keep this
 listener private. Requests require same-origin forms and a short-lived token.

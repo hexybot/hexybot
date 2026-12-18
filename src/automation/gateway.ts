@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { codex, vault } from "../codex.ts";
 import { acpEngine } from "../connectors/acp.ts";
@@ -8,11 +9,12 @@ import { requireValue as ok, positiveId } from "../github/rest.ts";
 import { chat, type Usage } from "../review.ts";
 import { agentRecovery } from "./agent-session.ts";
 import { codexEntry, codexPanel } from "./codex-panel.ts";
-import { dashboard, operator } from "./dashboard.ts";
+import { dashboard, githubAdmin, operator } from "./dashboard.ts";
 import { acceptDispatch } from "./dispatch.ts";
 import { refreshPlans } from "./linked.ts";
 import { dispatchEngine } from "./model-routing.ts";
 import { type GatewayProfile, tasks } from "./models.ts";
+import { githubLogin } from "./operator-login.ts";
 import type { Policy } from "./policy.ts";
 import type { Job, Queue } from "./queue.ts";
 import { receive, work } from "./service.ts";
@@ -58,7 +60,22 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
       secret.length >= 32 &&
       secret !== env.HEXYBOT_STATE_SECRET,
   );
-  const password = env.HEXYBOT_DASHBOARD_PASSWORD;
+  const origin = env.HEXYBOT_DASHBOARD_ORIGIN;
+  const client = env.HEXYBOT_GITHUB_CLIENT_ID;
+  const clientSecret = env.HEXYBOT_GITHUB_CLIENT_SECRET;
+  if (origin || client || clientSecret)
+    ok(
+      origin &&
+        client &&
+        clientSecret &&
+        !env.HEXYBOT_DASHBOARD_PASSWORD &&
+        ![secret, env.HEXYBOT_STATE_SECRET, env.HEXYBOT_CODEX_SECRET].includes(clientSecret),
+    );
+  const login =
+    origin && client && clientSecret ? githubLogin(p, origin, client, clientSecret) : undefined;
+  const bind = env.HEXYBOT_CONTAINER === "true" ? "0.0.0.0" : "127.0.0.1";
+  ok(bind === "127.0.0.1" || !env.HEXYBOT_DASHBOARD_PASSWORD);
+  const password = login ? randomBytes(32).toString("hex") : env.HEXYBOT_DASHBOARD_PASSWORD;
   if (password)
     ok(password.length >= 32 && password !== secret && password !== env.HEXYBOT_STATE_SECRET);
   const admin = env.HEXYBOT_DASHBOARD_ADMIN === "true";
@@ -162,13 +179,17 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
   const server = createServer(
     { requestTimeout: 15000, headersTimeout: 10000 },
     async (req, res) => {
-      if (panel && req.url === "/operator/codex") return panel.handle(req, res);
+      const protectedPath = req.url?.startsWith("/operator");
+      const session = login && protectedPath ? await login.authorize(req, res) : undefined;
+      if (login && protectedPath && !session) return;
+      const authorization = session ? githubAdmin : req.headers.authorization;
+      if (panel && req.url === "/operator/codex") return panel.handle(req, res, session);
       if (password && admin && req.method === "POST" && req.url === "/operator") {
         try {
-          const host = `127.0.0.1:${port}`;
+          const host = origin ? new URL(origin).host : `127.0.0.1:${port}`;
           ok(
             req.headers.host === host &&
-              req.headers.origin === `http://${host}` &&
+              req.headers.origin === (origin ?? `http://${host}`) &&
               req.headers["content-type"] === "application/x-www-form-urlencoded",
           );
           const parts: Buffer[] = [];
@@ -181,8 +202,8 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
           ok(current());
           operator(
             q,
-            password,
-            req.headers.authorization,
+            session?.id ?? password,
+            authorization,
             new URLSearchParams(Buffer.concat(parts).toString()),
           );
           res.writeHead(303, { Location: "/operator", "Cache-Control": "no-store" }).end();
@@ -192,7 +213,7 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
         return;
       }
       if (password && req.method === "GET" && req.url === "/operator" && current()) {
-        const html = dashboard(q, password, req.headers.authorization, {
+        const html = dashboard(q, session?.id ?? password, authorization, {
           admin,
           price,
           codex: !!panel,
@@ -250,9 +271,9 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
   );
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(port, "127.0.0.1", resolve);
+    server.listen(port, bind, resolve);
   });
-  console.log(`HexyBot listening on 127.0.0.1:${port}/github`);
+  console.log(`HexyBot listening on ${bind}:${port}/github`);
   let tracking: Promise<void> | undefined;
   const refresh = () => {
     if (!p.linked || tracking || stopping || !current() || q.stopped()) return;
