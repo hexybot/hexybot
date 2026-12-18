@@ -42,7 +42,7 @@ For one repository, a single Node container runs the App webhook, durable
 queue, job processing, operator dashboard and model sign-in. You can omit
 the relay. The Cloudflare Worker in [self-hosting](self-hosting.md) handles
 relay traffic only. It cannot run this SQLite and subprocess service.
-Use a private data volume and a distinct dashboard hostname per repository. The base image
+Use a private data volume and an HTTPS dashboard origin. The base image
 supports triage. Draft verification still needs a separate isolated Docker
 environment. Keep the host Docker socket out of the gateway. Native agent
 profiles require installing and pinning their clients separately.
@@ -71,8 +71,8 @@ Use one trusted GitHub App, one webhook URL ending in `/github`, one port
 and a persistent volume. Put one complete [policy](../examples/installation.json)
 per repository in a read-only directory. For example, use `alpha.json` and
 `beta.json`. Names start with a lowercase letter and contain up to 31 lowercase
-letters or digits. The gateway loads up to 100 JSON files. Duplicate repository
-IDs, names and dashboard hosts fail startup. Different installations of the
+letters or digits. There is no fixed repository count limit. Duplicate repository
+IDs, names and dedicated dashboard hosts fail startup. Different installations of the
 same App can share this gateway.
 
 Pass the App ID, private key, webhook secret, GitHub client ID and client secret
@@ -81,13 +81,13 @@ variables with `HEXYBOT_REPO_`, the uppercase filename stem and two underscores.
 For example, set these names in the secret manager for `alpha.json`, then repeat
 with `BETA` and separate values for `beta.json`.
 
-| Setting                                        | Purpose                                              |
-| ---------------------------------------------- | ---------------------------------------------------- |
-| `HEXYBOT_REPO_ALPHA__HEXYBOT_STATE_SECRET`     | Dedicated queue signing secret                       |
-| `HEXYBOT_REPO_ALPHA__HEXYBOT_CODEX_SECRET`     | Dedicated subscription encryption secret             |
-| `HEXYBOT_REPO_ALPHA__CMD_API_KEY`              | Command Code key if selected                         |
-| `HEXYBOT_REPO_ALPHA__HEXYBOT_DASHBOARD_ORIGIN` | Dedicated origin such as `https://alpha.example.org` |
-| `HEXYBOT_REPO_ALPHA__HEXYBOT_DASHBOARD_ADMIN`  | Set to `true` to enable controls                     |
+| Setting                                         | Purpose                                                       |
+| ----------------------------------------------- | ------------------------------------------------------------- |
+| `HEXYBOT_REPO_ALPHA__HEXYBOT_STATE_SECRET`      | Dedicated queue signing secret                                |
+| `HEXYBOT_REPO_ALPHA__HEXYBOT_CODEX_SECRET`      | Dedicated subscription encryption secret                      |
+| `HEXYBOT_REPO_ALPHA__CMD_API_KEY`               | Command Code key if selected                                  |
+| `HEXYBOT_REPO_ALPHA__HEXYBOT_DASHBOARD_ENABLED` | Set to `false` to exclude this repo from the shared dashboard |
+| `HEXYBOT_REPO_ALPHA__HEXYBOT_DASHBOARD_ADMIN`   | Set to `true` to enable controls                              |
 
 Build the image as above. Inject the settings at runtime. The example assumes
 a private environment file for the shared and prefixed settings, with the
@@ -102,19 +102,46 @@ docker run --name hexybot --restart unless-stopped \
 ```
 
 Outside Docker run `node dist/cli.js gateway /srv/hexy/policies /srv/hexy/data`.
-Register a callback for each dashboard hostname and route them to the same
-port preserving Host and Origin. The dashboard requires GitHub sign-in.
-Omit the origin to disable that repository's dashboard. The hostname selects
-the dashboard, while the signed installation and repository IDs select webhook
-work. Removing a repository pauses its queue. Suspending an installation
-pauses all its queues.
+Set **one** shared `HEXYBOT_DASHBOARD_ORIGIN=https://bot.example.org` and
+register `https://bot.example.org/operator/callback` once. Follow the GitHub
+sign-in steps below. Open `/operator` to choose from configured repositories
+where GitHub confirms your current admin permission. Choose **Switch repository**
+to return to the list. Each tab uses its own repository URL. HexyBot verifies
+the installation, repository ID, name and admin permission on each visit and
+submission. To enable controls for all shared repositories set
+`HEXYBOT_DASHBOARD_ADMIN=true`. A prefixed value overrides that default.
+
+Existing prefixed dashboard origins keep their dedicated hostname and callback
+when different from the shared origin. Remove them to migrate to the switcher.
+With neither a shared nor a dedicated origin the dashboard stays disabled.
+The signed installation and repository IDs select webhook work independently
+of the dashboard. Removing a repository pauses its queue. Suspending an
+installation pauses all its queues.
+
+### Shared resource limits
+
+| Environment variable         | Default | Scope                                                                                                                 |
+| ---------------------------- | ------: | --------------------------------------------------------------------------------------------------------------------- |
+| `HEXYBOT_GLOBAL_WORKERS`     |       5 | Concurrent queue jobs and linked plan refreshes across this gateway                                                   |
+| `HEXYBOT_WORKERS`            |       1 | Concurrent workers per repository, from 1 to 32. Override with a prefix such as `HEXYBOT_REPO_ALPHA__HEXYBOT_WORKERS` |
+| `HEXYBOT_MAX_OPEN_DATABASES` |      32 | Open repository SQLite connections across the gateway                                                                 |
+| `HEXYBOT_IDLE_MINUTES`       |      15 | Close idle connections on the next 30-second sweep                                                                    |
+
+Use positive integers. Waiting workers take turns after each job. One job can
+make multiple model calls. Interactive dashboard requests and provider sign-in
+run independently. The gateway validates each policy and initializes each
+database at startup, retaining policy and session state in memory. It closes
+the least recently used connection when the pool fills. Idle queues check file
+timestamps every five seconds so CLI writes and delayed retries can wake them.
+Size the host for policy count, disk I/O, GitHub API quotas and job workload.
+A large installation may need multiple GitHub API pages to verify permissions.
 
 Each queue uses `<installation>-<repoId>.sqlite` in the data directory.
 When migrating, stop the old gateway and back up its state first. Preserve
 the original signing and encryption secrets and login directory. Move the
 closed database and any WAL and SHM sidecars to the new names before starting
-the new gateway. Restart after adding or changing policies. Budgets and worker
-counts apply per repository. All share a process and App key, so use separate
+the new gateway. Restart after adding or changing policies. Budgets apply
+per repository. All share a process and App key, so use separate
 deployments for mutually untrusted operators.
 
 ## GitHub sign-in for repository administrators

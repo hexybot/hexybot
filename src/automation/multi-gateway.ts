@@ -2,18 +2,27 @@ import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { object, requireValue as ok } from "../github/rest.ts";
+import { repositoryList } from "./admin-ui.ts";
 import { repositoryGateway, serve } from "./gateway.ts";
+import { DatabasePool, jobSlots, wakeQueue } from "./gateway-resources.ts";
 import { hint } from "./linked.ts";
+import { githubLogin } from "./operator-login.ts";
 import { policy } from "./policy.ts";
 import { Queue } from "./queue.ts";
 import { receive, verifyDelivery } from "./service.ts";
 
-function environment(source: NodeJS.ProcessEnv, alias: string) {
-  const env: NodeJS.ProcessEnv = Object.create(null);
-  const prefix = `HEXYBOT_REPO_${alias.toUpperCase()}__`;
+function repositorySettings(source: NodeJS.ProcessEnv) {
+  const settings = new Map<string, NodeJS.ProcessEnv>();
   for (const [key, value] of Object.entries(source)) {
-    if (key.startsWith(prefix) && value !== undefined) env[key.slice(prefix.length)] = value;
+    const match = /^HEXYBOT_REPO_([A-Z][A-Z0-9]{0,30})__(.+)$/.exec(key);
+    if (!match?.[1] || !match[2] || value === undefined) continue;
+    const env = settings.get(match[1]) ?? Object.create(null);
+    env[match[2]] = value;
+    settings.set(match[1], env);
   }
+  return settings;
+}
+function environment(source: NodeJS.ProcessEnv, env: NodeJS.ProcessEnv = Object.create(null)) {
   ok(!env.HEXYBOT_DASHBOARD_PASSWORD);
   for (const key of [
     "HEXYBOT_APP_ID",
@@ -23,6 +32,15 @@ function environment(source: NodeJS.ProcessEnv, alias: string) {
     "HEXYBOT_CONTAINER",
   ])
     env[key] = source[key];
+  env.HEXYBOT_WORKERS ??= source.HEXYBOT_WORKERS;
+  if (
+    source.HEXYBOT_DASHBOARD_ORIGIN &&
+    !env.HEXYBOT_DASHBOARD_ORIGIN &&
+    env.HEXYBOT_DASHBOARD_ENABLED !== "false"
+  ) {
+    env.HEXYBOT_DASHBOARD_ORIGIN = source.HEXYBOT_DASHBOARD_ORIGIN;
+    env.HEXYBOT_DASHBOARD_ADMIN ??= source.HEXYBOT_DASHBOARD_ADMIN;
+  }
   if (env.HEXYBOT_DASHBOARD_ORIGIN) {
     env.HEXYBOT_GITHUB_CLIENT_ID = source.HEXYBOT_GITHUB_CLIENT_ID;
     env.HEXYBOT_GITHUB_CLIENT_SECRET = source.HEXYBOT_GITHUB_CLIENT_SECRET;
@@ -30,11 +48,35 @@ function environment(source: NodeJS.ProcessEnv, alias: string) {
   return env;
 }
 
-export function multiGateway(config: string, data: string, source: NodeJS.ProcessEnv) {
+export function multiGateway(
+  config: string,
+  data: string,
+  source: NodeJS.ProcessEnv,
+  request: typeof fetch = fetch,
+) {
   const files = readdirSync(config)
     .filter((name) => name.endsWith(".json"))
     .sort();
-  ok(files.length > 0 && files.length <= 100);
+  ok(files.length > 0);
+  const pool = new DatabasePool(
+    Number(source.HEXYBOT_MAX_OPEN_DATABASES ?? 32),
+    Number(source.HEXYBOT_IDLE_MINUTES ?? 15),
+  );
+  const run = jobSlots(Number(source.HEXYBOT_GLOBAL_WORKERS ?? 5));
+  const origin = source.HEXYBOT_DASHBOARD_ORIGIN;
+  const login = origin
+    ? githubLogin(
+        undefined,
+        origin,
+        source.HEXYBOT_GITHUB_CLIENT_ID ?? "",
+        source.HEXYBOT_GITHUB_CLIENT_SECRET ?? "",
+        request,
+      )
+    : undefined;
+  const shared = new Map<number, ReturnType<typeof repositoryGateway>>();
+  const settings = repositorySettings(source);
+  const ids = new Set<number>();
+  const names = new Set<string>();
   mkdirSync(data, { recursive: true, mode: 0o700 });
   const queues: Queue[] = [];
   const sites: ReturnType<typeof repositoryGateway>[] = [];
@@ -52,11 +94,9 @@ export function multiGateway(config: string, data: string, source: NodeJS.Proces
         return policy(JSON.parse(readFileSync(path, "utf8")));
       };
       const p = read();
-      ok(
-        !queues.some(
-          (q) => q.p.repoId === p.repoId || q.p.repo.toLowerCase() === p.repo.toLowerCase(),
-        ),
-      );
+      ok(!ids.has(p.repoId) && !names.has(p.repo.toLowerCase()));
+      ids.add(p.repoId);
+      names.add(p.repo.toLowerCase());
       const current = () => {
         try {
           return read().revision === p.revision;
@@ -64,17 +104,20 @@ export function multiGateway(config: string, data: string, source: NodeJS.Proces
           return false;
         }
       };
-      const env = environment(source, file.slice(0, -5));
-      const q = new Queue(
-        join(data, `${p.installation}-${p.repoId}.sqlite`),
-        p,
-        env.HEXYBOT_STATE_SECRET ?? "",
-      );
+      const env = environment(source, settings.get(file.slice(0, -5).toUpperCase()));
+      const database = join(data, `${p.installation}-${p.repoId}.sqlite`);
+      const q = new Queue(database, p, env.HEXYBOT_STATE_SECRET ?? "", pool);
       queues.push(q);
-      const site = repositoryGateway(q, current, env);
+      const useShared = login && origin === env.HEXYBOT_DASHBOARD_ORIGIN;
+      const site = repositoryGateway(q, current, env, {
+        run,
+        login: useShared ? login : undefined,
+        due: wakeQueue(q, database),
+      });
       sites.push(site);
       records.set(p.tenant, { q, current, site });
-      if (env.HEXYBOT_DASHBOARD_ORIGIN) {
+      if (useShared) shared.set(p.repoId, site);
+      else if (env.HEXYBOT_DASHBOARD_ORIGIN) {
         const host = new URL(env.HEXYBOT_DASHBOARD_ORIGIN).host;
         ok(!hosts.has(host));
         hosts.set(host, site);
@@ -82,6 +125,7 @@ export function multiGateway(config: string, data: string, source: NodeJS.Proces
     }
   } catch (error) {
     for (const q of queues) q.close();
+    pool.evict(Infinity);
     throw error;
   }
   const secret = source.HEXYBOT_WEBHOOK_SECRET ?? "";
@@ -90,6 +134,46 @@ export function multiGateway(config: string, data: string, source: NodeJS.Proces
     async (req, res) => {
       try {
         if (req.method !== "POST" || req.url !== "/github") {
+          if (origin && login && req.headers.host === new URL(origin).host) {
+            const match = req.url?.match(/^\/operator\/r\/([1-9]\d*)(?:\/codex)?$/);
+            if (match) {
+              const selected = shared.get(Number(match[1]));
+              if (selected) {
+                await selected.handle(req, res);
+                return;
+              }
+              res.writeHead(404).end();
+              return;
+            }
+            if (
+              !["/operator", "/operator/login", "/operator/logout", "/operator/callback"].includes(
+                req.url?.split("?")[0] ?? "",
+              )
+            ) {
+              res.writeHead(404).end();
+              return;
+            }
+            const session = await login.authorize(req, res);
+            if (!session) return;
+            try {
+              const list = await login.visible(
+                session.id,
+                queues.filter((q) => shared.has(q.p.repoId)).map((q) => q.p),
+              );
+              res
+                .writeHead(200, {
+                  "Content-Type": "text/html; charset=utf-8",
+                  "Content-Security-Policy":
+                    "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+                })
+                .end(repositoryList(list));
+            } catch {
+              res
+                .writeHead(503, { "Content-Type": "text/html; charset=utf-8" })
+                .end('Could not load repositories. <a href="/operator/login">Sign in again</a>');
+            }
+            return;
+          }
           const site = hosts.get(req.headers.host ?? "");
           if (!site) {
             res.writeHead(404).end();
@@ -137,11 +221,14 @@ export function multiGateway(config: string, data: string, source: NodeJS.Proces
       }
     },
   );
+  const sweep = setInterval(() => pool.evict(), 30000).unref();
   return {
+    pool,
     server,
     queues,
     run: () => serve(server, sites),
     async close() {
+      clearInterval(sweep);
       await Promise.all([
         new Promise<void>((resolve) => server.close(() => resolve())),
         ...sites.map((site) => site.stop()),

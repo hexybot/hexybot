@@ -117,11 +117,12 @@ export function dashboard(
   q: Queue,
   secret: string,
   authorization?: Authorization,
-  settings: { admin?: boolean; price?: number; codex?: boolean } = {},
+  settings: { admin?: boolean; price?: number; codex?: boolean; root?: string } = {},
 ) {
   if (!authenticated(secret, authorization)) return;
+  const root = settings.root ?? "/operator";
   const form = (buttons: string, id = "") =>
-    `<form method="post" action="/operator"><input type="hidden" name="token" value="${nonce(q, secret)}"><input type="hidden" name="id" value="${id}">${buttons}</form>`;
+    `<form method="post" action="${root}"><input type="hidden" name="token" value="${nonce(q, secret)}"><input type="hidden" name="id" value="${id}">${buttons}</form>`;
   const button = (name: string) => `<button name="action" value="${name}">${name}</button>`;
   const controls = (j: Record<string, unknown>) => {
     const id = String(j.id);
@@ -195,7 +196,7 @@ export function dashboard(
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">${settings.admin ? "" : '<meta http-equiv="refresh" content="30">'}
  <title>HexyBot · ${htmlText(q.p.repo)}</title>
  <style>${adminStyle}div{overflow:auto}td form{display:flex;align-items:center;gap:.3rem}td button{font-size:.9rem}td input{min-width:10rem}td details{min-width:9rem}</style>
- ${adminNav(false, false, !!settings.admin && !!settings.codex)}
+ ${adminNav(false, false, !!settings.admin && !!settings.codex, root)}
  <span class="tag${status === "Active" ? "" : " warn"}">${status}</span> <small>App gateway · ${htmlText(q.p.mode)}</small>
  <h1>${htmlText(q.p.repo)}</h1>
  <div class="cards">
@@ -205,7 +206,7 @@ export function dashboard(
  <section id="configuration"><h2>Configuration</h2>
  <div class="box"><h3>Model routing</h3><p>From installation ${q.p.installation} · repository ${q.p.repoId}. Edit the host policy and restart to change routes.</p>
  <div class="scroll"><table><thead><tr><th>Task</th><th>Profile</th><th>Provider</th><th>Model</th><th>Hours</th><th>Fallbacks</th></tr></thead><tbody>${routes.join("")}</tbody></table></div>
- ${settings.admin && settings.codex ? '<p><a class="primary" href="/operator/codex">Manage model connections</a> <a href="/operator/codex#proxies">Provider proxies</a></p>' : ""}
+ ${settings.admin && settings.codex ? `<p><a class="primary" href="${root}/codex">Manage model connections</a> <a href="${root}/codex#proxies">Provider proxies</a></p>` : ""}
  ${settings.admin ? `<details><summary>GitHub Actions setup</summary><p>GitHub Actions runs separately from this gateway. Use <a href="https://github.com/${q.p.repo}/settings/environments">protected environments</a> for sensitive jobs. Check <a href="https://github.com/${q.p.repo}/settings/secrets/actions">repository secrets</a> before sharing organization credentials. Private repositories on GitHub Free require their own secrets.</p></details>` : ""}
  </div></section>
  <h2 id="usage">Last seven days · UTC</h2>

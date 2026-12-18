@@ -6,6 +6,28 @@ button,.primary,input,select{border-radius:.55rem;padding:.65rem .9rem;font:inhe
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:1rem}.box,.choice{display:block;background:white;padding:1.35rem;border:1px solid #d6e2df;border-radius:1rem;overflow-wrap:anywhere}.choice{color:inherit;text-decoration:none}.choice:hover,.choice[aria-current]{border-color:#147764;box-shadow:0 0 0 1px #147764;background:#f3fffb}.box h2:first-child{margin-top:0}.box p:last-child{margin-bottom:0}.choice b,.metric{display:block;font-size:1.2rem;letter-spacing:-.025em}.metric{font-size:1.7rem}.tag{display:inline-block;color:#116552;background:#ddf4eb;padding:.2rem .65rem;border-radius:1rem;font-size:.85rem;font-weight:600}.warn{background:#fff1d6;color:#774914}
 pre{overflow:auto;background:#172f35;color:#edfff9;padding:1rem;border-radius:.65rem;line-height:1.6}code{font-size:.92em}summary{cursor:pointer;font-weight:600}table{width:100%;border-collapse:collapse;background:white}td,th{text-align:left;padding:.85rem;border-bottom:1px solid #e1eae7}th{color:#4c6265;background:#e7efec;font-size:.9rem}meter{accent-color:#147764;max-width:100%;width:14rem}li{margin-bottom:.65rem}.scroll{overflow:auto;border-radius:.7rem}section{margin:1.25rem 0}details{overflow-wrap:anywhere}
 `;
-export function adminNav(local: boolean, connections: boolean, models = true) {
-  return `<nav aria-label="Administration"><b>HexyBot</b><a href="/operator"${connections ? "" : ' aria-current="page"'}>${local ? "Setup" : "Overview"}</a>${local ? "" : '<a href="/operator#configuration">Configuration</a><a href="/operator#usage">Usage</a><a href="/operator#jobs">Jobs</a>'}${models ? `<a href="/operator/codex"${connections ? ' aria-current="page"' : ""}>Models</a><a href="/operator/codex#proxies">Proxies</a>` : ""}</nav>`;
+export function adminNav(local: boolean, connections: boolean, models = true, root = "/operator") {
+  const switcher = root === "/operator" ? "" : '<a href="/operator">Switch repository</a>';
+  const overview = `<a href="${root}"${connections ? "" : ' aria-current="page"'}>${local ? "Setup" : "Overview"}</a>`;
+  const sections = local
+    ? ""
+    : `<a href="${root}#configuration">Configuration</a><a href="${root}#usage">Usage</a><a href="${root}#jobs">Jobs</a>`;
+  const links = models
+    ? `<a href="${root}/codex"${connections ? ' aria-current="page"' : ""}>Models</a><a href="${root}/codex#proxies">Proxies</a>`
+    : "";
+  return `<nav aria-label="Administration"><b>HexyBot</b>${switcher}${overview}${sections}${links}</nav>`;
+}
+
+export function repositoryList(list: { repoId: number; repo: string }[]) {
+  const cards = list
+    .map(
+      ({ repoId, repo }) =>
+        `<a class="choice" href="/operator/r/${repoId}"><b>${repo}</b>Open dashboard →</a>`,
+    )
+    .join("");
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+ <title>Repositories · HexyBot</title><style>${adminStyle}</style>
+ <nav><b>HexyBot</b><form method="post" action="/operator/logout"><button>Sign out of GitHub session</button></form></nav>
+ <h1>Repositories</h1><p>Choose a repository to manage. Only repositories where you have GitHub admin access appear here.</p>
+ <main class="cards">${cards || "No accessible repositories found."}</main></html>`;
 }

@@ -58,3 +58,42 @@ test("operator login binds the browser, app installation and current repository 
     ),
   );
 });
+
+test("one GitHub session lists only installed admin repos and rechecks the selected repo", async () => {
+  let admin = true;
+  const repos = [
+    { repo: "org/one", repoId: 1, installation: 8 },
+    { repo: "org/two", repoId: 2, installation: 8 },
+    { repo: "org/three", repoId: 3, installation: 9 },
+  ];
+  const login = githubLogin(
+    undefined,
+    "https://bot.example",
+    "Iv1.example",
+    "s".repeat(40),
+    async (input) => {
+      const url = new URL(String(input));
+      if (url.hostname === "github.com")
+        return Response.json({ access_token: "synthetic", token_type: "bearer" });
+      if (url.pathname === "/user/installations")
+        return Response.json({ installations: [{ id: 8 }] });
+      assert.equal(url.pathname, "/user/installations/8/repositories");
+      return Response.json({
+        repositories: [
+          { id: 1, full_name: "org/one", permissions: { admin } },
+          { id: 2, full_name: "org/two", permissions: { admin: false } },
+        ],
+      });
+    },
+  );
+  const flow = login.start();
+  const id = await login.finish(
+    flow.cookie,
+    new URL(flow.url).searchParams.get("state") ?? "",
+    "mock",
+  );
+  assert.deepEqual(await login.visible(id, repos), [repos[0]]);
+  await login.verify(id, repos[0]);
+  admin = false;
+  await assert.rejects(login.verify(id, repos[0]));
+});

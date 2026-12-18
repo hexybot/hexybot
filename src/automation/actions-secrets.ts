@@ -26,7 +26,7 @@ export function actionsSecrets(
     html(token: string) {
       return `<details><summary>Save to GitHub Actions · ${repo}</summary>
  <p>Enter a new value. Gateway settings stay unchanged. Any workflow with access can use these secrets. For protected jobs, use <a href="https://github.com/${repo}/settings/environments">environment secrets</a> instead.</p>
- <form method="post" action="/operator/codex" autocomplete="off">
+ <form method="post" autocomplete="off">
  <input type="hidden" name="token" value="${token}">
  <label>Destination<select name="destination" required><option value="">Choose where to save</option><option value="repository">Repository · ${repo}</option><option value="organization">Organization · ${org} · repository IDs ${selected.join(", ")}</option></select></label>
  <p>For private repositories on GitHub Free choose Repository. Organization saves require an owner and apply to all IDs shown above.</p>

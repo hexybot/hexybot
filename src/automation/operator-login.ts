@@ -11,8 +11,9 @@ const cookieName = "__Host-hexy";
 const cookie = (value: string, seconds: number) =>
   `${cookieName}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${seconds}`;
 
+type Repository = Pick<Policy, "repo" | "repoId" | "installation">;
 export function githubLogin(
-  p: Pick<Policy, "repo" | "repoId" | "installation">,
+  p: Repository | undefined,
   origin: string,
   client: string,
   secret: string,
@@ -47,40 +48,74 @@ export function githubLogin(
       code_challenge_method: "S256",
       code_challenge: createHash("sha256").update(verifier).digest("base64url"),
     });
-    return { url: "https://github.com/login/oauth/authorize?" + query, cookie };
+    return { url: `https://github.com/login/oauth/authorize?${query}`, cookie };
   }
-  async function verify(id: string) {
+  async function* pages(id: string, installation?: number) {
     const session = sessions.get(id);
+    ok(session && session.expires > Date.now());
+    const signal = AbortSignal.timeout(12000);
+    const path = installation
+      ? `/user/installations/${installation}/repositories`
+      : "/user/installations";
+    for (let page = 1; ; page++) {
+      const response = await request(`https://api.github.com${path}?per_page=25&page=${page}`, {
+        redirect: "error",
+        signal,
+        headers: {
+          Authorization: `Bearer ${session.token}`,
+          Accept: "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28",
+        },
+      });
+      ok(response.status === 200);
+      const rows = object(await json(response))[installation ? "repositories" : "installations"];
+      ok(Array.isArray(rows) && sessions.get(id) === session && session.expires > Date.now());
+      yield rows;
+      if (rows.length < 25) break;
+    }
+  }
+  function matches(repo: Repository, row: Record<string, unknown>) {
+    return (
+      row.id === repo.repoId &&
+      typeof row.full_name === "string" &&
+      row.full_name.toLowerCase() === repo.repo.toLowerCase() &&
+      !!row.permissions &&
+      object(row.permissions).admin === true
+    );
+  }
+  async function visible(id: string, repos: Repository[]) {
+    const byInstallation = new Map<number, Map<number, Repository>>();
+    for (const repo of repos) {
+      const group = byInstallation.get(repo.installation) ?? new Map<number, Repository>();
+      group.set(repo.repoId, repo);
+      byInstallation.set(repo.installation, group);
+    }
+    const allowed: Repository[] = [];
+    for await (const installs of pages(id)) {
+      for (const install of installs) {
+        const group = byInstallation.get(install.id);
+        if (!group) continue;
+        for await (const rows of pages(id, install.id)) {
+          for (const row of rows) {
+            const repo = group.get(row.id);
+            if (repo && matches(repo, row)) allowed.push(repo);
+            group.delete(row.id);
+          }
+          if (!group.size) break;
+        }
+      }
+    }
+    return allowed.sort((a, b) => a.repo.localeCompare(b.repo));
+  }
+  async function verify(id: string, target = p) {
     try {
-      ok(session && session.expires > Date.now());
-      const signal = AbortSignal.timeout(12000);
-      for (let page = 1; page <= 40; page++) {
-        const response = await request(
-          `https://api.github.com/user/installations/${p.installation}/repositories?per_page=25&page=${page}`,
-          {
-            redirect: "error",
-            signal,
-            headers: {
-              Authorization: `Bearer ${session.token}`,
-              Accept: "application/vnd.github+json",
-              "X-GitHub-Api-Version": "2022-11-28",
-            },
-          },
-        );
-        ok(response.status === 200);
-        const repos = object(await json(response)).repositories;
-        ok(Array.isArray(repos));
-        const repo = repos.find((r) => r.id === p.repoId);
-        if (repo) {
-          ok(
-            repo.full_name.toLowerCase() === p.repo.toLowerCase() &&
-              repo.permissions?.admin === true &&
-              sessions.get(id) === session &&
-              session.expires > Date.now(),
-          );
+      ok(target);
+      for await (const rows of pages(id, target.installation)) {
+        const row = rows.find((r) => r.id === target.repoId);
+        if (row) {
+          ok(matches(target, row));
           return;
         }
-        if (repos.length < 25) break;
       }
       throw Error("Access denied.");
     } catch {
@@ -117,12 +152,22 @@ export function githubLogin(
     const id = random();
     sessions.set(id, { token: data.access_token, expires: Date.now() + 1800000 });
     setTimeout(() => sessions.delete(id), 1800000).unref();
-    await verify(id);
+    if (p) await verify(id, p);
     return id;
   }
-  async function authorize(req: IncomingMessage, res: ServerResponse) {
+  async function authorize(
+    req: IncomingMessage,
+    res: ServerResponse,
+    target = p,
+    writer = publisher,
+  ) {
     res.setHeader("Cache-Control", "no-store");
-    res.setHeader("Referrer-Policy", req.url === "/operator" ? "same-origin" : "no-referrer");
+    res.setHeader(
+      "Referrer-Policy",
+      req.url?.startsWith("/operator/r/") || req.url === "/operator"
+        ? "same-origin"
+        : "no-referrer",
+    );
     res.setHeader(
       "Content-Security-Policy",
       "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
@@ -162,23 +207,25 @@ export function githubLogin(
           );
         return;
       }
-      await verify(id);
-      const secrets = publisher && {
-        html: publisher.html,
-        async save(name: string, value: string, current: () => boolean, destination: string) {
-          await verify(id);
-          const session = sessions.get(id);
-          ok(session);
-          return publisher.save(
-            session.token,
-            name,
-            value,
-            () => current() && sessions.get(id) === session && session.expires > Date.now(),
-            destination,
-          );
-        },
-      };
-      return { id, origin, verify: () => verify(id), secrets };
+      if (target) await verify(id, target);
+      else ok(req.method === "GET" && sessions.has(id));
+      const secrets = target &&
+        writer && {
+          html: writer.html,
+          async save(name: string, value: string, current: () => boolean, destination: string) {
+            await verify(id, target);
+            const session = sessions.get(id);
+            ok(session);
+            return writer.save(
+              session.token,
+              name,
+              value,
+              () => current() && sessions.get(id) === session && session.expires > Date.now(),
+              destination,
+            );
+          },
+        };
+      return { id, origin, verify: () => verify(id, target), secrets };
     } catch {
       res
         .writeHead(403, { "Content-Type": "text/html; charset=utf-8" })
@@ -188,5 +235,5 @@ export function githubLogin(
       return;
     }
   }
-  return { start, verify, finish, authorize };
+  return { start, verify, finish, authorize, visible };
 }
