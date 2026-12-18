@@ -23,9 +23,15 @@ and common credential markers in model inputs and edits. Approvals must exclude
 sensitive data and files that can weaken the fixed check. Pattern matching
 cannot identify every embedded secret.
 
+For existing files the author may return up to 20 ordered find-and-replace
+pairs per file. Every match must be unique in the original blob and separate
+from the other matches. HexyBot verifies the resulting full files against
+the same size limits, preimages and permissions as full replacements.
+The initial goal, target files and selected context together must fit 96 KiB.
+
 The worker reads GitHub trees and verifies blob and tree hashes. It supports up
 to 2,048 files, 4,096 tree entries, 2 MiB per blob, 32 MiB for the full tree,
-and eight approved targets up to 32 KiB each. The complete snapshot must fit
+and up to 20 approved targets in approval mode (eight in automatic mode) up to 32 KiB each. The complete snapshot must fit
 these limits. Only direct sibling symlinks to tracked regular files are allowed, and links cannot be edited. Other links, submodules, unsafe paths, case collisions and truncated
 trees are rejected. The verifier sees tracked file bytes directly, without
 checkout filters, Git metadata, or fetched dependencies.

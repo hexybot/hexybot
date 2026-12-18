@@ -113,7 +113,7 @@ export function policy(input: unknown) {
   const paths = texts(c.paths ?? []),
     check = texts(c.check ?? []);
   ok(
-    paths.length <= 8 &&
+    paths.length <= (mode === "approval" ? 20 : 8) &&
       new Set(paths).size === paths.length &&
       paths.every(
         (p) => /^[\w-][\w./-]*$/.test(p) && !p.split("/").some((s) => !s || s.startsWith(".")),

@@ -704,3 +704,20 @@ test("tool requests cannot read outside approved context", async () => {
   f.options.engine = async () => JSON.stringify({ read: "secrets.txt" });
   await assert.rejects(runDraft(f.options, f.verify));
 });
+
+test("verified edits can replace a unique snippet without rewriting the entire file", async () => {
+  for (const find of ["before", "absent", ""]) {
+    const f = fixture();
+    const original = f.options.engine;
+    f.options.engine = async (...args) => {
+      const { edits } = JSON.parse(await original(...args));
+      const { path, before } = edits[0];
+      return JSON.stringify({ edits: [{ path, before, hunks: [{ find, replace: "after" }] }] });
+    };
+    if (find === "before") assert.equal((await runDraft(f.options, f.verify)).tree, f.changed.tree);
+    else {
+      await assert.rejects(runDraft(f.options, f.verify));
+      assert.equal(f.writes.length, 0);
+    }
+  }
+});
