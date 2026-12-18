@@ -229,3 +229,28 @@ contain integer counts for findings, accepted, falsePositives, duplicates
 and costMicros in the same currency. Record adjudicated outcomes. The
 command checks overlap and scope and reports paired totals. It does
 not invoke a provider or establish that the reviewers were blinded.
+
+## Automatic reviews
+
+Install the updated [review template](../examples/review.yml) after publishing
+its pinned revision. Leave `HEXYBOT_AUTO_REVIEW` unset for comment requests
+only. Set it to `ready` for open, non-draft PRs on creation or on becoming
+ready. Use `all` to include new pushes. An organization can share the variable
+with selected repositories. Existing enrollment and review grants still apply.
+
+The template runs `pull_request_target` from the trusted branch. Never change
+the pinned checkout to the PR head or execute PR code. The sender must be a
+human with current write or admin access. Forks, drafts, non-default targets,
+reruns and stale heads are ineligible. Some events can fail authorization
+before inference. Disable automatic review by removing the variable.
+
+On a push, HexyBot looks for an automatic bot review of the previous head on
+the same base. For a forward comparison with fewer than 300 returned files,
+it reviews the current PR diff for files touched by that push. Other pushes
+get the full eligible diff when the comparison is unavailable due to history
+or size. API errors stop the run. Manual reviews always use the full scope.
+A changed file may receive the same finding again. No thread is auto-resolved.
+
+Inline mode can include an applicable single-line replacement supplied by the
+model. Only the first finding in an inline thread can propose a replacement.
+Review the code before applying it. HexyBot does not execute or test the suggestion.

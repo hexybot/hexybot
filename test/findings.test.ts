@@ -99,3 +99,12 @@ test("model findings cannot publish actionable commands, hidden links or role ov
     assert.throws(() => validateFindings({ findings: [{ ...finding, evidence }] }, snapshot));
   }
 });
+
+test("only safe single-line replacements become applicable inline suggestions", () => {
+  const comments: import("../src/findings.ts").InlineComment[] = [];
+  const parse = (replacement: string) =>
+    validateFindings({ findings: [{ ...finding, replacement }] }, snapshot);
+  renderComment(snapshot, parse("  return x ?? 0;"), undefined, comments);
+  assert.ok(comments[0]?.body.endsWith("```suggestion\n  return x ?? 0;\n```"));
+  for (const input of ["x\ny", "```", " ", "@someone", "~~~"]) assert.throws(() => parse(input));
+});

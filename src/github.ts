@@ -12,6 +12,8 @@ import { reviewName } from "./profiles.ts";
 import { selectHints } from "./quality/hints.ts";
 
 export type Context = {
+  automatic?: boolean;
+  since?: string;
   access?: (pull: Record<string, unknown>) => Promise<string>;
   profile?: string;
   inlineBotId?: number;
@@ -101,10 +103,47 @@ export class GitHub {
       const path = repositoryPath(ctx.repo);
       const event = object(ctx.event);
       const repo = object(event.repository);
+      const sender = object(event.sender);
+      requireValue(
+        human(sender, ctx.actor) && sameName(repo.full_name, ctx.repo) && positiveId(repo.id),
+      );
+      for (const actor of new Set([ctx.actor.toLowerCase(), ctx.triggeringActor.toLowerCase()])) {
+        requireValue(/^[a-z0-9-]+$/.test(actor));
+        const { data } = await this.rest.json(`${path}/collaborators/${actor}/permission`);
+        const permission = object(data);
+        const user = object(permission.user);
+        requireValue(
+          human(user, actor) &&
+            (actor !== ctx.actor.toLowerCase() || user.id === sender.id) &&
+            (permission.permission === "admin" || permission.permission === "write"),
+        );
+      }
+
+      if (ctx.automatic) {
+        const pr = object(event.pull_request);
+        requireValue(
+          ["opened", "ready_for_review", "synchronize"].includes(String(event.action)) &&
+            positiveId(pr.number) &&
+            pr.draft === false,
+        );
+        const pull = await this.pull(ctx, pr.number);
+        requireValue(
+          pull.raw.draft === false &&
+            pull.head === object(pr.head).sha &&
+            pull.base === object(pr.base).sha,
+        );
+        return {
+          number: pr.number,
+          commentId: 0,
+          head: pull.head,
+          base: pull.base,
+          ...(ctx.access ? { authority: await ctx.access(pull.raw) } : {}),
+        };
+      }
       const issue = object(event.issue);
       const comment = object(event.comment);
       const author = object(comment.user);
-      const sender = object(event.sender);
+
       requireValue(
         event.action === "created" &&
           sameName(repo.full_name, ctx.repo) &&
@@ -120,18 +159,6 @@ export class GitHub {
           comment.created_at.length > 0 &&
           comment.created_at === comment.updated_at,
       );
-
-      for (const actor of new Set([ctx.actor.toLowerCase(), ctx.triggeringActor.toLowerCase()])) {
-        requireValue(/^[a-z0-9-]+$/.test(actor));
-        const { data } = await this.rest.json(`${path}/collaborators/${actor}/permission`);
-        const permission = object(data);
-        const user = object(permission.user);
-        requireValue(
-          human(user, actor) &&
-            (actor !== ctx.actor.toLowerCase() || user.id === author.id) &&
-            (permission.permission === "admin" || permission.permission === "write"),
-        );
-      }
 
       const { data } = await this.rest.json(`${path}/issues/comments/${comment.id}`);
       const current = object(data);
@@ -201,6 +228,41 @@ export class GitHub {
     requireValue(
       after.head === auth.head && after.base === auth.base && after.count === before.count,
     );
+    if (ctx.automatic) {
+      const event = object(ctx.event);
+      const previous = event.before;
+      if (event.action === "synchronize" && sha(previous) && previous !== auth.head) {
+        const root = repositoryPath(ctx.repo);
+        const marker = `<!-- hexybot-review:0:${previous}:${auth.base} -->`;
+        const reviewed =
+          (await this.alreadyPublished(`${root}/issues/${auth.number}/comments`, marker)) ||
+          (ctx.inlineBotId &&
+            (await this.alreadyPublished(`${root}/pulls/${auth.number}/reviews`, marker, {
+              bot: ctx.inlineBotId,
+              head: previous,
+            })));
+        if (reviewed) {
+          const comparison = object(
+            (await this.rest.json(`${root}/compare/${previous}...${auth.head}?per_page=1`)).data,
+          );
+          if (
+            comparison.status === "ahead" &&
+            Array.isArray(comparison.files) &&
+            comparison.files.length < 300
+          ) {
+            const changed = new Set(
+              comparison.files.map((item) => {
+                const name = object(item).filename;
+                requireValue(typeof name === "string");
+                return name;
+              }),
+            );
+            ctx.since = previous;
+            return files.filter((file) => changed.has(file.path));
+          }
+        }
+      }
+    }
     return files;
   }
 
@@ -337,7 +399,7 @@ export class GitHub {
     const marker = `<!-- hexybot-review:${auth.commentId}:${auth.head}:${auth.base} -->`;
     if (await this.alreadyPublished(path, marker, target)) return;
     requireValue(sameAuthorization(await this.authorize(ctx), auth));
-    const markedBody = `${body}\n\n${marker}`;
+    const markedBody = `${body}${ctx.since ? `\n\nLimited to PR files changed since ${ctx.since.slice(0, 12)}.` : ""}\n\n${marker}`;
     requireValue(Buffer.byteLength(markedBody, "utf8") <= 65_536);
     const writer = this.app ? new Rest(await this.app.token(), this.request) : this.rest;
     try {

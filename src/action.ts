@@ -49,7 +49,15 @@ async function main() {
     console.log(summary);
     return;
   }
-  if (required("GITHUB_EVENT_NAME") !== "issue_comment" || required("GITHUB_RUN_ATTEMPT") !== "1")
+  const automatic = required("GITHUB_EVENT_NAME") === "pull_request_target";
+  if (
+    (automatic
+      ? step === "triage" ||
+        !["all", "ready"].includes(process.env.HEXYBOT_AUTO_REVIEW ?? "") ||
+        (event.action === "synchronize" && process.env.HEXYBOT_AUTO_REVIEW !== "all")
+      : required("GITHUB_EVENT_NAME") !== "issue_comment") ||
+    required("GITHUB_RUN_ATTEMPT") !== "1"
+  )
     throw new Error();
   if (step === "triage") {
     let appToken: string | undefined;
@@ -99,7 +107,7 @@ async function main() {
     }
     return;
   }
-  const body = object(event.comment).body;
+  const body = automatic ? "@hexybot review" : object(event.comment).body;
   const profile = reviewName(body);
   const plan = setup({
     ...process.env,
@@ -144,7 +152,8 @@ async function main() {
     },
     inlineBotId,
     profile,
-    handle: object(event.comment).body === "@hexybot handle",
+    automatic,
+    handle: body === "@hexybot handle",
     repo: required("GITHUB_REPOSITORY"),
     actor: required("GITHUB_ACTOR"),
     triggeringActor: required("GITHUB_TRIGGERING_ACTOR"),

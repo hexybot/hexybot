@@ -66,6 +66,8 @@ function fixture(appId?: number) {
         return Response.json(state.edit);
       case "/pulls/7":
         return Response.json(state.pull);
+      case `/compare/${"c".repeat(40)}...${head}`:
+        return Response.json({ status: "ahead", files: [{ filename: "other.ts" }] });
       case "/pulls/7/files":
         state.afterFiles();
         return Response.json(state.files);
@@ -428,4 +430,52 @@ test("authority changes invalidate a review before publication", async () => {
   revision = "new";
   await assert.rejects(f.client.publish(guarded, approved, "review"));
   assert.equal(f.posts(), 0);
+});
+
+test("automatic reviews bind a writable human and a ready same-repo revision", async () => {
+  const { client, state } = fixture();
+  const live = { ...pull, draft: false };
+  state.pull = live;
+  for (const action of ["opened", "ready_for_review", "synchronize"]) {
+    const request = {
+      ...ctx,
+      automatic: true,
+      event: { action, repository: ctx.event.repository, sender: user, pull_request: live },
+    };
+    assert.deepEqual(await client.authorize(request), { ...auth, commentId: 0 });
+    await assert.rejects(client.authorize({ ...request, automatic: false }));
+    state.pull = { ...live, head: { ...live.head, sha: base } };
+    await assert.rejects(client.authorize(request));
+    state.pull = { ...live, draft: true } as typeof live;
+    await assert.rejects(client.authorize(request));
+    state.pull = live;
+    state.permission = "read";
+    await assert.rejects(client.authorize(request));
+    state.permission = "write";
+  }
+});
+
+test("a push narrows review only after a bot review of its exact parent and base", async () => {
+  const { client, state } = fixture();
+  const prior = "c".repeat(40);
+  const live = { ...pull, draft: false };
+  state.pull = live;
+  const request = {
+    ...ctx,
+    automatic: true,
+    event: {
+      action: "synchronize",
+      before: prior,
+      repository: ctx.event.repository,
+      sender: user,
+      pull_request: live,
+    },
+  };
+  const authorization = await client.authorize(request);
+  assert.equal((await client.files(request, authorization)).length, 1);
+  state.comments.push({
+    body: `Review\n\n<!-- hexybot-review:0:${prior}:${base} -->`,
+    user: { type: "Bot", login: "github-actions[bot]" },
+  });
+  assert.equal((await client.files(request, authorization)).length, 0);
 });

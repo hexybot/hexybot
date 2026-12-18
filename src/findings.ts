@@ -7,6 +7,7 @@ export type Finding = {
   title: string;
   evidence: string;
   suggestion: string;
+  replacement?: string;
 };
 
 const fail = (): never => {
@@ -30,7 +31,7 @@ export function validateFindings(value: unknown, snapshot: Snapshot): Finding[] 
     if (!item || typeof item !== "object" || Array.isArray(item)) return fail();
     const f = item as Record<string, unknown>;
     if (
-      Object.keys(f).length !== 6 ||
+      Object.keys(f).length !== ("replacement" in f ? 7 : 6) ||
       !["path", "line", "severity", "title", "evidence", "suggestion"].every((k) => k in f)
     )
       return fail();
@@ -56,6 +57,17 @@ export function validateFindings(value: unknown, snapshot: Snapshot): Finding[] 
       )
         return fail();
     }
+    const replacement = f.replacement;
+    if (
+      "replacement" in f &&
+      (typeof replacement !== "string" ||
+        !replacement.trim() ||
+        replacement.length > 300 ||
+        unsafe(replacement) ||
+        unsafeGuidance(replacement) ||
+        /[`@\r\n]|~~~/.test(replacement))
+    )
+      return fail();
     const duplicateKey = `${f.path}\0${f.line}\0${f.title}`;
     if (seen.has(duplicateKey)) return fail();
     seen.add(duplicateKey);
@@ -66,6 +78,7 @@ export function validateFindings(value: unknown, snapshot: Snapshot): Finding[] 
       title: f.title as string,
       evidence: f.evidence as string,
       suggestion: f.suggestion as string,
+      ...(typeof replacement === "string" ? { replacement } : {}),
     };
   });
 }
@@ -115,7 +128,13 @@ export function renderComment(
       const body = [heading, ...details].join("\n\n");
       if (current)
         current.body += `\n\n<details><summary>${safeText(f.title)} (${f.severity})</summary>\n\n${details.join("\n\n")}\n\n</details>`;
-      else inline.push({ path: f.path, line: f.line, side: "RIGHT", body });
+      else
+        inline.push({
+          path: f.path,
+          line: f.line,
+          side: "RIGHT",
+          body: f.replacement ? [body, "", "```suggestion", f.replacement, "```"].join("\n") : body,
+        });
       continue;
     }
     out.push([heading, `Location: ${safeText(f.path)}:${f.line}`, ...details].join("\n\n"), "");
