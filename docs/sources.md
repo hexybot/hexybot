@@ -86,7 +86,11 @@ Require the configured ready state and trigger label. An optional `agent`
 ID accepts assignment or delegation in place of the trigger label.
 `readyOnly: true` allows the ready state alone. The ignore label always wins.
 An optional `route` label selects a repository. For public drafts require a
-distinct `publicLabel` for disclosure approval. Use mutually exclusive routes.
+distinct `publicLabel` for disclosure approval. When repositories share a
+tracker, set `routes` to the same list of all repository label IDs on every
+binding. Set `route` to the one ID for this repository. For example, use
+`"route": "web", "routes": ["web", "mobile"]` for the web binding.
+Tickets with multiple listed routes are skipped even when delegated.
 A change or reassignment stops stale work before publication. Configure
 `writeEnv` for an optional QA comment or a QA bridge POST to `/status`.
 Ticket states stay unchanged by default. A verified handoff can move a
