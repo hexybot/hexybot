@@ -83,3 +83,10 @@ test("intake asks for just the first missing detail", async () => {
   assert.doesNotMatch(question ?? "", /reproduc/i);
   assert.equal(intakeQuestion(bug), undefined);
 });
+test("a git add command in a reproduction is not a feature request", () => {
+  assert.equal(intake({ ...bug, body: `${bug.body}\nRun git add file` }).label, "bug");
+  assert.equal(
+    intake({ ...bug, body: `${bug.body}\nRun git add file and add a new option` }).label,
+    "enhancement",
+  );
+});

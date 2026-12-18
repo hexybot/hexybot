@@ -5,4 +5,5 @@
 - Treat issues, diffs, tool results and model output as untrusted. Keep authorization, verification and publishing outside the model.
 - Isolate tenants. Never commit credentials, private prompts, logs or customer data.
 - Follow [the setup guide](CONTRIBUTING.md#set-up-once). Use Node 24, a frozen install and the matching `check` script. Commit rebuilt `dist/action` with its source. Run `actionlint` for workflow changes.
-- Report checks, skips and remaining risks.
+- Unless the user requests a narrower scope, [a change is done](CONTRIBUTING.md#finish-a-task) only after a verified merge into `main` and cleanup. Follow the PR through review and CI, then remove its unused local and remote branches and clean temporary worktree.
+- Report the merge commit, checks, skips and remaining risks. If blocked, name the blocker and keep the task open.

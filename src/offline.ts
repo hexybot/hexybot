@@ -39,19 +39,34 @@ export async function offline(cwd: string, eventName: string, event: unknown, he
   if (/^0+$/.test(base)) return `${title}\n\nSkipped because the push has no previous revision.`;
   const raw = committedFiles(cwd, base, head);
   const source = raw.filter((file) => /\.[cm]?[jt]sx?$/.test(file.path));
-  const { findings, coverage: c } = await analyze(source);
+  const findings: Awaited<ReturnType<typeof analyze>>["findings"] = [];
+  let reviewedFiles = 0,
+    scannedLines = 0,
+    skipped = 0,
+    diagnosticsOmitted = 0;
+  // Give each offline file its own patch budget without expanding model inputs.
+  for (const file of source) {
+    const result = await analyze([file]);
+    const selected = result.findings.slice(0, 50 - findings.length);
+    findings.push(...selected);
+    reviewedFiles += result.coverage.reviewedFiles;
+    scannedLines += result.coverage.scannedLines;
+    skipped += result.coverage.skipped.length;
+    diagnosticsOmitted +=
+      result.coverage.diagnosticsOmitted + result.findings.length - selected.length;
+  }
   const lines = [
     title,
     "",
     `\`${base.slice(0, 12)}\` → \`${head.slice(0, 12)}\` · JavaScript and TypeScript · No model calls`,
     "",
-    `${count(c.reviewedFiles, "file")} reviewed · ${count(c.scannedLines, "added line")} · ${count(findings.length, "finding")}`,
+    `${count(reviewedFiles, "file")} reviewed · ${count(scannedLines, "added line")} · ${count(findings.length, "finding")}`,
     "",
-    `${count(raw.length - source.length, "file")} outside scope · ${count(c.skipped.length, "file")} skipped · ${count(c.diagnosticsOmitted, "finding")} omitted`,
+    `${count(raw.length - source.length, "file")} outside scope · ${count(skipped, "file")} skipped · ${count(diagnosticsOmitted, "finding")} omitted`,
   ];
-  if (!c.reviewedFiles)
+  if (!reviewedFiles)
     lines.push("", "**Review skipped.** No eligible JavaScript or TypeScript files were analyzed.");
-  if (c.skipped.length || c.diagnosticsOmitted) lines.push("", "**Coverage is incomplete.**");
+  if (skipped || diagnosticsOmitted) lines.push("", "**Coverage is incomplete.**");
   for (const f of findings) {
     const path = /^[\w./ -]+$/.test(f.path) ? f.path : "[hidden]";
     lines.push("", `- \`${path}:${f.line}\` — ${f.title}. ${f.suggestion}`);

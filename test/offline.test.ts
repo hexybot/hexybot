@@ -91,6 +91,7 @@ test("offline review uses the PR merge commit's first parent when the base advan
   git("commit", "--allow-empty", "-qm", "base");
   const oldBase = git("rev-parse", "HEAD");
   git("switch", "-c", "fixture");
+  for (let i = 0; i < 100; i++) writeFileSync(join(cwd, `a${i}.ts`), `// ${"x".repeat(600)}\n`);
   writeFileSync(join(cwd, "candidate.ts"), "if (count = 0) run();\n");
   git("add", ".");
   git("commit", "-qm", "add candidate");
@@ -107,6 +108,7 @@ test("offline review uses the PR merge commit's first parent when the base advan
     git("rev-parse", "HEAD"),
   );
   assert.match(summary, new RegExp(currentBase.slice(0, 12)));
+  assert.match(summary, /101 files reviewed/);
   assert.match(summary, /candidate\.ts:1/);
   assert.doesNotMatch(summary, /base-only\.ts/);
 });

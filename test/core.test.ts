@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { test } from "node:test";
-import { snapshot } from "../src/core.ts";
+import { controlPath, snapshot } from "../src/core.ts";
 
 const patch = "@@ -2,2 +2,3 @@ f\n a\n-b\n+x\n+++y\n@@ -20 +21 @@\n-a\n+b";
 test("parses hunk counts and binds only added lines", () => {
@@ -76,4 +77,20 @@ test("blocked guidance includes concealed instructions and takeover controls", a
     assert.ok(instructionOverride(payload));
   }
   assert.equal(instructionOverride("Payment status incorrectly shows pending."), false);
+});
+
+test("control paths handle long hyphen runs without ambiguous repetition", () => {
+  for (const path of ["hexybot--.json", "dir/.hexybot-prod.team-a.yaml", "hexybot.a--b.toml"])
+    assert.equal(controlPath(path), true);
+  for (const path of ["hexybot-.json", "hexybot..json", "hexybot-prod..x.yml"])
+    assert.equal(controlPath(path), false);
+  execFileSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import {controlPath} from "./src/core.ts";if(controlPath("dir/hexybot-"+"-".repeat(4096)+".txt"))process.exit(1)`,
+    ],
+    { timeout: 3000 },
+  );
 });

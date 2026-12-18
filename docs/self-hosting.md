@@ -24,7 +24,8 @@ External tracker automation uses the [tracker worker](sources.md#coordinate-trac
    HexyBot adds the watch label and creates no branch. Run the follow-up
    workflow manually, unassign the issue and check that the same comment
    changes. The workflow also runs hourly and on unassignment and PR closure.
-   It uses only the workflow token. Keep the checkout pinned and never run
+   On unassignment it reads the issue directly so a stale label list cannot
+   hide the handoff. It uses only the workflow token. Keep the checkout pinned and never run
    PR code or interpolate event text in the privileged follow-up job.
 
 ## How to hand work back

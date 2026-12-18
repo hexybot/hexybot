@@ -160,3 +160,12 @@ test("ownership still detects new draft titles from matching local branch receip
     assert.deepEqual(result.pulls, mode === "other" ? [] : [7]);
   }
 });
+test("unassignment reads the issue directly while the label index is stale", async () => {
+  const { data, request } = fixture();
+  data.linked = false;
+  const stale: typeof fetch = async (url, init) =>
+    new URL(String(url)).pathname.endsWith("/issues") ? Response.json([]) : request(url, init);
+  await watch(repo, ["lib.ts"], "fake", stale, data.now, 42);
+  assert.deepEqual(data.writes, ["POST"]);
+  assert.match(String(data.comments[0]?.body), /verify the fix/);
+});

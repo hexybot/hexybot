@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: c9a56cdcfd487ca046ad5d84e3f7af72537c4c15
+          ref: 4f20e5e192611418893a57370b094ddd28d7610c
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -41,4 +41,5 @@ jobs:
       - run: node scripts/watch.ts
         env:
           GH_TOKEN: ${{ github.token }}
+          HEXYBOT_WATCH_ISSUE: ${{ github.event.issue.number }}
           HEXYBOT_DRAFT_POLICY: ${{ vars.HEXYBOT_DRAFT_POLICY }}
