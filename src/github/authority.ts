@@ -1,6 +1,6 @@
 import { controlPath, digest } from "../core.ts";
 import { safePath, secretPath } from "../drafts/tree.ts";
-import { verifyCodeOwner } from "./codeowners.ts";
+import { codeOwners } from "./codeowners.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "./rest.ts";
 
 export type Scope = { repo: string; repoId: number; ownerId: number; bot?: number };
@@ -114,6 +114,7 @@ export async function authorizeTakeover(
   orgToken: string,
   disabled: unknown,
   request: typeof fetch = fetch,
+  memberToken = "",
 ) {
   const access = await authority(scope, orgToken, disabled, request);
   ok(access.takeover && positiveId(pr) && positiveId(comment) && readToken);
@@ -179,7 +180,30 @@ export async function authorizeTakeover(
       paths.push(path);
     }
   }
-  verifyCodeOwner(await get(`/contents/.github/CODEOWNERS?ref=${tip}`), paths, login);
+  const assigned = codeOwners(await get(`/contents/.github/CODEOWNERS?ref=${tip}`), paths);
+  const remaining = assigned.filter((owners) => !owners.some((h) => sameName(h, `@${login}`)));
+  if (remaining.length) {
+    ok(memberToken);
+    const teams = await get("/teams?per_page=100");
+    ok(Array.isArray(teams));
+    const org = repo.split("/")[0];
+    const memberships = new Map<string, boolean>();
+    const api = new Rest(memberToken, request);
+    for (const owners of remaining) {
+      for (const handle of owners) {
+        const [owner, slug] = handle.slice(1).split("/");
+        if (!slug || !sameName(owner, String(org)) || memberships.has(handle)) continue;
+        const team = teams.find((t) => sameName(t.slug, slug));
+        if (team?.privacy !== "closed" || !["push", "maintain", "admin"].includes(team.permission))
+          continue;
+        ok(memberships.size < 8);
+        const page = await api.json(`/orgs/${org}/teams/${slug}/memberships/${login}`);
+        ok(!page.next);
+        memberships.set(handle, object(page.data).state === "active");
+      }
+      ok(owners.some((h) => memberships.get(h)));
+    }
+  }
   const fresh = object(await get(`/pulls/${pr}`));
   ok(
     fresh.number === pr &&

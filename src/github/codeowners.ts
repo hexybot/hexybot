@@ -1,6 +1,6 @@
 import { object, requireValue as ok, sameName } from "./rest.ts";
 
-function owns(source: string, paths: string[], login: string) {
+function assignments(source: string, paths: string[]) {
   const rules = source
     .split(/\r?\n/)
     .map((s) => s.split("#")[0]?.trim())
@@ -11,20 +11,19 @@ function owns(source: string, paths: string[], login: string) {
     ok(
       pattern &&
         (pattern === "*" || /^\/[\w./-]+$/.test(pattern)) &&
-        handles.length &&
-        handles.every((h) => /^@[\w-]+$/.test(h)),
+        handles.every((h) => /^@[\w-]+(?:\/[\w-]+)?$/.test(h)),
     );
     for (const path of paths)
       if (
         pattern === "*" ||
         pattern === `/${path}` ||
-        (pattern.endsWith("/") && `/${path}`.startsWith(pattern))
+        `/${path}`.startsWith(pattern.endsWith("/") ? pattern : `${pattern}/`)
       )
         assigned.set(path, handles);
   }
-  return paths.every((p) => assigned.get(p)?.some((h) => sameName(h, `@${login}`)));
+  return paths.map((p) => assigned.get(p) ?? []);
 }
-export function verifyCodeOwner(input: unknown, paths: string[], login: string) {
+export function codeOwners(input: unknown, paths: string[]) {
   const file = object(input);
   ok(
     file.type === "file" &&
@@ -32,11 +31,11 @@ export function verifyCodeOwner(input: unknown, paths: string[], login: string) 
       typeof file.content === "string" &&
       file.content.length < 100000,
   );
-  ok(
-    owns(
-      new TextDecoder("utf8", { fatal: true }).decode(Buffer.from(file.content, "base64")),
-      paths,
-      login,
-    ),
+  return assignments(
+    new TextDecoder("utf8", { fatal: true }).decode(Buffer.from(file.content, "base64")),
+    paths,
   );
+}
+export function verifyCodeOwner(input: unknown, paths: string[], login: string) {
+  ok(codeOwners(input, paths).every((handles) => handles.some((h) => sameName(h, `@${login}`))));
 }

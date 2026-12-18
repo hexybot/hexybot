@@ -66,9 +66,14 @@ variable should start with observation only.
 
 A human with current write access must own every changed path under the
 default branch's `.github/CODEOWNERS`, including both names of a rename.
-The supported subset is direct user handles with a global star, absolute
-file paths or absolute directory prefixes ending in a slash. Team rules
-and unsupported patterns stop takeover. The PR must be open, same-repository
+Use a global star or absolute paths. Last matching ownership applies.
+Takeover accepts direct handles. For team owners configure a dedicated
+`HEXYBOT_MEMBER_READ_TOKEN` with organization member read access in
+the takeover environment. The ordinary repository reader must list teams.
+Only visible same-organization teams with write access and an active
+membership qualify. More than eight lookups, incomplete lists, unsupported
+patterns or missing access stop takeover. Other draft paths still require
+direct owners. The PR must be open, same-repository
 and target the default branch. Changes to GitHub control files, recognized
 agent instructions, protected paths and ambiguous pages block automation.
 
@@ -94,6 +99,8 @@ or marked resolved by takeover.
 - Merge requires both switches, a protected branch, clean mergeability,
   required green checks, independent approval and no pending reviewers,
   teams or formal changes requested. It uses a SHA-bound squash merge.
+  After an ambiguous merge response, HexyBot checks the exact PR again.
+  An observed merge cannot establish the actor and never triggers deployment.
   Unknown results require inspection before a retry.
 - Deployment also requires a trusted `release` object with `enabled`, fixed
   workflow ID, path and required checks as in [governance](governance.md).

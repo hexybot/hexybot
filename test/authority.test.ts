@@ -132,6 +132,7 @@ test("takeover waits without writing and only merges a green protected approved 
     "wait",
     "readonly",
     "merge",
+    "lost",
     "unprotected",
     "pending",
     "revoked",
@@ -149,6 +150,7 @@ test("takeover waits without writing and only merges a green protected approved 
         assert.equal(path, "/repos/org/project/pulls/9/merge");
         assert.deepEqual(JSON.parse(String(init.body)), { sha, merge_method: "squash" });
         written++;
+        if (mode === "lost") throw Error("lost response");
         return Response.json({ merged: true, sha: "d".repeat(40) });
       }
       if (path.endsWith("/branches/main"))
@@ -156,6 +158,9 @@ test("takeover waits without writing and only merges a green protected approved 
       if (path.endsWith("/pulls/9"))
         return Response.json({
           ...pull,
+          ...(mode === "lost" && written
+            ? { merged: true, merge_commit_sha: "d".repeat(40), state: "closed" }
+            : {}),
           draft: false,
           mergeable: true,
           mergeable_state: "clean",
@@ -221,9 +226,11 @@ test("takeover waits without writing and only merges a green protected approved 
             ? "ready-for-human"
             : mode === "repair"
               ? "repair-draft"
-              : "merged",
+              : mode === "lost"
+                ? "merged-unconfirmed-actor"
+                : "merged",
       );
-    assert.equal(written, mode === "merge" ? 1 : 0);
+    assert.equal(written, mode === "merge" || mode === "lost" ? 1 : 0);
     assert.equal(repairs, mode === "repair" ? 1 : 0);
   }
 });
@@ -256,4 +263,39 @@ test("takeover alone never grants repair, merge or deployment", async () => {
   assert.equal(access.repair, false);
   assert.equal(access.merge, false);
   assert.equal(access.deploy, false);
+});
+test("team takeover requires same-org visible write team and active live membership", async () => {
+  for (const mode of ["allowed", "read", "pending", "hidden", "other", "no-token"]) {
+    const f = fixture();
+    f.state.owner = mode === "other" ? "@other/dev" : "@org/dev";
+    const request: typeof fetch = async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      if (path === "/repos/org/project/teams")
+        return Response.json([
+          {
+            slug: "dev",
+            privacy: mode === "hidden" ? "secret" : "closed",
+            permission: mode === "read" ? "pull" : "push",
+          },
+        ]);
+      if (path === "/orgs/org/teams/dev/memberships/owner") {
+        assert.equal(new Headers(init?.headers).get("authorization"), "Bearer members");
+        return Response.json({ state: mode === "pending" ? "pending" : "active" });
+      }
+      return f.read(url, init);
+    };
+    const run = () =>
+      authorizeTakeover(
+        scope,
+        9,
+        55,
+        "read",
+        "org",
+        [],
+        request,
+        mode === "no-token" ? "" : "members",
+      );
+    if (mode === "allowed") assert.equal((await run()).actor, 22);
+    else await assert.rejects(run());
+  }
 });

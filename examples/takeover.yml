@@ -59,4 +59,5 @@ jobs:
           HEXYBOT_DISABLE: ${{ vars.HEXYBOT_DISABLE }}
           HEXYBOT_DRAFT_POLICY: ${{ vars.HEXYBOT_DRAFT_POLICY }}
           HEXYBOT_DRAFT_MODEL_KEY: ${{ fromJSON(vars.HEXYBOT_TAKEOVER).repair && secrets.HEXYBOT_MODEL_KEY || '' }}
+          HEXYBOT_MEMBER_READ_TOKEN: ${{ secrets.HEXYBOT_MEMBER_READ_TOKEN }}
           HEXYBOT_ORG_READ_TOKEN: ${{ secrets.HEXYBOT_ORG_READ_TOKEN }}

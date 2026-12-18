@@ -10,6 +10,7 @@ type Options = {
   comment: number;
   readToken: string;
   orgToken: string;
+  memberToken?: string;
   disabled: unknown;
   request?: typeof fetch;
   rules: Parameters<typeof follow>[3];
@@ -22,7 +23,16 @@ export async function takeover(input: Options) {
   const { scope, pr, comment, readToken, orgToken, disabled, rules, request = fetch } = input;
   const authorize = async () => {
     await input.active?.();
-    return authorizeTakeover(scope, pr, comment, readToken, orgToken, disabled, request);
+    return authorizeTakeover(
+      scope,
+      pr,
+      comment,
+      readToken,
+      orgToken,
+      disabled,
+      request,
+      input.memberToken,
+    );
   };
   const task = await authorize();
   const recheck = async () => ok((await authorize()).key === task.key);
@@ -108,16 +118,34 @@ export async function takeover(input: Options) {
       Array.isArray(pull.requested_teams) &&
       !pull.requested_teams.length,
   );
-  const response = await request(`https://api.github.com${path}/merge`, {
-    method: "PUT",
-    redirect: "error",
-    signal: AbortSignal.timeout(15000),
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ sha: task.head, merge_method: "squash" }),
-  });
-  ok(response.status === 200);
-  const result = object(await response.json());
-  ok(result.merged === true && typeof result.sha === "string" && /^[a-f0-9]{40}$/.test(result.sha));
+  let result: Record<string, unknown>;
+  try {
+    const response = await request(`https://api.github.com${path}/merge`, {
+      method: "PUT",
+      redirect: "error",
+      signal: AbortSignal.timeout(15000),
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ sha: task.head, merge_method: "squash" }),
+    });
+    ok(response.status === 200);
+    result = object(await response.json());
+    ok(
+      result.merged === true && typeof result.sha === "string" && /^[a-f0-9]{40}$/.test(result.sha),
+    );
+  } catch {
+    // A concurrent human merge is indistinguishable from a lost response.
+    const current = object(await get(path));
+    const sha = current.merge_commit_sha;
+    ok(
+      current.state === "closed" &&
+        current.merged === true &&
+        object(current.head).sha === task.head &&
+        object(current.base).ref === task.branch &&
+        typeof sha === "string" &&
+        /^[a-f0-9]{40}$/.test(sha),
+    );
+    return { step: "merged-unconfirmed-actor", sha, deploy: false };
+  }
   return {
     step: "merged",
     sha: result.sha,

@@ -74,6 +74,7 @@ async function run() {
     comment,
     readToken,
     orgToken,
+    memberToken: e.HEXYBOT_MEMBER_READ_TOKEN,
     disabled,
     active,
     rules,
