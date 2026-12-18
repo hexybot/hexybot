@@ -27,6 +27,10 @@ function admin(q: Queue, op?: string, id?: string) {
       ok(id);
       q.cancel(id);
       break;
+    case "restart":
+      ok(id);
+      q.restart(id);
+      break;
     case "retry":
       ok(id);
       q.retry(id);

@@ -68,15 +68,23 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
       secret.length >= 32 &&
       secret !== env.HEXYBOT_STATE_SECRET,
   );
-  const engine = chat(
-    p.route,
-    (p.route.provider === "command-code" ? env.CMD_API_KEY : env.OPENAI_API_KEY) ?? "",
-  );
+  const makeEngine = (profile: typeof p.routes.triage) => {
+    const key =
+      profile.secret === "HEXYBOT_MODEL_KEY"
+        ? profile.provider === "command-code"
+          ? env.CMD_API_KEY
+          : env.OPENAI_API_KEY
+        : env[profile.secret];
+    return chat(profile, key ?? "");
+  };
+  const engine = makeEngine(p.routes.triage);
+  const draftEngine = p.mode === "triage" ? undefined : makeEngine(p.routes.draft);
   const deps = {
     appId,
     current,
     notification: env.HEXYBOT_NOTIFY_URL,
     engine,
+    draftEngine,
     token: (scope: "read" | "comment" | "draft" | "ci" | "dependencies") =>
       installationToken(p, scope, appId, pem),
   };

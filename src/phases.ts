@@ -46,7 +46,7 @@ export async function phase(task: Action): Promise<string> {
   await task.api.publish(
     ctx,
     auth,
-    `${body}\n\nCommit ${auth.head.slice(0, 12)} · ${config.provider}`,
+    `${body}\n\nCommit ${auth.head.slice(0, 12)} · ${config.provider} · \`${config.model}\``,
   );
   return "published";
 }

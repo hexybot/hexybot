@@ -1,6 +1,9 @@
 import { appendFileSync, readFileSync } from "node:fs";
+import { object } from "./github/rest.ts";
 import { GitHub } from "./github.ts";
+import { offline } from "./offline.ts";
 import { phase } from "./phases.ts";
+import { catalog, selectReview } from "./profiles.ts";
 import { chat, route } from "./review.ts";
 
 function required(key: string) {
@@ -11,15 +14,33 @@ function required(key: string) {
 
 async function main() {
   const step = required("INPUT_PHASE");
+  const event = JSON.parse(readFileSync(required("GITHUB_EVENT_PATH"), "utf8"));
+  if (step === "offline") {
+    const summary = await offline(
+      process.cwd(),
+      required("GITHUB_EVENT_NAME"),
+      event,
+      required("GITHUB_SHA"),
+    );
+    appendFileSync(required("GITHUB_STEP_SUMMARY"), `${summary}\n`);
+    console.log(summary);
+    return;
+  }
   if (required("GITHUB_EVENT_NAME") !== "issue_comment" || required("GITHUB_RUN_ATTEMPT") !== "1")
     throw new Error();
+  const profiles = catalog(
+    route(required("INPUT_PROVIDER"), process.env.INPUT_MODEL),
+    JSON.parse(process.env.HEXYBOT_REVIEW_PROFILES || "{}"),
+  );
+  const config = selectReview(object(event.comment).body, profiles);
   const ctx = {
+    profile: config.profile,
     repo: required("GITHUB_REPOSITORY"),
     actor: required("GITHUB_ACTOR"),
     triggeringActor: required("GITHUB_TRIGGERING_ACTOR"),
-    event: JSON.parse(readFileSync(required("GITHUB_EVENT_PATH"), "utf8")),
+    event,
   };
-  const config = route(required("INPUT_PROVIDER"), process.env.INPUT_MODEL);
+
   const run = { ctx, config, id: required("GITHUB_RUN_ID") };
   if (step === "reason") {
     const engine = chat(config, required("INPUT_MODEL-KEY"));
@@ -29,7 +50,7 @@ async function main() {
     const api = new GitHub(required("INPUT_GITHUB-TOKEN"));
     if (step === "prepare") {
       const packet = await phase({ ...run, step, api });
-      appendFileSync(required("GITHUB_OUTPUT"), `packet=${packet}\n`);
+      appendFileSync(required("GITHUB_OUTPUT"), `key=${config.secret}\npacket=${packet}\n`);
     } else await phase({ ...run, step, api, report: required("INPUT_REPORT") });
   } else throw new Error();
 }
@@ -38,7 +59,7 @@ try {
   await main();
 } catch {
   console.error(
-    "::error::HexyBot could not complete the review. Check command authorization, run attempt, PR revision, provider credentials and response format. No approval was issued.",
+    "::error::HexyBot could not complete the review. Check command authorization, run attempt, PR revision, profile, provider credentials and response format. No approval was issued.",
   );
   process.exitCode = 1;
 }

@@ -1,6 +1,15 @@
 // src/action.ts
 import { appendFileSync, readFileSync } from "node:fs";
 
+// src/transient.ts
+var TransientRequestError = class extends Error {
+};
+function checkTransientStatus(status) {
+  if ([408, 429, 500, 502, 503, 504].includes(status)) {
+    throw new TransientRequestError("A service is temporarily unavailable.");
+  }
+}
+
 // src/github/rest.ts
 var origin = "https://api.github.com";
 var maxBytes = 16 * 1024 * 1024;
@@ -41,6 +50,7 @@ var Rest = class {
         },
         body: body && JSON.stringify(body)
       });
+      if (!body) checkTransientStatus(response.status);
       requireValue(response.status === (body ? 201 : 200) && response.body);
       const reader = response.body.getReader();
       const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -61,154 +71,15 @@ var Rest = class {
         reader.releaseLock();
       }
       return { data: JSON.parse(parts.join("")), next: hasNext(response.headers.get("link")) };
-    } catch {
+    } catch (error) {
+      if (error instanceof TransientRequestError) throw error;
       throw new Error("GitHub API request failed.");
     }
   }
 };
 
-// src/github.ts
-var maxFiles = 100;
-var pageSize = 100;
-var maxCommentPages = 10;
-function repositoryPath(repo) {
-  requireValue(/^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(repo));
-  const name = repo.split("/")[1];
-  requireValue(name !== "." && name !== "..");
-  return `/repos/${repo}`;
-}
-function human(user, login) {
-  return user.type === "User" && sameName(user.login, login) && positiveId(user.id);
-}
-function sameAuthorization(first, second) {
-  return first.number === second.number && first.commentId === second.commentId && first.head === second.head && first.base === second.base;
-}
-function sha(value) {
-  return typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
-}
-function count(value) {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-function rawFile(value) {
-  const file = object(value);
-  requireValue(
-    typeof file.filename === "string" && file.filename.length > 0 && (file.previous_filename === void 0 || typeof file.previous_filename === "string") && (file.patch === void 0 || typeof file.patch === "string") && count(file.additions) && count(file.deletions)
-  );
-  return {
-    path: file.filename,
-    additions: file.additions,
-    deletions: file.deletions,
-    ...file.previous_filename !== void 0 && { previousPath: file.previous_filename },
-    ...file.patch !== void 0 && { patch: file.patch }
-  };
-}
-var GitHub = class {
-  rest;
-  constructor(token, request = fetch) {
-    this.rest = new Rest(token, request);
-  }
-  async authorize(ctx) {
-    try {
-      const path = repositoryPath(ctx.repo);
-      const event = object(ctx.event);
-      const repo = object(event.repository);
-      const issue = object(event.issue);
-      const comment = object(event.comment);
-      const author = object(comment.user);
-      const sender = object(event.sender);
-      requireValue(
-        event.action === "created" && sameName(repo.full_name, ctx.repo) && positiveId(repo.id) && positiveId(issue.number) && object(issue.pull_request) && positiveId(comment.id) && (comment.body === "/hexybot review" || comment.body === "@hexybot review") && human(author, ctx.actor) && human(sender, ctx.actor) && author.id === sender.id && typeof comment.created_at === "string" && comment.created_at.length > 0 && comment.created_at === comment.updated_at
-      );
-      for (const actor of /* @__PURE__ */ new Set([ctx.actor.toLowerCase(), ctx.triggeringActor.toLowerCase()])) {
-        requireValue(/^[a-z0-9-]+$/.test(actor));
-        const { data: data2 } = await this.rest.json(`${path}/collaborators/${actor}/permission`);
-        const permission = object(data2);
-        const user = object(permission.user);
-        requireValue(
-          human(user, actor) && (actor !== ctx.actor.toLowerCase() || user.id === author.id) && (permission.permission === "admin" || permission.permission === "write")
-        );
-      }
-      const { data } = await this.rest.json(`${path}/issues/comments/${comment.id}`);
-      const current = object(data);
-      const currentAuthor = object(current.user);
-      requireValue(
-        current.id === comment.id && current.body === comment.body && current.created_at === comment.created_at && current.updated_at === comment.created_at && human(currentAuthor, ctx.actor) && currentAuthor.id === author.id && sameName(current.issue_url, `https://api.github.com${path}/issues/${issue.number}`)
-      );
-      const pull = await this.pull(ctx, issue.number);
-      return { number: issue.number, commentId: comment.id, head: pull.head, base: pull.base };
-    } catch {
-      throw new Error("GitHub review request is not authorized.");
-    }
-  }
-  async pull(ctx, number) {
-    requireValue(positiveId(number));
-    const { data } = await this.rest.json(`${repositoryPath(ctx.repo)}/pulls/${number}`);
-    const pull = object(data);
-    const head = object(pull.head);
-    const base = object(pull.base);
-    const headRepo = object(head.repo);
-    const baseRepo = object(base.repo);
-    const repoId = object(object(ctx.event).repository).id;
-    requireValue(
-      positiveId(repoId) && pull.number === number && pull.state === "open" && headRepo.id === repoId && baseRepo.id === repoId && sameName(headRepo.full_name, ctx.repo) && sameName(baseRepo.full_name, ctx.repo) && typeof baseRepo.default_branch === "string" && baseRepo.default_branch.length > 0 && base.ref === baseRepo.default_branch && sha(head.sha) && sha(base.sha) && count(pull.changed_files)
-    );
-    return { head: head.sha, base: base.sha, count: pull.changed_files };
-  }
-  async files(ctx, auth) {
-    const before = await this.pull(ctx, auth.number);
-    requireValue(
-      before.head === auth.head && before.base === auth.base && before.count <= maxFiles
-    );
-    const path = `${repositoryPath(ctx.repo)}/pulls/${auth.number}/files?per_page=${maxFiles}&page=1`;
-    const { data, next } = await this.rest.json(path);
-    requireValue(Array.isArray(data) && !next && data.length === before.count);
-    const files = data.map(rawFile);
-    requireValue(new Set(files.map((file) => file.path)).size === files.length);
-    const after = await this.pull(ctx, auth.number);
-    requireValue(
-      after.head === auth.head && after.base === auth.base && after.count === before.count
-    );
-    return files;
-  }
-  async alreadyPublished(path, marker) {
-    for (let page = 1; page <= maxCommentPages; page++) {
-      const { data, next } = await this.rest.json(`${path}?per_page=${pageSize}&page=${page}`);
-      requireValue(Array.isArray(data) && data.length <= pageSize);
-      for (const value of data) {
-        const comment = object(value);
-        if (!comment.user) continue;
-        const user = object(comment.user);
-        if (user.login === "github-actions[bot]" && user.type === "Bot" && typeof comment.body === "string" && comment.body.endsWith(`
-
-${marker}`)) {
-          return true;
-        }
-      }
-      if (!next && data.length < pageSize) return false;
-      requireValue(data.length === pageSize);
-    }
-    throw new Error("GitHub comment listing exceeded its limit.");
-  }
-  async publish(ctx, auth, body) {
-    requireValue(sameAuthorization(await this.authorize(ctx), auth));
-    const path = `${repositoryPath(ctx.repo)}/issues/${auth.number}/comments`;
-    const marker = `<!-- hexybot-review:${auth.commentId}:${auth.head}:${auth.base} -->`;
-    if (await this.alreadyPublished(path, marker)) return;
-    requireValue(sameAuthorization(await this.authorize(ctx), auth));
-    const markedBody = `${body}
-
-${marker}`;
-    requireValue(Buffer.byteLength(markedBody, "utf8") <= 65536);
-    try {
-      const { data } = await this.rest.json(path, { body: markedBody });
-      requireValue(positiveId(object(data).id));
-    } catch {
-      if (!await this.alreadyPublished(path, marker)) {
-        throw new Error("GitHub review publication could not be confirmed.");
-      }
-    }
-  }
-};
+// src/review.ts
+import { randomUUID } from "node:crypto";
 
 // src/core.ts
 import { createHash } from "node:crypto";
@@ -360,7 +231,6 @@ function renderComment(snapshot2, findings) {
 }
 
 // src/review.ts
-import { randomUUID } from "node:crypto";
 var defaults = {
   "command-code": "deepseek/deepseek-v4-flash",
   openai: "gpt-5-mini",
@@ -415,6 +285,7 @@ function chat(config, key, request = fetch) {
           ]
         })
       });
+      checkTransientStatus(response.status);
       if (!response.ok || !response.body) throw new Error();
       const chunks = [];
       let length = 0;
@@ -427,12 +298,505 @@ function chat(config, key, request = fetch) {
       if (choice?.finish_reason !== "stop" || choice.message?.refusal || typeof choice.message?.content !== "string")
         throw new Error();
       return choice.message.content;
-    } catch {
+    } catch (error) {
+      if (error instanceof TransientRequestError) throw error;
       throw new Error(
         "Provider request failed, timed out, was refused or returned incomplete output."
       );
     }
   };
+}
+
+// src/profiles.ts
+function catalog(base, entries = {}) {
+  const profiles = /* @__PURE__ */ new Map();
+  const providers = /* @__PURE__ */ new Map();
+  function add(profile, config, secret) {
+    requireValue(/^[a-z][a-z0-9-]{0,30}$/.test(profile) && !profiles.has(profile));
+    requireValue(/^HEXYBOT_MODEL_KEY(?:_[A-Z][A-Z0-9_]{0,39})?$/.test(secret));
+    requireValue(!providers.has(secret) || providers.get(secret) === config.provider);
+    providers.set(secret, config.provider);
+    profiles.set(profile, { ...config, profile, secret });
+  }
+  add("default", base, "HEXYBOT_MODEL_KEY");
+  const records = Object.entries(object(entries));
+  requireValue(records.length <= 16);
+  for (const [name, input] of records) {
+    const data = object(input);
+    const { provider, model, secret } = data;
+    requireValue(
+      Object.keys(data).length === 3 && typeof provider === "string" && typeof model === "string" && model.length && typeof secret === "string"
+    );
+    add(name, route(provider, model), secret);
+  }
+  return profiles;
+}
+function select(profiles, name = "default") {
+  requireValue(typeof name === "string");
+  const entry = profiles.get(name);
+  requireValue(entry);
+  return entry;
+}
+function reviewName(body) {
+  requireValue(typeof body === "string");
+  const match = /^[/@]hexybot review(?: ([a-z][a-z0-9-]{0,30}))?$/.exec(body);
+  requireValue(match && match[0] === body);
+  return match[1] ?? "default";
+}
+function selectReview(body, profiles) {
+  return select(profiles, reviewName(body));
+}
+
+// src/github.ts
+var maxFiles = 100;
+var pageSize = 100;
+var maxCommentPages = 10;
+function repositoryPath(repo) {
+  requireValue(/^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(repo));
+  const name = repo.split("/")[1];
+  requireValue(name !== "." && name !== "..");
+  return `/repos/${repo}`;
+}
+function human(user, login) {
+  return user.type === "User" && sameName(user.login, login) && positiveId(user.id);
+}
+function sameAuthorization(first, second) {
+  return first.number === second.number && first.commentId === second.commentId && first.head === second.head && first.base === second.base;
+}
+function sha(value) {
+  return typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
+}
+function count(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+function rawFile(value) {
+  const file = object(value);
+  requireValue(
+    typeof file.filename === "string" && file.filename.length > 0 && (file.previous_filename === void 0 || typeof file.previous_filename === "string") && (file.patch === void 0 || typeof file.patch === "string") && count(file.additions) && count(file.deletions)
+  );
+  return {
+    path: file.filename,
+    additions: file.additions,
+    deletions: file.deletions,
+    ...file.previous_filename !== void 0 && { previousPath: file.previous_filename },
+    ...file.patch !== void 0 && { patch: file.patch }
+  };
+}
+var GitHub = class {
+  rest;
+  constructor(token, request = fetch) {
+    this.rest = new Rest(token, request);
+  }
+  async authorize(ctx) {
+    try {
+      const path = repositoryPath(ctx.repo);
+      const event = object(ctx.event);
+      const repo = object(event.repository);
+      const issue = object(event.issue);
+      const comment = object(event.comment);
+      const author = object(comment.user);
+      const sender = object(event.sender);
+      requireValue(
+        event.action === "created" && sameName(repo.full_name, ctx.repo) && positiveId(repo.id) && positiveId(issue.number) && object(issue.pull_request) && positiveId(comment.id) && reviewName(comment.body) === (ctx.profile ?? "default") && human(author, ctx.actor) && human(sender, ctx.actor) && author.id === sender.id && typeof comment.created_at === "string" && comment.created_at.length > 0 && comment.created_at === comment.updated_at
+      );
+      for (const actor of /* @__PURE__ */ new Set([ctx.actor.toLowerCase(), ctx.triggeringActor.toLowerCase()])) {
+        requireValue(/^[a-z0-9-]+$/.test(actor));
+        const { data: data2 } = await this.rest.json(`${path}/collaborators/${actor}/permission`);
+        const permission = object(data2);
+        const user = object(permission.user);
+        requireValue(
+          human(user, actor) && (actor !== ctx.actor.toLowerCase() || user.id === author.id) && (permission.permission === "admin" || permission.permission === "write")
+        );
+      }
+      const { data } = await this.rest.json(`${path}/issues/comments/${comment.id}`);
+      const current = object(data);
+      const currentAuthor = object(current.user);
+      requireValue(
+        current.id === comment.id && current.body === comment.body && current.created_at === comment.created_at && current.updated_at === comment.created_at && human(currentAuthor, ctx.actor) && currentAuthor.id === author.id && sameName(current.issue_url, `https://api.github.com${path}/issues/${issue.number}`)
+      );
+      const pull = await this.pull(ctx, issue.number);
+      return { number: issue.number, commentId: comment.id, head: pull.head, base: pull.base };
+    } catch {
+      throw new Error("GitHub review request is not authorized.");
+    }
+  }
+  async pull(ctx, number) {
+    requireValue(positiveId(number));
+    const { data } = await this.rest.json(`${repositoryPath(ctx.repo)}/pulls/${number}`);
+    const pull = object(data);
+    const head = object(pull.head);
+    const base = object(pull.base);
+    const headRepo = object(head.repo);
+    const baseRepo = object(base.repo);
+    const repoId = object(object(ctx.event).repository).id;
+    requireValue(
+      positiveId(repoId) && pull.number === number && pull.state === "open" && headRepo.id === repoId && baseRepo.id === repoId && sameName(headRepo.full_name, ctx.repo) && sameName(baseRepo.full_name, ctx.repo) && typeof baseRepo.default_branch === "string" && baseRepo.default_branch.length > 0 && base.ref === baseRepo.default_branch && sha(head.sha) && sha(base.sha) && count(pull.changed_files)
+    );
+    return { head: head.sha, base: base.sha, count: pull.changed_files };
+  }
+  async files(ctx, auth) {
+    const before = await this.pull(ctx, auth.number);
+    requireValue(
+      before.head === auth.head && before.base === auth.base && before.count <= maxFiles
+    );
+    const path = `${repositoryPath(ctx.repo)}/pulls/${auth.number}/files?per_page=${maxFiles}&page=1`;
+    const { data, next } = await this.rest.json(path);
+    requireValue(Array.isArray(data) && !next && data.length === before.count);
+    const files = data.map(rawFile);
+    requireValue(new Set(files.map((file) => file.path)).size === files.length);
+    const after = await this.pull(ctx, auth.number);
+    requireValue(
+      after.head === auth.head && after.base === auth.base && after.count === before.count
+    );
+    return files;
+  }
+  async alreadyPublished(path, marker) {
+    for (let page = 1; page <= maxCommentPages; page++) {
+      const { data, next } = await this.rest.json(`${path}?per_page=${pageSize}&page=${page}`);
+      requireValue(Array.isArray(data) && data.length <= pageSize);
+      for (const value of data) {
+        const comment = object(value);
+        if (!comment.user) continue;
+        const user = object(comment.user);
+        if (user.login === "github-actions[bot]" && user.type === "Bot" && typeof comment.body === "string" && comment.body.endsWith(`
+
+${marker}`)) {
+          return true;
+        }
+      }
+      if (!next && data.length < pageSize) return false;
+      requireValue(data.length === pageSize);
+    }
+    throw new Error("GitHub comment listing exceeded its limit.");
+  }
+  async publish(ctx, auth, body) {
+    requireValue(sameAuthorization(await this.authorize(ctx), auth));
+    const path = `${repositoryPath(ctx.repo)}/issues/${auth.number}/comments`;
+    const marker = `<!-- hexybot-review:${auth.commentId}:${auth.head}:${auth.base} -->`;
+    if (await this.alreadyPublished(path, marker)) return;
+    requireValue(sameAuthorization(await this.authorize(ctx), auth));
+    const markedBody = `${body}
+
+${marker}`;
+    requireValue(Buffer.byteLength(markedBody, "utf8") <= 65536);
+    try {
+      const { data } = await this.rest.json(path, { body: markedBody });
+      requireValue(positiveId(object(data).id));
+    } catch {
+      if (!await this.alreadyPublished(path, marker)) {
+        throw new Error("GitHub review publication could not be confirmed.");
+      }
+    }
+  }
+};
+
+// src/offline.ts
+import { execFileSync as execFileSync2 } from "node:child_process";
+
+// src/local/staged.ts
+import { isUtf8 } from "node:buffer";
+import { execFileSync } from "node:child_process";
+function committedFiles(cwd, base, head) {
+  if (![base, head].every((revision) => /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(revision)))
+    throw new Error("Invalid commit range.");
+  return collect(cwd, [base, head]);
+}
+function collect(cwd, revisions) {
+  const diff = (args, limit2 = 4 * 1024 * 1024) => execFileSync(
+    "git",
+    [
+      "-c",
+      "core.fsmonitor=false",
+      "-c",
+      "core.hooksPath=/dev/null",
+      "-c",
+      "diff.suppressBlankEmpty=false",
+      "diff",
+      ...revisions,
+      "--no-relative",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--no-color",
+      "--find-renames",
+      ...args
+    ],
+    {
+      cwd,
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1" },
+      stdio: "pipe",
+      timeout: 1e4,
+      maxBuffer: limit2
+    }
+  );
+  const names = diff(["--raw", "-z", "--"]).toString("utf8").split("\0");
+  const result = [];
+  for (let i = 0; i < names.length && names[i]; ) {
+    if (result.length >= 100) throw new Error("Review limit exceeded (100 files).");
+    const meta = names[i++] ?? "";
+    const first = names[i++] ?? "";
+    const renamed = / R\d+$/.test(meta);
+    const path = renamed ? names[i++] ?? "" : first;
+    const file = renamed ? { path, previousPath: first } : { path };
+    result.push(file);
+    if (!path || /[�]/u.test(path + first)) {
+      file.reason = "invalid path encoding";
+      continue;
+    }
+    if (/\b(?:120000|160000)\b/.test(meta)) {
+      file.reason = "symlink or submodule";
+      continue;
+    }
+    if (meta.endsWith(" U")) {
+      file.reason = "unmerged";
+      continue;
+    }
+    try {
+      const data = diff(
+        ["--unified=3", "--", ...new Set([path, first].map((p) => `:(top,literal)${p}`))],
+        65536
+      );
+      if (!isUtf8(data)) {
+        file.reason = "non-UTF8";
+        continue;
+      }
+      const patch = data.toString("utf8");
+      const start = patch.indexOf("\n@@ ");
+      if (start < 0)
+        file.reason = patch.includes("Binary files ") ? "binary file" : "no text changes";
+      else file.patch = patch.slice(start + 1);
+    } catch (error) {
+      if (error.code !== "ENOBUFS") throw error;
+      file.reason = "patch exceeds 64 KiB";
+    }
+  }
+  return result;
+}
+
+// src/quality/map.ts
+var limit = 64 * 1024;
+
+// src/quality/index.ts
+var chunkLimit = 2048;
+var budget = 8192;
+var rules = [
+  {
+    id: "assignment-in-condition",
+    pattern: /^\s*if\s*\(\s*[\w.]+\s*=(?!=|>)\s*(?:\d+|true|false|null)\s*\)/,
+    title: "Condition assigns a value",
+    suggestion: "Use a comparison if the condition should check the existing value."
+  },
+  {
+    id: "numeric-sort",
+    pattern: /^\s*(?:return\s+|(?:const|let) \w+\s*=\s*)?\[\s*-?\d+\s*,\s*-?\d+(?:\s*,\s*-?\d+)*\s*\]\.sort\(\)\s*;?\s*$/,
+    title: "Numeric array uses lexicographic sorting",
+    suggestion: "Pass a numeric comparator such as (a, b) => a - b."
+  },
+  {
+    id: "unawaited-array-foreach",
+    pattern: /^\s*await\s+[\w.]+\.forEach\(\s*async\b/,
+    title: "Awaiting forEach does not wait for its callbacks",
+    suggestion: "Use an awaited loop or await the promises returned by map."
+  },
+  {
+    id: "empty-object-comparison",
+    pattern: /^\s*(?:if\s*\(\s*|return\s+)[\w.]+\s*===\s*(?:\[\]|\{\})/,
+    title: "Fresh object literal cannot match by identity",
+    suggestion: "Check the collection length or the expected object fields."
+  }
+];
+function object2(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Invalid diagnostics object");
+  }
+  return value;
+}
+function array(value, limit2) {
+  if (!Array.isArray(value) || value.length > limit2) throw new Error("Invalid diagnostics array");
+  return value;
+}
+function addedRows(patch) {
+  const rows = /* @__PURE__ */ new Map();
+  let line = 0;
+  for (const row of patch.split("\n")) {
+    if (row.startsWith("@@")) line = Number(/^@@ -\d+(?:,\d+)? \+(\d+)/.exec(row)?.[1]);
+    if (row.startsWith(" ")) line++;
+    if (row.startsWith("+")) {
+      if (rows.has(line)) throw new Error("Overlapping changed lines");
+      rows.set(line++, row.slice(1).replace(/\r$/, ""));
+    }
+  }
+  return rows;
+}
+function buildContext(evidence) {
+  const chunks = [];
+  let bytes = 2;
+  let selected = 0;
+  for (const [path, rows] of evidence) {
+    let chunk = { path, rows: [] };
+    for (const [line, text] of rows) {
+      const row = [line, text];
+      let candidate = { path, rows: [...chunk.rows, row] };
+      if (Buffer.byteLength(JSON.stringify(candidate)) > chunkLimit) {
+        chunk = { path, rows: [] };
+        candidate = { path, rows: [row] };
+      }
+      const size = Buffer.byteLength(JSON.stringify(candidate));
+      const delta = chunk.rows.length ? size - Buffer.byteLength(JSON.stringify(chunk)) : size + Number(chunks.length > 0);
+      if (size > chunkLimit || bytes + delta > budget) continue;
+      if (chunk.rows.length) chunks.pop();
+      chunks.push(candidate);
+      chunk = candidate;
+      bytes += delta;
+      selected++;
+    }
+  }
+  return { chunks, bytes, budget, selected };
+}
+function importDiagnostics(input, current, evidence) {
+  const data = object2(input);
+  if ("findings" in data) {
+    return validateFindings(data, current).map((finding) => {
+      if (!evidence.get(finding.path)?.get(finding.line)?.includes(finding.evidence)) {
+        throw new Error("Imported evidence must quote the changed line");
+      }
+      return { ...finding, source: "generic" };
+    });
+  }
+  if (data.version !== "2.1.0") throw new Error("Expected generic findings or SARIF 2.1.0");
+  const entries = array(data.runs, 10).flatMap((run) => array(object2(run).results ?? [], 10));
+  const findings = array(entries, 10).map((entry) => {
+    const result = object2(entry);
+    const locations = array(result.locations, 1);
+    const physical = object2(object2(locations[0]).physicalLocation);
+    const artifact = object2(physical.artifactLocation);
+    const region = object2(physical.region);
+    const level = result.level ?? "warning";
+    if (level !== "error" && level !== "warning" && level !== "note" && level !== "none") {
+      throw new Error("Invalid SARIF level");
+    }
+    if (typeof artifact.uri !== "string" || artifact.uri.length > 1500 || artifact.uriBaseId !== void 0 || artifact.index !== void 0 || /[:?#]/.test(artifact.uri)) {
+      throw new Error("Expected a repository-relative SARIF URI");
+    }
+    const path = decodeURIComponent(artifact.uri);
+    const line = region.startLine;
+    const rows = evidence.get(path);
+    const end = region.endLine ?? line;
+    if (typeof line !== "number" || typeof end !== "number" || !Number.isSafeInteger(line) || !Number.isSafeInteger(end) || end < line || end - line >= (rows?.size ?? 0)) {
+      throw new Error("SARIF diagnostic must use a changed line range");
+    }
+    for (let anchor = line; anchor <= end; anchor++) {
+      if (!rows?.has(anchor)) throw new Error("SARIF diagnostic must use a changed line range");
+    }
+    return {
+      path,
+      line,
+      severity: level === "error" ? "high" : level === "warning" ? "medium" : "low",
+      title: object2(result.message).text,
+      evidence: rows?.get(line)?.trim(),
+      suggestion: "Inspect the reported diagnostic at the changed line."
+    };
+  });
+  return validateFindings({ findings }, current).map((finding) => ({
+    ...finding,
+    source: "sarif"
+  }));
+}
+async function analyze(files, input) {
+  if (new Set(files.map(({ path }) => path)).size !== files.length) {
+    throw new Error("Duplicate changed file path");
+  }
+  const current = snapshot([...files].sort((a, b) => a.path > b.path ? 1 : -1));
+  const evidence = new Map(current.files.map(({ path, patch }) => [path, addedRows(patch)]));
+  const findings = input === void 0 ? [] : importDiagnostics(input, current, evidence);
+  const context = buildContext(evidence);
+  let scannedLines = 0;
+  let diagnosticsOmitted = 0;
+  for (const [path, rows] of evidence) {
+    scannedLines += rows.size;
+    if (!/\.[cm]?[jt]sx?$/.test(path)) continue;
+    for (const [line, raw] of rows) {
+      const text = raw.trim();
+      if (!text || unsafeChar.test(text) || riskyText.test(text)) continue;
+      for (const rule of rules) {
+        if (!rule.pattern.test(text)) continue;
+        if (findings.length >= 50) {
+          diagnosticsOmitted++;
+          continue;
+        }
+        findings.push({
+          path,
+          line,
+          severity: "medium",
+          title: rule.title,
+          suggestion: rule.suggestion,
+          evidence: text.slice(0, 600),
+          rule: rule.id,
+          source: "deterministic"
+        });
+      }
+    }
+  }
+  return {
+    fingerprint: current.digest,
+    findings: findings.map((finding) => ({
+      ...finding,
+      fingerprint: digest([
+        finding.source,
+        finding.rule ?? finding.title,
+        finding.path,
+        finding.line,
+        finding.evidence
+      ])
+    })).sort((a, b) => a.fingerprint > b.fingerprint ? 1 : a.fingerprint < b.fingerprint ? -1 : 0),
+    coverage: {
+      complete: !current.skipped.length && !diagnosticsOmitted && context.selected === scannedLines,
+      reviewedFiles: current.files.length,
+      skipped: current.skipped,
+      scannedLines,
+      contextOmittedLines: scannedLines - context.selected,
+      diagnosticsOmitted
+    },
+    context
+  };
+}
+
+// src/offline.ts
+async function offline(cwd, eventName, event, head) {
+  const sha2 = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/;
+  requireValue(sha2.test(head));
+  let base;
+  if (eventName === "pull_request") base = object(object(object(event).pull_request).base).sha;
+  else if (eventName === "push") base = object(event).before;
+  else if (eventName === "workflow_dispatch")
+    base = execFileSync2("git", ["rev-parse", "--verify", `${head}^1`], {
+      cwd,
+      encoding: "utf8",
+      stdio: "pipe"
+    }).trim();
+  else throw new Error("Unsupported offline event.");
+  requireValue(typeof base === "string" && sha2.test(base));
+  const title = "## HexyBot offline review";
+  if (/^0+$/.test(base)) return `${title}
+
+Skipped because the push has no previous revision.`;
+  const raw = committedFiles(cwd, base, head);
+  const source = raw.filter((file) => /\.[cm]?[jt]sx?$/.test(file.path));
+  const { findings, coverage: c } = await analyze(source);
+  const lines = [
+    title,
+    "",
+    `\`${base.slice(0, 12)}\` → \`${head.slice(0, 12)}\` · JavaScript and TypeScript · No model calls`,
+    "",
+    `${c.reviewedFiles} files reviewed · ${c.scannedLines} added lines · ${findings.length} findings`,
+    "",
+    `${raw.length - source.length} files outside scope · ${c.skipped.length} files skipped · ${c.diagnosticsOmitted} findings omitted`
+  ];
+  if (c.skipped.length || c.diagnosticsOmitted) lines.push("", "**Coverage is incomplete.**");
+  for (const f of findings) {
+    const path = /^[\w./ -]+$/.test(f.path) ? f.path : "[hidden]";
+    lines.push("", `- \`${path}:${f.line}\` — ${f.title}. ${f.suggestion}`);
+  }
+  return lines.join("\n");
 }
 
 // src/phases.ts
@@ -470,7 +834,7 @@ async function phase(task) {
     auth,
     `${body}
 
-Commit ${auth.head.slice(0, 12)} · ${config.provider}`
+Commit ${auth.head.slice(0, 12)} · ${config.provider} · \`${config.model}\``
   );
   return "published";
 }
@@ -483,15 +847,33 @@ function required(key) {
 }
 async function main() {
   const step = required("INPUT_PHASE");
+  const event = JSON.parse(readFileSync(required("GITHUB_EVENT_PATH"), "utf8"));
+  if (step === "offline") {
+    const summary = await offline(
+      process.cwd(),
+      required("GITHUB_EVENT_NAME"),
+      event,
+      required("GITHUB_SHA")
+    );
+    appendFileSync(required("GITHUB_STEP_SUMMARY"), `${summary}
+`);
+    console.log(summary);
+    return;
+  }
   if (required("GITHUB_EVENT_NAME") !== "issue_comment" || required("GITHUB_RUN_ATTEMPT") !== "1")
     throw new Error();
+  const profiles = catalog(
+    route(required("INPUT_PROVIDER"), process.env.INPUT_MODEL),
+    JSON.parse(process.env.HEXYBOT_REVIEW_PROFILES || "{}")
+  );
+  const config = selectReview(object(event.comment).body, profiles);
   const ctx = {
+    profile: config.profile,
     repo: required("GITHUB_REPOSITORY"),
     actor: required("GITHUB_ACTOR"),
     triggeringActor: required("GITHUB_TRIGGERING_ACTOR"),
-    event: JSON.parse(readFileSync(required("GITHUB_EVENT_PATH"), "utf8"))
+    event
   };
-  const config = route(required("INPUT_PROVIDER"), process.env.INPUT_MODEL);
   const run = { ctx, config, id: required("GITHUB_RUN_ID") };
   if (step === "reason") {
     const engine = chat(config, required("INPUT_MODEL-KEY"));
@@ -502,7 +884,8 @@ async function main() {
     const api = new GitHub(required("INPUT_GITHUB-TOKEN"));
     if (step === "prepare") {
       const packet = await phase({ ...run, step, api });
-      appendFileSync(required("GITHUB_OUTPUT"), `packet=${packet}
+      appendFileSync(required("GITHUB_OUTPUT"), `key=${config.secret}
+packet=${packet}
 `);
     } else await phase({ ...run, step, api, report: required("INPUT_REPORT") });
   } else throw new Error();
@@ -511,7 +894,7 @@ try {
   await main();
 } catch {
   console.error(
-    "::error::HexyBot could not complete the review. Check command authorization, run attempt, PR revision, provider credentials and response format. No approval was issued."
+    "::error::HexyBot could not complete the review. Check command authorization, run attempt, PR revision, profile, provider credentials and response format. No approval was issued."
   );
   process.exitCode = 1;
 }

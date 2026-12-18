@@ -17,7 +17,7 @@ const help = `HexyBot · advisory review
   hexybot inspect ci|dependencies|security|upstream-scan CONFIG.json
   hexybot connect ticket|webhook|mcp CONFIG.json INPUT.json
   hexybot gateway POLICY.json STATE.sqlite
-  hexybot admin config|status|cost|pending|cancel|retry|pause|resume|export|rollback|delete POLICY.json STATE.sqlite [ID]
+  hexybot admin config|status|cost|pending|cancel|retry|restart|pause|resume|export|rollback|delete POLICY.json STATE.sqlite [ID]
   hexybot doctor
   hexybot init --github [--dry-run]
 Dry runs stay offline. Live reviews send selected patches to the named provider.`;

@@ -1,3 +1,5 @@
+import { checkTransientStatus, TransientRequestError } from "../transient.ts";
+
 const origin = "https://api.github.com";
 const maxBytes = 16 * 1024 * 1024;
 
@@ -45,6 +47,7 @@ export class Rest {
         },
         body: body && JSON.stringify(body),
       });
+      if (!body) checkTransientStatus(response.status);
       requireValue(response.status === (body ? 201 : 200) && response.body);
       const reader = response.body.getReader();
       const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -64,7 +67,8 @@ export class Rest {
         reader.releaseLock();
       }
       return { data: JSON.parse(parts.join("")), next: hasNext(response.headers.get("link")) };
-    } catch {
+    } catch (error) {
+      if (error instanceof TransientRequestError) throw error;
       throw new Error("GitHub API request failed.");
     }
   }

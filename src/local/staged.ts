@@ -3,6 +3,16 @@ import { execFileSync } from "node:child_process";
 import type { RawFile } from "../core.ts";
 
 export function stagedFiles(cwd: string): RawFile[] {
+  return collect(cwd, ["--cached"]);
+}
+
+export function committedFiles(cwd: string, base: string, head: string) {
+  if (![base, head].every((revision) => /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(revision)))
+    throw new Error("Invalid commit range.");
+  return collect(cwd, [base, head]);
+}
+
+function collect(cwd: string, revisions: string[]): RawFile[] {
   const diff = (args: string[], limit = 4 * 1024 * 1024) =>
     execFileSync(
       "git",
@@ -14,7 +24,7 @@ export function stagedFiles(cwd: string): RawFile[] {
         "-c",
         "diff.suppressBlankEmpty=false",
         "diff",
-        "--cached",
+        ...revisions,
         "--no-relative",
         "--no-ext-diff",
         "--no-textconv",

@@ -264,3 +264,29 @@ test("resumes after losing authorization between branch and pull request creatio
   });
   assert.deepEqual(f.writes, ["/git/blobs", "/git/trees", "/git/commits", "/git/refs", "/pulls"]);
 });
+
+test("retry reuses a validated patch after interrupted verification and verifies both trees again", async () => {
+  const f = fixture();
+  let saved: string | undefined;
+  f.options.checkpoint = {
+    restore: () => saved,
+    save: (answer) => {
+      saved = answer;
+    },
+    publishing: () => {},
+    fresh: false,
+  };
+  await assert.rejects(
+    runDraft(f.options, async () => {
+      throw new Error("interrupted");
+    }),
+    /interrupted/,
+  );
+  assert.ok(saved);
+  assert.deepEqual(f.writes, []);
+  f.options.engine = async () => assert.fail("cached draft was billed twice");
+  await runDraft(f.options, f.verify);
+  assert.deepEqual(f.checked, ["before\n", "after\n"]);
+  f.options.checkpoint.fresh = true;
+  await assert.rejects(runDraft(f.options, f.verify), /branch/);
+});

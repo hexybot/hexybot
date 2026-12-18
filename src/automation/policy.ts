@@ -1,5 +1,6 @@
 import { digest, riskyText, unsafeChar } from "../core.ts";
 import { object, requireValue as ok, positiveId } from "../github/rest.ts";
+import { catalog, select } from "../profiles.ts";
 import { route } from "../review.ts";
 
 function texts(input: unknown): string[] {
@@ -27,6 +28,8 @@ export function policy(input: unknown) {
     "mode",
     "maxCalls",
     "enabled",
+    "profiles",
+    "routes",
     "provider",
     "model",
     "paths",
@@ -111,6 +114,10 @@ export function policy(input: unknown) {
     );
     upstream = { repo: u.repo, base: u.base, head: u.head };
   }
+  const base = route(provider, model);
+  const profiles = catalog(base, c.profiles);
+  const routes = object(c.routes === undefined ? {} : c.routes);
+  ok(Object.keys(routes).every((name) => ["triage", "draft"].includes(name)));
   const result = {
     upstream,
     repo,
@@ -120,7 +127,7 @@ export function policy(input: unknown) {
     mode,
     maxCalls,
     enabled,
-    route: route(provider, model),
+    route: base,
     paths,
     check,
     image,
@@ -131,6 +138,15 @@ export function policy(input: unknown) {
     perReporter,
     codeOwners,
   };
-  return { ...result, tenant: `${installation}/${repoId}`, revision: digest(result) };
+  const selected = {
+    triage: select(profiles, routes.triage),
+    draft: select(profiles, routes.draft),
+  };
+  const revision = digest(
+    selected.triage.profile === "default" && selected.draft.profile === "default"
+      ? result
+      : { ...result, routes: selected },
+  );
+  return { ...result, routes: selected, tenant: `${installation}/${repoId}`, revision };
 }
 export type Policy = ReturnType<typeof policy>;

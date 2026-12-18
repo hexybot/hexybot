@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { offline } from "../src/offline.ts";
+
+test("self-review reads committed changes, hides source and credentials and pins the PR base", async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "hex-self-"));
+  t.after(() => rmSync(cwd, { force: true, recursive: true }));
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        ...args,
+      ],
+      { cwd, encoding: "utf8" },
+    ).trim();
+  git("init", "-q");
+  git("commit", "--allow-empty", "-qm", "start");
+  const base = git("rev-parse", "HEAD");
+  writeFileSync(join(cwd, "a.ts"), "if (count = 0) run();\n");
+  writeFileSync(join(cwd, ".env"), "private\n");
+  git("add", "-f", ".env", "a.ts");
+  git("commit", "-qm", "change");
+  const head = git("rev-parse", "HEAD");
+  writeFileSync(join(cwd, "a.ts"), "staged\n");
+  git("add", "a.ts");
+  const summary = await offline(
+    cwd,
+    "pull_request",
+    { pull_request: { base: { sha: base } } },
+    head,
+  );
+  assert.match(summary, /Condition assigns a value/);
+  assert.match(summary, /a.ts:1/);
+  assert.doesNotMatch(summary, /count|staged|private|\.env/);
+  assert.equal(await offline(cwd, "push", { before: base }, head), summary);
+  assert.equal(await offline(cwd, "workflow_dispatch", {}, head), summary);
+  await assert.rejects(offline(cwd, "push", { before: "--output=bad" }, head));
+  assert.equal(git("show", ":a.ts"), "staged");
+  if (process.env.TEST_DIST) {
+    const event = join(cwd, "event"),
+      out = join(cwd, "summary");
+    writeFileSync(event, JSON.stringify({ before: base }));
+    const bundle = new URL("../dist/action/index.js", import.meta.url);
+    execFileSync(process.execPath, [bundle.pathname], {
+      cwd,
+      env: {
+        PATH: process.env.PATH,
+        INPUT_PHASE: "offline",
+        GITHUB_EVENT_NAME: "push",
+        GITHUB_EVENT_PATH: event,
+        GITHUB_SHA: head,
+        GITHUB_STEP_SUMMARY: out,
+      },
+    });
+    assert.equal(readFileSync(out, "utf8").trim(), summary.trim());
+  }
+});

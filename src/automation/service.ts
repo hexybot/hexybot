@@ -4,12 +4,14 @@ import { draft } from "../drafts/index.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "../github/rest.ts";
 import { investigate, upstreamPatch } from "../maintenance/index.ts";
 import type { Engine } from "../review.ts";
+import { checkTransientStatus, TransientRequestError } from "../transient.ts";
 import type { Job, Queue } from "./queue.ts";
 
 type Deps = {
   token: (scope: "read" | "comment" | "draft" | "ci" | "dependencies") => Promise<string>;
   appId: number;
   engine: Engine;
+  draftEngine?: Engine;
   notification?: string;
   request?: typeof fetch;
   publish?: typeof draft;
@@ -110,6 +112,7 @@ async function notify(q: Queue, job: Job, deps: Deps) {
     signal: AbortSignal.timeout(10000),
   });
   await response.body?.cancel();
+  checkTransientStatus(response.status);
   ok(response.ok);
 }
 function owns(source: string, paths: string[], login: string) {
@@ -305,7 +308,8 @@ async function execute(q: Queue, job: Job, deps: Deps) {
   const engine: Engine = async (system, data, signal) => {
     await recheck();
     q.reserve(job);
-    return deps.engine(system, data, signal);
+    const run = job.kind === "draft" ? (deps.draftEngine ?? deps.engine) : deps.engine;
+    return run(system, data, signal);
   };
   const notices = (status: string) =>
     p.notify === "none" ? [] : [{ kind: "notify", payload: { task: job.id, status } }];
@@ -324,6 +328,12 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       authorize: recheck,
       engine,
       signal: AbortSignal.timeout(600000),
+      checkpoint: {
+        restore: (key) => q.restore(job, key),
+        save: (patch, key) => q.save(job, key, patch),
+        publishing: () => q.publishing(job),
+        fresh: q.fresh(job),
+      },
       request,
     });
     q.finish(job, "done", { ...common, ...result }, [
@@ -398,9 +408,10 @@ export async function work(q: Queue, deps: Deps) {
   if (!job) return false;
   try {
     await execute(q, job, deps);
-  } catch {
+  } catch (error) {
     try {
-      q.finish(job, "failed", job.payload);
+      if (error instanceof TransientRequestError) q.transient(job);
+      else q.finish(job, "failed", job.payload);
     } catch {
       /* The lease expired or the operator stopped this task. */
     }

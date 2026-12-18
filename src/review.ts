@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Snapshot } from "./core.ts";
 import { validateFindings } from "./findings.ts";
+import { checkTransientStatus, TransientRequestError } from "./transient.ts";
 
 export type Engine = (system: string, data: string, signal: AbortSignal) => Promise<string>;
 export type Route = { provider: "command-code" | "openai"; model: string };
@@ -65,6 +66,7 @@ export function chat(config: Route, key: string, request: typeof fetch = fetch):
           ],
         }),
       });
+      checkTransientStatus(response.status);
       if (!response.ok || !response.body) throw new Error();
       const chunks: Uint8Array[] = [];
       let length = 0;
@@ -81,7 +83,8 @@ export function chat(config: Route, key: string, request: typeof fetch = fetch):
       )
         throw new Error();
       return choice.message.content;
-    } catch {
+    } catch (error) {
+      if (error instanceof TransientRequestError) throw error;
       throw new Error(
         "Provider request failed, timed out, was refused or returned incomplete output.",
       );

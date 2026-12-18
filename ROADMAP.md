@@ -9,6 +9,10 @@
 - **M3** · [Verified drafts](docs/drafts.md) for small repositories with passing baseline checks. Offline tests cover the publisher, replay and Docker command construction. Live container isolation, real permissions and failure recovery still need a pilot. Repair of an already failing baseline is outside the current verifier.
 - **M4** · [ACP](docs/acp.md), [manual tracker and MCP connections](docs/connectors.md), [GitHub App, SQLite queue and administration](docs/gateway.md). External agent certification, live tracker contracts, automatic tracker dispatch and production multi-tenant operations remain open.
 
+## Future orchestration
+
+[Model profiles and task recovery](docs/orchestration.md) are available. Independent council reviewers and durable sessions for compatible subagents are future work.
+
 ## Next verification gates
 
 1. Run the opt-in provider checks and a private Action pilot. Confirm one comment per authorized request and no publication after a revision or permission change.

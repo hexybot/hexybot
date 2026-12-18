@@ -1,0 +1,40 @@
+# Model routing and recovery
+
+## Choose the model by task
+
+The default review uses the repository’s `HEXYBOT_PROVIDER` and `HEXYBOT_MODEL` variables with `HEXYBOT_MODEL_KEY`. Add named profiles in the `HEXYBOT_REVIEW_PROFILES` Actions variable. Each entry selects a provider, model and secret name.
+
+```json
+{
+  "deep": {
+    "provider": "openai",
+    "model": "gpt-5-mini",
+    "secret": "HEXYBOT_MODEL_KEY_DEEP"
+  }
+}
+```
+
+Create each named secret in Actions. A maintainer can post `/hexybot review deep` to request that profile on an eligible PR. HexyBot checks authorization before handing off to the job that receives the selected key. An unknown profile fails before inference. The default remains a single model call.
+
+For the [GitHub App](gateway.md), put the same named entries under `profiles` in the policy. Set `"routes": {"triage": "default", "draft": "deep"}` to choose a profile for each stage. Inject named keys as environment variables with their configured names. Default App profiles still read `CMD_API_KEY` or `OPENAI_API_KEY`. Profile changes that affect active routes change the policy revision.
+
+## Resume a draft or start over
+
+HexyBot saves a validated draft patch before verification. A retry reuses it when the task inputs, pinned base and policy still match. The worker checks current authorization and runs verification again. Transient HTTP failures such as rate limits or provider outages get delayed retries within `maxAttempts`. Each new model call reserves budget. A cached patch needs no new inference.
+
+```sh
+node dist/cli.js admin retry policy.json tasks.sqlite TASK_ID
+node dist/cli.js admin restart policy.json tasks.sqlite TASK_ID
+```
+
+`retry` resumes a failed task with its checkpoint. `restart` clears the selected failed draft’s checkpoint and starts a fresh attempt sequence under the same approval and daily budget. It is available before branch publication is attempted. If publication may already have happened, use `retry` to reconcile the task branch and PR. Checkpoints can contain source. Keep the SQLite database private and include it in your retention policy.
+
+Provider API calls produce one response per request. If one stops halfway through generation, the worker can reuse only a previously validated checkpoint. The current ACP integration starts a fresh agent session for each local review.
+
+## Future subagents and council
+
+Start a council with a small, operator-selected set of independent reviewers and a fixed call budget. Give each reviewer the same pinned evidence and a specific brief. Show which model raised each finding and where reviewers disagree. A deterministic stage validates changed-line anchors and deduplicates overlapping reports.
+
+For implementation, assign one worker to each independent change and use separate worktrees. Keep publication with the parent worker. Reserve budget before dispatch. Persist child task IDs, input revisions, dispositions and validated artifacts so a resumed parent can reuse completed work. For a harness that supports session resume, store its session reference scoped to the task and execution environment. If the harness cannot resume that session, restart the current step from its latest usable checkpoint.
+
+PandaCode separates architect and worker profiles and considers provider and model diversity for council reviewers. T3 Code distinguishes provider-native agents from delegated workers that can choose a model and worktree. ZCode uses isolated contexts and includes a read-only Explore role. Those patterns fit a bot whose commands run without a developer watching the entire session. [PandaCode architect and workers](https://github.com/aicodeking/pandacode/blob/main/docs/architect-workers.md) · [T3 Code delegation](https://github.com/pingdotgg/t3code/blob/main/docs/user/subagents.md) · [ZCode subagents](https://zcode.z.ai/en/docs/subagents)

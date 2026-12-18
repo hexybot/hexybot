@@ -182,7 +182,9 @@ if (process.env.TEST_DIST)
         await import(entry.href);
         assert.deepEqual(errors, []);
         assert.ok(!process.exitCode);
-        return readFileSync(output, "utf8").trim().split("=").slice(1).join("=");
+        const outputs = readFileSync(output, "utf8").trim().split("\n");
+        if (step === "prepare") assert.equal(outputs[0], "key=HEXYBOT_MODEL_KEY");
+        return outputs.at(-1)?.split("=").slice(1).join("=") ?? "";
       };
       globalThis.fetch = async (url, init) => {
         const authHeader = new Headers(init?.headers).get("authorization");

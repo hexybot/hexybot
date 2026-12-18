@@ -134,7 +134,7 @@ function setup(t: import("node:test").TestContext, mode = "approval", codeOwners
     const path = String(url).replace("https://api.github.com/repos/org/repo", "");
     if (path === "https://notify.example/") {
       calls.notices.push(String(init?.body));
-      return new Response("ok", { status: calls.notifyOk ? 200 : 500 });
+      return new Response("ok", { status: calls.notifyOk ? 200 : 400 });
     }
     if (path === "/issues/5/comments" && init?.method === "POST") {
       calls.messages.push(JSON.parse(String(init.body)).body);
@@ -391,4 +391,69 @@ test("repeated owner commands for identical work cannot open multiple pull reque
   send(true);
   await drain();
   assert.equal(calls.drafts, 1);
+});
+
+test("checkpoints survive a fresh worker, stay out of exports and restart clears only the selected run", (t) => {
+  const { q } = setup(t);
+  const one = q.enqueue("draft", { number: 1 }, "a"),
+    two = q.enqueue("draft", { number: 2 }, "b");
+  for (const id of [one, two]) {
+    const j = q.claim();
+    assert.ok(j);
+    assert.equal(j.id, id);
+    q.reserve(j);
+    q.save(j, "input", "confidential code");
+    q.finish(j, "failed", j.payload);
+    assert.doesNotMatch(JSON.stringify(q.get(id)), /confidential/);
+  }
+  const fresh = new Queue(q.db.location() ?? "", q.p, "a".repeat(36));
+  try {
+    fresh.restart(one);
+    const restarted = fresh.claim();
+    assert.ok(restarted);
+    assert.equal(fresh.restore(restarted, "input"), undefined);
+    fresh.retry(two);
+    const resumed = fresh.claim();
+    assert.ok(resumed);
+    assert.equal(fresh.restore(resumed, "input"), "confidential code");
+    assert.throws(() => fresh.restore(resumed, "changed"));
+    assert.equal(fresh.cost(), 2);
+    fresh.finish(resumed, "done", {});
+    assert.throws(() => fresh.restart(two));
+  } finally {
+    fresh.close();
+  }
+});
+test("transient failure uses delayed retry, respects attempt limit and preserves cached work", (t) => {
+  const { q } = setup(t);
+  const id = q.enqueue("draft", { number: 5 }, "one");
+  const job = q.claim();
+  assert.ok(job);
+  q.save(job, "hash", "candidate");
+  q.transient(job);
+  assert.equal(q.claim(), undefined);
+  assert.equal(q.get(id)?.status, "queued");
+  q.db.prepare("UPDATE work SET until=0 WHERE id=?").run(id);
+  const retry = q.claim();
+  assert.ok(retry);
+  assert.equal(q.restore(retry, "hash"), "candidate");
+  q.transient(retry);
+  assert.equal(q.get(id)?.status, "failed");
+  assert.throws(() => q.retry(id));
+  q.restart(id);
+  const again = q.claim();
+  assert.ok(again);
+  assert.equal(q.restore(again, "hash"), undefined);
+  assert.equal(again.attempt, 1);
+});
+test("a restart cannot repeat or erase a possible GitHub publication", (t) => {
+  const { q } = setup(t);
+  const id = q.enqueue("draft", { number: 1 }, "one");
+  const j = q.claim();
+  assert.ok(j);
+  q.publishing(j);
+  q.finish(j, "failed", j.payload);
+  assert.throws(() => q.restart(id));
+  q.retry(id);
+  assert.ok(q.claim());
 });

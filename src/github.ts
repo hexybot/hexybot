@@ -1,7 +1,14 @@
 import type { RawFile } from "./core.ts";
 import { object, positiveId, Rest, requireValue, sameName } from "./github/rest.ts";
+import { reviewName } from "./profiles.ts";
 
-export type Context = { repo: string; actor: string; triggeringActor: string; event: unknown };
+export type Context = {
+  profile?: string;
+  repo: string;
+  actor: string;
+  triggeringActor: string;
+  event: unknown;
+};
 export type Authorization = { number: number; head: string; base: string; commentId: number };
 
 const maxFiles = 100;
@@ -78,7 +85,7 @@ export class GitHub {
           positiveId(issue.number) &&
           object(issue.pull_request) &&
           positiveId(comment.id) &&
-          (comment.body === "/hexybot review" || comment.body === "@hexybot review") &&
+          reviewName(comment.body) === (ctx.profile ?? "default") &&
           human(author, ctx.actor) &&
           human(sender, ctx.actor) &&
           author.id === sender.id &&

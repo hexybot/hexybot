@@ -5,7 +5,7 @@ branding:
   color: yellow
 inputs:
   phase:
-    description: Run exactly one of prepare, reason or publish
+    description: Run offline on a checkout, or prepare, reason or publish for comment reviews
     required: true
   provider:
     description: API provider (command-code or openai)
@@ -26,6 +26,8 @@ inputs:
     description: Output of the reason job
     required: false
 outputs:
+  key:
+    description: Name of the selected repository secret for the reason job
   packet:
     description: Bounded diff for the reason phase
   report:

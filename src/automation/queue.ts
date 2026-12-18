@@ -25,7 +25,7 @@ export class Queue {
     this.p = p;
     this.secret = secret;
     const version = Number(this.db.prepare("PRAGMA user_version").get()?.user_version);
-    if (version > 1) {
+    if (version > 2) {
       this.close();
       throw new Error("Unsupported HexyBot database version.");
     }
@@ -34,7 +34,8 @@ export class Queue {
   CREATE TABLE IF NOT EXISTS reservations(tenant TEXT, day TEXT, bucket TEXT, used INTEGER, PRIMARY KEY(tenant,day,bucket));
   CREATE TABLE IF NOT EXISTS stops(tenant TEXT PRIMARY KEY);
   CREATE INDEX IF NOT EXISTS ready ON work(tenant,revision,status,created);
-  PRAGMA user_version=1;`);
+  CREATE TABLE IF NOT EXISTS checkpoints(tenant TEXT, id TEXT, input TEXT, patch TEXT, publishing INTEGER NOT NULL DEFAULT 0, fresh INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(tenant,id));
+  PRAGMA user_version=2;`);
   }
   close() {
     this.db.close();
@@ -152,9 +153,9 @@ export class Queue {
         .run(tenant, now);
       const row = this.db
         .prepare(
-          "SELECT id FROM work WHERE tenant=? AND revision=? AND status='queued' ORDER BY created,rowid LIMIT 1",
+          "SELECT id FROM work WHERE tenant=? AND revision=? AND status='queued' AND until<=? ORDER BY created,rowid LIMIT 1",
         )
-        .get(tenant, this.p.revision);
+        .get(tenant, this.p.revision, now);
       if (!row) return;
       const id = String(row.id);
       this.db
@@ -187,6 +188,10 @@ export class Queue {
       this.db
         .prepare("UPDATE work SET status=?,payload=?,until=0,lease='' WHERE tenant=? AND id=?")
         .run(status, JSON.stringify(payload), this.p.tenant, job.id);
+      if (status === "done")
+        this.db
+          .prepare("DELETE FROM checkpoints WHERE tenant=? AND id=?")
+          .run(this.p.tenant, job.id);
       for (const effect of effects) this.insert(effect.kind, effect.payload, effect.key ?? job.id);
     });
   }
@@ -233,9 +238,74 @@ export class Queue {
         .run(this.p.tenant, id, this.p.revision, this.p.maxAttempts).changes,
     );
   }
+  private checkpoint(id: string) {
+    return this.db
+      .prepare("SELECT * FROM checkpoints WHERE tenant=? AND id=?")
+      .get(this.p.tenant, id);
+  }
+  restore(job: Job, input: string) {
+    this.guard(job);
+    const saved = this.checkpoint(job.id);
+    if (typeof saved?.patch !== "string") return;
+    ok(saved.input === input);
+    return saved.patch;
+  }
+  fresh(job: Job) {
+    this.guard(job);
+    return this.checkpoint(job.id)?.fresh === 1;
+  }
+  save(job: Job, input: string, patch: string) {
+    this.tx(() => {
+      this.guard(job);
+      ok(job.kind === "draft" && Buffer.byteLength(patch) <= 196608);
+      this.db
+        .prepare(
+          "INSERT INTO checkpoints(tenant,id,input,patch) VALUES(?,?,?,?) ON CONFLICT(tenant,id) DO UPDATE SET input=excluded.input,patch=excluded.patch",
+        )
+        .run(this.p.tenant, job.id, input, patch);
+    });
+  }
+  publishing(job: Job) {
+    this.tx(() => {
+      this.guard(job);
+      this.db
+        .prepare(
+          "INSERT INTO checkpoints(tenant,id,publishing) VALUES(?,?,1) ON CONFLICT(tenant,id) DO UPDATE SET publishing=1,fresh=0",
+        )
+        .run(this.p.tenant, job.id);
+    });
+  }
+  transient(job: Job) {
+    this.tx(() => {
+      this.guard(job);
+      const retry = job.attempt < this.p.maxAttempts;
+      const after = retry ? Date.now() + 15_000 * 2 ** (job.attempt - 1) : 0;
+      this.db
+        .prepare("UPDATE work SET status=?,until=?,lease='' WHERE tenant=? AND id=?")
+        .run(retry ? "queued" : "failed", after, this.p.tenant, job.id);
+    });
+  }
+  restart(id: string) {
+    this.tx(() => {
+      ok(this.checkpoint(id)?.publishing !== 1);
+      ok(
+        this.db
+          .prepare(
+            "UPDATE work SET status='queued',attempt=0,until=0 WHERE tenant=? AND id=? AND revision=? AND status='failed' AND kind='draft'",
+          )
+          .run(this.p.tenant, id, this.p.revision).changes,
+      );
+      this.db
+        .prepare(
+          "INSERT INTO checkpoints(tenant,id,fresh) VALUES(?,?,1) ON CONFLICT(tenant,id) DO UPDATE SET input=NULL,patch=NULL,fresh=1",
+        )
+        .run(this.p.tenant, id);
+    });
+  }
   purge() {
     this.tx(() => {
       ok(this.stopped());
+      this.db.prepare("DELETE FROM checkpoints WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM work WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM reservations WHERE tenant=?").run(this.p.tenant);
     });
