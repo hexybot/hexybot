@@ -1,0 +1,273 @@
+// Install next to a pinned Playwright package inside the trusted verifier image.
+
+import { strict as assert } from "node:assert";
+import { execFileSync } from "node:child_process";
+import { readFile, realpath } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { extname, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const types = {
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".mjs": "text/javascript",
+  ".css": "text/css",
+  ".json": "application/json",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".woff2": "font/woff2",
+  ".ico": "image/x-icon",
+};
+const origin = "https://fixture.invalid";
+
+async function compare(browser, png, golden) {
+  // Decode the two PNGs in a clean context, independent of application scripts.
+  const page = await browser.newPage();
+  return page.evaluate(
+    async ([actual, expected]) => {
+      const read = async (data) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${data}`;
+        await img.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        const context = canvas.getContext("2d");
+        context.drawImage(img, 0, 0);
+        return context.getImageData(0, 0, canvas.width, canvas.height);
+      };
+      const a = await read(actual),
+        b = await read(expected);
+      if (a.width !== b.width || a.height !== b.height) throw Error("Viewport mismatch");
+      let changedPixels = 0,
+        left = a.width,
+        top = a.height,
+        right = -1,
+        bottom = -1;
+      for (let i = 0; i < a.data.length; i += 4) {
+        if (Math.max(...[0, 1, 2, 3].map((c) => Math.abs(a.data[i + c] - b.data[i + c]))) <= 8)
+          continue;
+        const x = (i / 4) % a.width,
+          y = Math.floor(i / 4 / a.width);
+        changedPixels++;
+        left = Math.min(x, left);
+        right = Math.max(x, right);
+        top = Math.min(y, top);
+        bottom = Math.max(y, bottom);
+      }
+      return {
+        changedPixels,
+        bounds: changedPixels
+          ? { left, top, width: right - left + 1, height: bottom - top + 1 }
+          : null,
+      };
+    },
+    [png, golden].map((b) => b.toString("base64")),
+  );
+}
+export async function inspect({
+  root,
+  entry = "index.html",
+  steps = [],
+  width = 1280,
+  height = 800,
+  explore = 8,
+  golden,
+  ocr,
+  maxPixels = 0,
+}) {
+  const dir = await realpath(root);
+  assert([width, height].every((n) => Number.isInteger(n) && n >= 240 && n <= 2560));
+  assert(
+    Number.isInteger(explore) &&
+      explore >= 0 &&
+      explore <= 32 &&
+      steps.length <= 64 &&
+      Number.isInteger(maxPixels) &&
+      maxPixels >= 0,
+  );
+  assert(new URL(entry, origin).origin === origin);
+  const { chromium } = createRequire(import.meta.url)(
+    process.env.HEXYBOT_PLAYWRIGHT || "playwright",
+  );
+  const browser = await chromium.launch({
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"],
+  });
+  let errors = 0,
+    overflow = false,
+    changedControls = 0;
+  const launch = async () => {
+    const context = await browser.newContext({
+      viewport: { width, height },
+      serviceWorkers: "block",
+      reducedMotion: "reduce",
+    });
+    context.setDefaultTimeout(3500);
+    await context.routeWebSocket("**/*", (socket) => socket.close());
+    await context.route("**/*", async (route) => {
+      try {
+        const url = new URL(route.request().url());
+        const name = decodeURIComponent(url.pathname.slice(1)) || "index.html";
+        const type = types[extname(name)];
+        assert(
+          url.origin === origin &&
+            type &&
+            route.request().method() === "GET" &&
+            !name.split("/").some((x) => x.startsWith(".")),
+        );
+        const file = await realpath(resolve(dir, name));
+        assert(file.startsWith(dir + sep));
+        await route.fulfill({ path: file, contentType: type });
+      } catch {
+        errors++;
+        await route.abort().catch(() => {});
+      }
+    });
+    const page = await context.newPage();
+    page.on("pageerror", () => errors++);
+    page.on("popup", (p) => p.close().catch(() => {}));
+    await page.goto(new URL(entry, origin).href);
+    return page;
+  };
+  const capture = async (page) => {
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1))
+      overflow = true;
+    return page.screenshot({ animations: "disabled", caret: "hide", type: "png" });
+  };
+  try {
+    const page = await launch();
+    const controls =
+      "button:visible,a[href]:visible,[role=button]:visible,input[type=checkbox]:visible,summary:visible";
+    const queue = [],
+      seen = new Set();
+    let explored = 0;
+    async function discover(current, trail) {
+      if (trail.length >= 5 || queue.length + explored >= explore) return;
+      const items = await current
+        .locator(controls)
+        .evaluateAll((nodes) =>
+          nodes
+            .slice(0, 32)
+            .map((n) => [
+              n.tagName,
+              n.id,
+              n.getAttribute("href"),
+              n.getAttribute("onclick"),
+              n.getAttribute("aria-label"),
+            ]),
+        );
+      for (const [i, item] of items.entries()) {
+        const key = JSON.stringify([current.url(), i, item]);
+        if (!seen.has(key)) {
+          seen.add(key);
+          queue.push([...trail, i]);
+          if (queue.length + explored >= explore) return;
+        }
+      }
+    }
+    await discover(page, []);
+    while (queue.length) {
+      const trail = queue.shift();
+      explored++;
+      const probe = await launch();
+      try {
+        for (const i of trail.slice(0, -1)) {
+          await probe.locator(controls).nth(i).click();
+          await probe.waitForLoadState();
+        }
+        const before = await capture(probe);
+        const control = probe.locator(controls).nth(trail.at(-1));
+        if (await control.isEnabled()) {
+          await control.click();
+          await probe.waitForLoadState();
+          if (!before.equals(await capture(probe))) changedControls++;
+          await discover(probe, trail);
+        }
+      } catch {
+        errors++;
+      } finally {
+        await probe.context().close();
+      }
+    }
+    for (const step of steps) {
+      if (step.click) await page.locator(step.click).click();
+      else if (step.fill) await page.locator(step.fill).fill(step.value);
+      else if (step.expect)
+        await page.getByText(step.expect, { exact: true }).first().waitFor({ state: "visible" });
+      else if (step.visible) await page.locator(step.visible).waitFor({ state: "visible" });
+      else throw Error("Unknown browser step");
+    }
+    const png = await capture(page);
+    let textMismatch = false;
+    if (ocr) {
+      const normalize = (value) =>
+        value.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+      const actual = normalize(
+        execFileSync("tesseract", ["stdin", "stdout", "--psm", "11"], {
+          input: png,
+          encoding: "utf8",
+          stdio: ["pipe", "pipe", "ignore"],
+          timeout: 12000,
+          maxBuffer: 65536,
+        }),
+      );
+      const required = ocr.required ?? [],
+        forbidden = ocr.forbidden ?? [];
+      assert(
+        required.length + forbidden.length > 0 &&
+          [...required, ...forbidden].every((s) => normalize(s)),
+      );
+      textMismatch =
+        required.some((s) => !actual.includes(normalize(s))) ||
+        forbidden.some((s) => actual.includes(normalize(s)));
+    }
+    const diff = golden ? await compare(browser, png, golden) : { changedPixels: 0, bounds: null };
+    return {
+      png,
+      explored,
+      changedControls,
+      errors,
+      overflow,
+      textMismatch,
+      ...diff,
+      ok: !textMismatch && !errors && !overflow && diff.changedPixels <= maxPixels,
+    };
+  } finally {
+    await browser.close();
+  }
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    const config = JSON.parse(await readFile(process.argv[2], "utf8"));
+    assert(Array.isArray(config.cases) && config.cases.length);
+    for (const scenario of config.cases) {
+      const root = await realpath(resolve("/workspace", scenario.root ?? "."));
+      assert(root === "/workspace" || root.startsWith("/workspace/"));
+      const { png, ...report } = await inspect({
+        ...scenario,
+        root,
+        golden: scenario.golden ? await readFile(scenario.golden) : undefined,
+      });
+      console.log(JSON.stringify(report));
+      if (!report.ok) {
+        console.error(
+          report.errors
+            ? "BrowserError"
+            : report.overflow
+              ? "LayoutOverflow"
+              : report.textMismatch
+                ? "ScreenTextMismatch"
+                : "ScreenshotMismatch",
+        );
+        process.exitCode = config.regression ? 42 : 1;
+      }
+    }
+  } catch {
+    console.error("BrowserHarnessError");
+    process.exitCode = 2;
+  }
+}
