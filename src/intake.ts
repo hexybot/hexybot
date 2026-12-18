@@ -17,7 +17,7 @@ export function intake(issue: Report) {
   const feature =
     /^\[(feature|enhancement)\]/i.test(issue.title) ||
     /### What would success look like\?|\b(?:add|introduce|support for|new (?:feature|option)|feature request)\b/i.test(
-      `${title}\n${body}`,
+      `${title}\n${body.replace(/\bgit add\b/gi, "")}`,
     );
   const bug = /^\[bug\]/i.test(issue.title) || /### Smallest reproduction/i.test(body);
   const label = feature ? "enhancement" : bug ? "bug" : "question";
