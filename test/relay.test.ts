@@ -44,6 +44,7 @@ test("only authenticated workspace pairs can wake their own fixed GitHub workflo
   };
   const request: typeof fetch = async (url, init) => {
     calls.push(String(url));
+    assert.equal(new Headers(init?.headers).get("user-agent"), "HexyBot-Relay");
     if (init?.method === "POST") assert.deepEqual(JSON.parse(String(init.body)), { ref: "stable" });
     return new Response(null, { status: 204 });
   };

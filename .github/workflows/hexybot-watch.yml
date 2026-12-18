@@ -1,0 +1,45 @@
+name: HexyBot ownership follow-up
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+  issues:
+    types: [unassigned]
+  pull_request_target:
+    types: [closed]
+
+permissions: {}
+concurrency:
+  group: hexybot-watch-${{ github.repository_id }}
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    if: >-
+      vars.HEXYBOT_GITHUB_ISSUES == 'true' &&
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
+      vars.HEXYBOT_WATCH == 'true' && vars.HEXYBOT_DRAFT_POLICY != '' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || vars.HEXYBOT_WATCH_RELAY != 'true') &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Only the pinned HexyBot source runs. Never check out a PR head or evaluate event text.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: hexybot/hexybot
+          ref: c9a56cdcfd487ca046ad5d84e3f7af72537c4c15
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+      - run: node scripts/watch.ts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEXYBOT_DRAFT_POLICY: ${{ vars.HEXYBOT_DRAFT_POLICY }}

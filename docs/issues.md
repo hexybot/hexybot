@@ -41,8 +41,9 @@ Use these as synthetic examples. Never claim a reproduction without a recorded r
 ## When someone else is already fixing the ticket
 
 The experimental [tracker worker](sources.md#coordinate-tracker-drafts)
-gives existing work priority. These rules are a proposal for other intake
-paths. The standalone Action has no durable scheduler for follow-ups.
+and GitHub issue drafts give existing work priority. Enable the
+[GitHub follow-up workflow](self-hosting.md) to revisit held issues without
+operating a server.
 
 Suppose a coding agent files DEMO-42, starts a branch and pushes a fix.
 A maintainer adds the HexyBot trigger by mistake. The worker allows time

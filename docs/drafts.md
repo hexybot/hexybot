@@ -82,6 +82,9 @@ synthetic engine, GitHub API and verifier. The [public pilot](https://github.com
 
 ## Run a draft entirely on GitHub Actions
 
+Set up the [ownership labels and optional follow-up workflow](self-hosting.md)
+before enabling GitHub issue drafts.
+
 Copy the [pinned hosted workflow](../examples/hosted-draft.yml) into the target
 repository's `.github/workflows/`. It runs on a GitHub-hosted Linux runner,
 checks out the pinned HexyBot tools and fetches the target repository as Git

@@ -32,7 +32,7 @@ const reply = (status: number) => new Response(null, { status });
 export async function relay(
   req: Request,
   env: Env,
-  request: typeof fetch = fetch,
+  transport: typeof fetch = fetch,
   mint: typeof mintAppToken = mintAppToken,
 ) {
   if (req.method !== "POST" || new URL(req.url).pathname !== "/github") return reply(404);
@@ -86,6 +86,11 @@ export async function relay(
         sameName(repo.full_name, r.repo),
     );
     if (!target) return reply(204);
+    const request: typeof fetch = (url, init) => {
+      const headers = new Headers(init?.headers);
+      headers.set("user-agent", "HexyBot-Relay");
+      return transport(url, { ...init, headers });
+    };
     const token = await mint(
       app,
       target.installation,

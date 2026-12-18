@@ -1,5 +1,9 @@
 # Run the HexyBot GitHub App
 
+For GitHub issue drafts and follow-ups, start with [GitHub Actions](self-hosting.md).
+The optional Cloudflare or Docker relay serves multiple installations. The
+stateful Node service below runs separately for each repository.
+
 Use the [review Action](review.md) for PR reviews alone. Add this optional Node 24 service when you want issue conversations, durable decisions or draft pull requests. One process serves one GitHub installation and repository. Run it on a trusted host with a local disk. No Kubernetes cluster or hosted HexyBot account is required.
 
 This is an experimental implementation tested against synthetic webhooks, GitHub responses and verifier commands. Start with a disposable repository and triage only. The live installation and Docker pilot remain opt-in.

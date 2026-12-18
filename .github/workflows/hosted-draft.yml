@@ -34,7 +34,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: 7ef8f4214658448d42e2c0a4a91bc0dc2f647671
+          ref: c9a56cdcfd487ca046ad5d84e3f7af72537c4c15
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -56,7 +56,8 @@ jobs:
   draft:
     permissions:
       contents: write
-      issues: read
+      issues: write
+      pull-requests: read
     if: >-
       vars.HEXYBOT_GITHUB_ISSUES == 'true' &&
       startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
@@ -69,7 +70,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: 7ef8f4214658448d42e2c0a4a91bc0dc2f647671
+          ref: c9a56cdcfd487ca046ad5d84e3f7af72537c4c15
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:

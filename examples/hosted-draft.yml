@@ -26,19 +26,60 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  draft:
+  preview:
     if: >-
       startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
       endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
       contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
-      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.triggering_actor && fromJSON(github.run_attempt) <= 3 && vars.HEXYBOT_DRAFT_POLICY != ''
+      inputs.approval == '' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.triggering_actor && fromJSON(github.run_attempt) <= 3 && vars.HEXYBOT_DRAFT_POLICY != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: 07afeec4207ab338964e4e6f618460d073bf3297
+          ref: c9a56cdcfd487ca046ad5d84e3f7af72537c4c15
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+      - run: node scripts/hosted-draft.ts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEXYBOT_SOURCE: ${{ inputs.source }}
+          HEXYBOT_TRACKERS: ${{ vars.HEXYBOT_TRACKERS }}
+          HEXYBOT_LINEAR_READ: ${{ inputs.source == 'linear' && secrets.HEXYBOT_LINEAR_READ || '' }}
+          HEXYBOT_PLAN_READ: ${{ inputs.source == 'itsaplan' && secrets.HEXYBOT_PLAN_READ || '' }}
+          HEXYBOT_TRELLO_READ: ${{ inputs.source == 'trello' && secrets.HEXYBOT_TRELLO_READ || '' }}
+          HEXYBOT_TRELLO_KEY: ${{ inputs.source == 'trello' && secrets.HEXYBOT_TRELLO_KEY || '' }}
+          HEXYBOT_ISSUE: ${{ inputs.issue }}
+          HEXYBOT_APPROVAL: ${{ inputs.approval }}
+          HEXYBOT_APPROVALS: ${{ vars.HEXYBOT_APPROVALS }}
+          HEXYBOT_REACTIONS: ${{ vars.HEXYBOT_REACTIONS }}
+          HEXYBOT_PROVIDER: ${{ vars.HEXYBOT_PROVIDER }}
+          HEXYBOT_MODEL: ${{ vars.HEXYBOT_MODEL }}
+          HEXYBOT_REVIEW_PROFILES: ${{ vars.HEXYBOT_REVIEW_PROFILES }}
+          HEXYBOT_COUNCIL: ${{ vars.HEXYBOT_COUNCIL }}
+          HEXYBOT_ORCHESTRATION: ${{ vars.HEXYBOT_ORCHESTRATION }}
+          HEXYBOT_DRAFT_POLICY: ${{ vars.HEXYBOT_DRAFT_POLICY }}
+
+  draft:
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    if: >-
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
+      inputs.approval != '' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.triggering_actor && fromJSON(github.run_attempt) <= 3 && vars.HEXYBOT_DRAFT_POLICY != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: hexybot/hexybot
+          ref: c9a56cdcfd487ca046ad5d84e3f7af72537c4c15
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:

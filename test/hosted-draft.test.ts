@@ -408,3 +408,12 @@ test("hosted drafts defer before minting a write token when someone takes the is
   await assert.rejects(f.run(preview.approval), /ownership/);
   assert.equal(f.state.writes, 0);
 });
+test("a takeover during a hosted draft interrupts the publication check", async () => {
+  const { run, state } = fixture();
+  const { approval } = await run();
+  state.beforeWrite = () => {
+    state.assigned = true;
+  };
+  await assert.rejects(run(approval), /ownership/);
+  assert.equal(state.writes, 1);
+});
