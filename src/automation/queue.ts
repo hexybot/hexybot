@@ -143,10 +143,21 @@ export class Queue {
         .run(number, this.p.tenant, id).changes,
     );
   }
-  snapshot() {
+  singleRoot() {
+    const linked = this.p.linked;
+    if (!Array.isArray(linked)) return linked?.issue;
+    ok(linked.length === 1);
+    return linked[0]?.issue;
+  }
+  private snapshotKey(issue?: number) {
+    if (!Array.isArray(this.p.linked)) return this.p.revision;
+    ok(this.p.linked.some((p) => p.issue === issue));
+    return `${this.p.revision}/${issue}`;
+  }
+  snapshot(issue = this.singleRoot()) {
     const row = this.db
       .prepare("SELECT sequence,report FROM snapshots WHERE tenant=? AND revision=?")
-      .get(this.p.tenant, this.p.revision);
+      .get(this.p.tenant, this.snapshotKey(issue));
     return {
       sequence: Number(row?.sequence ?? 0),
       report: row ? JSON.parse(String(row.report)) : null,
@@ -157,11 +168,11 @@ export class Queue {
     report: { status: string; issue: number; steps: Observation[] },
   ) {
     this.tx(() => {
-      ok(!this.stopped() && this.snapshot().sequence === previous.sequence);
+      ok(!this.stopped() && this.snapshot(report.issue).sequence === previous.sequence);
       const sequence = previous.sequence + 1;
       this.db
         .prepare("INSERT OR REPLACE INTO snapshots VALUES(?,?,?,?)")
-        .run(this.p.tenant, this.p.revision, sequence, JSON.stringify(report));
+        .run(this.p.tenant, this.snapshotKey(report.issue), sequence, JSON.stringify(report));
       for (const step of report.steps) {
         const last = previous.report?.steps.find((s: Observation) => s.id === step.id);
         const event = eventFor(step.review ?? step.action);

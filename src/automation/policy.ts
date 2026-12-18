@@ -2,8 +2,9 @@ import { digest, riskyText, unsafeChar } from "../core.ts";
 import { object, requireValue as ok, positiveId } from "../github/rest.ts";
 import { select } from "../profiles.ts";
 import { profiles as diagnosticProfiles } from "./context.ts";
+import { incoming } from "./dispatch.ts";
 import { knowledgeConfig } from "./knowledge.ts";
-import { plan } from "./linked.ts";
+import { linkedConfig } from "./linked.ts";
 import { type GatewayProfile, gatewayModels, isTask, type Task } from "./models.ts";
 import { destinations } from "./notifications.ts";
 import { securityRule } from "./security-updates.ts";
@@ -60,6 +61,7 @@ export function policy(input: unknown) {
     "autoLabel",
     "notify",
     "linked",
+    "acceptDispatch",
     "notifications",
     "diagnostics",
     "maxAttempts",
@@ -202,12 +204,14 @@ export function policy(input: unknown) {
         !publicIntake &&
         !c.draftWorkers &&
         !c.draftReviewers &&
-        !c.linked,
+        !c.linked &&
+        !c.acceptDispatch,
     );
   const result = {
     ...(c.securityUpdate !== undefined ? { securityUpdate: securityRule(c.securityUpdate) } : {}),
     ...(c.notifications !== undefined ? { notifications: destinations(c.notifications) } : {}),
-    ...(c.linked !== undefined ? { linked: plan(c.linked, repoId) } : {}),
+    ...(c.linked !== undefined ? { linked: linkedConfig(c.linked, repoId) } : {}),
+    ...(c.acceptDispatch !== undefined ? { acceptDispatch: incoming(c.acceptDispatch) } : {}),
     ...(c.diagnostics !== undefined ? { diagnostics: diagnosticProfiles(c.diagnostics) } : {}),
     upstream,
     repo,

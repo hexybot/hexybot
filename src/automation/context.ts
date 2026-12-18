@@ -1,5 +1,6 @@
 import { connect } from "../connectors/index.ts";
 import { object, requireValue as ok } from "../github/rest.ts";
+import { designNode } from "./figma.ts";
 import type { Policy } from "./policy.ts";
 export function profiles(input: unknown) {
   ok(Array.isArray(input) && input.length <= 2);
@@ -12,6 +13,17 @@ export function profiles(input: unknown) {
         typeof required === "boolean",
     );
     seen.add(service);
+    if (service === "figma" && raw.node !== undefined) {
+      const node: unknown = raw.node;
+      ok(
+        Object.keys(raw).every((k) => ["service", "required", "file", "node"].includes(k)) &&
+          typeof file === "string" &&
+          /^[a-zA-Z0-9]+$/.test(file) &&
+          typeof node === "string" &&
+          /^[0-9]+:[0-9]+$/.test(node),
+      );
+      return { service, required, file, node };
+    }
     ok(typeof endpoint === "string" && typeof tool === "string" && /^[\w-]{1,80}$/.test(tool));
     ok(
       Object.keys(raw).every((k) =>
@@ -39,11 +51,11 @@ export async function contextFor(
 ) {
   const results = [];
   for (const profile of p.diagnostics ?? []) {
-    const { service, tool, endpoint, required, file, prefix } = profile;
+    const { service, required, file } = profile;
     if (
       service === "figma"
         ? !/\bfigma\b/i.test(text)
-        : !p.paths.some((path) => path.startsWith(String(prefix)))
+        : !("prefix" in profile && p.paths.some((path) => path.startsWith(String(profile.prefix))))
     )
       continue;
     try {
@@ -55,6 +67,14 @@ export async function contextFor(
         ];
         ok(links.length && links.every((link) => link[1] === file));
       }
+      if ("node" in profile) {
+        ok(typeof profile.file === "string" && typeof profile.node === "string");
+        const data = await designNode(p, profile.file, profile.node, env, request);
+        ok(JSON.stringify(data).length <= 1600);
+        results.push({ service, data });
+        continue;
+      }
+      const { tool, endpoint } = profile;
       const tenant = p.tenant.replace("/", "_");
       const data = await connect(
         "mcp",

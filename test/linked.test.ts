@@ -374,3 +374,224 @@ test("a mismatched repository or revoked access cannot release a gate", async ()
   assert.equal((await track(q, env, async () => Response.json(pull))).gatesPassed, false);
   assert.equal((await track(q, {}, async () => assert.fail())).gatesPassed, false);
 });
+
+import { acceptDispatch } from "../src/automation/dispatch.ts";
+import { pilot, refreshPlans } from "../src/automation/linked.ts";
+
+const remote = { id: "api", repo: "org/api", repoId: 1, issue: 11, needs: [], dispatch: 9 };
+const firstPlan = { issue: 5, gates: ["api"], steps: [remote] };
+const secondPlan = {
+  issue: 6,
+  gates: ["api"],
+  steps: [{ ...remote, dispatch: undefined, issue: 12 }],
+};
+test("plans isolate gates and snapshots, signed peer delivery rechecks and deduplicates target intake", async () => {
+  using source = setup({ linked: [firstPlan, secondPlan] });
+  using target = setup({
+    repo: "org/api",
+    repoId: 1,
+    installation: 9,
+    acceptDispatch: [{ installation: 7, repoId: 2, root: 5, issue: 11 }],
+  });
+  const key = "x".repeat(48);
+  const outbound = {
+    ...env,
+    HEXYBOT_PEER_9_1: "https://api.example.test/dispatch",
+    HEXYBOT_DISPATCH_7_2_9_1: key,
+  };
+  let deliveries = 0,
+    changed = false;
+  const read: typeof fetch = async (url) => {
+    const path = String(url);
+    if (path.endsWith("/api")) return Response.json({ id: 1, full_name: "org/api" });
+    if (path.endsWith("/web")) return Response.json({ id: 2, full_name: "org/web" });
+    if (path.endsWith("/5")) return Response.json({ number: 5, state: "open" });
+    if (path.endsWith("/12"))
+      return Response.json({ number: 12, state: "closed", state_reason: "completed" });
+    return Response.json({
+      id: 111,
+      number: 11,
+      user: { id: 4, type: "User" },
+      state: "open",
+      title: changed ? "edited" : "work",
+      body: "test",
+    });
+  };
+  let message = "",
+    signature = "";
+  const send: typeof fetch = async (url, init) => {
+    if (init?.method !== "POST") return read(url, init);
+    deliveries++;
+    message = String(init.body);
+    signature = new Headers(init.headers).get("x-hexybot-signature") ?? "";
+    await acceptDispatch(target.q, message, signature, outbound, async () => "target", read);
+    return new Response(null, { status: 202 });
+  };
+  await pilot(source.q, outbound, send);
+  assert.equal(target.q.list().length, 0);
+  assert.equal(source.q.snapshot(5).sequence, 0);
+  assert.equal(deliveries, 1);
+  deliveries = 0;
+  await refreshPlans(source.q, outbound, send);
+  await refreshPlans(source.q, outbound, send);
+  assert.equal(source.q.snapshot(5).report.gatesPassed, false);
+  assert.equal(source.q.snapshot(6).report.gatesPassed, true);
+  assert.equal(deliveries, 1);
+  assert.equal(target.q.list()[0]?.kind, "triage");
+  await acceptDispatch(target.q, message, signature, outbound, async () => "target", read);
+  assert.equal(target.q.list().length, 1);
+  await assert.rejects(
+    acceptDispatch(target.q, `${message} `, signature, outbound, async () => "target", read),
+  );
+  changed = true;
+  await assert.rejects(
+    acceptDispatch(target.q, message, signature, outbound, async () => "target", read),
+  );
+  assert.throws(() => policy({ ...config, linked: [firstPlan, firstPlan] }));
+});
+test("Figma REST renews the scoped grant once for concurrent reads and limits node context", async () => {
+  const p = policy({
+    ...config,
+    diagnostics: [{ service: "figma", file: "ABC", node: "1:2", required: true }],
+  });
+  const secrets = {
+    HEXYBOT_FIGMA_CLIENT_ID: "client",
+    HEXYBOT_FIGMA_CLIENT_SECRET: "secret",
+    HEXYBOT_FIGMA_REFRESH_TOKEN: "refresh",
+  };
+  let refreshes = 0;
+  const read: typeof fetch = async (url, init) => {
+    if (String(url).endsWith("/oauth/refresh")) {
+      refreshes++;
+      assert.equal(String(init?.body), "refresh_token=refresh");
+      return Response.json({ access_token: "temporary", expires_in: 3600 });
+    }
+    assert.equal(new Headers(init?.headers).get("authorization"), "Bearer temporary");
+    assert.equal(new URL(String(url)).searchParams.get("ids"), "1:2");
+    return Response.json({
+      nodes: {
+        "1:2": {
+          document: { id: "1:2", name: "Card", type: "FRAME", children: [], private: "omitted" },
+        },
+      },
+    });
+  };
+  const run = () =>
+    contextFor(p, "https://figma.com/design/ABC/project?node-id=1-2", secrets, read);
+  const data = JSON.stringify(await Promise.all([run(), run()]));
+  assert.match(data, /Card/);
+  assert.doesNotMatch(data, /omitted|temporary/);
+  assert.equal(refreshes, 1);
+});
+test("backlinks require both repositories to be public and appear in the approval preview", async () => {
+  using fixture = setup({
+    linked: {
+      issue: 5,
+      gates: [],
+      steps: [
+        {
+          id: "backend",
+          repo: "org/api",
+          repoId: 1,
+          needs: [],
+          create: { title: "Add estimates", body: "test", backlink: true },
+        },
+      ],
+    },
+  });
+  let hidden = true;
+  const request: typeof fetch = async (url) =>
+    Response.json(
+      String(url).endsWith("/5")
+        ? { number: 5, state: "open", updated_at: "v1" }
+        : String(url).endsWith("/web")
+          ? { id: 2, full_name: "org/web", visibility: hidden ? "private" : "public" }
+          : { id: 1, full_name: "org/api", visibility: "public" },
+    );
+  const preview = () => prerequisite(fixture.q, "backend", undefined, env, request);
+  await assert.rejects(preview());
+  hidden = false;
+  assert.match(JSON.stringify((await preview()).preview), /github.com\/org\/web\/issues\/5/);
+});
+
+test("a preapproved bot-created prerequisite routes by exact content and waits for its own gate", async () => {
+  const { digest } = await import("../src/core.ts");
+  const content = digest(["Estimate", "Contract"]);
+  using source = setup({
+    linked: {
+      ...firstPlan,
+      steps: [
+        { ...remote, needs: ["migration"] },
+        { id: "migration", repo: "org/api", repoId: 1, issue: 12, needs: [] },
+      ],
+    },
+  });
+  using target = setup({
+    repo: "org/api",
+    repoId: 1,
+    installation: 9,
+    acceptDispatch: [{ installation: 7, repoId: 2, root: 5, content, bot: 88 }],
+  });
+  const secrets = {
+    ...env,
+    HEXYBOT_PEER_9_1: "https://api.example.test/dispatch",
+    HEXYBOT_DISPATCH_7_2_9_1: "x".repeat(48),
+  };
+  let released = false,
+    body = "wrong",
+    posts = 0;
+  const read: typeof fetch = async (url) => {
+    const path = String(url);
+    if (path.endsWith("/api")) return Response.json({ id: 1, full_name: "org/api" });
+    if (path.endsWith("/web")) return Response.json({ id: 2, full_name: "org/web" });
+    if (path.endsWith("/5")) return Response.json({ number: 5, state: "open" });
+    if (path.endsWith("/12"))
+      return Response.json({
+        number: 12,
+        state: released ? "closed" : "open",
+        state_reason: "completed",
+      });
+    return Response.json({
+      id: 111,
+      number: 11,
+      user: { id: 88, type: "Bot" },
+      state: "open",
+      title: "Estimate",
+      body,
+    });
+  };
+  const run = () =>
+    refreshPlans(source.q, secrets, async (url, init) => {
+      if (init?.method !== "POST") return read(url, init);
+      posts++;
+      await acceptDispatch(
+        target.q,
+        String(init.body),
+        new Headers(init.headers).get("X-HexyBot-Signature") ?? "",
+        secrets,
+        async () => "test",
+        read,
+      );
+      return new Response(null, { status: 202 });
+    });
+  await run();
+  assert.equal(posts, 0);
+  released = true;
+  await run();
+  assert.equal(target.q.list().length, 0);
+  body = "Contract";
+  await run();
+  assert.equal(target.q.list().length, 1);
+});
+
+test("reject cycles between gated roots while allowing observation of another plan", () => {
+  const plan = (issue: number, other: number) => ({
+    issue,
+    gates: ["other"],
+    steps: [{ id: "other", repo: "org/web", repoId: 2, issue: other, needs: [] }],
+  });
+  const a = plan(5, 6),
+    b = plan(6, 5);
+  assert.throws(() => policy({ ...config, linked: [a, b] }));
+  assert.doesNotThrow(() => policy({ ...config, linked: [a, { ...b, gates: [] }] }));
+});

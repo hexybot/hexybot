@@ -4,6 +4,69 @@
   "type": "object",
   "additionalProperties": false,
   "$defs": {
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["issue", "steps", "gates"],
+      "properties": {
+        "issue": { "$ref": "#/$defs/id" },
+        "gates": { "$ref": "#/$defs/needs" },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "repo", "repoId", "needs"],
+            "oneOf": [
+              { "required": ["pr", "checks", "branch"] },
+              { "required": ["issue"] },
+              { "required": ["create"] }
+            ],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,39}$" },
+              "repo": { "$ref": "#/$defs/repo" },
+              "repoId": { "$ref": "#/$defs/id" },
+              "needs": { "$ref": "#/$defs/needs" },
+              "issue": { "$ref": "#/$defs/id" },
+              "dispatch": { "$ref": "#/$defs/id" },
+              "pr": { "$ref": "#/$defs/id" },
+              "branch": { "type": "string" },
+              "checks": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 20,
+                "items": {
+                  "type": "object",
+                  "required": ["name", "app"],
+                  "properties": { "name": { "type": "string" }, "app": { "$ref": "#/$defs/id" } }
+                }
+              },
+              "approvals": { "type": "integer", "minimum": 0 },
+              "owners": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+              "reviewers": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+              "create": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["title", "body"],
+                "properties": {
+                  "title": { "type": "string", "maxLength": 150 },
+                  "body": { "type": "string", "maxLength": 3000 },
+                  "backlink": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "needs": {
+      "type": "array",
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,39}$" }
+    },
     "id": {
       "type": "integer",
       "minimum": 1,
@@ -126,6 +189,75 @@
       "pattern": "^[A-Za-z0-9_~][A-Za-z0-9_./:~-]{0,127}$"
     },
     "backupModel": { "$ref": "#/properties/model" },
+    "linked": {
+      "oneOf": [
+        { "$ref": "#/$defs/plan" },
+        { "type": "array", "minItems": 1, "maxItems": 12, "items": { "$ref": "#/$defs/plan" } }
+      ]
+    },
+    "acceptDispatch": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["installation", "repoId", "root"],
+        "oneOf": [{ "required": ["issue"] }, { "required": ["bot", "content"] }],
+        "properties": {
+          "installation": { "$ref": "#/$defs/id" },
+          "repoId": { "$ref": "#/$defs/id" },
+          "root": { "$ref": "#/$defs/id" },
+          "issue": { "$ref": "#/$defs/id" },
+          "bot": { "$ref": "#/$defs/id" },
+          "content": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+        }
+      }
+    },
+    "diagnostics": {
+      "type": "array",
+      "maxItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["service", "required"],
+        "properties": {
+          "service": { "enum": ["figma", "cloudflare"] },
+          "file": { "type": "string" },
+          "node": { "type": "string", "pattern": "^[0-9]+:[0-9]+$" },
+          "prefix": { "type": "string" },
+          "tool": { "type": "string" },
+          "endpoint": { "type": "string", "pattern": "^https://" },
+          "required": { "type": "boolean" }
+        },
+        "oneOf": [
+          { "properties": { "service": { "const": "figma" } }, "required": ["file", "node"] },
+          {
+            "properties": { "service": { "const": "figma" } },
+            "required": ["file", "endpoint", "tool"]
+          },
+          {
+            "properties": { "service": { "const": "cloudflare" } },
+            "required": ["prefix", "endpoint", "tool"]
+          }
+        ]
+      }
+    },
+    "notifications": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "events", "id"],
+        "properties": {
+          "type": { "enum": ["slack", "webhook", "itsaplan"] },
+          "id": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,31}$" },
+          "issue": { "$ref": "#/$defs/id" },
+          "ticket": { "type": "string" },
+          "events": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+        }
+      }
+    },
     "notify": {
       "enum": ["none", "slack", "mattermost", "webhook"],
       "default": "none"

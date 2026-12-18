@@ -17,8 +17,9 @@ import type { Engine } from "../review.ts";
 import { teamEngine } from "../teams.ts";
 import { checkTransientStatus, TransientRequestError } from "../transient.ts";
 import { contextFor } from "./context.ts";
+import { issueVersion as version } from "./dispatch.ts";
 import { indexFor, knowledge } from "./knowledge.ts";
-import { track } from "./linked.ts";
+import { plans, track } from "./linked.ts";
 import { isTask, type Task } from "./models.ts";
 import { deliver } from "./notifications.ts";
 import type { Job, Queue } from "./queue.ts";
@@ -40,8 +41,7 @@ type Deps = {
 };
 const command =
   /^@hexybot (triage|implement|fix|ci|dependencies|upstream-port|approve|reject|answer|cancel)(?: ([a-f0-9]{32}\.[a-f0-9]{32})(?: (.{1,600}))?)?$/;
-const version = (issue: Record<string, unknown>) =>
-  digest([issue.id, issue.title, issue.body, object(issue.user).id]);
+
 export function receive(q: Queue, event: string, body: Buffer, signature: string, key: string) {
   ok(key.length >= 32 && body.length <= 1_048_576 && /^sha256=[0-9a-f]{64}$/.test(signature));
   ok(
@@ -295,13 +295,14 @@ async function execute(q: Queue, job: Job, deps: Deps) {
     guard();
   }
   if (input.actor) await authorize(input.actor, issue);
-  const gated = job.kind === "draft" && p.linked?.issue === number && p.linked.gates.length;
-  if (gated && !(await track(q, deps.env ?? {}, request)).gatesPassed) {
+  const gated =
+    job.kind === "draft" && plans(q).find((plan) => plan.issue === number)?.gates.length;
+  if (gated && !(await track(q, deps.env ?? {}, request, number)).gatesPassed) {
     q.defer(job);
     return;
   }
   const recheck = async () => {
-    if (gated) ok((await track(q, deps.env ?? {}, request)).gatesPassed);
+    if (gated) ok((await track(q, deps.env ?? {}, request, number)).gatesPassed);
     const next = await live();
     ok(base === next.base && head === next.head);
     if (input.actor) await authorize(input.actor, next.issue);

@@ -23,8 +23,9 @@ The App can [track linked issues and stacked PRs](docs/gateway.md#track-linked-i
 gate a root draft, create an operator-approved prerequisite, select
 [private diagnostic context](docs/gateway.md#select-private-mcp-context)
 and [route task feedback](docs/gateway.md#route-and-track-feedback).
-These paths have synthetic coverage. [Automatic cross-repository dispatch](docs/orchestration.md#linked-work-across-repositories)
-and live integration pilots remain open.
+[Multiple plans and signed cross-repository dispatch](docs/gateway.md#multiple-plans-and-automatic-dispatch),
+public prerequisite backlinks and [native Figma renewal](docs/gateway.md#native-figma-authorization)
+have synthetic coverage. Live integration pilots remain open.
 
 ## Next verification gates
 

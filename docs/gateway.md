@@ -139,7 +139,7 @@ daily cap. Hosted workflows reject this gateway-only setting.
 
 ## Track linked issues and stacked PRs
 
-Experimental, with synthetic coverage. Add a single `linked` plan to the
+Experimental, with synthetic coverage. Add a `linked` plan or array of plans to the
 trusted installation policy. This example runs in the web repository for
 issue 5. The API PR gates the web draft. Both React PRs are tracked.
 
@@ -201,13 +201,92 @@ node dist/cli.js admin linked policy.json tasks.sqlite
 ```
 
 The first command refreshes GitHub state. The second reads the last saved
-snapshot. The gateway refreshes on startup and every five minutes. Empty
-`gates` means observation only. A queued draft for the root issue waits for
+snapshot. The gateway refreshes on startup and every five minutes.
+An empty `gates` list leaves the root draft ungated. A queued draft for the root issue waits for
 all named gates, including transitive dependencies. The worker retries after
 five minutes without spending an attempt. It checks gates again during draft
 authorization. A stale approval or a gate lost during verification can stop
-the run. Refresh approvals after changing policy. This feature does not
-dispatch another repository's worker, merge PRs or close the parent.
+the run. Refresh approvals after changing policy. The gateway leaves merges and parent closure to owners.
+
+### Multiple plans and automatic dispatch
+
+Use up to 12 distinct roots and 48 total steps per policy. Step names are
+local to a root. Gates, snapshots and notification sequences are independent.
+The queue, pause switch and budgets remain shared. Cycles within a plan
+and between local gated roots are rejected. Check dependencies spanning
+multiple installations for cycles before enabling them.
+
+For example, web installation 7, repository 2, can request work from API
+installation 9, repository 1. Root 5 waits for API issue 11. Root 6 only
+tracks issue 12. Neither an issue mention nor an ordinary tracking step
+can trigger a handoff.
+
+```json
+{
+  "linked": [
+    {
+      "issue": 5,
+      "gates": ["api"],
+      "steps": [
+        { "id": "api", "repo": "org/api", "repoId": 1, "issue": 11, "needs": [], "dispatch": 9 }
+      ]
+    },
+    {
+      "issue": 6,
+      "gates": [],
+      "steps": [{ "id": "api", "repo": "org/api", "repoId": 1, "issue": 12, "needs": [] }]
+    }
+  ]
+}
+```
+
+On the API gateway, allow only the expected installation, repository,
+root and local ticket. Keep GitHub issues enabled. This permission is
+independent of public intake.
+
+```json
+{
+  "acceptDispatch": [{ "installation": 7, "repoId": 2, "root": 5, "issue": 11 }]
+}
+```
+
+1. Route HTTPS POST `/dispatch` to the API gateway. Set
+   `HEXYBOT_PEER_9_1=https://api-gateway.example.test/dispatch` on the web
+   gateway. Give it `HEXYBOT_READ_2` and `HEXYBOT_READ_1` for source and
+   target reads. The API gateway uses its own App token.
+2. Provision the same independent random secret of at least 32 characters
+   as `HEXYBOT_DISPATCH_7_2_9_1` on both hosts. Use a different key per
+   direction and pair. Keep clocks synchronized. The receiver checks the
+   HMAC over the body and a 60-second freshness window.
+3. Before starting the source gateway, run the following commands on its
+   host. The pilot checks open dispatch tickets against the receiver and
+   reads any configured native Figma node. It sends signed probes without
+   enqueuing tasks, posting messages or printing content. A failed check
+   exits nonzero. Use a disposable pair for the first real run.
+
+```sh
+node dist/cli.js admin pilot policy.json tasks.sqlite
+node dist/cli.js admin track policy.json tasks.sqlite 5
+node dist/cli.js admin linked policy.json tasks.sqlite 5
+```
+
+Omit the number to inspect every root. Only the running gateway sends
+real requests. It waits for the step's prerequisites, checks the parent
+is open and sends identifiers and a revision digest. The receiver checks
+the current ticket and queues its ordinary triage job once per revision.
+Its own approval mode, permissions and budgets govern drafts. An accepted
+delivery means queued or already seen. It never satisfies the gate.
+A failed send retries on a later poll. Check the step's `delivery` field
+and the receiving queue. Closing the parent stops new sends. Cancel
+already accepted work at the receiver.
+
+For an issue created by an App, specify the exact numeric author ID as
+`bot` on the receiving rule. To authorize creation before a number exists,
+replace `issue` in that rule with `content` from the creation preview and
+require `bot`. This permits any issue with that exact author, title and
+body for the configured sender and root. Prefer a number when known.
+Use `dispatch` on the creation step. The operator still approves creation.
+A bot-authored ticket requires human approval for a draft.
 
 ### Create a prerequisite
 
@@ -237,7 +316,10 @@ node dist/cli.js admin prerequisite policy.json tasks.sqlite backend
 node dist/cli.js admin prerequisite policy.json tasks.sqlite backend:APPROVAL
 ```
 
-The link is private in SQLite. No backlink is posted. Repeating an approved
+With several roots use `5/backend` and `5/backend:APPROVAL`. Links stay
+private in SQLite by default. Set `"backlink": true` inside `create` to
+include the parent URL in the new issue body. The preview includes the
+exact text. Both repositories must be public at preview and creation. Repeating an approved
 creation returns the recorded number. Keep step IDs stable and never reuse
 one for different work. An interrupted write leaves a reservation. Inspect
 GitHub, then configure the confirmed issue number explicitly. If no issue
@@ -296,6 +378,27 @@ changes. Each destination retries independently within `maxAttempts`.
 Run `node dist/cli.js admin deliveries policy.json tasks.sqlite` to inspect
 the latest 500 deliveries. Use `admin retry` with a failed delivery ID while
 attempts remain. A lost acknowledgement can duplicate a message.
+
+## Native Figma authorization
+
+For a fixed design node, use this profile instead of the Figma MCP
+gateway entry. It uses the [Figma REST OAuth flow](https://developers.figma.com/docs/rest-api/oauth-apps/).
+Complete initial consent with a registered OAuth app and file content read
+access. Inject `HEXYBOT_FIGMA_CLIENT_ID`, `HEXYBOT_FIGMA_CLIENT_SECRET` and
+`HEXYBOT_FIGMA_REFRESH_TOKEN` from the installation secret store.
+
+```json
+{
+  "diagnostics": [{ "service": "figma", "file": "ABC", "node": "1:2", "required": true }]
+}
+```
+
+A matching ticket link enables the configured node only. The gateway
+shares one in-memory refresh per policy, renews before expiry and drops
+failed grants. Reconnect after revocation. Only node names, types and
+dimensions for the node and up to eight children enter private context.
+The pilot reads the pinned node directly. It does not grant remote MCP
+client access or test Slack and tracker writes.
 
 ## Select private MCP context
 

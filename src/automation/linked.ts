@@ -1,6 +1,8 @@
 import { digest, riskyText } from "../core.ts";
 import { follow } from "../follow.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "../github/rest.ts";
+import { dispatch, issueVersion } from "./dispatch.ts";
+import { designNode } from "./figma.ts";
 import type { Queue } from "./queue.ts";
 
 const name = (v: unknown): v is string =>
@@ -13,6 +15,41 @@ function ids(input: unknown): string[] {
       new Set(input).size === input.length,
   );
   return input;
+}
+export function linkedConfig(input: unknown, rootId: number) {
+  if (!Array.isArray(input)) return plan(input, rootId);
+  ok(input.length && input.length <= 12);
+  const plans = input.map((v) => plan(v, rootId));
+  ok(
+    new Set(plans.map((v) => v.issue)).size === plans.length &&
+      plans.reduce((sum, p) => sum + p.steps.length, 0) <= 48,
+  );
+  // The steps are topologically sorted. Walk backwards to include indirect gates.
+  const dependencies = new Map<number, number[]>();
+  for (const root of plans) {
+    const required = new Set(root.gates);
+    const parents: number[] = [];
+    for (const step of root.steps.toReversed()) {
+      if (!required.has(step.id)) continue;
+      for (const id of step.needs) required.add(id);
+      if (step.repoId === rootId && "ticket" in step) parents.push(step.ticket);
+    }
+    dependencies.set(root.issue, parents);
+  }
+  const visiting = new Set<number>();
+  function visit(issue: number) {
+    ok(!visiting.has(issue));
+    visiting.add(issue);
+    for (const dependency of dependencies.get(issue) ?? []) visit(dependency);
+    visiting.delete(issue);
+    dependencies.delete(issue);
+  }
+  for (const root of plans) visit(root.issue);
+  return plans;
+}
+export function plans(q: Queue) {
+  const value = q.p.linked;
+  return Array.isArray(value) ? value : value ? [value] : [];
 }
 export function plan(input: unknown, rootId: number) {
   ok(Object.keys(object(input)).every((k) => ["issue", "steps", "gates"].includes(k)));
@@ -29,6 +66,7 @@ export function plan(input: unknown, rootId: number) {
       needs,
       checks,
       create,
+      dispatch: peer,
       issue: ticket,
       owners = [],
       reviewers = [],
@@ -50,6 +88,7 @@ export function plan(input: unknown, rootId: number) {
           "needs",
           "issue",
           "create",
+          "dispatch",
           "pr",
           "checks",
           "branch",
@@ -62,9 +101,14 @@ export function plan(input: unknown, rootId: number) {
     const key = `${repoId}/${pr ?? ticket ?? id}`;
     ok(!targets.has(key));
     targets.add(key);
-    const base = { id, repo, repoId, needs: ids(needs) };
+    ok(peer === undefined || (positiveId(peer) && repoId !== rootId && pr === undefined));
+    const base = { id, repo, repoId, needs: ids(needs), peer };
     if (create !== undefined) {
-      const { title, body } = object(create);
+      const { title, body, backlink = false } = object(create);
+      ok(
+        typeof backlink === "boolean" &&
+          Object.keys(object(create)).every((k) => ["title", "body", "backlink"].includes(k)),
+      );
       ok(
         typeof title === "string" &&
           title.trim() &&
@@ -73,7 +117,7 @@ export function plan(input: unknown, rootId: number) {
           body.length <= 3000 &&
           !riskyText.test(`${title} ${body}`),
       );
-      return { ...base, create: { title, body } };
+      return { ...base, create: { title, body }, ...(backlink ? { backlink } : {}) };
     }
     if (ticket !== undefined) {
       ok(positiveId(ticket));
@@ -123,20 +167,26 @@ export function plan(input: unknown, rootId: number) {
   return { issue, steps: sorted, gates: required };
 }
 type Node = ReturnType<typeof plan>["steps"][number];
-function identity(q: Queue, n: Node) {
-  return digest([q.p.tenant, q.p.linked?.issue, n.id, n.repoId]);
+function identity(q: Queue, n: Node, root: number) {
+  return digest([q.p.tenant, root, n.id, n.repoId]);
 }
 function reader(env: NodeJS.ProcessEnv, id: number) {
   const token = env[`HEXYBOT_READ_${id}`];
   ok(token);
   return token;
 }
-async function observe(q: Queue, n: Node, env: NodeJS.ProcessEnv, request: typeof fetch) {
+async function observe(
+  q: Queue,
+  n: Node,
+  parent: number,
+  env: NodeJS.ProcessEnv,
+  request: typeof fetch,
+) {
   const token = reader(env, n.repoId);
   const api = new Rest(token, request);
   const root = `/repos/${n.repo}`;
   if (!("pr" in n)) {
-    const number = "ticket" in n ? n.ticket : q.linkedIssue(identity(q, n));
+    const number = "ticket" in n ? n.ticket : q.linkedIssue(identity(q, n, parent));
     if (!number) return { action: "needs-issue" };
     const repo = object((await api.json(root)).data);
     ok(repo.id === n.repoId && sameName(repo.full_name, n.repo));
@@ -144,6 +194,7 @@ async function observe(q: Queue, n: Node, env: NodeJS.ProcessEnv, request: typeo
     ok(ticket.number === number && !ticket.pull_request);
     return {
       number,
+      ...(n.peer && ticket.state === "open" ? { version: issueVersion(ticket) } : {}),
       action:
         ticket.state === "closed" && ticket.state_reason === "completed"
           ? "completed"
@@ -179,17 +230,94 @@ async function observe(q: Queue, n: Node, env: NodeJS.ProcessEnv, request: typeo
     ? { ...info, action: result.step }
     : { ...info, action: "retarget", review: result.step };
 }
-export async function track(q: Queue, env: NodeJS.ProcessEnv, request: typeof fetch = fetch) {
-  const plan = q.p.linked;
+export async function pilot(q: Queue, env: NodeJS.ProcessEnv, request: typeof fetch = fetch) {
+  ok(!q.stopped());
+  const checked = [];
+  for (const plan of plans(q)) {
+    for (const node of plan.steps) {
+      if (!node.peer) continue;
+      const info = await observe(q, node, plan.issue, env, request);
+      ok("version" in info && info.version && info.number);
+      await dispatch(
+        q,
+        plan.issue,
+        node.peer,
+        node.repoId,
+        info.number,
+        info.version,
+        env,
+        request,
+        () => true,
+        true,
+      );
+      checked.push({ root: plan.issue, step: node.id });
+    }
+  }
+  let figma = false;
+  for (const d of q.p.diagnostics ?? []) {
+    if ("node" in d && typeof d.node === "string" && typeof d.file === "string") {
+      await designNode(q.p, d.file, d.node, env, request);
+      figma = true;
+    }
+  }
+  ok(checked.length || figma);
+  return { checked, figma };
+}
+export async function refreshPlans(
+  q: Queue,
+  env: NodeJS.ProcessEnv,
+  request: typeof fetch = fetch,
+  current: () => boolean = () => true,
+) {
+  const reports = [];
+  for (const plan of plans(q)) {
+    ok(current() && !q.stopped());
+    reports.push(await track(q, env, request, plan.issue, current));
+  }
+  return reports;
+}
+export async function track(
+  q: Queue,
+  env: NodeJS.ProcessEnv,
+  request: typeof fetch = fetch,
+  root?: number,
+  send?: () => boolean,
+) {
+  const plan = plans(q).find((p) => p.issue === (root ?? q.singleRoot()));
   ok(plan && !q.stopped());
-  const previous = q.snapshot();
+  const previous = q.snapshot(plan.issue);
   const done = new Set<string>();
   const steps = [];
   for (const node of plan.steps) {
     const blockedBy = node.needs.filter((k) => !done.has(k));
-    const info = await observe(q, node, env, request).catch(() => ({ action: "unavailable" }));
+    const info = await observe(q, node, plan.issue, env, request).catch(() => ({
+      action: "unavailable",
+    }));
     if (!blockedBy.length && ["merged", "completed"].includes(info.action)) done.add(node.id);
-    steps.push({ id: node.id, repoId: node.repoId, blockedBy, ...info });
+    let delivery: string | undefined;
+    if (node.peer && !blockedBy.length && "version" in info && info.version && info.number) {
+      const last = previous.report?.steps.find((s: { id: string }) => s.id === node.id);
+      if (last?.version === info.version) delivery = last.delivery;
+      if (send && delivery !== "accepted") {
+        try {
+          await dispatch(
+            q,
+            plan.issue,
+            node.peer,
+            node.repoId,
+            info.number,
+            info.version,
+            env,
+            request,
+            send,
+          );
+          delivery = "accepted";
+        } catch {
+          delivery = "failed";
+        }
+      }
+    }
+    steps.push({ id: node.id, repoId: node.repoId, blockedBy, ...info, delivery });
   }
   const status =
     done.size === steps.length
@@ -199,6 +327,7 @@ export async function track(q: Queue, env: NodeJS.ProcessEnv, request: typeof fe
       : steps.some(
             (s) =>
               s.blockedBy.length ||
+              s.delivery === "failed" ||
               [
                 "closed",
                 "unavailable",
@@ -217,6 +346,7 @@ export async function track(q: Queue, env: NodeJS.ProcessEnv, request: typeof fe
     steps,
     gatesPassed: plan.gates.every((k) => done.has(k)),
   };
+  ok(!send || send());
   q.recordSnapshot(previous, report);
   return report;
 }
@@ -228,17 +358,21 @@ export async function prerequisite(
   env: NodeJS.ProcessEnv,
   request: typeof fetch = fetch,
 ): Promise<{ approval?: string; number?: number; preview?: object }> {
+  const parts = id.split("/");
+  ok(parts.length <= 2);
+  const root = parts.length === 2 ? Number(parts.shift()) : q.singleRoot();
+  id = parts[0] ?? "";
   const p = q.p,
-    plan = p.linked,
+    plan = plans(q).find((v) => v.issue === root),
     n = plan?.steps.find((s) => s.id === id);
   ok(plan && n && "create" in n && !q.stopped());
-  const key = identity(q, n);
+  const key = identity(q, n, plan.issue);
   const number = q.linkedIssue(key);
   if (number) return { number };
-  const root = new Rest(reader(env, p.repoId), request);
-  const source = object((await root.json(`/repos/${p.repo}`)).data);
+  const parent = new Rest(reader(env, p.repoId), request);
+  const source = object((await parent.json(`/repos/${p.repo}`)).data);
   ok(source.id === p.repoId && sameName(source.full_name, p.repo));
-  const issue = object((await root.json(`/repos/${p.repo}/issues/${plan.issue}`)).data);
+  const issue = object((await parent.json(`/repos/${p.repo}/issues/${plan.issue}`)).data);
   ok(
     issue.number === plan.issue &&
       issue.state === "open" &&
@@ -248,7 +382,20 @@ export async function prerequisite(
   const path = `/repos/${n.repo}`;
   const target = object((await new Rest(reader(env, n.repoId), request).json(path)).data);
   ok(target.id === n.repoId && sameName(target.full_name, n.repo));
-  const preview = { parent: plan.issue, revision: issue.updated_at, repo: n.repo, ...n.create };
+  if (n.backlink) ok(source.visibility === "public" && target.visibility === "public");
+  const create = n.backlink
+    ? {
+        ...n.create,
+        body: `${n.create.body}\n\nBlocks https://github.com/${p.repo}/issues/${plan.issue}`,
+      }
+    : n.create;
+  const preview = {
+    parent: plan.issue,
+    revision: issue.updated_at,
+    repo: n.repo,
+    ...create,
+    content: digest([create.title, create.body]),
+  };
   const expected = q.sign(digest([key, preview]).slice(0, 32));
   if (approval === undefined) return { approval: expected, preview };
   const token = env[`HEXYBOT_ISSUES_${n.repoId}`];
@@ -259,7 +406,7 @@ export async function prerequisite(
     redirect: "error",
     signal: AbortSignal.timeout(15000),
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify(n.create),
+    body: JSON.stringify(create),
   });
   ok(response.status === 201);
   const created = object(await response.json()).number;

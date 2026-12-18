@@ -8,7 +8,8 @@ import { requireValue as ok, positiveId } from "../github/rest.ts";
 import { chat, type Usage } from "../review.ts";
 import { agentRecovery } from "./agent-session.ts";
 import { dashboard, operator } from "./dashboard.ts";
-import { track } from "./linked.ts";
+import { acceptDispatch } from "./dispatch.ts";
+import { refreshPlans } from "./linked.ts";
 import { type GatewayProfile, tasks } from "./models.ts";
 import type { Policy } from "./policy.ts";
 import type { Job, Queue } from "./queue.ts";
@@ -157,7 +158,8 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
             .end(html);
         return;
       }
-      if (req.method !== "POST" || req.url !== "/github") {
+      const peer = req.url === "/dispatch" && p.acceptDispatch?.length;
+      if (req.method !== "POST" || (!peer && req.url !== "/github")) {
         res.writeHead(404).end();
         return;
       }
@@ -166,17 +168,28 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
         let length = 0;
         for await (const chunk of req) {
           length += chunk.length;
-          ok(length <= 1048576);
+          ok(length <= (peer ? 2048 : 1048576));
           parts.push(chunk);
         }
         ok(current());
-        receive(
-          q,
-          String(req.headers["x-github-event"]),
-          Buffer.concat(parts),
-          String(req.headers["x-hub-signature-256"]),
-          secret,
-        );
+        if (peer)
+          await acceptDispatch(
+            q,
+            Buffer.concat(parts).toString(),
+            String(req.headers["x-hexybot-signature"]),
+            env,
+            () => initial.token("read"),
+            fetch,
+            current,
+          );
+        else
+          receive(
+            q,
+            String(req.headers["x-github-event"]),
+            Buffer.concat(parts),
+            String(req.headers["x-hub-signature-256"]),
+            secret,
+          );
         res.writeHead(202).end();
         drain();
       } catch {
@@ -192,7 +205,7 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
   let tracking: Promise<void> | undefined;
   const refresh = () => {
     if (!p.linked || tracking || stopping || !current() || q.stopped()) return;
-    tracking = track(q, env)
+    tracking = refreshPlans(q, env, fetch, () => !stopping && current())
       .then(() => {})
       .catch(() => {
         console.error("Linked work refresh failed.");

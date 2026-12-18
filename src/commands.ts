@@ -19,7 +19,15 @@ function admin(q: Queue, op?: string, id?: string) {
     case "deliveries":
       return q.deliveries();
     case "linked":
-      return q.snapshot();
+      if (id) {
+        ok(
+          Array.isArray(q.p.linked)
+            ? q.p.linked.some((p) => p.issue === Number(id))
+            : q.p.linked?.issue === Number(id),
+        );
+        return q.snapshot(Number(id));
+      }
+      return Array.isArray(q.p.linked) ? q.p.linked.map((p) => q.snapshot(p.issue)) : q.snapshot();
     case "health":
       return q.health();
     case "redact":
@@ -137,11 +145,19 @@ export async function command(args: string[], staged: boolean) {
       const { gateway } = await import("./automation/gateway.ts");
       return await gateway(q, () => policy(load(config)).revision === p.revision, process.env);
     }
+    if (a === "pilot") {
+      ok(!d);
+      return await (await import("./automation/linked.ts")).pilot(q, process.env);
+    }
     if (a === "track" || a === "prerequisite") {
       const { track, prerequisite } = await import("./automation/linked.ts");
       if (a === "track") {
-        ok(!d);
-        return await track(q, process.env);
+        if (!d && Array.isArray(q.p.linked)) {
+          const reports = [];
+          for (const p of q.p.linked) reports.push(await track(q, process.env, fetch, p.issue));
+          return reports;
+        }
+        return await track(q, process.env, fetch, d ? Number(d) : undefined);
       }
       ok(d);
       const [id, approval, ...rest] = d.split(":");
