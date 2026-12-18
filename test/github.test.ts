@@ -261,8 +261,8 @@ if (process.env.TEST_DIST)
               owner: { id: 41 },
               default_branch: "main",
             });
-          if (target.pathname === "/repos/example/.github/commits/main")
-            return Response.json({ sha: base });
+          if (target.pathname === "/repos/example/.github/git/ref/heads/main")
+            return Response.json({ ref: "refs/heads/main", object: { type: "commit", sha: base } });
           assert.equal(target.pathname, "/repos/example/.github/contents/hexybot.json");
           assert.equal(target.searchParams.get("ref"), base);
           return Response.json({

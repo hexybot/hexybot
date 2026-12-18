@@ -21,6 +21,7 @@ function fixture() {
     path: "src/item.ts",
     owner: "@owner",
     previous: "",
+    status: "modified",
     head: sha,
     edited: false,
     role: "write",
@@ -42,21 +43,22 @@ function fixture() {
           full_name: "org/.github",
           default_branch: "main",
         });
-      case "/repos/org/.github/commits/main":
-        return Response.json({ sha: revision });
+      case "/repos/org/.github/git/ref/heads/main":
+        return Response.json({ ref: "refs/heads/main", object: { type: "commit", sha: revision } });
       case "/repos/org/.github/contents/hexybot.json":
         assert.equal(search, `?ref=${revision}`);
         return file(JSON.stringify({ ownerId: 3, repositories: { "7": state.policy } }));
       case "/repos/org/project":
         return Response.json({ id: 7, owner: { id: 3 }, full_name: repo, default_branch: "main" });
-      case "/repos/org/project/commits/main":
-        return Response.json({ sha: base });
+      case "/repos/org/project/git/ref/heads/main":
+        return Response.json({ ref: "refs/heads/main", object: { type: "commit", sha: base } });
       case "/repos/org/project/pulls/9":
         return Response.json({ ...pull, head: { ...pull.head, sha: state.head } });
       case "/repos/org/project/pulls/9/files":
         return Response.json([
           {
             filename: state.path,
+            status: state.status,
             ...(state.previous ? { previous_filename: state.previous } : {}),
           },
         ]);
@@ -110,6 +112,7 @@ test("only a current direct code owner of every original and changed path can ta
     { role: "read" },
     { edited: true },
     { previous: "private/old" },
+    { status: "renamed" },
     { owner: "@other" },
     { head: "d".repeat(40) },
     { path: ".github/CODEOWNERS" },

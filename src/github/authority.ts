@@ -30,7 +30,10 @@ async function trustedTip(
       /^[\w/-]+$/.test(branch) &&
       !branch.includes(".."),
   );
-  const tip = object(await get(`/commits/${encodeURIComponent(branch)}`)).sha;
+  const ref = object(await get(`/git/ref/heads/${branch}`));
+  const target = object(ref.object);
+  ok(ref.ref === `refs/heads/${branch}` && target.type === "commit");
+  const tip = target.sha;
   ok(typeof tip === "string" && sha.test(tip));
   return { branch, tip };
 }
@@ -166,6 +169,7 @@ export async function authorizeTakeover(
   const paths: string[] = [];
   for (const raw of files) {
     const file = object(raw);
+    ok(file.status !== "renamed" || typeof file.previous_filename === "string");
     for (const path of [
       file.filename,
       ...(file.previous_filename === undefined ? [] : [file.previous_filename]),

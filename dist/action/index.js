@@ -404,7 +404,10 @@ async function trustedTip(get, name, ownerId, repoId) {
   requireValue(
     sameName(r.full_name, name) && object(r.owner).id === ownerId && (!repoId || r.id === repoId) && typeof branch === "string" && /^[\w/-]+$/.test(branch) && !branch.includes("..")
   );
-  const tip = object(await get(`/commits/${encodeURIComponent(branch)}`)).sha;
+  const ref = object(await get(`/git/ref/heads/${branch}`));
+  const target = object(ref.object);
+  requireValue(ref.ref === `refs/heads/${branch}` && target.type === "commit");
+  const tip = target.sha;
   requireValue(typeof tip === "string" && sha.test(tip));
   return { branch, tip };
 }
