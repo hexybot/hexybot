@@ -131,3 +131,12 @@ The last command estimates three rounded runner minutes for three short billable
 The [roadmap](ROADMAP.md) tracks the review preview, live verification and future automation. The [implementation plan](docs/implementation-plan.md) breaks that goal into testable changes.
 
 [Describe a workflow](https://github.com/hexybot/hexybot/issues/new?template=feature.yml) · [Report a bug](https://github.com/hexybot/hexybot/issues/new?template=bug.yml) · [Report a security issue privately](SECURITY.md) · [Brand assets](assets/README.md)
+
+## License
+
+The [HexyBot Attribution License 1.0](LICENSE) permits commercial use,
+modification and redistribution. Retain the license and copyright notice.
+Public or commercially used modified versions must also credit HexyBot in
+their documentation and somewhere users can readily see it. Using HexyBot
+to review a repository does not require adding credit to that repository.
+Third-party components retain their own licenses.

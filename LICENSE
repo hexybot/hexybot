@@ -1,0 +1,39 @@
+HexyBot Attribution License 1.0
+
+Copyright (c) 2026 HexyBot contributors
+
+Permission
+
+Anyone may use, copy, change, combine, publish, distribute, sublicense
+and sell this software and its accompanying documentation (the Software),
+free of charge, and may allow others to do the same, subject to the
+following conditions.
+
+1. Preserve this copyright notice and the full text of this license in
+   every copy or substantial portion of the Software.
+
+2. If you make a modified version of the Software publicly available or
+   use a modified version commercially, including as a hosted service,
+   give visible credit to the original project. Include the following
+   statement in the README or principal documentation and in a location
+   readily accessible to users, such as an About page, CLI help, product
+   website or service listing.
+
+   Based on HexyBot — https://github.com/hexybot/hexybot
+
+   A clickable link to that URL may replace the printed URL. Do not imply
+   that the original project endorses your version.
+
+Running or configuring the unmodified Software does not trigger condition
+2. Projects reviewed or maintained with the Software, and outputs that
+do not contain substantial portions of the Software, do not acquire
+attribution obligations merely because the Software was used.
+
+Disclaimer
+
+The Software is provided as is, without express or implied warranties,
+including warranties of merchantability, fitness for a particular purpose
+and noninfringement. To the extent permitted by applicable law, the authors
+and copyright holders are not liable for claims, damages or other liability
+arising from the Software, its use or other dealings in it, whether in
+contract, tort or otherwise.

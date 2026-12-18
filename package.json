@@ -1,5 +1,6 @@
 {
   "name": "hexybot",
+  "license": "SEE LICENSE IN LICENSE",
   "version": "0.0.0",
   "private": true,
   "description": "Advisory review of staged changes and GitHub pull requests",
