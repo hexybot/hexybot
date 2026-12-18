@@ -7,8 +7,25 @@ export async function offline(cwd: string, eventName: string, event: unknown, he
   const sha = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/;
   ok(sha.test(head));
   let base: unknown;
-  if (eventName === "pull_request") base = object(object(object(event).pull_request).base).sha;
-  else if (eventName === "push") base = object(event).before;
+  if (eventName === "pull_request") {
+    const reportedBase = object(object(object(event).pull_request).base).sha;
+    ok(typeof reportedBase === "string" && sha.test(reportedBase));
+    // GitHub regenerates the synthetic merge when the base advances. The
+    // webhook payload can still name the older base.
+    const commit = execFileSync("git", ["cat-file", "commit", head], {
+      cwd,
+      encoding: "utf8",
+      maxBuffer: 1024 * 1024,
+      stdio: "pipe",
+    });
+    const parents =
+      commit
+        .split("\n\n", 1)[0]
+        ?.split("\n")
+        .filter((line) => line.startsWith("parent "))
+        .map((line) => line.slice(7)) ?? [];
+    base = parents.length === 2 ? parents[0] : reportedBase;
+  } else if (eventName === "push") base = object(event).before;
   else if (eventName === "workflow_dispatch")
     base = execFileSync("git", ["rev-parse", "--verify", `${head}^1`], {
       cwd,

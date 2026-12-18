@@ -867,8 +867,18 @@ async function offline(cwd, eventName, event, head) {
   const sha2 = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/;
   requireValue(sha2.test(head));
   let base;
-  if (eventName === "pull_request") base = object(object(object(event).pull_request).base).sha;
-  else if (eventName === "push") base = object(event).before;
+  if (eventName === "pull_request") {
+    const reportedBase = object(object(object(event).pull_request).base).sha;
+    requireValue(typeof reportedBase === "string" && sha2.test(reportedBase));
+    const commit = execFileSync2("git", ["cat-file", "commit", head], {
+      cwd,
+      encoding: "utf8",
+      maxBuffer: 1024 * 1024,
+      stdio: "pipe"
+    });
+    const parents = commit.split("\n\n", 1)[0]?.split("\n").filter((line) => line.startsWith("parent ")).map((line) => line.slice(7)) ?? [];
+    base = parents.length === 2 ? parents[0] : reportedBase;
+  } else if (eventName === "push") base = object(event).before;
   else if (eventName === "workflow_dispatch")
     base = execFileSync2("git", ["rev-parse", "--verify", `${head}^1`], {
       cwd,

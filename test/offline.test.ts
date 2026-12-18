@@ -65,3 +65,44 @@ test("self-review reads committed changes, hides source and credentials and pins
     assert.equal(readFileSync(out, "utf8").trim(), summary.trim());
   }
 });
+
+test("offline review uses the PR merge commit's first parent when the base advanced", async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "hexy-merge-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        ...args,
+      ],
+      { cwd, encoding: "utf8", stdio: "pipe" },
+    ).trim();
+  git("init", "-q", "-b", "main");
+  git("commit", "--allow-empty", "-qm", "base");
+  const oldBase = git("rev-parse", "HEAD");
+  git("switch", "-c", "fixture");
+  writeFileSync(join(cwd, "candidate.ts"), "if (count = 0) run();\n");
+  git("add", ".");
+  git("commit", "-qm", "add candidate");
+  git("switch", "main");
+  writeFileSync(join(cwd, "base-only.ts"), "if (count = 0) run();\n");
+  git("add", ".");
+  git("commit", "-qm", "advance base");
+  const currentBase = git("rev-parse", "HEAD");
+  git("merge", "--no-ff", "fixture", "-m", "PR merge");
+  const summary = await offline(
+    cwd,
+    "pull_request",
+    { pull_request: { base: { sha: oldBase } } },
+    git("rev-parse", "HEAD"),
+  );
+  assert.match(summary, new RegExp(currentBase.slice(0, 12)));
+  assert.match(summary, /candidate\.ts:1/);
+  assert.doesNotMatch(summary, /base-only\.ts/);
+});
