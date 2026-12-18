@@ -37,7 +37,7 @@ const pull = {
 };
 const auth = { number: 7, commentId: 23, head, base };
 
-function fixture() {
+function fixture(appId?: number) {
   let posts = 0;
   const state = {
     pull,
@@ -47,10 +47,14 @@ function fixture() {
     comments: [] as unknown[],
     afterFiles: () => {},
   };
-  const client = new GitHub("synthetic", async (input, init) => {
+  const wire: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
     assert.equal(url.origin, "https://api.github.com");
     assert.equal(init?.redirect, "error");
+    assert.equal(
+      new Headers(init?.headers).get("authorization"),
+      appId && init?.method === "POST" ? "Bearer app-token" : "Bearer synthetic",
+    );
     const path = url.pathname.replace(`/repos/${repo}`, "");
     switch (path) {
       case "/collaborators/maintainer/permission":
@@ -68,7 +72,12 @@ function fixture() {
           const { body } = JSON.parse(String(init.body));
           state.comments.push({
             body,
-            user: { login: "github-actions[bot]", type: "Bot", id: 41898282 },
+            user: {
+              login: appId ? "hexybot[bot]" : "github-actions[bot]",
+              type: "Bot",
+              id: 41898282,
+            },
+            ...(appId && { performed_via_github_app: { id: appId } }),
           });
           throw new Error("synthetic connection loss after commit");
         }
@@ -76,7 +85,12 @@ function fixture() {
       default:
         throw new Error("unexpected mocked request");
     }
-  });
+  };
+  const client = new GitHub(
+    "synthetic",
+    wire,
+    appId ? { id: appId, token: async () => "app-token" } : undefined,
+  );
   return { state, client, posts: () => posts };
 }
 
@@ -251,3 +265,15 @@ if (process.env.TEST_DIST)
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+test("publishes with the App token and confirms a lost response without posting twice", async () => {
+  const { client, posts, state } = fixture(123);
+  state.comments.push({
+    user: { login: "other[bot]", type: "Bot" },
+    performed_via_github_app: { id: 456 },
+    body: `forged\n\n<!-- hexybot-review:23:${head}:${base} -->`,
+  });
+  await client.publish(ctx, auth, "Review");
+  await client.publish(ctx, auth, "Review");
+  assert.equal(posts(), 1);
+});

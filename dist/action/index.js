@@ -1,6 +1,46 @@
 // src/action.ts
 import { appendFileSync, readFileSync } from "node:fs";
 
+// src/github/app.ts
+import { sign } from "node:crypto";
+
+// src/connectors/http.ts
+var limit = 262144;
+function parse(value) {
+  try {
+    return JSON.parse(value);
+  } catch {
+    throw new Error("Invalid connector JSON");
+  }
+}
+async function* chunks(response) {
+  const reader = response.body?.getReader();
+  if (!reader) return;
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let bytes = 0;
+  try {
+    for (; ; ) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > limit) throw new Error();
+      yield decoder.decode(value, { stream: true });
+    }
+    yield decoder.decode();
+  } catch {
+    throw new Error("Connector response exceeded limits or could not be read");
+  } finally {
+    void reader.cancel().catch(() => {
+    });
+    reader.releaseLock();
+  }
+}
+async function json(response) {
+  let body = "";
+  for await (const chunk of chunks(response)) body += chunk;
+  return parse(body);
+}
+
 // src/transient.ts
 var TransientRequestError = class extends Error {
 };
@@ -77,6 +117,48 @@ var Rest = class {
     }
   }
 };
+
+// src/github/app.ts
+async function mintAppToken(appId, installation, repoId, pem, permissions, request = fetch) {
+  requireValue(positiveId(appId) && positiveId(installation) && positiveId(repoId) && pem.length > 0);
+  const now = Math.floor(Date.now() / 1e3);
+  const encode2 = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const unsigned = encode2({ alg: "RS256", typ: "JWT" }) + "." + encode2({ iat: now - 60, exp: now + 480, iss: String(appId) });
+  const jwt = `${unsigned}.${sign("RSA-SHA256", Buffer.from(unsigned), pem).toString("base64url")}`;
+  const response = await request(
+    `https://api.github.com/app/installations/${installation}/access_tokens`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${jwt}`,
+        Accept: "application/vnd.github+json",
+        "Content-Type": "application/json",
+        "X-GitHub-Api-Version": "2022-11-28"
+      },
+      body: JSON.stringify({ repository_ids: [repoId], permissions }),
+      redirect: "error",
+      signal: AbortSignal.timeout(15e3)
+    }
+  );
+  requireValue(response.status === 201);
+  const result = object(await json(response));
+  requireValue(typeof result.token === "string" && result.token.length > 0);
+  return result.token;
+}
+async function revokeAppToken(token, request = fetch) {
+  const response = await request("https://api.github.com/installation/token", {
+    method: "DELETE",
+    redirect: "error",
+    signal: AbortSignal.timeout(1e4),
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28"
+    }
+  });
+  await response.body?.cancel();
+  requireValue(response.status === 204);
+}
 
 // src/review.ts
 import { randomUUID } from "node:crypto";
@@ -287,14 +369,14 @@ function chat(config, key, request = fetch) {
       });
       checkTransientStatus(response.status);
       if (!response.ok || !response.body) throw new Error();
-      const chunks = [];
+      const chunks2 = [];
       let length = 0;
       for await (const chunk of response.body) {
         length += chunk.length;
         if (length > 256 * 1024) throw new Error();
-        chunks.push(chunk);
+        chunks2.push(chunk);
       }
-      const choice = JSON.parse(Buffer.concat(chunks).toString("utf8")).choices?.[0];
+      const choice = JSON.parse(Buffer.concat(chunks2).toString("utf8")).choices?.[0];
       if (choice?.finish_reason !== "stop" || choice.message?.refusal || typeof choice.message?.content !== "string")
         throw new Error();
       return choice.message.content;
@@ -384,8 +466,12 @@ function rawFile(value) {
 }
 var GitHub = class {
   rest;
-  constructor(token, request = fetch) {
-    this.rest = new Rest(token, request);
+  request;
+  app;
+  constructor(token, privateRequest = fetch, app) {
+    this.request = privateRequest;
+    this.app = app;
+    this.rest = new Rest(token, privateRequest);
   }
   async authorize(ctx) {
     try {
@@ -458,7 +544,7 @@ var GitHub = class {
         const comment = object(value);
         if (!comment.user) continue;
         const user = object(comment.user);
-        if (user.login === "github-actions[bot]" && user.type === "Bot" && typeof comment.body === "string" && comment.body.endsWith(`
+        if ((user.login === "github-actions[bot]" || this.app && comment.performed_via_github_app && object(comment.performed_via_github_app).id === this.app.id) && user.type === "Bot" && typeof comment.body === "string" && comment.body.endsWith(`
 
 ${marker}`)) {
           return true;
@@ -480,7 +566,8 @@ ${marker}`)) {
 ${marker}`;
     requireValue(Buffer.byteLength(markedBody, "utf8") <= 65536);
     try {
-      const { data } = await this.rest.json(path, { body: markedBody });
+      const writer = this.app ? new Rest(await this.app.token(), this.request) : this.rest;
+      const { data } = await writer.json(path, { body: markedBody });
       requireValue(positiveId(object(data).id));
     } catch {
       if (!await this.alreadyPublished(path, marker)) {
@@ -502,7 +589,7 @@ function committedFiles(cwd, base, head) {
   return collect(cwd, [base, head]);
 }
 function collect(cwd, revisions) {
-  const diff = (args, limit2 = 4 * 1024 * 1024) => execFileSync(
+  const diff = (args, limit3 = 4 * 1024 * 1024) => execFileSync(
     "git",
     [
       "-c",
@@ -525,7 +612,7 @@ function collect(cwd, revisions) {
       env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1" },
       stdio: "pipe",
       timeout: 1e4,
-      maxBuffer: limit2
+      maxBuffer: limit3
     }
   );
   const names = diff(["--raw", "-z", "--"]).toString("utf8").split("\0");
@@ -573,7 +660,7 @@ function collect(cwd, revisions) {
 }
 
 // src/quality/map.ts
-var limit = 64 * 1024;
+var limit2 = 64 * 1024;
 
 // src/quality/index.ts
 var chunkLimit = 2048;
@@ -610,8 +697,8 @@ function object2(value) {
   }
   return value;
 }
-function array(value, limit2) {
-  if (!Array.isArray(value) || value.length > limit2) throw new Error("Invalid diagnostics array");
+function array(value, limit3) {
+  if (!Array.isArray(value) || value.length > limit3) throw new Error("Invalid diagnostics array");
   return value;
 }
 function addedRows(patch) {
@@ -628,7 +715,7 @@ function addedRows(patch) {
   return rows;
 }
 function buildContext(evidence) {
-  const chunks = [];
+  const chunks2 = [];
   let bytes = 2;
   let selected = 0;
   for (const [path, rows] of evidence) {
@@ -641,16 +728,16 @@ function buildContext(evidence) {
         candidate = { path, rows: [row] };
       }
       const size = Buffer.byteLength(JSON.stringify(candidate));
-      const delta = chunk.rows.length ? size - Buffer.byteLength(JSON.stringify(chunk)) : size + Number(chunks.length > 0);
+      const delta = chunk.rows.length ? size - Buffer.byteLength(JSON.stringify(chunk)) : size + Number(chunks2.length > 0);
       if (size > chunkLimit || bytes + delta > budget) continue;
-      if (chunk.rows.length) chunks.pop();
-      chunks.push(candidate);
+      if (chunk.rows.length) chunks2.pop();
+      chunks2.push(candidate);
       chunk = candidate;
       bytes += delta;
       selected++;
     }
   }
-  return { chunks, bytes, budget, selected };
+  return { chunks: chunks2, bytes, budget, selected };
 }
 function importDiagnostics(input, current, evidence) {
   const data = object2(input);
@@ -847,6 +934,22 @@ function required(key) {
 }
 async function main() {
   const step = required("INPUT_PHASE");
+  const appId = process.env.HEXYBOT_APP_ID;
+  async function mint(repoId) {
+    return mintAppToken(
+      Number(appId),
+      Number(required("HEXYBOT_INSTALLATION_ID")),
+      repoId,
+      required("HEXYBOT_APP_PRIVATE_KEY"),
+      { issues: "write" }
+    );
+  }
+  if (step === "app-check") {
+    if (required("GITHUB_EVENT_NAME") !== "workflow_dispatch") throw new Error();
+    await revokeAppToken(await mint(Number(required("GITHUB_REPOSITORY_ID"))));
+    console.log("HexyBot minted and revoked a repository-scoped App token.");
+    return;
+  }
   const event = JSON.parse(readFileSync(required("GITHUB_EVENT_PATH"), "utf8"));
   if (step === "offline") {
     const summary = await offline(
@@ -881,13 +984,27 @@ async function main() {
     appendFileSync(required("GITHUB_OUTPUT"), `report=${report}
 `);
   } else if (step === "prepare" || step === "publish") {
-    const api = new GitHub(required("INPUT_GITHUB-TOKEN"));
+    let appToken;
+    const app = step === "publish" && appId ? {
+      id: Number(appId),
+      token: async () => appToken ??= await mint(Number(object(event.repository).id))
+    } : void 0;
+    const api = new GitHub(required("INPUT_GITHUB-TOKEN"), fetch, app);
     if (step === "prepare") {
       const packet = await phase({ ...run, step, api });
       appendFileSync(required("GITHUB_OUTPUT"), `key=${config.secret}
 packet=${packet}
 `);
-    } else await phase({ ...run, step, api, report: required("INPUT_REPORT") });
+    } else {
+      try {
+        await phase({ ...run, step, api, report: required("INPUT_REPORT") });
+      } finally {
+        if (appToken)
+          await revokeAppToken(appToken).catch(
+            () => console.warn("App token revocation could not be confirmed. The token will expire.")
+          );
+      }
+    }
   } else throw new Error();
 }
 try {

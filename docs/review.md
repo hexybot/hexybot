@@ -87,3 +87,9 @@ A zero finding count applies only to the reviewed lines. No repository-wide reas
 The test suite uses synthetic repositories, mocked providers and simulated GitHub requests. Test with a disposable private PR and an approved low-budget account before broader rollout. Report failures without sharing raw credentials or private diffs.
 
 HexyBot uses its offline Action in its own Checks workflow. The job summary reports the committed JavaScript and TypeScript changes it scanned and any exclusions. Maintainers can request a separate AI review on an eligible PR.
+
+### Publish as a GitHub App
+
+The review workflow runs on GitHub-hosted runners. Keep the App webhook disabled for this setup. Install an App you administer on the target repository with Issues write permissions. Set the Actions variables `HEXYBOT_APP_ID` and `HEXYBOT_INSTALLATION_ID`, and the Actions secret `HEXYBOT_APP_PRIVATE_KEY`. Only the publish step receives the key. It mints a token for issue comments on the current repository after rechecking the review, then revokes the token. Keep the workflow and default branch under trusted maintainer control.
+
+In HexyBot’s repository, run **HexyBot App credentials** from the default branch to check token issuance and revocation. This check makes no model calls and posts no comments. A real PR review remains an explicit maintainer command.

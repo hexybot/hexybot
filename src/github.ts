@@ -64,9 +64,17 @@ function rawFile(value: unknown): RawFile {
 
 export class GitHub {
   private readonly rest: Rest;
+  private readonly request: typeof fetch;
+  private readonly app?: { id: number; token: () => Promise<string> };
 
-  constructor(token: string, request: typeof fetch = fetch) {
-    this.rest = new Rest(token, request);
+  constructor(
+    token: string,
+    privateRequest: typeof fetch = fetch,
+    app?: { id: number; token: () => Promise<string> },
+  ) {
+    this.request = privateRequest;
+    this.app = app;
+    this.rest = new Rest(token, privateRequest);
   }
 
   async authorize(ctx: Context): Promise<Authorization> {
@@ -178,7 +186,10 @@ export class GitHub {
         if (!comment.user) continue;
         const user = object(comment.user);
         if (
-          user.login === "github-actions[bot]" &&
+          (user.login === "github-actions[bot]" ||
+            (this.app &&
+              comment.performed_via_github_app &&
+              object(comment.performed_via_github_app).id === this.app.id)) &&
           user.type === "Bot" &&
           typeof comment.body === "string" &&
           comment.body.endsWith(`\n\n${marker}`)
@@ -201,7 +212,8 @@ export class GitHub {
     const markedBody = `${body}\n\n${marker}`;
     requireValue(Buffer.byteLength(markedBody, "utf8") <= 65_536);
     try {
-      const { data } = await this.rest.json(path, { body: markedBody });
+      const writer = this.app ? new Rest(await this.app.token(), this.request) : this.rest;
+      const { data } = await writer.json(path, { body: markedBody });
       requireValue(positiveId(object(data).id));
     } catch {
       if (!(await this.alreadyPublished(path, marker))) {

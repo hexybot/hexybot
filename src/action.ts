@@ -1,4 +1,5 @@
 import { appendFileSync, readFileSync } from "node:fs";
+import { mintAppToken, revokeAppToken } from "./github/app.ts";
 import { object } from "./github/rest.ts";
 import { GitHub } from "./github.ts";
 import { offline } from "./offline.ts";
@@ -14,6 +15,22 @@ function required(key: string) {
 
 async function main() {
   const step = required("INPUT_PHASE");
+  const appId = process.env.HEXYBOT_APP_ID;
+  async function mint(repoId: number) {
+    return mintAppToken(
+      Number(appId),
+      Number(required("HEXYBOT_INSTALLATION_ID")),
+      repoId,
+      required("HEXYBOT_APP_PRIVATE_KEY"),
+      { issues: "write" },
+    );
+  }
+  if (step === "app-check") {
+    if (required("GITHUB_EVENT_NAME") !== "workflow_dispatch") throw new Error();
+    await revokeAppToken(await mint(Number(required("GITHUB_REPOSITORY_ID"))));
+    console.log("HexyBot minted and revoked a repository-scoped App token.");
+    return;
+  }
   const event = JSON.parse(readFileSync(required("GITHUB_EVENT_PATH"), "utf8"));
   if (step === "offline") {
     const summary = await offline(
@@ -47,11 +64,28 @@ async function main() {
     const report = await phase({ ...run, step, engine, packet: required("INPUT_PACKET") });
     appendFileSync(required("GITHUB_OUTPUT"), `report=${report}\n`);
   } else if (step === "prepare" || step === "publish") {
-    const api = new GitHub(required("INPUT_GITHUB-TOKEN"));
+    let appToken: string | undefined;
+    const app =
+      step === "publish" && appId
+        ? {
+            id: Number(appId),
+            token: async () => (appToken ??= await mint(Number(object(event.repository).id))),
+          }
+        : undefined;
+    const api = new GitHub(required("INPUT_GITHUB-TOKEN"), fetch, app);
     if (step === "prepare") {
       const packet = await phase({ ...run, step, api });
       appendFileSync(required("GITHUB_OUTPUT"), `key=${config.secret}\npacket=${packet}\n`);
-    } else await phase({ ...run, step, api, report: required("INPUT_REPORT") });
+    } else {
+      try {
+        await phase({ ...run, step, api, report: required("INPUT_REPORT") });
+      } finally {
+        if (appToken)
+          await revokeAppToken(appToken).catch(() =>
+            console.warn("App token revocation could not be confirmed. The token will expire."),
+          );
+      }
+    }
   } else throw new Error();
 }
 
