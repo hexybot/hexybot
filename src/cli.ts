@@ -27,7 +27,7 @@ const help = `HexyBot · advisory review
   hexybot connect ticket|webhook|mcp CONFIG.json INPUT.json
   hexybot gateway POLICY.json STATE.sqlite
   hexybot gateway POLICY_DIRECTORY DATA_DIRECTORY
-  hexybot admin pilot|track|linked|prerequisite|deliveries|health|redact|config|status|cost|pending|cancel|retry|restart|pause|resume|export|rollback|delete POLICY.json STATE.sqlite [ID]
+  hexybot admin add-plan|plans|pilot|track|linked|prerequisite|deliveries|health|redact|config|status|cost|pending|cancel|retry|restart|pause|resume|export|rollback|delete POLICY.json STATE.sqlite [ID]
   hexybot orchestration SETTINGS.json [--github]
   hexybot models pi/PROVIDER
   hexybot preflight
@@ -111,14 +111,19 @@ async function main() {
       console.log(JSON.stringify(preview(routes(config, mode))));
       return 0;
     }
+    const { codex, account } = await import("./codex.ts");
+    const menu = routes(config, mode);
+    const connected =
+      menu.plans.some((p) => p.members.some((m) => m.subscription)) || menu.planner?.subscription;
+    const signedIn = connected && (await account("status").catch(() => undefined)) === "connected";
     console.log(
       JSON.stringify(
         await dispatch(
           config,
           mode,
           input,
-          (p) => chat(p, process.env[p.secret] ?? ""),
-          (p) => !!process.env[p.secret]?.trim(),
+          (p) => (p.subscription ? codex(p.model) : chat(p, process.env[p.secret] ?? "")),
+          (p) => (p.subscription ? !!signedIn : !!process.env[p.secret]?.trim()),
           readPersonality(process.env.HEXYBOT_PERSONALITY || undefined),
         ),
       ),

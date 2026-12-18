@@ -35,7 +35,10 @@ gate a root draft, create an operator-approved prerequisite, select
 and [route task feedback](docs/gateway.md#route-and-track-feedback).
 [Multiple plans and signed cross-repository dispatch](docs/gateway.md#multiple-plans-and-automatic-dispatch),
 public prerequisite backlinks and [native Figma renewal](docs/gateway.md#native-figma-authorization)
-have synthetic coverage. Live integration pilots remain open.
+have synthetic coverage. The gateway supports stored plans, owner-selected
+templates, webhook refreshes, shared dependency reads and automatic archival.
+Tracking, write and estimated model budgets have local tests. Live integration
+pilots and load testing at the upper settings remain open.
 
 ## Next verification gates
 

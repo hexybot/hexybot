@@ -26,7 +26,7 @@ import { checkScan, codeEngine, fixLine } from "./code-fix.ts";
 import { contextFor } from "./context.ts";
 import { issueVersion as version } from "./dispatch.ts";
 import { indexFor, knowledge } from "./knowledge.ts";
-import { plans, track } from "./linked.ts";
+import { hint, plans, track } from "./linked.ts";
 import { isTask, type Task } from "./models.ts";
 import { deliver, statusText } from "./notifications.ts";
 import { proposalText } from "./proposal.ts";
@@ -75,6 +75,15 @@ export function receive(q: Queue, event: string, body: Buffer, signature: string
   ) {
     q.stop();
     return;
+  }
+  if (
+    event === "issues" ||
+    event === "pull_request" ||
+    event.startsWith("pull_request_review") ||
+    ["check_run", "check_suite", "status", "push"].includes(event)
+  ) {
+    hint(q, event, data);
+    if (event === "issues" && object(data.repository).id !== q.p.repoId) return;
   }
   if (q.p.githubIssues === false) return;
   if (event !== "issues" && event !== "issue_comment") return;
@@ -234,7 +243,15 @@ async function execute(q: Queue, job: Job, deps: Deps) {
   const { p } = q,
     input = job.payload,
     number = input.number,
-    request = deps.request ?? fetch;
+    request: typeof fetch = (url, init) => {
+      if (
+        init?.method &&
+        ["POST", "PATCH", "PUT", "DELETE"].includes(init.method) &&
+        String(url).startsWith("https://api.github.com/repos/")
+      )
+        q.writeAttempt();
+      return (deps.request ?? fetch)(url, init);
+    };
   const guard = () => {
     q.guard(job);
     ok(deps.current?.() ?? true);
@@ -380,10 +397,11 @@ async function execute(q: Queue, job: Job, deps: Deps) {
     }
     await checkOwnership(issue);
   }
-  const gated =
-    job.kind === "draft" && plans(q).find((plan) => plan.issue === number)?.gates.length;
+  const linked = job.kind === "draft" ? plans(q).find((plan) => plan.issue === number) : undefined;
+  if (job.kind === "draft" && !linked) ok(!q.stalePlan(number));
+  const gated = linked?.gates.length;
   if (gated && !(await track(q, deps.env ?? {}, request, number)).gatesPassed) {
-    q.defer(job);
+    q.defer(job, Date.now() + p.tracking.activeSeconds * 1000, true);
     return;
   }
   const recheck = async () => {
