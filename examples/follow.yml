@@ -11,6 +11,8 @@ on:
     types: [completed]
   pull_request_review:
     types: [submitted, dismissed]
+  pull_request_review_comment:
+    types: [created]
   issue_comment:
     types: [created]
 
@@ -26,9 +28,23 @@ jobs:
       contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
       vars.HEXYBOT_FOLLOW != '' &&
       (github.event_name == 'workflow_dispatch' ||
-       (github.event_name == 'pull_request_review' && github.event.pull_request.state == 'open') ||
-       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
-        github.event.workflow_run.pull_requests[0].number && !github.event.workflow_run.pull_requests[1].number) ||
+       (fromJSON(vars.HEXYBOT_FOLLOW).repoId == github.repository_id &&
+        ((contains(fromJSON('["pull_request_review","pull_request_review_comment"]'), github.event_name) &&
+          github.event.pull_request.state == 'open' &&
+          github.event.pull_request.head.repo.id == github.repository_id &&
+          github.event.pull_request.base.ref == github.event.repository.default_branch &&
+          (contains(fromJSON(vars.HEXYBOT_FOLLOW).owners, github.event.sender.id) ||
+           contains(fromJSON(vars.HEXYBOT_FOLLOW).reviewers, github.event.sender.id)) &&
+          (contains(fromJSON(vars.HEXYBOT_FOLLOW).tracked || fromJSON('[]'), github.event.pull_request.number) ||
+           (github.event.pull_request.user.type == 'Bot' &&
+            github.event.pull_request.user.id == fromJSON(vars.HEXYBOT_FOLLOW).author &&
+            startsWith(github.event.pull_request.head.ref, 'hexybot/draft-')))) ||
+         (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+          github.event.workflow_run.pull_requests[0].number && !github.event.workflow_run.pull_requests[1].number &&
+          github.event.workflow_run.head_repository.id == github.repository_id &&
+          (contains(fromJSON(vars.HEXYBOT_FOLLOW).tracked || fromJSON('[]'), github.event.workflow_run.pull_requests[0].number) ||
+           (fromJSON(vars.HEXYBOT_FOLLOW).author &&
+            startsWith(github.event.workflow_run.pull_requests[0].head.ref, 'hexybot/draft-')))))) ||
        (github.event.issue.pull_request && vars.HEXYBOT_REVIEW_MODE == 'external' &&
         github.event.comment.body == '@hexybot handle' &&
         contains(fromJSON('["MEMBER","OWNER","COLLABORATOR"]'), github.event.comment.author_association)))
@@ -41,7 +57,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: 78270f7d8a2565a65d0deb123c7c10d728ca71fb
+          ref: 3e0eb3555380dc77799bea356c6ac3db1b15c9de
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
