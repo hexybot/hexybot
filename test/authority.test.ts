@@ -130,6 +130,9 @@ test("takeover waits without writing and only merges a green protected approved 
   const { takeover } = await import("../src/takeover.ts");
   for (const mode of [
     "wait",
+    "feedback",
+    "sync",
+    "request",
     "readonly",
     "merge",
     "lost",
@@ -141,11 +144,27 @@ test("takeover waits without writing and only merges a green protected approved 
   ]) {
     const f = fixture();
     f.state.policy.merge = mode !== "readonly";
-    Object.assign(f.state.policy, { repair: mode === "repair" });
+    Object.assign(f.state.policy, {
+      repair: ["repair", "sync", "request", "feedback"].includes(mode),
+    });
     let written = 0,
       repairs = 0;
     const request: typeof fetch = async (url, init) => {
       const path = new URL(String(url)).pathname;
+      if (path.endsWith("/update-branch") || path.endsWith("/requested_reviewers")) {
+        assert.deepEqual(
+          JSON.parse(String(init?.body)),
+          mode === "sync" ? { expected_head_sha: sha } : { reviewers: ["peer"] },
+        );
+        assert.equal(init?.method, mode === "sync" ? "PUT" : "POST");
+        written++;
+        return Response.json({}, { status: mode === "sync" ? 202 : 201 });
+      }
+      if (path.endsWith("/collaborators/peer/permission"))
+        return Response.json({
+          user: { id: 33, type: "User", login: "peer" },
+          permission: "write",
+        });
       if (init?.method === "PUT") {
         assert.equal(path, "/repos/org/project/pulls/9/merge");
         assert.deepEqual(JSON.parse(String(init.body)), { sha, merge_method: "squash" });
@@ -163,13 +182,13 @@ test("takeover waits without writing and only merges a green protected approved 
             : {}),
           draft: false,
           mergeable: true,
-          mergeable_state: "clean",
+          mergeable_state: mode === "sync" ? "behind" : "clean",
           requested_reviewers: mode === "pending" ? [person] : [],
           requested_teams: [],
         });
       if (path.endsWith("/reviews"))
         return Response.json(
-          mode === "wait"
+          mode === "wait" || mode === "request"
             ? []
             : [
                 { commit_id: sha, user: { type: "User", id: 33 }, state: "APPROVED" },
@@ -178,7 +197,21 @@ test("takeover waits without writing and only merges a green protected approved 
                   : []),
               ],
         );
-      if (path.endsWith("/comments")) return Response.json([]);
+      if (path.endsWith("/comments"))
+        return Response.json(
+          mode === "feedback"
+            ? [
+                {
+                  commit_id: sha,
+                  user: { type: "User", id: 33 },
+                  path: "src/item.ts",
+                  line: 4,
+                  side: "RIGHT",
+                  body: "check empty input",
+                },
+              ]
+            : [],
+        );
       if (path.endsWith("/check-runs"))
         return Response.json({
           total_count: 1,
@@ -204,13 +237,16 @@ test("takeover waits without writing and only merges a green protected approved 
         disabled: [],
         request,
         rules: { owners: [33], approvals: 1, reviewers: [], checks: [{ app: 17, name: "CI" }] },
+        inlineFeedback: mode === "feedback",
+        sync: mode === "sync",
+        requestReviewers: mode === "request" ? ["peer"] : undefined,
         merge: true,
         write: async () => {
           if (mode === "revoked") f.state.role = "read";
           return "write";
         },
         repair: async (_task, authorize, goal) => {
-          assert.match(goal, /CI.*failure/);
+          assert.match(goal, mode === "feedback" ? /empty input/ : /CI.*failure/);
           await authorize();
           repairs++;
           return "draft";
@@ -221,18 +257,22 @@ test("takeover waits without writing and only merges a green protected approved 
     else
       assert.equal(
         (await run()).step,
-        mode === "wait"
-          ? "wait-owners"
-          : mode === "readonly"
-            ? "ready-for-human"
-            : mode === "repair"
-              ? "repair-draft"
-              : mode === "lost"
-                ? "merged-unconfirmed-actor"
-                : "merged",
+        mode === "sync"
+          ? "sync-requested"
+          : mode === "request"
+            ? "review-requested"
+            : mode === "wait"
+              ? "wait-owners"
+              : mode === "readonly"
+                ? "ready-for-human"
+                : ["repair", "feedback"].includes(mode)
+                  ? "repair-draft"
+                  : mode === "lost"
+                    ? "merged-unconfirmed-actor"
+                    : "merged",
       );
-    assert.equal(written, mode === "merge" || mode === "lost" ? 1 : 0);
-    assert.equal(repairs, mode === "repair" ? 1 : 0);
+    assert.equal(written, ["merge", "lost", "request", "sync"].includes(mode) ? 1 : 0);
+    assert.equal(repairs, ["repair", "feedback"].includes(mode) ? 1 : 0);
   }
 });
 

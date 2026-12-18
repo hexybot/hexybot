@@ -17,6 +17,9 @@ type Options = {
   merge: boolean;
   active?: () => Promise<void>;
   write: () => Promise<string>;
+  inlineFeedback?: boolean;
+  sync?: boolean;
+  requestReviewers?: string[];
   refresh?: boolean;
   repair?: (
     task: Task,
@@ -59,6 +62,73 @@ export async function takeover(input: Options) {
     return result.step;
   };
   const step = await status();
+  if (task.access.repair && (input.sync || (step === "wait-owners" && input.requestReviewers))) {
+    const pull = object(await get(path));
+    ok(object(pull.head).sha === task.head && object(pull.base).sha === task.base);
+    const send = async (sync: boolean, reviewers: string[]) => {
+      const token = await input.write();
+      ok(token && (await status()) === step);
+      await recheck();
+      const response = await request(
+        `https://api.github.com${path}/${sync ? "update-branch" : "requested_reviewers"}`,
+        {
+          method: sync ? "PUT" : "POST",
+          redirect: "error",
+          signal: AbortSignal.timeout(15000),
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+            Accept: "application/vnd.github+json",
+          },
+          body: JSON.stringify(sync ? { expected_head_sha: task.head } : { reviewers }),
+        },
+      );
+      await response.body?.cancel();
+      ok(response.status === (sync ? 202 : 201));
+    };
+    if (input.sync && pull.mergeable === true && pull.mergeable_state === "behind") {
+      await send(true, []);
+      return { step: "sync-requested" };
+    }
+    if (
+      input.requestReviewers &&
+      step === "wait-owners" &&
+      pull.draft === false &&
+      pull.mergeable_state === "clean"
+    ) {
+      const pending = pull.requested_reviewers;
+      const previous = await get(`${path}/reviews?per_page=100`);
+      ok(
+        Array.isArray(pending) &&
+          Array.isArray(previous) &&
+          Array.isArray(input.requestReviewers) &&
+          input.requestReviewers.length <= 5,
+      );
+      const names = new Map<number, string>();
+      for (const name of input.requestReviewers) {
+        ok(typeof name === "string" && /^[a-zA-Z0-9-]{1,39}$/.test(name));
+        const permission = object(await get(`${root}/collaborators/${name}/permission`));
+        const user = object(permission.user);
+        ok(
+          user.type === "User" &&
+            positiveId(user.id) &&
+            user.login === name &&
+            independent.owners.includes(user.id) &&
+            user.id !== object(pull.user).id &&
+            ["admin", "maintain", "write"].includes(String(permission.permission)),
+        );
+        if (
+          !pending.some((u) => u.id === user.id) &&
+          !previous.some((r) => r.commit_id === task.head && r.user?.id === user.id)
+        )
+          names.set(user.id, name);
+      }
+      if (names.size) {
+        await send(false, [...names.values()]);
+        return { step: "review-requested" };
+      }
+    }
+  }
   if (input.refresh && input.repair && task.access.repair) {
     const stale = async () => {
       const pull = object(await get(path));
@@ -108,7 +178,12 @@ export async function takeover(input: Options) {
       return { step: "replacement-draft", url };
     }
   }
-  if (input.repair && task.access.repair && ["fix-ci", "changes-requested"].includes(step)) {
+  if (
+    input.repair &&
+    task.access.repair &&
+    (["fix-ci", "changes-requested"].includes(step) ||
+      (input.inlineFeedback && step === "inspect-feedback"))
+  ) {
     const evidence = async () => {
       if (step === "fix-ci") {
         const page = object(
@@ -164,7 +239,32 @@ export async function takeover(input: Options) {
         )
           latest.set(actor.id, review.body);
       }
-      const text = [...latest.values()].join("\n");
+      const notes: string[] = [];
+      if (input.inlineFeedback) {
+        const comments = await get(`${path}/comments?per_page=100`);
+        ok(Array.isArray(comments));
+        for (const item of comments) {
+          const author = item.user;
+          if (
+            item.commit_id !== task.head ||
+            item.side !== "RIGHT" ||
+            !positiveId(item.line) ||
+            !task.paths.includes(item.path) ||
+            !author
+          )
+            continue;
+          if (
+            !(
+              (author.type === "User" && independent.owners.includes(author.id)) ||
+              (author.type === "Bot" && rules.reviewers.includes(author.id))
+            )
+          )
+            continue;
+          ok(typeof item.body === "string" && item.body.trim());
+          notes.push(`${item.path}:${item.line} ${item.body}`);
+        }
+      }
+      const text = [...latest.values(), ...notes].join("\n");
       ok(
         text &&
           text.length <= 3000 &&

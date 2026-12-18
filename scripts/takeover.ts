@@ -88,6 +88,9 @@ async function run() {
     active,
     rules,
     merge: settings.merge === true,
+    inlineFeedback: settings.inlineFeedback === true,
+    sync: settings.sync === true,
+    requestReviewers: settings.requestReviewers,
     refresh: settings.refresh === true,
     write: async () => readToken,
     repair:
@@ -124,6 +127,8 @@ async function run() {
               check: p.check,
               repairBaseline: p.repairBaseline,
               revisions: p.revisions,
+              explore: p.explore,
+              buildRepair: p.buildRepair,
               contextPaths: p.contextPaths,
               image: p.image,
               goal,

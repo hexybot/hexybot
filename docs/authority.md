@@ -160,3 +160,20 @@ the full diff must fit the 3,900-character task limit. A passing default
 branch baseline is required. The original branch stays intact. Compare
 the drafts to check that the replacement preserves the contributor's
 intent and attribution before deciding which PR to merge.
+
+### Maintaining an authorized PR
+
+The following optional `HEXYBOT_TAKEOVER` fields require an active owner
+request and the repair grant. Each operation rechecks the request.
+
+- `sync: true` asks GitHub to update a mergeable branch marked behind,
+  supplying the expected head SHA. Acceptance ends the run. A changed head
+  requires a new takeover request. GitHub chooses the base at execution time.
+- `requestReviewers: ["login"]` requests up to five independent owners
+  when a clean, ready PR needs owner approval. Each login must resolve to an
+  allowed human with write access. Existing requests and current reviews
+  are skipped. GitHub sends its usual notifications.
+- `inlineFeedback: true` with repair enabled includes current-head inline
+  comments from allowed reviewers on changed paths. These are untrusted
+  leads for a verified follow-up draft. REST comments can include resolved
+  discussions. This flow neither resolves them nor overrides merge gates.
