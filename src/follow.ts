@@ -89,12 +89,48 @@ export function nextStep(pr: Pull, rules: Rules) {
   return pr.draft ? "draft-ready" : "ready-for-human";
 }
 
+type Scope = { repoId: number; branch: string; sha: string; author?: number; tracked?: number[] };
+
+export function isTracked(pr: Signal, scope: Scope) {
+  const { repoId, branch, sha, author, tracked = [] } = scope;
+  const head = object(pr.head),
+    base = object(pr.base),
+    user = object(pr.user);
+  ok(
+    positiveId(repoId) &&
+      branch &&
+      typeof sha === "string" &&
+      /^[a-f0-9]{40}$/.test(sha) &&
+      Array.isArray(tracked) &&
+      tracked.length <= 100 &&
+      tracked.every(positiveId),
+  );
+  if (
+    pr.state !== "open" ||
+    !positiveId(pr.number) ||
+    head.sha !== sha ||
+    object(head.repo).id !== repoId ||
+    object(base.repo).id !== repoId ||
+    base.ref !== branch
+  )
+    return false;
+  return (
+    tracked.includes(pr.number) ||
+    (positiveId(author) &&
+      user.type === "Bot" &&
+      user.id === author &&
+      typeof head.ref === "string" &&
+      /^hexybot\/draft-[a-f0-9]{32}$/.test(head.ref))
+  );
+}
+
 export async function follow(
   repo: string,
   number: number,
   token: string,
   rules: Rules,
   request: typeof fetch = fetch,
+  scope?: Scope,
 ) {
   ok(/^[-\w]+\/[-\w.]+$/.test(repo) && positiveId(number));
   const api = new Rest(token, request);
@@ -113,6 +149,7 @@ export async function follow(
       positiveId(author) &&
       pull.number === number,
   );
+  if (scope) ok(isTracked(pull, scope));
   const reviews = await get(`${path}/reviews?per_page=100`);
   const comments = await get(`${path}/comments?per_page=100`);
   const page = object(await get(`commits/${sha}/check-runs?per_page=100&filter=latest`));
@@ -130,6 +167,7 @@ export async function follow(
       typeof current.draft === "boolean" &&
       typeof current.state === "string",
   );
+  if (scope) ok(current.number === number && isTracked(current, scope));
   return {
     sha,
     step: nextStep(

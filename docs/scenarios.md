@@ -53,6 +53,9 @@ reviewer bots, and GitHub App IDs for check producers.
 
 ```json
 {
+  "repoId": 42,
+  "author": 300,
+  "tracked": [17, 23],
   "owners": [101, 102],
   "approvals": 1,
   "reviewers": [201],
@@ -98,3 +101,26 @@ automatic dependency merges where external approval is mandatory.
   independence, current checks and protected paths. Formal bot approvals,
   release promotion and redeploy are outside this workflow. Keep deploy off
   until an operator explicitly selects a protected release workflow.
+
+### Waiting for a slow reviewer
+
+The follow-up job takes one snapshot and exits. A waiting result consumes
+no runner time between events. GitHub stores the PR, checks and reviews.
+A new event recomputes the decision from the current revision. There is no
+scheduled polling. A missed event can be recovered with manual dispatch.
+
+Automatic follow-up requires a repository-specific `repoId` in the follow
+configuration. Set `author` to the numeric HexyBot App bot user ID to follow
+its same-repository draft branches. Use `tracked` for additional PR numbers
+explicitly selected by maintainers. Remove a number to stop tracking it.
+Manual dispatch and an explicit external-mode handle request are one-time
+inspections. Neither automatically subscribes that PR.
+
+Submitted or dismissed reviews and new inline feedback from configured
+owners or reviewer bots wake the job. A completed named CI workflow can
+also wake it when GitHub supplies one matching PR. Only a current head
+targeting the default branch can pass the automatic live checks. Ordinary
+issue conversation comments do not count as reviews. A review event
+reports the next step. A separate opt-in [verified follow-up](drafts.md#public-issue-intake)
+can act on formal bot change requests for managed drafts. Tracking a human
+PR never authorizes that automation.

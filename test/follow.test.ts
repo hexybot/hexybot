@@ -88,3 +88,41 @@ test("unknown mergeability and current owner feedback prevent premature readines
     "ready-for-human",
   );
 });
+
+test("delayed events resume only tracked PRs or matching same-repo managed drafts", async () => {
+  const { isTracked } = await import("../src/follow.ts");
+  const scope = { repoId: 7, branch: "main", sha, author: 9, tracked: [12] };
+  const pr = {
+    state: "open",
+    number: 5,
+    user: { id: 9, type: "Bot" },
+    head: { sha, ref: `hexybot/draft-${"1".repeat(32)}`, repo: { id: 7 } },
+    base: { ref: "main", repo: { id: 7 } },
+  };
+  assert.equal(isTracked(pr, scope), true);
+  assert.equal(isTracked({ ...pr, user: { id: 8, type: "Bot" } }, scope), false);
+  assert.equal(isTracked({ ...pr, number: 12, user: { id: 8, type: "User" } }, scope), true);
+  assert.equal(
+    isTracked({ ...pr, number: 12, head: { ...pr.head, repo: { id: 8 } } }, scope),
+    false,
+  );
+  assert.equal(isTracked({ ...pr, state: "closed" }, scope), false);
+  assert.equal(isTracked({ ...pr, head: { ...pr.head, sha: "b".repeat(40) } }, scope), false);
+  assert.equal(isTracked({ ...pr, head: { ...pr.head, ref: "hexybot/draft-fake" } }, scope), false);
+  assert.equal(isTracked({ ...pr, base: { ...pr.base, ref: "dev" } }, scope), false);
+  assert.equal(isTracked(pr, { ...scope, author: undefined, tracked: [] }), false);
+});
+
+test("automatic follow-up filters reviews and CI before assigning a runner", async () => {
+  const { parse } = await import("yaml");
+  const { readFileSync } = await import("node:fs");
+  for (const file of ["examples/follow.yml", ".github/workflows/follow.yml"]) {
+    const flow = parse(readFileSync(file, "utf8"));
+    assert.ok(flow.on.pull_request_review_comment.types.includes("created"));
+    assert.match(flow.jobs.follow.if, /\.tracked/);
+    assert.match(flow.jobs.follow.if, /\.author/);
+    assert.match(flow.jobs.follow.if, /\.reviewers/);
+    assert.match(flow.jobs.follow.if, /workflow_run\.pull_requests\[0\]\.head\.ref/);
+    assert.equal(flow.on.schedule, undefined);
+  }
+});
