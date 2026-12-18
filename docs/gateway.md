@@ -431,3 +431,16 @@ The agent must support reopening from that directory. Changed inputs start
 a separate session. Successful calls, cancellation and tenant purge remove
 the relevant references. The external agent controls its own retention.
 Use a separate agent account per tenant. Each retry consumes call budget.
+
+### Reported usage and cost
+
+For OpenAI and Command Code chat responses that include usage, the
+dashboard totals input and output tokens per provider and model for seven
+UTC days. Set `HEXYBOT_TOKEN_RATES` to a JSON map of USD per million input
+and output tokens, for example
+`{"openai/example":{"input":2,"output":8}}` using your contracted rates.
+These illustrative values are not provider prices. A changed rate applies
+to future responses only. Missing rates leave the response unpriced.
+Separate flat call estimates include reservations even without a response.
+Do not add the two estimates. Cache discounts, subscription costs and
+provider billing adjustments are outside these calculations.

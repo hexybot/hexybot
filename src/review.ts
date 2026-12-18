@@ -66,7 +66,13 @@ export async function review(input: Snapshot, engine: Engine) {
   }
 }
 
-export function chat(config: Route, key: string, request: typeof fetch = fetch): Engine {
+export type Usage = (route: Route, input: number, output: number) => void;
+export function chat(
+  config: Route,
+  key: string,
+  request: typeof fetch = fetch,
+  record?: Usage,
+): Engine {
   if (!key.trim()) throw new Error("Missing model key.");
   if (isPiProvider(config.provider)) {
     return async (system, data, signal) =>
@@ -117,7 +123,18 @@ export function chat(config: Route, key: string, request: typeof fetch = fetch):
         if (length > 256 * 1024) throw new Error();
         chunks.push(chunk);
       }
-      const choice = JSON.parse(Buffer.concat(chunks).toString("utf8")).choices?.[0];
+      const result = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      const choice = result.choices?.[0],
+        usage = result.usage;
+      if (
+        record &&
+        usage &&
+        [usage.prompt_tokens, usage.completion_tokens].every(
+          (n) => Number.isSafeInteger(n) && n >= 0 && n <= 10000000,
+        )
+      ) {
+        record(config, usage.prompt_tokens, usage.completion_tokens);
+      }
       if (
         choice?.finish_reason !== "stop" ||
         choice.message?.refusal ||

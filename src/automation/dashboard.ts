@@ -78,6 +78,11 @@ export function dashboard(
       "SELECT day,used FROM reservations WHERE tenant=? AND bucket='model' AND day>=date('now','-6 days') ORDER BY day DESC",
     )
     .all(q.p.tenant);
+  const tokens = q.db
+    .prepare(
+      "SELECT model,sum(input) AS input,sum(output) AS output,sum(calls) AS calls,sum(priced) AS priced,sum(estimate) AS estimate FROM usage WHERE tenant=? AND day>=date('now','-6 days') GROUP BY model ORDER BY calls DESC LIMIT 50",
+    )
+    .all(q.p.tenant);
   const jobs = q.db
     .prepare(
       "SELECT id,kind,status,attempt,created,CASE WHEN kind='draft' AND status='running' THEN json_extract(payload,'$.stage') END AS stage FROM work WHERE tenant=? ORDER BY created DESC LIMIT 50",
@@ -99,6 +104,7 @@ export function dashboard(
  ${settings.admin && !health.paused ? form(button("pause")) : ""}
  <h2>Last seven days · UTC</h2>
  ${usage.map((day) => `<p>${htmlText(day.day)} · ${day.used} calls <meter value="${day.used}" max="${q.p.maxCalls}"></meter> ${settings.price ? `Estimated USD ${((Number(day.used) * settings.price) / 1000000).toFixed(6)}` : ""}</p>`).join("")}
+ ${tokens.length ? `<h2>Reported model usage · seven days</h2><p>Token estimates are separate from the flat call estimate.</p><div><table><thead><tr><th>Provider / model</th><th>Input</th><th>Output</th><th>Priced responses</th><th>Estimated USD</th></tr></thead><tbody>${tokens.map((t) => `<tr><td>${htmlText(t.model)}</td><td>${t.input}</td><td>${t.output}</td><td>${t.priced} of ${t.calls}</td><td>${t.priced ? Number(t.estimate).toFixed(6) : "No rate"}</td></tr>`).join("")}</tbody></table></div>` : ""}
  <h2>Recent work</h2><div><table><thead><tr><th>Created (UTC)</th><th>Task</th><th>Status</th><th>Attempt</th><th>Job ID</th>${settings.admin ? "<th>Controls</th>" : ""}</tr></thead><tbody>${rows.map((row) => `<tr>${row}</tr>`).join("")}</tbody></table></div>
  <p><small>Latest 50 jobs${settings.admin ? " · Refresh before submitting if the form has expired" : " · Refreshes every 30 seconds"}</small></p></html>`;
 }

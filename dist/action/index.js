@@ -713,7 +713,7 @@ async function review(input, engine) {
     throw new Error("The model returned invalid or ungrounded findings.");
   }
 }
-function chat(config, key, request = fetch) {
+function chat(config, key, request = fetch, record) {
   if (!key.trim()) throw new Error("Missing model key.");
   if (isPiProvider(config.provider)) {
     return async (system2, data, signal) => (await init_pi().then(() => pi_exports)).piChat(
@@ -759,7 +759,13 @@ function chat(config, key, request = fetch) {
         if (length > 256 * 1024) throw new Error();
         chunks2.push(chunk);
       }
-      const choice = JSON.parse(Buffer.concat(chunks2).toString("utf8")).choices?.[0];
+      const result = JSON.parse(Buffer.concat(chunks2).toString("utf8"));
+      const choice = result.choices?.[0], usage = result.usage;
+      if (record && usage && [usage.prompt_tokens, usage.completion_tokens].every(
+        (n) => Number.isSafeInteger(n) && n >= 0 && n <= 1e7
+      )) {
+        record(config, usage.prompt_tokens, usage.completion_tokens);
+      }
       if (choice?.finish_reason !== "stop" || choice.message?.refusal || typeof choice.message?.content !== "string")
         throw new Error();
       return choice.message.content;

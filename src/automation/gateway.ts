@@ -5,7 +5,7 @@ import type { Recovery } from "../connectors/session.ts";
 import { metered, ordered } from "../credentials.ts";
 import { mintAppToken } from "../github/app.ts";
 import { requireValue as ok, positiveId } from "../github/rest.ts";
-import { chat } from "../review.ts";
+import { chat, type Usage } from "../review.ts";
 import { agentRecovery } from "./agent-session.ts";
 import { dashboard, operator } from "./dashboard.ts";
 import { track } from "./linked.ts";
@@ -13,6 +13,7 @@ import { type GatewayProfile, tasks } from "./models.ts";
 import type { Policy } from "./policy.ts";
 import type { Job, Queue } from "./queue.ts";
 import { receive, work } from "./service.ts";
+import { accounting } from "./usage.ts";
 
 export async function installationToken(
   p: Policy,
@@ -56,6 +57,7 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
   const admin = env.HEXYBOT_DASHBOARD_ADMIN === "true";
   const price = Number(env.HEXYBOT_CALL_MICRO_USD ?? 0);
   ok(Number.isSafeInteger(price) && price >= 0 && price <= 100000000 && (!admin || password));
+  const record = accounting(q, env.HEXYBOT_TOKEN_RATES);
   const dependencies = (job?: Job) => {
     const makeEngine = (profile: GatewayProfile) =>
       gatewayEngine(
@@ -63,6 +65,7 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
         p.tenant,
         env,
         job && profile.provider === "acp" ? agentRecovery(q, job, profile.profile) : undefined,
+        record,
       );
     const taskEngines = Object.fromEntries(
       tasks.flatMap((task) => {
@@ -220,6 +223,7 @@ export function gatewayEngine(
   tenant: string,
   env: NodeJS.ProcessEnv,
   recovery?: Recovery,
+  record?: Usage,
 ) {
   if (profile.provider === "codex") {
     const secret = env.HEXYBOT_CODEX_SECRET;
@@ -241,7 +245,7 @@ export function gatewayEngine(
             : env.HEXYBOT_PI_API_KEY
         : env[name];
     ok(key?.trim() && key);
-    return metered(profile, (model, request) => chat({ ...profile, model }, key, request));
+    return metered(profile, (model, request) => chat({ ...profile, model }, key, request, record));
   });
   return ordered(engines);
 }

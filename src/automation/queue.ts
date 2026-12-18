@@ -50,6 +50,7 @@ export class Queue {
     }
     this.db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;
   CREATE TABLE IF NOT EXISTS work(tenant TEXT, id TEXT, kind TEXT, revision TEXT, payload TEXT, status TEXT, attempt INTEGER, lease TEXT, until INTEGER, created INTEGER, PRIMARY KEY(tenant,id));
+  CREATE TABLE IF NOT EXISTS usage(tenant TEXT,day TEXT,model TEXT,input INTEGER,output INTEGER,calls INTEGER,priced INTEGER,estimate REAL,PRIMARY KEY(tenant,day,model));
   CREATE TABLE IF NOT EXISTS reservations(tenant TEXT, day TEXT, bucket TEXT, used INTEGER, PRIMARY KEY(tenant,day,bucket));
   CREATE TABLE IF NOT EXISTS concepts(tenant TEXT,id TEXT,terms TEXT,PRIMARY KEY(tenant,id));
   CREATE TABLE IF NOT EXISTS stops(tenant TEXT PRIMARY KEY);
@@ -614,6 +615,7 @@ export class Queue {
       this.db.prepare("DELETE FROM team_steps WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM checkpoints WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM work WHERE tenant=?").run(this.p.tenant);
+      this.db.prepare("DELETE FROM usage WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM reservations WHERE tenant=?").run(this.p.tenant);
     });
   }

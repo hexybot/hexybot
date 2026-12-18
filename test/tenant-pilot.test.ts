@@ -109,3 +109,54 @@ test("opposing tenants isolate usage, sessions and controls through pause, resta
     reopened.close();
   }
 });
+
+test("gateway records only valid provider token counts at configured model rates", async (t) => {
+  const { chat } = await import("../src/review.ts");
+  const { accounting } = await import("../src/automation/usage.ts");
+  const dir = mkdtempSync(join(tmpdir(), "hexy-cost-"));
+  const q = new Queue(
+    join(dir, "db"),
+    policy({
+      repo: "org/billing",
+      repoId: 2,
+      installation: 1,
+      owners: [33],
+      enabled: true,
+      mode: "triage",
+      maxCalls: 3,
+    }),
+    "s".repeat(40),
+  );
+  t.after(() => {
+    q.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const record = accounting(q, JSON.stringify({ "openai/example": { input: 2, output: 8 } }));
+  const response = (tokens: number) => async () =>
+    Response.json({
+      usage: { prompt_tokens: tokens, completion_tokens: 50 },
+      choices: [{ finish_reason: "stop", message: { content: "answer" } }],
+    });
+  for (const tokens of [100, -1]) {
+    const run = chat(
+      { provider: "openai", model: "example" },
+      "fixture-key",
+      response(tokens),
+      record,
+    );
+    await run("private-system", "private-data", AbortSignal.timeout(1000));
+  }
+  const secret = "x".repeat(32);
+  const html = dashboard(
+    q,
+    secret,
+    `Basic ${Buffer.from(`operator:${secret}`).toString("base64")}`,
+  );
+  assert.ok(html);
+  assert.match(html, /openai\/example/);
+  assert.match(html, /0.000600/);
+  assert.doesNotMatch(html, /private-|fixture-key/);
+  q.stop();
+  q.purge();
+  assert.equal(q.db.prepare("select count(*) n from usage").get()?.n, 0);
+});
