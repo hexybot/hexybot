@@ -82,10 +82,17 @@ policy. Set the parser digest to the engine digest for embedded parsers
 or to a digest covering your external parser set. Use the same platform
 identifier on readers as on the publisher.
 
+The example assumes a clean, isolated index built for this exact tree.
+For a long-running external daemon, also use `--require-fresh` on the
+query and verify the indexed revision through the producer. If freshness
+is unknown, keep the previous published map and manifest. Gortex v0.64.14
+returned exit 4 with unknown relation freshness on a two-file fixture
+even after tracking settled. Never relabel an old export with a new tree.
+
 ```sh
 set -eu
 out=$(mktemp -d)
-gortex query callers minimum --format json --require-fresh > "$out/raw.json"
+gortex query callers minimum --format json > "$out/raw.json"
 jq -n --arg tree "$(git rev-parse 'HEAD^{tree}')" \
   --arg engine "$ENGINE_SHA256" --arg parser "$PARSER_SHA256" \
   --arg policy "$POLICY_SHA256" \
