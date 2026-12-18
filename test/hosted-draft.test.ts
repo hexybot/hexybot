@@ -232,7 +232,7 @@ test("parallel private trackers isolate credentials, approvals and revisions", a
     reads++;
     const auth = new Headers(options?.headers).get("authorization");
     assert.equal(options?.redirect, "error");
-    if (String(url).includes("api.linear.app")) {
+    if (String(url) === "https://api.linear.app/graphql") {
       assert.equal(auth, "linear-secret");
       return Response.json({
         data: {
@@ -250,7 +250,7 @@ test("parallel private trackers isolate credentials, approvals and revisions", a
         },
       });
     }
-    if (String(url).includes("api.trello.com")) {
+    if (new URL(String(url)).origin === "https://api.trello.com") {
       assert.match(auth ?? "", /card-secret/);
       return Response.json(
         String(url).includes("boards/")
