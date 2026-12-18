@@ -1,4 +1,4 @@
-import { riskyText, type Snapshot, unsafeChar, unsafeGuidance } from "./core.ts";
+import { digest, riskyText, type Snapshot, unsafeChar, unsafeGuidance } from "./core.ts";
 
 export type Finding = {
   path: string;
@@ -99,6 +99,7 @@ export function renderComment(
   findings: Finding[],
   attribution?: string[],
   inline?: InlineComment[],
+  history?: ReadonlyMap<string, boolean>,
 ): string {
   const out = [
     "## HexyBot advisory review",
@@ -111,20 +112,33 @@ export function renderComment(
   if (!findings.length) out.push("No validated findings. Tests were not run.");
   const anchors = new Set<string>();
   const key = (f: Finding) => JSON.stringify([f.path, f.line]);
+  const fingerprint = (f: Finding) =>
+    digest([f.title, f.severity, f.evidence, f.suggestion, f.replacement ?? null]);
+  const status = (f: Finding) => history?.get(JSON.stringify([f.path, f.line, fingerprint(f)]));
+  let repeated = 0;
   if (inline) {
     const ranked = ["high", "medium"];
     for (const level of ranked)
-      for (const f of findings) if (f.severity === level && anchors.size < 3) anchors.add(key(f));
+      for (const f of findings)
+        if (status(f) === undefined && f.severity === level && anchors.size < 3)
+          anchors.add(key(f));
   }
   for (const [i, f] of findings.entries()) {
+    const resolved = status(f);
+    if (resolved === false) {
+      repeated++;
+      continue;
+    }
     const heading = `**${i + 1}. ${safeText(f.title)}** (${f.severity})`;
     const details = [
       ...(attribution?.[i] ? [`Reported by ${attribution[i]}`] : []),
       `Evidence: ${safeText(f.evidence)}`,
       `Suggestion: ${safeText(f.suggestion)}`,
     ];
-    if (inline && f.severity !== "low" && anchors.has(key(f))) {
+    if (resolved) details.unshift("Reported again on a previously resolved thread.");
+    if (inline && resolved === undefined && f.severity !== "low" && anchors.has(key(f))) {
       const current = inline.find((c) => c.path === f.path && c.line === f.line);
+      if (history) details.push(`<!-- hexybot-finding:${fingerprint(f)} -->`);
       const body = [heading, ...details].join("\n\n");
       if (current)
         current.body += `\n\n<details><summary>${safeText(f.title)} (${f.severity})</summary>\n\n${details.join("\n\n")}\n\n</details>`;
@@ -139,6 +153,7 @@ export function renderComment(
     }
     out.push([heading, `Location: ${safeText(f.path)}:${f.line}`, ...details].join("\n\n"), "");
   }
+  if (repeated) out.push(`Repeated findings already open in existing threads: ${repeated}.`, "");
   if (inline?.length)
     out.splice(
       4,

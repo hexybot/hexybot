@@ -108,3 +108,27 @@ test("only safe single-line replacements become applicable inline suggestions", 
   assert.ok(comments[0]?.body.endsWith("```suggestion\n  return x ?? 0;\n```"));
   for (const input of ["x\ny", "```", " ", "@someone", "~~~"]) assert.throws(() => parse(input));
 });
+
+test("automatic repeats follow moved lines, leaving new evidence on a shared line visible", () => {
+  const first: import("../src/findings.ts").InlineComment[] = [];
+  renderComment(snapshot, [finding], undefined, first, new Map());
+  const id = first[0]?.body.match(/<!-- hexybot-finding:([a-f0-9]{64}) -->/)?.[1];
+  assert.ok(id);
+  for (const resolved of [true, false]) {
+    const next: typeof first = [];
+    const moved = { ...finding, line: 5 };
+    const summary = renderComment(
+      snapshot,
+      [moved, { ...moved, evidence: "Another risk" }],
+      undefined,
+      next,
+      new Map([[JSON.stringify([finding.path, 5, id]), resolved]]),
+    );
+    assert.match(summary, resolved ? /previously resolved/ : /already open/);
+    assert.equal(next.length, 1);
+    assert.ok(next[0]);
+    assert.match(next[0].body, /Another risk/);
+    assert.doesNotMatch(next[0].body, /Value may be null/);
+    if (resolved) assert.match(summary, /Value may be null/);
+  }
+});

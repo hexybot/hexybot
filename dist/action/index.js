@@ -300,7 +300,7 @@ var Rest = class {
         body: body && JSON.stringify(body)
       });
       if (!body) checkTransientStatus(response.status);
-      if (response.status !== (body && !body.event ? 201 : 200)) {
+      if (response.status !== (body && !("query" in body) && !body.event ? 201 : 200)) {
         await response.body?.cancel().catch(() => {
         });
         throw new GitHubStatusError(response.status, body ? "comment POST" : "API read");
@@ -540,7 +540,7 @@ function validateFindings(value, snapshot2) {
 function safeText(input) {
   return input.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/([\\`*_{}[\]()#+.!|>])/g, "\\$1").replace(/@/g, "@​").replace(/https?:/gi, "blocked:");
 }
-function renderComment(snapshot2, findings, attribution, inline) {
+function renderComment(snapshot2, findings, attribution, inline, history) {
   const out = [
     "## HexyBot advisory review",
     "",
@@ -550,20 +550,32 @@ function renderComment(snapshot2, findings, attribution, inline) {
   if (!findings.length) out.push("No validated findings. Tests were not run.");
   const anchors = /* @__PURE__ */ new Set();
   const key = (f) => JSON.stringify([f.path, f.line]);
+  const fingerprint = (f) => digest([f.title, f.severity, f.evidence, f.suggestion, f.replacement ?? null]);
+  const status = (f) => history?.get(JSON.stringify([f.path, f.line, fingerprint(f)]));
+  let repeated = 0;
   if (inline) {
     const ranked = ["high", "medium"];
     for (const level of ranked)
-      for (const f of findings) if (f.severity === level && anchors.size < 3) anchors.add(key(f));
+      for (const f of findings)
+        if (status(f) === void 0 && f.severity === level && anchors.size < 3)
+          anchors.add(key(f));
   }
   for (const [i, f] of findings.entries()) {
+    const resolved = status(f);
+    if (resolved === false) {
+      repeated++;
+      continue;
+    }
     const heading = `**${i + 1}. ${safeText(f.title)}** (${f.severity})`;
     const details = [
       ...attribution?.[i] ? [`Reported by ${attribution[i]}`] : [],
       `Evidence: ${safeText(f.evidence)}`,
       `Suggestion: ${safeText(f.suggestion)}`
     ];
-    if (inline && f.severity !== "low" && anchors.has(key(f))) {
+    if (resolved) details.unshift("Reported again on a previously resolved thread.");
+    if (inline && resolved === void 0 && f.severity !== "low" && anchors.has(key(f))) {
       const current = inline.find((c) => c.path === f.path && c.line === f.line);
+      if (history) details.push(`<!-- hexybot-finding:${fingerprint(f)} -->`);
       const body = [heading, ...details].join("\n\n");
       if (current)
         current.body += `
@@ -584,6 +596,7 @@ ${details.join("\n\n")}
     }
     out.push([heading, `Location: ${safeText(f.path)}:${f.line}`, ...details].join("\n\n"), "");
   }
+  if (repeated) out.push(`Repeated findings already open in existing threads: ${repeated}.`, "");
   if (inline?.length)
     out.splice(
       4,
@@ -1116,6 +1129,57 @@ ${marker}`)) {
     }
     throw new Error("GitHub comment listing exceeded its limit.");
   }
+  async threadHistory(ctx, auth) {
+    if (!ctx.automatic || !positiveId(ctx.inlineBotId)) return;
+    const history = /* @__PURE__ */ new Map();
+    if (object(ctx.event).action !== "synchronize") return history;
+    const [owner, name] = ctx.repo.split("/");
+    const query = `query($owner:String!,$name:String!,$number:Int!,$after:String){
+      repository(owner:$owner,name:$name){ pullRequest(number:$number){
+        headRefOid baseRefOid reviewThreads(first:50,after:$after){
+          pageInfo{hasNextPage endCursor}
+          nodes{path line isOutdated isResolved diffSide
+            comments(first:1){nodes{author{... on Bot{databaseId}} body}}
+          }
+        }
+      }}
+    }`;
+    let after = null;
+    for (let page = 0; page < maxCommentPages; page++) {
+      const response = object(
+        (await this.rest.json("/graphql", {
+          query,
+          variables: { owner, name, number: auth.number, after }
+        })).data
+      );
+      requireValue(!response.errors);
+      const pr = object(object(object(response.data).repository).pullRequest);
+      requireValue(pr.headRefOid === auth.head && pr.baseRefOid === auth.base);
+      const threads = object(pr.reviewThreads);
+      requireValue(Array.isArray(threads.nodes) && threads.nodes.length <= 50);
+      for (const value of threads.nodes) {
+        const t = object(value);
+        if (t.isOutdated !== false || t.diffSide !== "RIGHT" || !positiveId(t.line) || typeof t.path !== "string" || typeof t.isResolved !== "boolean")
+          continue;
+        const nodes = object(t.comments).nodes;
+        if (!Array.isArray(nodes) || !nodes[0]) continue;
+        const root = object(nodes[0]);
+        if (!root.author || object(root.author).databaseId !== ctx.inlineBotId || typeof root.body !== "string")
+          continue;
+        for (const match of root.body.matchAll(/^<!-- hexybot-finding:([a-f0-9]{64}) -->$/gm)) {
+          const key = JSON.stringify([t.path, t.line, match[1]]);
+          history.set(key, t.isResolved && history.get(key) !== false);
+        }
+      }
+      const info = object(threads.pageInfo);
+      if (info.hasNextPage === false) return history;
+      requireValue(
+        info.hasNextPage === true && typeof info.endCursor === "string" && info.endCursor !== after
+      );
+      after = info.endCursor;
+    }
+    return /* @__PURE__ */ new Map();
+  }
   async publish(ctx, auth, body, comments) {
     requireValue(sameAuthorization(await this.authorize(ctx), auth));
     let target;
@@ -1130,6 +1194,14 @@ ${marker}`)) {
     const path = repositoryPath(ctx.repo) + (target ? `/pulls/${auth.number}/reviews` : `/issues/${auth.number}/comments`);
     const marker = `<!-- hexybot-review:${auth.commentId}:${auth.head}:${auth.base} -->`;
     if (await this.alreadyPublished(path, marker, target)) return;
+    if (ctx.automatic && ctx.inlineBotId) {
+      const root = repositoryPath(ctx.repo);
+      if (target ? await this.alreadyPublished(`${root}/issues/${auth.number}/comments`, marker) : await this.alreadyPublished(`${root}/pulls/${auth.number}/reviews`, marker, {
+        bot: ctx.inlineBotId,
+        head: auth.head
+      }))
+        return;
+    }
     requireValue(sameAuthorization(await this.authorize(ctx), auth));
     const markedBody = `${body}${ctx.since ? `
 
@@ -1609,7 +1681,7 @@ async function collect2(input, members, worker) {
     )
   );
 }
-function summarize(input, members, votes, inline) {
+function summarize(input, members, votes, inline, history) {
   requireValue(Array.isArray(votes) && votes.length === members.length);
   const severity = ["high", "medium", "low"];
   const groups = /* @__PURE__ */ new Map();
@@ -1633,7 +1705,8 @@ function summarize(input, members, votes, inline) {
     input,
     shown.map((g) => g.finding),
     shown.map((g) => g.attribution.join(", ")),
-    inline
+    inline,
+    history
   );
   return [
     body,
@@ -1839,9 +1912,10 @@ async function phase(task) {
   const report = decode(task.report);
   if (hash !== report.hash) throw new Error("Stale review.");
   const inline = ctx.inlineBotId ? [] : void 0;
+  const history = inline && ctx.automatic ? await task.api.threadHistory?.(ctx, auth) : void 0;
   const expected = ctx.handle ? compatibility(input, node) : void 0;
   if (task.members && !task.team && !expected) {
-    const body2 = summarize(input, task.members, report.votes, inline);
+    const body2 = summarize(input, task.members, report.votes, inline, history);
     await task.api.publish(ctx, auth, `${body2}
 
 Commit ${auth.head.slice(0, 12)}`, inline);
@@ -1850,7 +1924,7 @@ Commit ${auth.head.slice(0, 12)}`, inline);
   const findings = validateFindings({ findings: report.findings }, input);
   if (expected && digest(findings) !== digest([expected]))
     throw new Error("Invalid runtime compatibility report.");
-  const body = renderComment(input, findings, void 0, inline);
+  const body = renderComment(input, findings, void 0, inline, history);
   const by = expected ? "Runtime compatibility check" : task.team ? `Team ${task.team} · ${task.members?.map((m) => `${m.profile} (${m.provider}/${m.model})`).join(" · ")}` : `${config.provider} · \`${config.model}\``;
   await task.api.publish(ctx, auth, `${body}
 

@@ -6,7 +6,8 @@ import type { Profile } from "./profiles.ts";
 import { type Engine, type Route, review } from "./review.ts";
 import { teamEngine } from "./teams.ts";
 
-type Client = Pick<GitHub, "authorize" | "files" | "publish"> & Partial<Pick<GitHub, "nodeMajor">>;
+type Client = Pick<GitHub, "authorize" | "files" | "publish"> &
+  Partial<Pick<GitHub, "nodeMajor" | "threadHistory">>;
 function newerNodeTypes(input: Snapshot) {
   const manifest = input.files.find((f) => f.path === "package.json");
   if (!manifest) return;
@@ -131,16 +132,17 @@ export async function phase(task: Action): Promise<string> {
   const report = decode(task.report);
   if (hash !== report.hash) throw new Error("Stale review.");
   const inline: InlineComment[] | undefined = ctx.inlineBotId ? [] : undefined;
+  const history = inline && ctx.automatic ? await task.api.threadHistory?.(ctx, auth) : undefined;
   const expected = ctx.handle ? compatibility(input, node) : undefined;
   if (task.members && !task.team && !expected) {
-    const body = summarize(input, task.members, report.votes, inline);
+    const body = summarize(input, task.members, report.votes, inline, history);
     await task.api.publish(ctx, auth, `${body}\n\nCommit ${auth.head.slice(0, 12)}`, inline);
     return "published";
   }
   const findings = validateFindings({ findings: report.findings }, input);
   if (expected && digest(findings) !== digest([expected]))
     throw new Error("Invalid runtime compatibility report.");
-  const body = renderComment(input, findings, undefined, inline);
+  const body = renderComment(input, findings, undefined, inline, history);
   const by = expected
     ? "Runtime compatibility check"
     : task.team

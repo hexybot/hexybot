@@ -479,3 +479,71 @@ test("a push narrows review only after a bot review of its exact parent and base
   });
   assert.equal((await client.files(request, authorization)).length, 0);
 });
+
+test("automatic thread history trusts only current right-side roots from our bot", async () => {
+  const id = "d".repeat(64);
+  const root = { author: { databaseId: 456 }, body: `<!-- hexybot-finding:${id} -->` };
+  const thread = {
+    line: 2,
+    path: "x.ts",
+    isOutdated: false,
+    isResolved: true,
+    diffSide: "RIGHT",
+    comments: { nodes: [root] },
+  };
+  let reads = 0;
+  const client = new GitHub("synthetic", async (url, init) => {
+    assert.equal(String(url), "https://api.github.com/graphql");
+    const { variables } = JSON.parse(String(init?.body));
+    assert.equal(variables.after, reads++ ? "next" : null);
+    const nodes =
+      reads === 1
+        ? [
+            { ...thread, line: 1, isOutdated: true },
+            { ...thread, line: 3, comments: { nodes: [{ ...root, author: { databaseId: 777 } }] } },
+            { ...thread, line: 4, diffSide: "LEFT" },
+          ]
+        : [thread];
+    return Response.json({
+      data: {
+        repository: {
+          pullRequest: {
+            headRefOid: head,
+            baseRefOid: base,
+            reviewThreads: { nodes, pageInfo: { hasNextPage: reads === 1, endCursor: "next" } },
+          },
+        },
+      },
+    });
+  });
+  const result = await client.threadHistory(
+    { ...ctx, automatic: true, inlineBotId: 456, event: { action: "synchronize" } },
+    { ...auth, commentId: 0 },
+  );
+  assert.deepEqual(result, new Map([[JSON.stringify(["x.ts", 2, id]), true]]));
+  assert.equal(reads, 2);
+});
+
+test("an automatic replay cannot switch between inline and summary publication", async () => {
+  const { client, state, posts } = fixture(123);
+  const live = { ...pull, draft: false };
+  state.pull = live;
+  const context = {
+    ...ctx,
+    inlineBotId: 456,
+    automatic: true,
+    event: {
+      action: "synchronize",
+      repository: ctx.event.repository,
+      sender: user,
+      pull_request: live,
+    },
+  };
+  const approval = await client.authorize(context);
+  await client.publish(context, approval, "Summary");
+  await client.publish(context, approval, "Review", [
+    { path: "a.ts", line: 1, side: "RIGHT", body: "Check." },
+  ]);
+  assert.equal(posts(), 1);
+  assert.equal(state.reviewWrites.length, 0);
+});

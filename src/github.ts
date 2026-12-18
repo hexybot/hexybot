@@ -370,6 +370,71 @@ export class GitHub {
     throw new Error("GitHub comment listing exceeded its limit.");
   }
 
+  async threadHistory(ctx: Context, auth: Authorization) {
+    if (!ctx.automatic || !positiveId(ctx.inlineBotId)) return;
+    const history = new Map<string, boolean>();
+    if (object(ctx.event).action !== "synchronize") return history;
+    const [owner, name] = ctx.repo.split("/");
+    const query = `query($owner:String!,$name:String!,$number:Int!,$after:String){
+      repository(owner:$owner,name:$name){ pullRequest(number:$number){
+        headRefOid baseRefOid reviewThreads(first:50,after:$after){
+          pageInfo{hasNextPage endCursor}
+          nodes{path line isOutdated isResolved diffSide
+            comments(first:1){nodes{author{... on Bot{databaseId}} body}}
+          }
+        }
+      }}
+    }`;
+    let after: string | null = null;
+    for (let page = 0; page < maxCommentPages; page++) {
+      const response = object(
+        (
+          await this.rest.json("/graphql", {
+            query,
+            variables: { owner, name, number: auth.number, after },
+          })
+        ).data,
+      );
+      requireValue(!response.errors);
+      const pr = object(object(object(response.data).repository).pullRequest);
+      requireValue(pr.headRefOid === auth.head && pr.baseRefOid === auth.base);
+      const threads = object(pr.reviewThreads);
+      requireValue(Array.isArray(threads.nodes) && threads.nodes.length <= 50);
+      for (const value of threads.nodes) {
+        const t = object(value);
+        if (
+          t.isOutdated !== false ||
+          t.diffSide !== "RIGHT" ||
+          !positiveId(t.line) ||
+          typeof t.path !== "string" ||
+          typeof t.isResolved !== "boolean"
+        )
+          continue;
+        const nodes = object(t.comments).nodes;
+        if (!Array.isArray(nodes) || !nodes[0]) continue;
+        const root = object(nodes[0]);
+        if (
+          !root.author ||
+          object(root.author).databaseId !== ctx.inlineBotId ||
+          typeof root.body !== "string"
+        )
+          continue;
+        for (const match of root.body.matchAll(/^<!-- hexybot-finding:([a-f0-9]{64}) -->$/gm)) {
+          const key = JSON.stringify([t.path, t.line, match[1]]);
+          history.set(key, t.isResolved && history.get(key) !== false);
+        }
+      }
+      const info = object(threads.pageInfo);
+      if (info.hasNextPage === false) return history;
+      requireValue(
+        info.hasNextPage === true && typeof info.endCursor === "string" && info.endCursor !== after,
+      );
+      after = info.endCursor;
+    }
+    // Keep coverage when the bounded history is incomplete.
+    return new Map<string, boolean>();
+  }
+
   async publish(
     ctx: Context,
     auth: Authorization,
@@ -398,6 +463,19 @@ export class GitHub {
       (target ? `/pulls/${auth.number}/reviews` : `/issues/${auth.number}/comments`);
     const marker = `<!-- hexybot-review:${auth.commentId}:${auth.head}:${auth.base} -->`;
     if (await this.alreadyPublished(path, marker, target)) return;
+    // On replay, changed thread state can move the same review between surfaces.
+    if (ctx.automatic && ctx.inlineBotId) {
+      const root = repositoryPath(ctx.repo);
+      if (
+        target
+          ? await this.alreadyPublished(`${root}/issues/${auth.number}/comments`, marker)
+          : await this.alreadyPublished(`${root}/pulls/${auth.number}/reviews`, marker, {
+              bot: ctx.inlineBotId,
+              head: auth.head,
+            })
+      )
+        return;
+    }
     requireValue(sameAuthorization(await this.authorize(ctx), auth));
     const markedBody = `${body}${ctx.since ? `\n\nLimited to PR files changed since ${ctx.since.slice(0, 12)}.` : ""}\n\n${marker}`;
     requireValue(Buffer.byteLength(markedBody, "utf8") <= 65_536);

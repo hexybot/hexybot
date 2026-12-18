@@ -249,7 +249,16 @@ the same base. For a forward comparison with fewer than 300 returned files,
 it reviews the current PR diff for files touched by that push. Other pushes
 get the full eligible diff when the comparison is unavailable due to history
 or size. API errors stop the run. Manual reviews always use the full scope.
-A changed file may receive the same finding again. No thread is auto-resolved.
+
+Automatic inline reviews attach a fingerprint to each finding. On a push,
+HexyBot checks up to 500 GitHub review threads for matching root comments
+from the configured bot on the current right-side line. GitHub can move
+that line as the PR changes. The title, severity, evidence, suggestion and
+replacement must still match. Open repeats are counted in the summary.
+Resolved repeats appear there in full for human review. HexyBot never
+resolves or reopens threads. Outdated threads, older comments without
+fingerprints and histories over the limit cannot suppress findings.
+A failed thread lookup stops publication.
 
 Inline mode can include an applicable single-line replacement supplied by the
 model. Only the first finding in an inline thread can propose a replacement.
