@@ -2,6 +2,8 @@
 
 **Current focus** — Expand [GitHub-hosted verified drafts](docs/drafts.md#run-a-draft-entirely-on-github-actions) after the first public pilot. The PR review workflow has already posted as the App in a public synthetic trial. Live provider compatibility and production hardening are separate gates.
 
+See the [pilot gates and remaining work](docs/readiness.md) before installation.
+
 ## What you can run
 
 - **M0 and M1** · [Staged review, Codex login, Command Code, OpenAI and the pinned Action](docs/review.md). One live Command Code smoke test correctly identified a seeded min/max inversion at line 1 in about five seconds. The public repository pilot ran all three review jobs and produced one App-authored comment on the correct line of a synthetic PR. Codex refresh, OpenAI and the private PR pilot remain opt-in.
@@ -25,4 +27,4 @@ GitHub-hosted drafts apply and verify a bounded patch from an explicitly approve
 
 Use a [task or proposal](https://github.com/hexybot/hexybot/issues/new/choose) to agree on one outcome and what would prove it. Link the implementation PR. Include before-and-after evidence, verification, costs and rollback. Mark a feature available only when a clean install demonstrates it. [Contribution guide](CONTRIBUTING.md) · [Detailed backlog](docs/implementation-plan.md)
 
-A dashboard, hosted service and automatic merging are outside the first release. A deployment must remain useful with just GitHub and its own model account.
+A dashboard and hosted service remain outside the first release. [Owner-requested takeover](docs/authority.md) includes an experimental protected merge path. It is off by default. A deployment must remain useful with just GitHub and its own model account.
