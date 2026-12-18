@@ -5,6 +5,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { wakeQueue } from "../src/automation/gateway-resources.ts";
 import { multiGateway } from "../src/automation/multi-gateway.ts";
 
 test("one listener isolates repo dashboards, queues, removals and installation suspension", async (t) => {
@@ -90,4 +91,200 @@ test("one listener isolates repo dashboards, queues, removals and installation s
   assert.equal(await send("installation", { installation: { id: 8 }, action: "suspend" }), 202);
   assert.deepEqual(stopped(), [true, true, false]);
   assert.equal(await send("issues", { installation: { id: 9 }, repository: { id: 2 } }), 400);
+});
+
+function policies(dir: string, env: NodeJS.ProcessEnv, count: number) {
+  for (let i = 1; i <= count; i++) {
+    writeFileSync(
+      join(dir, `r${i}.json`),
+      JSON.stringify({
+        enabled: true,
+        mode: "triage",
+        repo: `org/r${i}`,
+        repoId: i,
+        installation: 8,
+        owners: [22],
+        maxCalls: 2,
+      }),
+    );
+    env[`HEXYBOT_REPO_R${i}__HEXYBOT_STATE_SECRET`] = "s".repeat(36);
+    env[`HEXYBOT_REPO_R${i}__CMD_API_KEY`] = "fake";
+  }
+}
+
+test("over 100 repositories share a bounded idle database cache", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "hexy-scale-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env: NodeJS.ProcessEnv = {
+    HEXYBOT_APP_ID: "22",
+    HEXYBOT_PRIVATE_KEY: "fake",
+    HEXYBOT_WEBHOOK_SECRET: "h".repeat(36),
+    HEXYBOT_MAX_OPEN_DATABASES: "2",
+    HEXYBOT_IDLE_MINUTES: "1",
+  };
+  policies(dir, env, 101);
+  assert.throws(() => multiGateway(dir, dir, { ...env, HEXYBOT_GLOBAL_WORKERS: "0" }));
+  assert.throws(() => multiGateway(dir, dir, { ...env, HEXYBOT_MAX_OPEN_DATABASES: "1.5" }));
+  const group = multiGateway(dir, dir, env);
+  t.after(() => group.close());
+  assert.equal(group.queues.length, 101);
+  const [first, second, third] = group.queues;
+  assert.ok(first && second && third);
+  const db = first.db;
+  second.stopped();
+  third.stopped();
+  assert.equal(db.isOpen, false);
+  assert.equal(first.stopped(), false);
+  assert.equal(group.pool.size, 2);
+  group.pool.evict(Date.now() + 61000);
+  assert.equal(group.pool.size, 0);
+  assert.equal(first.stopped(), false);
+});
+
+test("shared dashboard scopes links and forms to a repository and filters non-admins", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "hexy-switch-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const origin = "https://admin.example";
+  const env: NodeJS.ProcessEnv = {
+    HEXYBOT_APP_ID: "22",
+    HEXYBOT_PRIVATE_KEY: "fake",
+    HEXYBOT_WEBHOOK_SECRET: "h".repeat(36),
+    HEXYBOT_MAX_OPEN_DATABASES: "1",
+    HEXYBOT_DASHBOARD_ORIGIN: origin,
+    HEXYBOT_DASHBOARD_ADMIN: "true",
+    HEXYBOT_GITHUB_CLIENT_ID: "Iv.example",
+    HEXYBOT_GITHUB_CLIENT_SECRET: "g".repeat(40),
+  };
+  policies(dir, env, 3);
+  let access = true;
+  const group = multiGateway(dir, dir, env, async (input) => {
+    const url = new URL(String(input));
+    if (url.hostname === "github.com")
+      return Response.json({ access_token: "synthetic", token_type: "bearer" });
+    if (url.pathname === "/user/installations")
+      return Response.json({ installations: [{ id: 8 }] });
+    if (url.pathname === "/repos/org/r1")
+      return Response.json({ id: 1, full_name: "org/r1", owner: { id: 7 } });
+    if (url.pathname.startsWith("/repos/org/r1/")) return new Response(null, { status: 403 });
+    assert.equal(url.pathname, "/user/installations/8/repositories");
+    return Response.json({
+      repositories: [1, 2, 3, 4].map((id) => ({
+        id,
+        full_name: `org/r${id}`,
+        permissions: { admin: access && id !== 3 },
+      })),
+    });
+  });
+  t.after(() => group.close());
+  await new Promise<void>((resolve) => group.server.listen(0, "127.0.0.1", resolve));
+  const addr = group.server.address();
+  assert.ok(addr && typeof addr === "object");
+  const port = addr.port;
+  let cookie = "";
+  function visit(path: string, body?: string) {
+    return new Promise<{ status?: number; location?: string; html: string }>((resolve, reject) => {
+      request(
+        {
+          host: "127.0.0.1",
+          port,
+          path,
+          method: body ? "POST" : "GET",
+          headers: {
+            host: "admin.example",
+            cookie,
+            origin,
+            "content-type": "application/x-www-form-urlencoded",
+          },
+        },
+        (res) => {
+          cookie = res.headers["set-cookie"]?.[0]?.split(";")[0] ?? cookie;
+          let html = "";
+          res.on("data", (chunk) => {
+            html += chunk;
+          });
+          res.on("end", () =>
+            resolve({ status: res.statusCode, location: res.headers.location, html }),
+          );
+        },
+      )
+        .on("error", reject)
+        .end(body);
+    });
+  }
+  const start = await visit("/operator/login");
+  assert.ok(start.location);
+  const state = new URL(start.location).searchParams.get("state");
+  assert.equal((await visit(`/operator/callback?state=${state}&code=mock`)).location, "/operator");
+  const index = await visit("/operator");
+  assert.match(index.html, /org\/r1/);
+  assert.match(index.html, /org\/r2/);
+  assert.doesNotMatch(index.html, /org\/r3/);
+  assert.doesNotMatch(index.html, /org\/r4/);
+  const discovery = await visit("/operator?discover=1");
+  assert.match(discovery.html, /org\/r4/);
+  assert.doesNotMatch(discovery.html, /org\/r3/);
+  assert.equal((await visit("/operator/r/4")).status, 404);
+  const report = await visit("/operator/r/1/checks");
+  assert.match(report.html, /Actions checks · org\/r1/);
+  assert.match(report.html, /Unverified/);
+  assert.doesNotMatch(report.html, /synthetic/);
+  const one = "/operator/r/1",
+    two = "/operator/r/2";
+  const first = await visit(one);
+  assert.ok(first.html.includes(`href="${one}/codex"`));
+  assert.ok(first.html.includes(`action="${one}"`));
+  const token = first.html.match(/name="token" value="([a-f0-9]+)"/)?.[1];
+  assert.ok(token);
+  assert.match((await visit(two)).html, /org\/r2/);
+  const models = await visit(`${one}/codex`);
+  assert.equal(models.status, 200);
+  assert.ok(models.html.includes(`href="${one}"`));
+  const form = `action=pause&token=${token}&id=`;
+  assert.equal((await visit(two, form)).status, 403);
+  assert.equal((await visit(one, form)).location, one);
+  assert.deepEqual(
+    group.queues.map((q) => q.stopped()),
+    [true, false, false],
+  );
+  access = false;
+  assert.equal((await visit(two)).status, 403);
+});
+
+test("cold queues see CLI changes and wake for deferred jobs without reopening on each poll", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "hexy-wake-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env: NodeJS.ProcessEnv = {
+    HEXYBOT_APP_ID: "22",
+    HEXYBOT_PRIVATE_KEY: "fake",
+    HEXYBOT_WEBHOOK_SECRET: "h".repeat(36),
+  };
+  policies(dir, env, 1);
+  const group = multiGateway(dir, dir, env);
+  t.after(() => group.close());
+  const [q] = group.queues;
+  assert.ok(q);
+  const file = join(dir, "8-1.sqlite");
+  group.pool.evict(Infinity);
+  const due = wakeQueue(q, file);
+  group.pool.evict(Infinity);
+  assert.equal(due(), false);
+  assert.equal(group.pool.size, 0);
+  assert.equal(due("plans"), false);
+  assert.equal(due("linked"), false);
+  q.db.prepare("INSERT INTO plans VALUES(?,?,?,?)").run(q.p.tenant, q.p.revision, 7, '{"issue":7}');
+  assert.equal(due("plans"), true);
+  assert.equal(due(), false);
+  const later = Date.now() + 60000;
+  q.db.prepare("INSERT INTO polling VALUES(?,?,?,?,0,1)").run(q.p.tenant, q.p.revision, 7, later);
+  assert.equal(due("plans"), false);
+  q.db
+    .prepare("INSERT INTO work VALUES(?,?,?,?,'{}','queued',0,'',?,0)")
+    .run(q.p.tenant, "pending", "triage", q.p.revision, later);
+  assert.equal(due(), false);
+  assert.equal(due("linked"), true);
+  t.mock.timers.enable({ apis: ["Date"], now: later + 1 });
+  assert.equal(due(), true);
+  assert.equal(due("plans"), true);
+  q.stop();
+  assert.equal(due(), false);
 });

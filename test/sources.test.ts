@@ -35,6 +35,12 @@ test("ready gated labels and delegation respect reassignment, opt-out and routin
   assert.ok(!eligible(rule, { ...item, state: "backlog" }));
   assert.ok(!eligible(rule, { ...item, labels: ["bot"] }));
   assert.ok(!eligible(rule, { ...item, labels: ["bot", "web", "stop"] }));
+  const shared = { ...rule, routes: ["web", "mobile"] };
+  assert.ok(eligible(shared, item));
+  const conflict = { ...item, labels: ["bot", "web", "mobile"] };
+  assert.ok(!eligible(shared, conflict));
+  assert.ok(!eligible({ ...shared, route: "mobile", readyOnly: true }, conflict));
+  assert.ok(!eligible(shared, { ...conflict, delegate: "agent" }));
 });
 
 import { createHmac } from "node:crypto";

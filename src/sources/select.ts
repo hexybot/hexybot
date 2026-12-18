@@ -5,6 +5,7 @@ export type Rule = {
   ignore: string;
   agent?: string;
   route?: string;
+  routes?: readonly string[];
   readyOnly?: boolean;
 };
 type Item = { state: string; labels: string[]; assignee: string | null; delegate: string | null };
@@ -15,6 +16,7 @@ export function eligible(rule: Rule, item: Item) {
     item.state !== rule.state ||
     has(rule.ignore) ||
     (rule.route && !has(rule.route)) ||
+    rule.routes?.some((route) => route !== rule.route && has(route)) ||
     (owner !== null && owner !== rule.agent)
   )
     return false;

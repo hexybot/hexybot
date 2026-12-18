@@ -758,6 +758,9 @@ test("operator dashboard exposes only tenant job metadata after authentication",
   );
   assert.ok(html);
   assert.match(html, /triage/);
+  assert.match(html, /Model routing/);
+  assert.match(html, /Configuration/);
+  assert.doesNotMatch(html, /Manage model connections/);
   assert.doesNotMatch(html, /private fixture|zzzz/);
 });
 

@@ -40,6 +40,15 @@ export function tracker(
   }
   if (c.agent !== undefined) id(c.agent);
   if (c.route !== undefined) id(c.route);
+  if (c.routes !== undefined) {
+    ok(
+      Array.isArray(c.routes) &&
+        c.route !== undefined &&
+        c.routes.includes(c.route) &&
+        new Set(c.routes).size === c.routes.length &&
+        c.routes.every((route) => ![c.label, c.ignore, c.publicLabel].includes(id(route))),
+    );
+  }
   const base = linear
     ? "https://api.linear.app/graphql"
     : https(c.endpoint).href.replace(/\/$/, "");

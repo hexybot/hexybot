@@ -85,7 +85,7 @@ export function proxyPanel(providers: string[], env: NodeJS.ProcessEnv, scope?: 
         const prefix = proxyPrefix(name);
         const form =
           enabled && !locked
-            ? `<form method="post" action="/operator/codex" autocomplete="off">
+            ? `<form method="post" autocomplete="off">
        <input type="hidden" name="token" value="${token}"><input type="hidden" name="name" value="${name}">
        <p>Enter at least one HTTP or HTTPS proxy URL. Saving replaces all four fields. Blank fields are removed.</p>
        ${proxyKeys.map((k) => `<label>${k}<input type="password" autocomplete="new-password" maxlength="1024" name="${k}" placeholder="${k === "NO_PROXY" ? "localhost,.example.org" : "http://proxy.example:8080"}"></label>`).join("")}

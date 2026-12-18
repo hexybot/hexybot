@@ -222,3 +222,74 @@ test("device flows use trusted provider origins, abort without saving and isolat
     { env: { HOME: home, PATH: process.env.PATH }, timeout: 15000 },
   );
 });
+
+test("Actions publishing binds a fresh value to the signed-in session and its origin", async (t) => {
+  const panel = codexPanel("x".repeat(32), [], () => true);
+  let published = 0;
+  const server = createServer((req, res) =>
+    panel.handle(req, res, {
+      id: "synthetic",
+      origin: "https://console.example",
+      verify: async () => {},
+      secrets: {
+        html: (token) => `<input name="token" value="${token}">`,
+        save: async (name, value, current, destination) => {
+          assert.equal(name, "HEXYBOT_MODEL_KEY");
+          assert.equal(value, "synthetic-secret");
+          assert.equal(destination, "repository");
+          assert.ok(current());
+          published++;
+          return "Saved";
+        },
+      },
+    }),
+  );
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    panel.close();
+    server.close();
+  });
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const url = `http://127.0.0.1:${address.port}/operator/codex`;
+  const { request } = await import("node:http");
+  const send = (origin: string, body?: string) =>
+    new Promise<{ status: number | undefined; html: string }>((resolve, reject) => {
+      const req = request(
+        url,
+        {
+          method: body ? "POST" : "GET",
+          headers: {
+            Host: "console.example",
+            Origin: origin,
+            "Content-Type": "application/x-www-form-urlencoded",
+          },
+        },
+        (res) => {
+          let html = "";
+          res.on("data", (chunk) => {
+            html += chunk;
+          });
+          res.on("end", () => resolve({ status: res.statusCode, html }));
+        },
+      );
+      req.on("error", reject);
+      req.end(body);
+    });
+  const origin = "https://console.example";
+  const token = (await send(origin)).html.match(/name="token" value="([a-f0-9]+)"/)?.[1];
+  assert.ok(token);
+  const body = new URLSearchParams({
+    token,
+    action: "publish-secret",
+    name: "HEXYBOT_MODEL_KEY",
+    value: "synthetic-secret",
+    destination: "repository",
+  }).toString();
+  assert.equal((await send("https://other.example", body)).status, 403);
+  assert.equal((await send(origin, body.replace(token, "expired"))).status, 403);
+  const result = await send(origin, body);
+  assert.equal(result.status, 200);
+  assert.doesNotMatch(result.html, /synthetic-secret/);
+  assert.equal(published, 1);
+});

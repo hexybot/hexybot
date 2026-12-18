@@ -8,10 +8,13 @@ import { metered, ordered, withQuota } from "../credentials.ts";
 import { mintAppToken } from "../github/app.ts";
 import { requireValue as ok, positiveId } from "../github/rest.ts";
 import { chat, type Usage } from "../review.ts";
+import { actionsSecrets } from "./actions-secrets.ts";
+import { adminNav, adminStyle } from "./admin-ui.ts";
 import { agentRecovery } from "./agent-session.ts";
 import { agentEntry, codexEntry, codexPanel } from "./codex-panel.ts";
 import { dashboard, githubAdmin, operator } from "./dashboard.ts";
 import { acceptDispatch } from "./dispatch.ts";
+import { jobSlots } from "./gateway-resources.ts";
 import { duePlans } from "./linked.ts";
 import { dispatchEngine } from "./model-routing.ts";
 import { type GatewayProfile, tasks } from "./models.ts";
@@ -47,7 +50,16 @@ export async function installationToken(
   return mintAppToken(appId, p.installation, p.repoId, pem, permissions, request);
 }
 
-export function repositoryGateway(q: Queue, current: () => boolean, env: NodeJS.ProcessEnv) {
+export function repositoryGateway(
+  q: Queue,
+  current: () => boolean,
+  env: NodeJS.ProcessEnv,
+  shared?: {
+    run: ReturnType<typeof jobSlots>;
+    login?: ReturnType<typeof githubLogin>;
+    due: (kind?: "plans") => boolean;
+  },
+) {
   const { p } = q;
   const port = Number(env.HEXYBOT_PORT ?? 8484),
     appId = Number(env.HEXYBOT_APP_ID),
@@ -73,8 +85,37 @@ export function repositoryGateway(q: Queue, current: () => boolean, env: NodeJS.
         !env.HEXYBOT_DASHBOARD_PASSWORD &&
         ![secret, env.HEXYBOT_STATE_SECRET, env.HEXYBOT_CODEX_SECRET].includes(clientSecret),
     );
+  const profiles = [
+    ...Object.values(p.routes),
+    ...Object.values(p.routing?.fallbacks ?? {}).flat(),
+    ...(p.draftWorkers ?? []),
+    ...(p.draftReviewers ?? []),
+  ];
+  const providers = profiles.flatMap((profile) =>
+    profile
+      ? ["agent" in profile ? `${profile.provider}/${profile.profile}` : profile.provider]
+      : [],
+  );
+  const publisher =
+    env.HEXYBOT_GITHUB_ACTIONS_SECRETS === "true" &&
+    env.HEXYBOT_DASHBOARD_ADMIN === "true" &&
+    origin
+      ? actionsSecrets(
+          p,
+          providers,
+          profiles.flatMap((profile) =>
+            profile?.secret ? (profile.secrets ?? [profile.secret]) : [],
+          ),
+          fetch,
+          env.HEXYBOT_ACTIONS_ORG_REPOSITORIES?.split(",").map(Number),
+        )
+      : undefined;
+  const root = shared?.login ? `/operator/r/${p.repoId}` : "/operator";
   const login =
-    origin && client && clientSecret ? githubLogin(p, origin, client, clientSecret) : undefined;
+    shared?.login ??
+    (origin && client && clientSecret
+      ? githubLogin(p, origin, client, clientSecret, fetch, publisher)
+      : undefined);
   const bind = env.HEXYBOT_CONTAINER === "true" ? "0.0.0.0" : "127.0.0.1";
   ok(bind === "127.0.0.1" || !env.HEXYBOT_DASHBOARD_PASSWORD);
   const password = login ? randomBytes(32).toString("hex") : env.HEXYBOT_DASHBOARD_PASSWORD;
@@ -84,21 +125,13 @@ export function repositoryGateway(q: Queue, current: () => boolean, env: NodeJS.
   const price = Number(env.HEXYBOT_CALL_MICRO_USD ?? 0);
   ok(Number.isSafeInteger(price) && price >= 0 && price <= 100000000 && (!admin || password));
   env = { ...env };
-  const profiles = [
-    ...Object.values(p.routes),
-    ...Object.values(p.routing?.fallbacks ?? {}).flat(),
-    ...(p.draftWorkers ?? []),
-    ...(p.draftReviewers ?? []),
-  ];
-  const proxies = proxyPanel(
-    profiles.flatMap((profile) =>
-      profile
-        ? ["agent" in profile ? `${profile.provider}/${profile.profile}` : profile.provider]
-        : [],
-    ),
-    env,
-    { db: q.db, tenant: p.tenant, repo: p.repo },
-  );
+  const proxies = proxyPanel(providers, env, {
+    get db() {
+      return q.db;
+    },
+    tenant: p.tenant,
+    repo: p.repo,
+  });
   const record = accounting(q, env.HEXYBOT_TOKEN_RATES);
   const dependencies = (job?: Job) => {
     const makeEngine = (profile: GatewayProfile) =>
@@ -131,13 +164,15 @@ export function repositoryGateway(q: Queue, current: () => boolean, env: NodeJS.
   const deps = dependencies;
   const workers = Number(env.HEXYBOT_WORKERS ?? p.tracking.workers);
   ok(Number.isSafeInteger(workers) && workers >= 1 && workers <= 32);
+  const localSlots = jobSlots(workers);
+  const run = <T>(task: () => Promise<T>) => localSlots(() => (shared ? shared.run(task) : task()));
   const active = new Set<Promise<void>>();
   let stopping = false;
   function drain() {
     if (stopping) return;
     while (active.size < workers) {
       const worker = (async () => {
-        while (!stopping && current() && (await work(q, deps))) {
+        while (await run(async () => !stopping && current() && work(q, deps))) {
           /* drain durable work in order */
         }
       })()
@@ -207,15 +242,37 @@ export function repositoryGateway(q: Queue, current: () => boolean, env: NodeJS.
   }
   const panel =
     admin && password
-      ? codexPanel(password, [...accounts.values()], current, false, proxies)
+      ? codexPanel(password, [...accounts.values()], current, false, proxies, root, p.repo)
       : undefined;
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const protectedPath = req.url?.startsWith("/operator");
-    const session = login && protectedPath ? await login.authorize(req, res) : undefined;
+    const session =
+      login && protectedPath ? await login.authorize(req, res, p, publisher) : undefined;
     if (login && protectedPath && !session) return;
     const authorization = session ? githubAdmin : req.headers.authorization;
-    if (panel && req.url === "/operator/codex") return panel.handle(req, res, session);
-    if (password && admin && req.method === "POST" && req.url === "/operator") {
+    if (admin && session && req.method === "GET" && req.url === `${root}/checks`) {
+      try {
+        ok(current());
+        const report = await session.inspect();
+        ok(current());
+        res
+          .writeHead(200, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Security-Policy":
+              "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+          })
+          .end(
+            `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Review setup · HexyBot</title><style>${adminStyle}</style>${adminNav(false, false, true, root)}${report}<a class="primary" href="${root}/checks">Recheck</a></html>`,
+          );
+      } catch {
+        res
+          .writeHead(503)
+          .end("Could not verify the repository. Check App permissions and sign in again.");
+      }
+      return;
+    }
+    if (panel && req.url === `${root}/codex`) return panel.handle(req, res, session);
+    if (password && admin && req.method === "POST" && req.url === root) {
       try {
         const host = origin ? new URL(origin).host : `127.0.0.1:${port}`;
         ok(
@@ -237,17 +294,18 @@ export function repositoryGateway(q: Queue, current: () => boolean, env: NodeJS.
           authorization,
           new URLSearchParams(Buffer.concat(parts).toString()),
         );
-        res.writeHead(303, { Location: "/operator", "Cache-Control": "no-store" }).end();
+        res.writeHead(303, { Location: root, "Cache-Control": "no-store" }).end();
       } catch {
         res.writeHead(403).end();
       }
       return;
     }
-    if (password && req.method === "GET" && req.url === "/operator" && current()) {
+    if (password && req.method === "GET" && req.url === root && current()) {
       const html = dashboard(q, session?.id ?? password, authorization, {
         admin,
         price,
         codex: !!panel,
+        root,
       });
       res.setHeader("Cache-Control", "no-store");
       if (!html) res.writeHead(401, { "WWW-Authenticate": 'Basic realm="HexyBot"' }).end();
@@ -311,15 +369,16 @@ export function repositoryGateway(q: Queue, current: () => boolean, env: NodeJS.
       }, 250);
   };
   const refresh = () => {
-    if (stopping || !current() || q.stopped()) return;
+    if (stopping || (shared && !shared.due("plans"))) return;
     if (tracking) {
       again = true;
       return;
     }
-    tracking = duePlans(q, env, fetch, () => !stopping && current())
-      .then((reports) => {
-        if (reports.length) drain();
-      })
+    tracking = run(async () => {
+      if (stopping || !current() || q.stopped()) return;
+      const reports = await duePlans(q, env, fetch, () => !stopping && current());
+      if (reports.length) drain();
+    })
       .catch(() => {
         console.error("Linked work refresh failed.");
       })
@@ -341,8 +400,11 @@ export function repositoryGateway(q: Queue, current: () => boolean, env: NodeJS.
     start() {
       poll = setInterval(refresh, 30000);
       void refresh();
-      tick = setInterval(drain, 5000);
-      drain();
+      const check = () => {
+        if (!shared || shared.due()) drain();
+      };
+      tick = setInterval(check, 5000);
+      check();
     },
     async stop() {
       stopping = true;

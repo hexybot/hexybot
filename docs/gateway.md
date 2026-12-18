@@ -10,6 +10,32 @@ This is an experimental implementation tested against synthetic webhooks, GitHub
 
 See [provider setup](providers.md) for ordered credentials, Codex device login, ACP agents and task-specific models.
 
+## Guided setup
+
+From a trusted checkout with [frozen dependencies](review.md#build-once) on macOS or Linux, run `npm run setup`. Optionally append `-- OWNER/REPO` to prefill IDs and check review setup using your authenticated GitHub CLI. This reads the named repository, current user and Actions configuration from github.com. If lookup fails, enter the IDs manually. The setup server listens on loopback. Open the printed URL as `operator` and read the password from the printed file.
+
+- **On this computer** shows the offline review commands and links to local model sign-in and tests. Local logins persist. Temporary proxy settings and the panel password expire when the server closes.
+- **GitHub Actions** generates enrollment variables, settings links and a review checklist. Use a built CLI and inspect the workflow before installing it. The wizard does not push or activate workflows.
+- **App gateway** creates a disabled, triage-only policy with Command Code or OpenAI, a daily call limit and optional hours. Download it to private storage. Keep credentials on the host. The next section explains activation and the [dashboard login](#github-sign-in-for-repository-administrators).
+
+The wizard stops after 30 minutes or Ctrl+C. It only asks for non-secret settings. These can appear in local browser history. The server removes its temporary password on normal exit. Downloaded files remain.
+
+On a running gateway, open `/operator` to check queue health, remaining calls, effective routing, time windows, fallbacks, spending and job history. Edit the trusted policy on the host for routing changes. Administrators can manage connections, [provider proxies](providers.md#per-provider-proxies) and optional [GitHub Actions secrets](#save-to-github-actions). Each dashboard is scoped to its repository.
+
+## Find incomplete installations
+
+Run `npm run setup -- --org ORG` or enter an organization in **Check GitHub setup**. Each page scans up to ten GitHub repositories, displaying only those where GitHub confirms admin access. It checks the standard review workflow and enrollment before suggesting the next step. Choose **Check Actions** for a detailed report or **Set up gateway** to prefill a starter policy. An Actions workflow is optional for gateway-only repositories.
+
+On a shared gateway, **Find unconfigured repositories** compares GitHub App access with loaded policy IDs. It lists active repositories you administer within installations where you can access a configured shared dashboard. Repositories assigned to other hosts or excluded from the shared dashboard stay hidden. Discovery never enrolls a repository. The host operator must approve and install the policy.
+
+For a single repository, use **Check GitHub Actions setup** under Configuration with GitHub admin sign-in, or enter `OWNER/REPO` locally. These read-only checks cover the standard human PR review path.
+
+- Check for an active workflow at the standard path or with the standard name, the numeric enrollment pair, repository overrides of organization variables and an explicitly disabled review mode.
+- Inspect the three review environments, default-branch rules and expected credential names. A broader model key does not provide the same isolation as an environment secret.
+- Follow the settings links to fix issues and recheck. The report never displays variable values or reads secret contents. It does not verify custom workflow logic, the pinned revision, model access or the organization policy grant. Complete a [test review](review.md#install-in-a-github-repository) before rollout.
+
+**Unverified** means a check could not confirm its result. GitHub App access to Actions, variables, environments and secret metadata can be limited. Lists check up to 100 entries and incomplete results cannot establish absence. Use an authorized local GitHub CLI session if you prefer to keep App permissions narrow.
+
 ## Connect a repository
 
 1. [Register a GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) for your account or organization. Install it on the selected repository. Grant metadata read, contents read and issues write. Subscribe to issues and issue comments. Installation removal and suspension stop the queue. The App name can differ from the literal command prefix `@hexybot`.
@@ -30,7 +56,7 @@ For one repository, a single Node container runs the App webhook, durable
 queue, job processing, operator dashboard and model sign-in. You can omit
 the relay. The Cloudflare Worker in [self-hosting](self-hosting.md) handles
 relay traffic only. It cannot run this SQLite and subprocess service.
-Use a private data volume and a distinct dashboard hostname per repository. The base image
+Use a private data volume and an HTTPS dashboard origin. The base image
 supports triage. Draft verification still needs a separate isolated Docker
 environment. Keep the host Docker socket out of the gateway. Native agent
 profiles require installing and pinning their clients separately.
@@ -59,8 +85,8 @@ Use one trusted GitHub App, one webhook URL ending in `/github`, one port
 and a persistent volume. Put one complete [policy](../examples/installation.json)
 per repository in a read-only directory. For example, use `alpha.json` and
 `beta.json`. Names start with a lowercase letter and contain up to 31 lowercase
-letters or digits. The gateway loads up to 100 JSON files. Duplicate repository
-IDs, names and dashboard hosts fail startup. Different installations of the
+letters or digits. There is no fixed repository count limit. Duplicate repository
+IDs, names and dedicated dashboard hosts fail startup. Different installations of the
 same App can share this gateway.
 
 Pass the App ID, private key, webhook secret, GitHub client ID and client secret
@@ -69,13 +95,13 @@ variables with `HEXYBOT_REPO_`, the uppercase filename stem and two underscores.
 For example, set these names in the secret manager for `alpha.json`, then repeat
 with `BETA` and separate values for `beta.json`.
 
-| Setting                                        | Purpose                                              |
-| ---------------------------------------------- | ---------------------------------------------------- |
-| `HEXYBOT_REPO_ALPHA__HEXYBOT_STATE_SECRET`     | Dedicated queue signing secret                       |
-| `HEXYBOT_REPO_ALPHA__HEXYBOT_CODEX_SECRET`     | Dedicated subscription encryption secret             |
-| `HEXYBOT_REPO_ALPHA__CMD_API_KEY`              | Command Code key if selected                         |
-| `HEXYBOT_REPO_ALPHA__HEXYBOT_DASHBOARD_ORIGIN` | Dedicated origin such as `https://alpha.example.org` |
-| `HEXYBOT_REPO_ALPHA__HEXYBOT_DASHBOARD_ADMIN`  | Set to `true` to enable controls                     |
+| Setting                                         | Purpose                                                       |
+| ----------------------------------------------- | ------------------------------------------------------------- |
+| `HEXYBOT_REPO_ALPHA__HEXYBOT_STATE_SECRET`      | Dedicated queue signing secret                                |
+| `HEXYBOT_REPO_ALPHA__HEXYBOT_CODEX_SECRET`      | Dedicated subscription encryption secret                      |
+| `HEXYBOT_REPO_ALPHA__CMD_API_KEY`               | Command Code key if selected                                  |
+| `HEXYBOT_REPO_ALPHA__HEXYBOT_DASHBOARD_ENABLED` | Set to `false` to exclude this repo from the shared dashboard |
+| `HEXYBOT_REPO_ALPHA__HEXYBOT_DASHBOARD_ADMIN`   | Set to `true` to enable controls                              |
 
 Build the image as above. Inject the settings at runtime. The example assumes
 a private environment file for the shared and prefixed settings, with the
@@ -90,19 +116,46 @@ docker run --name hexybot --restart unless-stopped \
 ```
 
 Outside Docker run `node dist/cli.js gateway /srv/hexy/policies /srv/hexy/data`.
-Register a callback for each dashboard hostname and route them to the same
-port preserving Host and Origin. The dashboard requires GitHub sign-in.
-Omit the origin to disable that repository's dashboard. The hostname selects
-the dashboard, while the signed installation and repository IDs select webhook
-work. Removing a repository pauses its queue. Suspending an installation
-pauses all its queues.
+Set **one** shared `HEXYBOT_DASHBOARD_ORIGIN=https://bot.example.org` and
+register `https://bot.example.org/operator/callback` once. Follow the GitHub
+sign-in steps below. Open `/operator` to choose from configured repositories
+where GitHub confirms your current admin permission. Choose **Switch repository**
+to return to the list. Each tab uses its own repository URL. HexyBot verifies
+the installation, repository ID, name and admin permission on each visit and
+submission. To enable controls for all shared repositories set
+`HEXYBOT_DASHBOARD_ADMIN=true`. A prefixed value overrides that default.
+
+Existing prefixed dashboard origins keep their dedicated hostname and callback
+when different from the shared origin. Remove them to migrate to the switcher.
+With neither a shared nor a dedicated origin the dashboard stays disabled.
+The signed installation and repository IDs select webhook work independently
+of the dashboard. Removing a repository pauses its queue. Suspending an
+installation pauses all its queues.
+
+### Shared resource limits
+
+| Environment variable         | Default | Scope                                                                                                                 |
+| ---------------------------- | ------: | --------------------------------------------------------------------------------------------------------------------- |
+| `HEXYBOT_GLOBAL_WORKERS`     |       5 | Concurrent queue jobs and linked plan refreshes across this gateway                                                   |
+| `HEXYBOT_WORKERS`            |       1 | Concurrent workers per repository, from 1 to 32. Override with a prefix such as `HEXYBOT_REPO_ALPHA__HEXYBOT_WORKERS` |
+| `HEXYBOT_MAX_OPEN_DATABASES` |      32 | Open repository SQLite connections across the gateway                                                                 |
+| `HEXYBOT_IDLE_MINUTES`       |      15 | Close idle connections on the next 30-second sweep                                                                    |
+
+Use positive integers. Waiting workers take turns after each job. One job can
+make multiple model calls. Interactive dashboard requests and provider sign-in
+run independently. The gateway validates each policy and initializes each
+database at startup, retaining policy and session state in memory. It closes
+the least recently used connection when the pool fills. Idle queues check file
+timestamps every five seconds so CLI writes and delayed retries can wake them.
+Size the host for policy count, disk I/O, GitHub API quotas and job workload.
+A large installation may need multiple GitHub API pages to verify permissions.
 
 Each queue uses `<installation>-<repoId>.sqlite` in the data directory.
 When migrating, stop the old gateway and back up its state first. Preserve
 the original signing and encryption secrets and login directory. Move the
 closed database and any WAL and SHM sidecars to the new names before starting
-the new gateway. Restart after adding or changing policies. Budgets and worker
-counts apply per repository. All share a process and App key, so use separate
+the new gateway. Restart after adding or changing policies. Budgets apply
+per repository. All share a process and App key, so use separate
 deployments for mutually untrusted operators.
 
 ## GitHub sign-in for repository administrators
@@ -830,3 +883,13 @@ line replacement locally without inference and checks the resulting bytes
 again before publication. Keep the policy private. Run the scanner again
 on the draft to establish whether the alert is fixed. HexyBot never closes
 or dismisses the alert.
+
+## Save to GitHub Actions
+
+**Manage model connections → Save to GitHub Actions** is optional. Enable GitHub sign-in, `HEXYBOT_DASHBOARD_ADMIN=true` and `HEXYBOT_GITHUB_ACTIONS_SECRETS=true`. Restart after changing configuration. Approve only the [GitHub App permissions](https://docs.github.com/en/rest/actions/secrets) for destinations you need.
+
+- **Repository** requires repository Secrets write and repository admin access. Use this for a private repository on GitHub Free. This also works for a personal repository.
+- **Organization** requires organization Secrets write, Members read and an active organization owner who administers this repository. Only the current repository receives access by default. To share one value, set `HEXYBOT_ACTIONS_ORG_REPOSITORIES=701,702` to up to 100 approved numeric IDs including this repository. Use the same list on each participating gateway. The panel refuses to rotate existing secrets with different grants. Manage grant changes in GitHub. [GitHub Free excludes private repositories from organization secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets).
+- **Protected environments** remain the recommended home for sensitive review credentials. A repository or organization secret can be used outside the protected job. Private repositories on GitHub Free also [lack environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments). Use gateway-side credentials for a private Free organization if workflow-level isolation is required. Use GitHub’s environment settings for branch restrictions. A same-name environment secret overrides a repository secret, which in turn overrides an organization secret.
+
+Choose a destination and a configured model key or provider proxy. Enter a new value. The panel rechecks access and encrypts it with GitHub’s public key before sending it under your GitHub session. Saving replaces that secret, leaves gateway credentials unchanged and shows the workflow mapping. Check the trusted workflow before use. Never put the App private key or gateway state secret in this form. Basic password and local sessions have no publishing access.

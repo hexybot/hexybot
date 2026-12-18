@@ -10,6 +10,7 @@ import {
 } from "../codex.ts";
 import { requireValue as ok } from "../github/rest.ts";
 import { defaults, type Engine } from "../review.ts";
+import { adminNav, adminStyle } from "./admin-ui.ts";
 import { authenticated } from "./dashboard.ts";
 import { proxyPanel } from "./proxy-panel.ts";
 import { type Subscription, subscriptions } from "./subscriptions.ts";
@@ -112,7 +113,7 @@ const htmlText = (s: string) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
-const path = "/operator/codex";
+
 const random = () => randomBytes(32).toString("hex");
 type State = {
   owner: string;
@@ -130,7 +131,10 @@ export function codexPanel(
   proxies: ReturnType<typeof proxyPanel> | undefined = local
     ? proxyPanel(Object.keys(subscriptions), process.env)
     : undefined,
+  root = "/operator",
+  repo = "",
 ) {
+  const path = `${root}/codex`;
   const states = new Map<string, State>();
   const key = random();
   const tokenFor = (owner: string, bucket = Math.floor(Date.now() / 300000)) =>
@@ -201,7 +205,20 @@ export function codexPanel(
   async function handle(
     req: IncomingMessage,
     res: ServerResponse,
-    session?: { origin: string; id: string; verify: () => Promise<void> },
+    session?: {
+      origin: string;
+      id: string;
+      verify: () => Promise<void>;
+      secrets?: {
+        html: (token: string) => string;
+        save: (
+          name: string,
+          value: string,
+          current: () => boolean,
+          destination: string,
+        ) => Promise<string>;
+      };
+    },
   ) {
     const nonce = random();
     res.setHeader("Cache-Control", "no-store");
@@ -245,6 +262,23 @@ export function codexPanel(
         );
         reason = "The account or action is no longer available. Check the current status.";
         const action = form.get("action");
+        if (action === "publish-secret") {
+          reason =
+            "Could not confirm the GitHub save. Check the value, organization ownership, existing repository access, App permissions and GitHub Actions settings before retrying.";
+          ok(session?.secrets);
+          const result = await session.secrets.save(
+            form.get("name") ?? "",
+            form.get("value") ?? "",
+            () => !closed && current(),
+            form.get("destination") ?? "",
+          );
+          res
+            .writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
+            .end(
+              `<!doctype html><title>GitHub Actions · HexyBot</title><p>${result}</p><a href="${path}">Return to model connections</a>`,
+            );
+          return;
+        }
         if (action === "save-proxy" || action === "clear-proxy") {
           reason =
             "Check proxy access and enter an HTTP or HTTPS proxy URL. Reopen the panel to try again.";
@@ -341,9 +375,12 @@ export function codexPanel(
         .writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
         .end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${refresh ? '<meta http-equiv="refresh" content="3">' : ""}
    <title>Model connections · HexyBot</title><style>
-   body{font:16px/1.5 system-ui;background:#f4f6f5;color:#1b3034;max-width:64rem;margin:4vh auto;padding:1rem}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,26rem),1fr));gap:1rem}article,details{background:white;border:1px solid #d4deda;border-radius:14px;padding:1.4rem;overflow-wrap:anywhere}article{display:flex;flex-direction:column;align-items:start}form{width:100%;margin-top:auto}h2{margin:.25rem 0}small,label{color:#52647a}span{background:#ecf0f4;border-radius:1rem;padding:.2rem .7rem;font-size:.88rem}.ready{background:#d6f4e2;color:#12563e}button,select,input{border-radius:8px;padding:.7rem;font:inherit}button{background:#155244;color:white;border:0;cursor:pointer;margin:.8rem .5rem 0 0}button:hover{background:#0a3c32}button+button{background:#ebf2ef;color:#155244}select,input{width:100%;box-sizing:border-box;border:1px solid #9fb4ad;background:white;color:inherit}strong{font:700 1.6rem monospace;letter-spacing:.1em}a{color:#155244}details{margin-top:1rem}summary{cursor:pointer;font-weight:600}details a{display:inline-block;margin:.5rem 1rem .5rem 0}
+   ${adminStyle}
+   main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,26rem),1fr));gap:1rem}article,details{background:white;border:1px solid #d4deda;border-radius:14px;padding:1.4rem;overflow-wrap:anywhere}article{display:flex;flex-direction:column;align-items:start}form{width:100%;margin-top:auto}h2{margin:.25rem 0}small,label{color:#52647a}span{background:#ecf0f4;border-radius:1rem;padding:.2rem .7rem;font-size:.88rem}.ready{background:#d6f4e2;color:#12563e}button,select,input{border-radius:8px;padding:.7rem;font:inherit}button{background:#155244;color:white;border:0;cursor:pointer;margin:.8rem .5rem 0 0}button:hover{background:#0a3c32}button+button{background:#ebf2ef;color:#155244}select,input{width:100%;box-sizing:border-box;border:1px solid #9fb4ad;background:white;color:inherit}strong{font:700 1.6rem monospace;letter-spacing:.1em}a{color:#155244}details{margin-top:1rem}summary{cursor:pointer;font-weight:600}details a{display:inline-block;margin:.5rem 1rem .5rem 0}
    </style>
-   <small>HexyBot / ${local ? "Local operator" : '<a href="/operator">Operations</a>'}</small><h1>Model connections</h1>
+   ${adminNav(local, true, true, root)}
+   <span class="tag">${local ? "Local session" : repo ? htmlText(repo) : "App gateway"}</span><h1>Model connections</h1>
+   ${session?.secrets?.html(tokenFor(owner)) ?? ""}
    <p>${local ? "Local logins persist in private plaintext files under ~/.hexybot. Only Codex shares its login with the CLI." : "Each login is encrypted for this installation."} Reconnecting replaces the saved login after approval.</p>
    <p>Each test sends one synthetic prompt and uses quota. No repository data is sent. Model access depends on your plan. Tests leave task routing unchanged.</p>
    <main>${cards.join("") || "<article>To enable subscription sign-in, configure a subscription route, credential names and HEXYBOT_CODEX_SECRET on the gateway.</article>"}</main>

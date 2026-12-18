@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { digest } from "../core.ts";
 import { requireValue as ok } from "../github/rest.ts";
 import type { TeamSteps } from "../teams.ts";
+import type { DatabasePool } from "./gateway-resources.ts";
 import type { plan } from "./linked.ts";
 import type { Policy } from "./policy.ts";
 
@@ -35,13 +36,25 @@ export type Job = {
   until: number;
   created: number;
 };
+
 export class Queue {
-  readonly db: DatabaseSync;
+  private readonly file: string;
+  private readonly pool?: DatabasePool;
+  private readonly connection?: DatabaseSync;
+  private closed = false;
+  get db(): DatabaseSync {
+    ok(!this.closed);
+    if (this.pool) return this.pool.get(this.file);
+    ok(this.connection);
+    return this.connection;
+  }
   readonly p: Policy;
   private readonly secret: string;
-  constructor(file: string, p: Policy, secret: string) {
+  constructor(file: string, p: Policy, secret: string, pool?: DatabasePool) {
     ok(file !== ":memory:" && secret.length >= 32);
-    this.db = new DatabaseSync(file);
+    this.file = file;
+    this.pool = pool;
+    if (!pool) this.connection = new DatabaseSync(file);
     this.p = p;
     this.secret = secret;
     const version = Number(this.db.prepare("PRAGMA user_version").get()?.user_version);
@@ -75,7 +88,10 @@ export class Queue {
   PRAGMA user_version=3;`);
   }
   close() {
-    this.db.close();
+    if (this.closed) return;
+    this.closed = true;
+    if (this.pool) this.pool.close(this.file);
+    else this.connection?.close();
   }
   private tx<T>(fn: () => T): T {
     this.db.exec("BEGIN IMMEDIATE");
