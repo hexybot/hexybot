@@ -344,6 +344,9 @@ function snapshot(raw) {
   }
   return { files, skipped, bytes, digest: digest({ files, skipped }) };
 }
+function escapeMessage(text) {
+  return text.replace(/[\\!*_~#|]/g, (character) => `\\${character}`);
+}
 
 // src/findings.ts
 var fail = () => {
@@ -781,7 +784,7 @@ async function hostedTriage(input) {
   await recheck();
   const body = `## HexyBot issue triage
 
-**${recommendation}** · ${message.replace(/[!*_~#|]/g, "\\$&")}
+**${recommendation}** · ${escapeMessage(message)}
 
 ${marker}`;
   try {

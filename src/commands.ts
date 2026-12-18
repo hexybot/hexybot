@@ -5,6 +5,7 @@ import { connect } from "./connectors/index.ts";
 import { requireValue as ok } from "./github/rest.ts";
 import { stagedFiles } from "./local/staged.ts";
 import { investigate } from "./maintenance/index.ts";
+import { scan } from "./maintenance/scan.ts";
 import { analyze, buildRepositoryMap } from "./quality/index.ts";
 
 export function load(file?: string): unknown {
@@ -70,6 +71,10 @@ export async function command(args: string[], staged: boolean) {
   }
   if (name === "inspect") {
     ok(a && args.length === 3);
+    if (a === "code-scanning") {
+      const input = load(b) as { repo: string; branch: string; sha: string };
+      return scan(input.repo, input.branch, input.sha, process.env.GH_TOKEN ?? "");
+    }
     return investigate(a, load(b), process.env.GH_TOKEN ?? "");
   }
   if (name === "connect") {

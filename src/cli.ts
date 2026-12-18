@@ -14,7 +14,7 @@ const help = `HexyBot · advisory review
   hexybot review --staged --acp PROFILE.json [--json]
   hexybot analyze --staged [DIAGNOSTICS.json]
   hexybot map SCOPE.json PATHS.json
-  hexybot inspect ci|dependencies|security|upstream-scan CONFIG.json
+  hexybot inspect ci|dependencies|security|code-scanning|upstream-scan CONFIG.json
   hexybot connect ticket|webhook|mcp CONFIG.json INPUT.json
   hexybot gateway POLICY.json STATE.sqlite
   hexybot admin config|status|cost|pending|cancel|retry|restart|pause|resume|export|rollback|delete POLICY.json STATE.sqlite [ID]

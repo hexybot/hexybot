@@ -119,3 +119,7 @@ export function snapshot(raw: RawFile[]): Snapshot {
   }
   return { files, skipped, bytes, digest: digest({ files, skipped }) };
 }
+
+export function escapeMessage(text: string) {
+  return text.replace(/[\\!*_~#|]/g, (character) => `\\${character}`);
+}

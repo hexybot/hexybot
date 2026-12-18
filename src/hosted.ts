@@ -1,4 +1,4 @@
-import { digest, riskyText, unsafeChar } from "./core.ts";
+import { digest, escapeMessage, riskyText, unsafeChar } from "./core.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "./github/rest.ts";
 import type { Engine } from "./review.ts";
 
@@ -120,7 +120,7 @@ export async function hostedTriage(input: Input) {
   if (await published()) return;
   const { token } = await input.write();
   await recheck();
-  const body = `## HexyBot issue triage\n\n**${recommendation}** · ${message.replace(/[!*_~#|]/g, "\\$&")}\n\n${marker}`;
+  const body = `## HexyBot issue triage\n\n**${recommendation}** · ${escapeMessage(message)}\n\n${marker}`;
   try {
     ok(
       positiveId(

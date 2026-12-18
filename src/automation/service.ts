@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { digest, riskyText, unsafeChar } from "../core.ts";
+import { digest, escapeMessage, riskyText, unsafeChar } from "../core.ts";
 import { draft } from "../drafts/index.ts";
 import { verifyCodeOwner } from "../github/codeowners.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "../github/rest.ts";
@@ -352,7 +352,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       payload: {
         ...common,
         waiting: waiting ? job.id : undefined,
-        message: `**HexyBot · ${recommendation}**\n\n${message.replace(/([*_~#|])/g, "\\$1")}${context}${suffix}`,
+        message: `**HexyBot · ${recommendation}**\n\n${escapeMessage(message)}${context}${suffix}`,
       },
     },
     ...notices(waiting ? "waiting" : "done"),

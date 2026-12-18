@@ -14,7 +14,7 @@ The default review uses the repository’s `HEXYBOT_PROVIDER` and `HEXYBOT_MODEL
 }
 ```
 
-Create each named secret in Actions. A maintainer can post `/hexybot review deep` to request that profile on an eligible PR. HexyBot checks authorization before handing off to the job that receives the selected key. An unknown profile fails before inference. The default remains a single model call.
+Create each named secret in Actions. The supplied workflow explicitly allows the default key and suffixes `_DEEP`, `_FAST` and `_SECONDARY`. For another name extend both static selectors in the reason job. Unknown names receive no credential. A maintainer can post `/hexybot review deep` to request that profile on an eligible PR. HexyBot checks authorization before handing off to the job that receives the selected key. An unknown profile fails before inference. The default remains a single model call.
 
 For the [GitHub App](gateway.md), put the same named entries under `profiles` in the policy. Set `"routes": {"triage": "default", "draft": "deep"}` to choose a profile for each stage. Inject named keys as environment variables with their configured names. Default App profiles still read `CMD_API_KEY` or `OPENAI_API_KEY`. Profile changes that affect active routes change the policy revision.
 
