@@ -111,10 +111,10 @@ with username `operator` and that password. Keep this route on loopback or
 use an SSH tunnel. Expose only the webhook path through the public proxy.
 Unset the password to disable the dashboard.
 
-The page refreshes every 30 seconds. It shows the latest 50 jobs, draft
-stage, queue health and today's UTC model reservations. Reservations count
-calls, not currency. Use the existing local administration commands for
-pause, resume, cancellation and retry.
+The default read-only page refreshes every 30 seconds. It shows the latest
+50 jobs, draft stage, queue health and UTC model reservations. See the
+optional [operator controls](#operator-controls-and-estimates) and
+[reported usage](#reported-usage-and-cost) for pricing and administration.
 
 Set `HEXYBOT_WORKERS` from 1 through 4 to process independent issues
 concurrently. The default is 1. Only one job can run on a given issue at
@@ -388,7 +388,10 @@ gateway searches the ten most recent commit subjects at the pinned SHA and
 includes up to eight matches. It excludes commit bodies. The cache holds up
 to 256 blob entries per tenant, keyed by policy and blob. Purging the tenant
 deletes these terms. Protect the database as private metadata. This search
-uses a fixed vocabulary and can miss unfamiliar concepts.
+uses a fixed vocabulary and can miss unfamiliar concepts. When the index
+is enabled, the search also compares up to three direct matches with other
+approved files by cosine similarity. A related file must share at least
+two uncommon terms. Direct matches rank first.
 
 ### Private dependency updates
 

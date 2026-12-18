@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { policy } from "../src/automation/policy.ts";
 import { Queue } from "../src/automation/queue.ts";
+import { concepts } from "../src/concepts.ts";
+import { digest } from "../src/core.ts";
 import { selectContext } from "../src/drafts/context.ts";
 import { gitHash } from "../src/drafts/tree.ts";
 
@@ -79,4 +81,25 @@ test("knowledge reads pinned public dependencies and bounded commit subjects, th
   q.stop();
   q.purge();
   assert.equal(q.db.prepare("select count(*) n from concepts").get()?.n, 0);
+});
+
+test("knowledge finds a related implementation from shared concepts without a query substring", () => {
+  const sources = [
+    "receipt settleBalance transactionLedger",
+    "settleBalance transactionLedger credit",
+    "main unrelated",
+    "other topic",
+  ];
+  const entries = sources.map((body, i) => {
+    const path = `src/f${i}.ts`;
+    return [path, { path, bytes: Buffer.from(body), sha, mode: "100644" }] as const;
+  });
+  const files = new Map(entries);
+  const results = selectContext(files, ["src/"], new Set(), "receipt", (_sha, text) =>
+    concepts(text).map(digest),
+  );
+  assert.deepEqual(
+    results.map((r) => r.path),
+    ["src/f0.ts", "src/f1.ts"],
+  );
 });

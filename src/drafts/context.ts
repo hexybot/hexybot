@@ -38,6 +38,7 @@ export function selectContext(
   );
   const semantic = concepts(query).slice(0, 128).map(digest);
   const matches = [];
+  const documents: { path: string; content: string; related: Set<string>; score: number }[] = [];
   for (const entry of scope) if (!entry.endsWith("/") && !editable.has(entry)) ok(files.has(entry));
   for (const file of files.values()) {
     const { path, mode, bytes } = file;
@@ -61,6 +62,32 @@ export function selectContext(
     );
     for (const term of semantic) if (related.has(term)) score += 2;
     if (score) matches.push({ path, content, score });
+    if (index) documents.push({ path, content, related, score });
+  }
+  // Expand matched documents once by cosine similarity over uncommon concepts.
+  if (index && documents.length >= 3) {
+    const frequency = new Map<string, number>();
+    for (const doc of documents)
+      for (const word of doc.related) frequency.set(word, (frequency.get(word) ?? 0) + 1);
+    for (const doc of documents)
+      for (const word of doc.related)
+        if ((frequency.get(word) ?? 0) > Math.max(2, documents.length / 2))
+          doc.related.delete(word);
+    const seeds = documents
+      .filter((d) => d.score > 0 && d.score < 10000)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3);
+    for (const doc of documents) {
+      if (doc.score || !doc.related.size) continue;
+      let best = 0;
+      for (const seed of seeds) {
+        let common = 0;
+        for (const word of doc.related) if (seed.related.has(word)) common++;
+        if (common >= 2)
+          best = Math.max(best, common / Math.sqrt(seed.related.size * doc.related.size));
+      }
+      if (best >= 0.3) matches.push({ path: doc.path, content: doc.content, score: best * 0.9 });
+    }
   }
   const selected = [];
   let remaining = 64000;
