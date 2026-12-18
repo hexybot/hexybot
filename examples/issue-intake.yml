@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: fdb5db801a4e290dfb099a94329580c13f1f66fb
+          ref: c02d2979a8c5947810abbbfea28f2ae024374613
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -64,7 +64,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: fdb5db801a4e290dfb099a94329580c13f1f66fb
+          ref: c02d2979a8c5947810abbbfea28f2ae024374613
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
