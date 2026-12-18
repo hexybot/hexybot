@@ -9,10 +9,15 @@ import {
 } from "node:fs";
 import { load } from "../src/commands.ts";
 import { pilot } from "../src/pilot.ts";
+import { syntheticReview } from "../src/pilot-review.ts";
 
 const [config, receipt, confirm] = process.argv.slice(2);
 const recover = confirm === "--recover";
-if (!config || !receipt || (!recover && confirm !== "--create-and-close"))
+if (
+  !config ||
+  !receipt ||
+  (!recover && confirm !== "--create-and-close" && confirm !== "--review-and-close")
+)
   throw Error("Supply trusted config, a new receipt path and --create-and-close");
 const file = openSync(
   receipt,
@@ -52,7 +57,9 @@ try {
       writeSync(file, `${JSON.stringify(row)}\n`);
       fsyncSync(file);
     },
-    undefined,
+    confirm === "--review-and-close"
+      ? syntheticReview(load(config), process.env.GH_TOKEN ?? "")
+      : undefined,
     previous,
   );
   console.log(JSON.stringify(result));

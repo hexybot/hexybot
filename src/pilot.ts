@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { digest } from "./core.ts";
 import { object, requireValue as ok, positiveId, Rest } from "./github/rest.ts";
 
 // Run only in an explicitly selected, disposable private repository.
@@ -7,7 +8,7 @@ export async function pilot(
   token: string,
   request: typeof fetch,
   record: (receipt: unknown) => void,
-  verify?: (number: number) => Promise<void>,
+  verify?: (number: number, track: (comment: unknown) => void) => Promise<void>,
   recovery?: unknown,
 ) {
   const { repo, repoId, actor, kind, branch, head } = object(config);
@@ -127,13 +128,31 @@ export async function pilot(
     } else ok(!item.pull_request);
     return item;
   };
+  const expected: string[] = [];
+  const fingerprint = (raw: unknown) => {
+    const c = object(raw);
+    ok(
+      positiveId(c.id) &&
+        object(c.user).id === actor &&
+        typeof c.body === "string" &&
+        typeof c.created_at === "string" &&
+        c.created_at === c.updated_at,
+    );
+    return digest([c.id, actor, c.body, c.created_at]);
+  };
+  const track = (raw: unknown) => {
+    const hash = fingerprint(raw);
+    ok(!expected.includes(hash) && expected.length < 4);
+    expected.push(hash);
+    record({ ...receipt, stage: "comment", hash });
+  };
   let verified = false;
   let clean = false;
   try {
     if (!previous) {
       record({ ...receipt, stage: "created" });
       ok((await inspect()).state === "open");
-      await verify?.(number);
+      await verify?.(number, track);
       verified = true;
     }
   } catch {
@@ -145,9 +164,17 @@ export async function pilot(
         const reviews = await get(`${path}/reviews?per_page=100`);
         ok(Array.isArray(reviews) && reviews.length === 0);
       }
+      if (expected.length) {
+        const comments = await get(`/issues/${number}/comments?per_page=100`);
+        ok(
+          Array.isArray(comments) &&
+            comments.length === expected.length &&
+            comments.every((c, i) => fingerprint(c) === expected[i]),
+        );
+      }
       const item = await inspect();
       ok(
-        item.comments === 0 &&
+        item.comments === expected.length &&
           Array.isArray(item.assignees) &&
           !item.assignees.length &&
           (!pr || item.review_comments === 0),

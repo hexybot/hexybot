@@ -210,3 +210,11 @@ This rechecks identity and eligibility and only attempts cleanup. It never
 creates work or claims a successful verification. Readback may retry briefly
 while GitHub updates the inventory. A missing creation ID, malformed receipt
 or completed cleanup stops recovery. Keep earlier verification records.
+
+For the private synthetic review fixture use `--review-and-close` on a
+draft whose `fixture.ts` line 1 calls Math.max instead of Math.min and
+whose proposed `hexybot.json` must be excluded. The authenticated pilot
+user posts the request and response. It uses live GitHub with a local
+synthetic engine and simulates revocation at publication. Only exact
+unchanged comments recorded by that invocation are allowed during cleanup.
+Interrupted runs with comments require manual reconciliation.

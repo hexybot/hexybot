@@ -154,3 +154,31 @@ test("a stale inventory read after close retries only reads", async () => {
   assert.ok(result.clean);
   assert.equal(f.writes(), 1);
 });
+test("only exact synthetic comments from this verification can be retained during cleanup", async () => {
+  for (const edited of [false, true]) {
+    const f = fixture("pr");
+    const row = {
+      id: 97,
+      user: { id: 7 },
+      body: "@hexybot review",
+      created_at: "1",
+      updated_at: "1",
+    };
+    const r = await pilot(
+      f.scope,
+      "t",
+      async (url, init) => {
+        if (String(url).includes("/comments?"))
+          return Response.json([{ ...row, body: edited ? "contributor text" : row.body }]);
+        return f.request(url, init);
+      },
+      () => {},
+      async (_, track) => {
+        f.change({ comments: 1 });
+        track(row);
+      },
+    );
+    assert.equal(r.clean, !edited);
+    assert.equal(f.writes(), edited ? 0 : 1);
+  }
+});
