@@ -1,0 +1,25 @@
+name: Bug report
+description: Show a reproducible failure in a shipped feature or development tool.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: For vulnerabilities, use the private reporting link. Remove credentials and private data.
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Smallest reproduction
+      description: List the steps, command and minimal synthetic input.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected and actual behavior
+      description: Include the observed error and what it prevented you from doing.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit, OS and Node version

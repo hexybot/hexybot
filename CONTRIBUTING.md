@@ -1,0 +1,35 @@
+# Contributing to HexyBot
+
+Read the [roadmap](ROADMAP.md) before starting a large change. Use the [issue forms](https://github.com/hexybot/hexybot/issues/new/choose) for reproducible problems and feature proposals. For sensitive reports use [private disclosure](SECURITY.md). The project license is pending. Please discuss substantial code contributions with a maintainer before submitting them.
+
+## Set up once
+
+Use Node 24, npm, Git and a checkout with symbolic links enabled. The workflow linter is [actionlint](https://github.com/rhysd/actionlint). Start with `npm ci --ignore-scripts`. There are no model keys or accounts to configure for development.
+
+## Make one change
+
+1. Name the user outcome, exclusions and test that will prove it. Decide which boundary changes, if any, including credentials, network access, repository writes and spending. For small documentation corrections, a PR description is enough.
+2. Start a topic branch from current main. For a bug, reproduce it in a deterministic failing test. Use synthetic inputs, temporary Git repositories and fake connectors.
+3. Implement the smallest complete change. Update the relevant guide and examples. Keep unshipped commands labeled as proposals. Add negative tests for stale input and missing permission whenever introducing side effects.
+4. Run `npm run format` and inspect the diff. Stage new files for the tracked-file link checker. Run `npm run check` and `git diff --check`. Run `actionlint` for workflow changes. Do not use real tenant data or provider secrets in tests.
+5. Open a focused PR using the template. Describe the result, verification gaps and rollback. Ask a maintainer to review permission, workflow and dependency changes. Resolve feedback and rerun affected checks before merging.
+
+## Local commands
+
+| Command                    | Purpose                                                                                       |
+| -------------------------- | --------------------------------------------------------------------------------------------- |
+| `npm run check`            | Run formatting and lint checks, type checking, tests and documentation validation             |
+| `npm run format`           | Apply Biome fixes, then review the working tree                                               |
+| `npm run typecheck`        | Check TypeScript without emitting files                                                       |
+| `npm test`                 | Run the Node test suite directly on TypeScript                                                |
+| `npm run docs`             | Lint Markdown and check relative links, images, JSON examples, YAML syntax and agent symlinks |
+| `npm run minutes -- 15 70` | Estimate rounded runner usage for two job durations                                           |
+| `npm audit`                | Check locked dependencies against the live advisory feed                                      |
+
+The local link checker uses tracked paths with exact case. It skips external URLs and does not validate remote pages or heading fragments. On systems that cannot create symlinks, use a Linux checkout or enable symlink support before cloning.
+
+## Keep CI small
+
+The [Checks workflow](.github/workflows/checks.yml) runs on PRs, main and manual dispatch. It cancels obsolete runs, uses read-only repository access and installs locked packages without lifecycle scripts. Keep diagnostics in one job unless isolation or platform requirements justify splitting work. Dependabot checks npm and Actions weekly. Group routine updates, inspect lockfile changes, check pinned action commits and keep major upgrades separate.
+
+The temporary KaTeX override keeps the Markdown linter on a patched transitive dependency. Revisit it when the math extension accepts a patched version directly. Run the full docs suite on dependency upgrades.

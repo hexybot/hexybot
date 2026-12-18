@@ -1,0 +1,23 @@
+name: Feature request
+description: Describe a workflow and how to know it works.
+title: "[Feature] "
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What are you trying to get done?
+      description: Give one real example and describe your current workaround.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: What would success look like?
+      description: Include one expected result and one thing HexyBot should avoid.
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Permissions, privacy or cost constraints
+      description: Which decisions can the bot make alone? Never include actual keys.
