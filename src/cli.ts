@@ -196,7 +196,7 @@ async function main() {
     }
     writeFileSync(".github/workflows/hexybot.yml", workflow, { flag: "wx" });
     console.log(
-      "Created .github/workflows/hexybot.yml. Review it and configure HEXYBOT_MODEL_KEY before enabling.",
+      "Created .github/workflows/hexybot.yml. Review it and configure HEXYBOT_REPOSITORIES and HEXYBOT_MODEL_KEY before enabling.",
     );
     return 0;
   }

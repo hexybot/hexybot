@@ -80,7 +80,7 @@ Each Command Code review uses a new session ID. The CLI makes a single model req
 
 1. In a target repository you administer, copy [review.yml](../examples/review.yml) to `.github/workflows/hexybot.yml`. Alternatively, from the target repository root, run `node "$HEXYBOT" init --github --dry-run` and then `node "$HEXYBOT" init --github`. The installer only writes the workflow, refuses existing files and does not push.
 2. Read the workflow and review its pinned [Action](../action.yml). Use the same full commit SHA in all three jobs. The target repository needs no checkout step, local Node installation or package manager.
-3. In **Settings → Secrets and variables → Actions**, add the repository secret `HEXYBOT_MODEL_KEY` for Command Code. For OpenAI, use an OpenAI key instead and set the **variable** `HEXYBOT_PROVIDER` to `openai`. Set `HEXYBOT_MODEL` to override the default. Keep personal Codex logins off hosted runners. Choose repositories where people who can edit workflows are trusted with this secret.
+3. In **Settings → Secrets and variables → Actions**, [enroll this repository](#repository-enrollment) and add the repository secret `HEXYBOT_MODEL_KEY` for Command Code. For OpenAI, use an OpenAI key instead and set the **variable** `HEXYBOT_PROVIDER` to `openai`. Set `HEXYBOT_MODEL` to override the default. Keep personal Codex logins off hosted runners. Choose repositories where people who can edit workflows are trusted with this secret.
 4. Merge the reviewed workflow onto the default branch. On an open, same-repository PR targeting that branch, post a new standalone comment containing exactly `/hexybot review` or `@hexybot review`. Use the conversation tab. To choose another provider or model, [configure named profiles](orchestration.md#choose-the-model-by-task). The requester needs write or admin access.
 5. Look for the **HexyBot review** run and an advisory comment from `github-actions[bot]`. Findings include the path, added line, severity, evidence and suggestion. Some models may return invalid JSON. A failed request never becomes a positive review.
 
@@ -109,3 +109,27 @@ HexyBot uses its offline Action in its own Checks workflow. The job summary repo
 The review workflow runs on GitHub-hosted runners. Keep the App webhook disabled for this setup. Install an App you administer on the target repository with Pull requests write permission. Set the Actions variables `HEXYBOT_APP_ID` and `HEXYBOT_INSTALLATION_ID`, and the Actions secret `HEXYBOT_APP_PRIVATE_KEY`. Only the publish step receives the key. It mints a token for issue comments on the current repository after rechecking the review, then revokes the token. Keep the workflow and default branch under trusted maintainer control.
 
 In HexyBot’s repository, run **HexyBot App credentials** from the default branch to check token issuance and revocation. This check makes no model calls and posts no comments. A real PR review remains an explicit maintainer command.
+
+### Repository enrollment
+
+The updated review and follow-up workflows require the Actions variable
+`HEXYBOT_REPOSITORIES`. Set it to a JSON array of quoted numeric owner and
+repository ID pairs, for example `["12/42","12/57"]`. Use the IDs returned by
+`gh api repos/OWNER/REPO --jq '[.owner.id, .id]'`. Use one pair for a pilot.
+An absent variable skips these jobs. A malformed value can fail the workflow.
+A repository transfer requires enrollment under the new owner.
+
+Before replacing an older workflow, set the variable and confirm its pinned
+commit is available. Old workflow copies have no such gate. Remove a pair to
+stop future runs and cancel pending runs separately. Actions variables are
+snapshots and administrators can edit workflows. Restrict organization secrets
+to selected repositories, protect workflow changes and choose **Only select
+repositories** for any App installation. Restrict who can change these settings.
+
+For a first private pilot use only review.yml and a repository-specific key.
+Leave issue triage off and omit draft, maintenance and deployment workflows.
+These independent workflows and the gateway use their own policies. Confirm
+provider approval for private diffs before enabling reviews. Test a second
+unenrolled repository with synthetic data. Verify zero inference and publication
+there. [Optional feedback guidance](quality.md#repository-learning) is scoped
+to the same numeric identities.

@@ -52,7 +52,7 @@ Prefer an API key? [Command Code and OpenAI](docs/review.md#command-code-or-open
 
 ## Request a GitHub review
 
-Copy [the pinned workflow](examples/review.yml) into your repository or run `node "$HEXYBOT" init --github` from its root. Add the `HEXYBOT_MODEL_KEY` secret, review the workflow and merge it to your default branch. By default it uses Command Code. [Switch providers or customize the model](docs/review.md#install-in-a-github-repository).
+Copy [the pinned workflow](examples/review.yml) into your repository or run `node "$HEXYBOT" init --github` from its root. [Enroll the repository](docs/review.md#repository-enrollment), add the `HEXYBOT_MODEL_KEY` secret, review the workflow and merge it to your default branch. By default it uses Command Code. [Switch providers or customize the model](docs/review.md#install-in-a-github-repository).
 
 On a same-repository PR targeting the default branch, a maintainer with write access can post `/hexybot review`. HexyBot checks the request, sends only selected changes to the model and posts an advisory comment. The publishing job checks every reported line against GitHub's current diff. The Action never checks out the PR.
 

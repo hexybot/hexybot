@@ -21,6 +21,9 @@ permissions:
 jobs:
   follow:
     if: >-
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
       vars.HEXYBOT_FOLLOW != '' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'pull_request_review' && github.event.pull_request.state == 'open') ||
@@ -38,7 +41,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: 135e305560ec3e70cf2b21b2fe1bb0dff10452bc
+          ref: 78270f7d8a2565a65d0deb123c7c10d728ca71fb
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:

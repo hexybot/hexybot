@@ -132,3 +132,25 @@ test("alert pages preserve redaction and extract only an opaque cursor", async (
     );
   }
 });
+
+test("pilot jobs require an exact owner and repository enrollment", async () => {
+  const { parse } = await import("yaml");
+  for (const file of [
+    "examples/review.yml",
+    ".github/workflows/hexybot.yml",
+    "examples/follow.yml",
+    ".github/workflows/follow.yml",
+  ]) {
+    const jobs = parse(readFileSync(file, "utf8")).jobs;
+    for (const job of Object.values(jobs) as { if: string }[]) {
+      assert.ok(
+        job.if?.includes(
+          "contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id))",
+        ),
+        file,
+      );
+    }
+    if (jobs.reason)
+      assert.match(jobs.reason.env.HEXYBOT_REVIEW_LEARNING, /vars\.HEXYBOT_REVIEW_LEARNING/);
+  }
+});
