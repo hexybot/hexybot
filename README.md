@@ -20,6 +20,13 @@ HexyBot reviews staged changes and GitHub pull requests. Preview exactly which l
 
 **Review preview** · [Local setup](docs/review.md) · [Install on GitHub](docs/review.md#install-in-a-github-repository) · [Workflow file](examples/review.yml)
 
+## Before enabling automation
+
+[Enroll each repository](docs/review.md#repository-enrollment) before installing
+or updating any automation workflow. The new templates skip unlisted owner
+and repository ID pairs. Existing workflow copies need an update to enforce
+this gate. Project checks and the manual runner probe run independently.
+
 ## Choose how HexyBot works
 
 Use one model for routine changes. Ask `@hexybot review council` for independent

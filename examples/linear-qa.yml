@@ -7,7 +7,11 @@ permissions: {}
 
 jobs:
   intake:
-    if: vars.HEXYBOT_LINEAR_QA == 'true' && github.event.repository.visibility == 'private'
+    if: >-
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
+      vars.HEXYBOT_LINEAR_QA == 'true' && github.event.repository.visibility == 'private'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:

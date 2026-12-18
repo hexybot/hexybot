@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { escapeMessage } from "../src/core.ts";
 import { scan } from "../src/maintenance/scan.ts";
@@ -135,12 +135,11 @@ test("alert pages preserve redaction and extract only an opaque cursor", async (
 
 test("pilot jobs require an exact owner and repository enrollment", async () => {
   const { parse } = await import("yaml");
-  for (const file of [
-    "examples/review.yml",
-    ".github/workflows/hexybot.yml",
-    "examples/follow.yml",
-    ".github/workflows/follow.yml",
-  ]) {
+  for (const file of ["examples", ".github/workflows"].flatMap((dir) =>
+    readdirSync(dir)
+      .filter((name) => name.endsWith(".yml") && !["checks.yml", "runner-check.yml"].includes(name))
+      .map((name) => `${dir}/${name}`),
+  )) {
     const jobs = parse(readFileSync(file, "utf8")).jobs;
     for (const job of Object.values(jobs) as { if: string }[]) {
       assert.ok(

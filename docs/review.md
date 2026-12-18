@@ -112,7 +112,7 @@ In HexyBot’s repository, run **HexyBot App credentials** from the default bran
 
 ### Repository enrollment
 
-The updated review and follow-up workflows require the Actions variable
+The updated automation workflows require the Actions variable
 `HEXYBOT_REPOSITORIES`. Set it to a JSON array of quoted numeric owner and
 repository ID pairs, for example `["12/42","12/57"]`. Use the IDs returned by
 `gh api repos/OWNER/REPO --jq '[.owner.id, .id]'`. Use one pair for a pilot.
@@ -128,7 +128,9 @@ repositories** for any App installation. Restrict who can change these settings.
 
 For a first private pilot use only review.yml and a repository-specific key.
 Leave issue triage off and omit draft, maintenance and deployment workflows.
-These independent workflows and the gateway use their own policies. Confirm
+Enrollment is an outer gate. Each capability still requires its own policy.
+Project checks and the manual runner probe are independent of enrollment.
+The self-hosted gateway enforces its own installation and repository policy. Confirm
 provider approval for private diffs before enabling reviews. Test a second
 unenrolled repository with synthetic data. Verify zero inference and publication
 there. [Optional feedback guidance](quality.md#repository-learning) is scoped
