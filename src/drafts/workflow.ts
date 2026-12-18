@@ -382,6 +382,7 @@ function pullUrl(
   target: string,
   commit: string,
   marker: string,
+  body: string,
 ) {
   const pull = object(raw);
   const head = object(pull.head);
@@ -390,7 +391,9 @@ function pullUrl(
     head.ref === branch && head.sha === commit && sameName(object(head.repo).full_name, repo),
   );
   requireValue(
-    base.ref === target && sameName(object(base.repo).full_name, repo) && pull.body === marker,
+    base.ref === target &&
+      sameName(object(base.repo).full_name, repo) &&
+      (pull.body === body || pull.body === marker),
   );
   requireValue(
     typeof pull.number === "number" && Number.isSafeInteger(pull.number) && pull.number > 0,
@@ -409,6 +412,7 @@ async function publishPull(
   marker: string,
   base: string,
   primary: string,
+  body: string,
 ) {
   const [owner] = repo.split("/");
   const query = new URLSearchParams({ state: "all", head: `${owner}:${branch}`, per_page: "2" });
@@ -423,13 +427,13 @@ async function publishPull(
     requireValue((await readRef(api, branch)) === commit);
     pull = await api(
       "/pulls",
-      { title: marker, body: marker, head: branch, base: target, draft: true },
+      { title: marker, body, head: branch, base: target, draft: true },
       422,
     );
     if (pull !== undefined) requireValue(object(pull).draft === true);
     else pull = await find();
   }
-  return pullUrl(pull, repo, branch, target, commit, marker);
+  return pullUrl(pull, repo, branch, target, commit, marker, body);
 }
 
 export async function runDraft(
@@ -638,6 +642,18 @@ export async function runDraft(
     }
   }
   requireValue((await readRef(api, branch)) === commit);
-  const url = await publishPull(api, repo, branch, target, commit, marker, base, primary);
+  const summary = [
+    ...patch.edits.map(
+      (file) => `- ${baseline.has(file.path) ? "Updated" : "Created"} \`${file.path}\``,
+    ),
+    ...patch.deleted.map((file) => `- Removed \`${file.path}\``),
+  ]
+    .sort()
+    .join("\n");
+  const before = options.repairBaseline
+    ? "Baseline reproduced the approved regression."
+    : "Baseline passed.";
+  const body = `${marker}\n\nVerified tree \`${tree}\` against \`${base}\`.\n\n${summary}\n\n${before} Candidate passed the configured check.${options.regression ? " Regression probe passed." : ""}\n\nReview the diff and required CI before merging.`;
+  const url = await publishPull(api, repo, branch, target, commit, marker, base, primary, body);
   return { url, tree };
 }

@@ -59,7 +59,7 @@ Budget for one GitHub blob read per unique file and check rate limits.
 
 After verification, GitHub receives only the changed blobs, the resulting tree,
 and a single-parent commit. The published tree SHA must match the locally
-verified one. The worker creates the task branch and opens a draft against the
+verified one. The PR description lists changed paths, tested revisions and verifier results without copying prompts or logs. The worker creates the task branch and opens a draft against the
 default branch. Normal draft creation never advances an existing ref. A retry can reverify an existing task
 branch, finish an interrupted publication, or return the existing pull request,
 including one a maintainer has since closed or promoted. A conflicting branch

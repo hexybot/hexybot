@@ -116,11 +116,12 @@ function fixture() {
           case "/pulls":
             assert.deepEqual(body, {
               title: marker,
-              body: marker,
+              body: `${marker}\n\nVerified tree \`${changed.tree}\` against \`${base}\`.\n\n- Updated \`source.txt\`\n\n${options.repairBaseline ? "Baseline reproduced the approved regression." : "Baseline passed."} Candidate passed the configured check.${options.regression ? " Regression probe passed." : ""}\n\nReview the diff and required CI before merging.`,
               head: branch,
               base: "main",
               draft: true,
             });
+            pull.body = body.body;
             pullExists = true;
             return json(pull, 201);
           default:
