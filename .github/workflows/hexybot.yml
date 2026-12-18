@@ -37,7 +37,7 @@ jobs:
       provider: ${{ steps.prepare.outputs.provider }}
     steps:
       - id: prepare
-        uses: hexybot/hexybot@135e305560ec3e70cf2b21b2fe1bb0dff10452bc
+        uses: hexybot/hexybot@776c84e046654d28f2a00e11130ec75c07ff1c4e
         with:
           phase: prepare
           provider: ${{ env.PROVIDER }}
@@ -54,7 +54,7 @@ jobs:
     steps:
       - id: reason
         if: "!startsWith(needs.prepare.outputs.provider, 'pi/')"
-        uses: hexybot/hexybot@135e305560ec3e70cf2b21b2fe1bb0dff10452bc
+        uses: hexybot/hexybot@776c84e046654d28f2a00e11130ec75c07ff1c4e
         with:
           phase: reason
           provider: ${{ env.PROVIDER }}
@@ -66,7 +66,7 @@ jobs:
         if: startsWith(needs.prepare.outputs.provider, 'pi/')
         with:
           repository: hexybot/hexybot
-          ref: 135e305560ec3e70cf2b21b2fe1bb0dff10452bc
+          ref: 776c84e046654d28f2a00e11130ec75c07ff1c4e
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: startsWith(needs.prepare.outputs.provider, 'pi/')
@@ -100,7 +100,7 @@ jobs:
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
-        uses: hexybot/hexybot@135e305560ec3e70cf2b21b2fe1bb0dff10452bc
+        uses: hexybot/hexybot@776c84e046654d28f2a00e11130ec75c07ff1c4e
         with:
           phase: publish
           provider: ${{ env.PROVIDER }}
@@ -129,7 +129,7 @@ jobs:
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
-        uses: hexybot/hexybot@135e305560ec3e70cf2b21b2fe1bb0dff10452bc
+        uses: hexybot/hexybot@776c84e046654d28f2a00e11130ec75c07ff1c4e
         with:
           phase: triage
           provider: ${{ env.PROVIDER }}
@@ -140,7 +140,7 @@ jobs:
         if: startsWith(env.PROVIDER, 'pi/')
         with:
           repository: hexybot/hexybot
-          ref: 135e305560ec3e70cf2b21b2fe1bb0dff10452bc
+          ref: 776c84e046654d28f2a00e11130ec75c07ff1c4e
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: startsWith(env.PROVIDER, 'pi/')
