@@ -8,6 +8,8 @@ export type Verify = (
   signal: AbortSignal,
 ) => Promise<void>;
 
+export class RegressionObserved extends Error {}
+
 function docker(args: string[], signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn("docker", args, {
@@ -21,7 +23,8 @@ function docker(args: string[], signal: AbortSignal): Promise<void> {
       failed = true;
     });
     child.once("close", (code) => {
-      if (failed || code !== 0) reject(new Error("Docker sandbox command failed."));
+      if (!failed && code === 42) reject(new RegressionObserved());
+      else if (failed || code !== 0) reject(new Error("Docker sandbox command failed."));
       else resolve();
     });
   });

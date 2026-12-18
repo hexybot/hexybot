@@ -24,7 +24,7 @@ test("rejects a workflow target before contacting GitHub or the engine", async (
 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Verify } from "../src/drafts/sandbox.ts";
+import { RegressionObserved, type Verify } from "../src/drafts/sandbox.ts";
 import { gitHash } from "../src/drafts/tree.ts";
 import { type Options, runDraft } from "../src/drafts/workflow.ts";
 
@@ -357,4 +357,37 @@ test("accepts only direct sibling links to tracked regular files", async () => {
     if (target === "doc.md") await result;
     else await assert.rejects(result);
   }
+});
+
+test("follow-up targets only a pinned managed branch", async () => {
+  const f = fixture();
+  f.options.parent = { branch: "main", pr: 6 };
+  await assert.rejects(runDraft(f.options, f.verify));
+  assert.deepEqual(f.writes, []);
+});
+test("candidate must fix the configured regression without weakening baseline checks", async () => {
+  const f = fixture();
+  f.options.regression = ["probe"];
+  const verify: Verify = async () => {};
+  await assert.rejects(runDraft(f.options, verify));
+  await assert.rejects(
+    runDraft(f.options, async () => {
+      throw new Error("infra");
+    }),
+    /infra/,
+  );
+  assert.deepEqual(f.writes, []);
+});
+
+test("only a confirmed red to green regression authorizes a patch", async () => {
+  const f = fixture();
+  f.options.regression = ["probe"];
+  let calls = 0;
+  await runDraft(f.options, async (root, image, check, signal) => {
+    if (check[0] !== "probe") return f.verify(root, image, check, signal);
+    calls++;
+    if ((await readFile(join(root, path), "utf8")) === "before\n") throw new RegressionObserved();
+  });
+  assert.equal(calls, 2);
+  assert.equal(f.writes.at(-1), "/pulls");
 });

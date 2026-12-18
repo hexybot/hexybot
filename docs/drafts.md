@@ -129,3 +129,24 @@ Duplicate reports for that revision share a branch. Set
 requires manual approval instead. Unknown bugs and ambiguous reports still
 need review. No catalog entry is configured by default. There is no automatic
 merge or deployment.
+
+### Reproduce unknown revisions and handle review feedback
+
+An operator can replace the known bad blob in a repair rule with a fixed
+`probe` argument array. The trusted probe must exit 42 only for its named
+regression. HexyBot requires that result before inference, runs the normal
+checks on both trees and requires the probe to pass on the candidate.
+Use a trusted verifier outside the edit scope. No commands come from reporters.
+
+The verified follow-up workflow requires `HEXYBOT_REMEDIATION` with the
+installation policy in `policy`, the draft bot's numeric user ID in `author`
+and trusted external reviewer bot user IDs in `reviewers`. Supply the PR number,
+exact head SHA and scoped owner goal. Only managed, open, same-repository
+drafts targeting the default branch qualify. A second draft targets the original
+branch. Review and merge that follow-up before its parent. No branch is rewritten.
+
+Set `HEXYBOT_AUTO_REVIEW_FIXES=true` to accept a formal change request from
+an allowlisted reviewer through the follow-up workflow. Feedback is untrusted.
+A changed head, superseded review, pagination, CODEOWNERS requirement or
+multiple-owner policy blocks this single-round mode. Leave automatic remediation
+off for projects requiring human approval of each change.

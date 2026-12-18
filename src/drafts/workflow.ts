@@ -5,7 +5,7 @@ import { digest, riskyText } from "../core.ts";
 import { hasNext, object, requireValue, sameName } from "../github/rest.ts";
 import type { Engine } from "../review.ts";
 import { checkTransientStatus } from "../transient.ts";
-import type { Verify } from "./sandbox.ts";
+import { RegressionObserved, type Verify } from "./sandbox.ts";
 import {
   type File,
   gitHash,
@@ -25,6 +25,8 @@ export type Options = {
   base: string;
   taskId: string;
   issueNumber?: number;
+  parent?: { branch: string; pr: number };
+  regression?: string[];
   goal: string;
   paths: string[];
   image: string;
@@ -145,8 +147,8 @@ async function readRef(api: Api, branch: string): Promise<string | undefined> {
   return sha;
 }
 
-async function requireFresh(api: Api, branch: string, base: string) {
-  requireValue(object(await api("")).default_branch === branch);
+async function requireFresh(api: Api, branch: string, base: string, primary: string) {
+  requireValue(object(await api("")).default_branch === primary);
   if ((await readRef(api, branch)) !== base) throw new Error("Draft base is stale.");
 }
 
@@ -321,6 +323,7 @@ async function publishPull(
   commit: string,
   marker: string,
   base: string,
+  primary: string,
 ) {
   const [owner] = repo.split("/");
   const query = new URLSearchParams({ state: "all", head: `${owner}:${branch}`, per_page: "2" });
@@ -331,7 +334,7 @@ async function publishPull(
   };
   let pull: unknown = await find();
   if (pull === undefined) {
-    await requireFresh(api, target, base);
+    await requireFresh(api, target, base, primary);
     requireValue((await readRef(api, branch)) === commit);
     pull = await api(
       "/pulls",
@@ -355,10 +358,21 @@ export async function runDraft(
   const branch = `hexybot/draft-${taskId}`;
   if (options.issueNumber !== undefined)
     requireValue(Number.isSafeInteger(options.issueNumber) && options.issueNumber > 0);
-  const marker = options.issueNumber
-    ? `HexyBot draft for #${options.issueNumber} (${taskId})`
-    : `HexyBot draft ${taskId}`;
-  const target = object(await api("")).default_branch;
+  const marker = options.parent
+    ? `HexyBot follow-up for #${options.parent.pr} (${taskId})`
+    : options.issueNumber
+      ? `HexyBot draft for #${options.issueNumber} (${taskId})`
+      : `HexyBot draft ${taskId}`;
+  const primary = object(await api("")).default_branch;
+  requireValue(typeof primary === "string");
+  if (options.parent)
+    requireValue(
+      /^hexybot\/draft-[a-f0-9]{32}$/.test(options.parent.branch) &&
+        options.parent.branch !== primary &&
+        Number.isSafeInteger(options.parent.pr) &&
+        options.parent.pr > 0,
+    );
+  const target = options.parent?.branch ?? primary;
   requireValue(
     typeof target === "string" &&
       target.length <= 240 &&
@@ -366,7 +380,7 @@ export async function runDraft(
       target.split("/").every((part) => part.length > 0 && part !== "." && part !== "..") &&
       target !== branch,
   );
-  await requireFresh(api, target, base);
+  await requireFresh(api, target, base, primary);
   const baseTree = await commitTree(api, base);
   const baseline = await loadTree(api, baseTree);
   for (const path of allowed)
@@ -375,6 +389,33 @@ export async function runDraft(
   const existing = await readRef(api, branch);
   if (existing && options.checkpoint?.fresh)
     throw new Error("Task branch already exists. Resume publication instead.");
+  if (options.regression) {
+    const probe = options.regression;
+    requireValue(
+      probe.length > 0 &&
+        probe.length <= 32 &&
+        probe.every(
+          (arg) =>
+            typeof arg === "string" && arg.length > 0 && arg.length <= 1024 && !arg.includes("\0"),
+        ),
+    );
+    const dir = await mkdtemp(join(await realpath(tmpdir()), "hexybot-probe-"));
+    try {
+      const root = join(dir, "before");
+      await materialize(root, baseline.values());
+      await authorize();
+      let reproduced = false;
+      try {
+        await verify(root, image, probe, signal);
+      } catch (error) {
+        if (!(error instanceof RegressionObserved)) throw error;
+        reproduced = true;
+      }
+      requireValue(reproduced);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
   const candidate = existing
     ? await loadTree(api, await commitTree(api, existing, base, marker))
     : await generate(options, baseline, allowed);
@@ -393,16 +434,18 @@ export async function runDraft(
       await authorize();
       signal.throwIfAborted();
       await verify(path, image, check, signal);
+      if (name === "candidate" && options.regression)
+        await verify(path, image, options.regression, signal);
     }
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 
-  await requireFresh(api, target, base);
+  await requireFresh(api, target, base, primary);
   let commit = existing;
   if (!commit) {
     commit = await publishCommit(api, base, baseTree, tree, edits, marker);
-    await requireFresh(api, target, base);
+    await requireFresh(api, target, base, primary);
     await authorize();
     options.checkpoint?.publishing();
     const created = await api("/git/refs", { ref: `refs/heads/${branch}`, sha: commit }, 422);
@@ -413,6 +456,6 @@ export async function runDraft(
     }
   }
   requireValue((await readRef(api, branch)) === commit);
-  const url = await publishPull(api, repo, branch, target, commit, marker, base);
+  const url = await publishPull(api, repo, branch, target, commit, marker, base, primary);
   return { url, tree };
 }

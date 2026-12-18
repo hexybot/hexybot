@@ -2,7 +2,13 @@ import { riskyText, unsafeChar } from "./core.ts";
 import { requireValue as ok } from "./github/rest.ts";
 
 type Report = { title: string; body: string | null };
-export type Repair = { signature: string; path: string; blob: string; goal: string };
+export type Repair = {
+  signature: string;
+  path: string;
+  blob?: string;
+  probe?: string[];
+  goal: string;
+};
 
 export function intake(issue: Report) {
   const body = (issue.body ?? "").replaceAll("\r\n", "\n");
@@ -39,14 +45,22 @@ export function confirmedBug(issue: Report, rule: Repair, actualBlob: string) {
       rule.signature.trim().length >= 10 &&
       typeof rule.goal === "string" &&
       rule.goal.trim() &&
-      /^[a-f0-9]{40}$/.test(rule.blob),
+      (rule.blob === undefined || /^[a-f0-9]{40}$/.test(rule.blob)) &&
+      (rule.probe === undefined ||
+        (Array.isArray(rule.probe) &&
+          rule.probe.length > 0 &&
+          rule.probe.length <= 32 &&
+          rule.probe.every(
+            (a) => typeof a === "string" && a.length > 0 && a.length <= 1024 && !a.includes("\0"),
+          ))) &&
+      (rule.blob !== undefined || rule.probe !== undefined),
   );
   const result = intake(issue);
   if (
     result.label === "bug" &&
     !result.clarify &&
     issue.body?.includes(rule.signature) &&
-    actualBlob === rule.blob
+    (rule.blob === undefined || actualBlob === rule.blob)
   )
     return rule.goal;
   return undefined;

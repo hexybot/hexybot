@@ -141,7 +141,7 @@ export async function hostedDraft(input: Request) {
       config.revision,
       repo,
       input.repair ? "repair" : issue.id,
-      input.repair ? input.repair.rule.blob : input.issue,
+      input.repair ? [input.repair.rule.blob, input.repair.rule.probe] : input.issue,
       base,
       goal,
     ]);
@@ -204,6 +204,7 @@ export async function hostedDraft(input: Request) {
     paths: config.paths,
     image: config.image,
     check: config.check,
+    regression: input.repair?.rule.probe,
     token: await input.token(),
     gitWriteToken: input.gitWriteToken,
     signal: AbortSignal.timeout(8 * 60_000),

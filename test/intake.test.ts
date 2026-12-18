@@ -40,3 +40,11 @@ test("auto repair needs both a recognized report and pinned bad source", () => {
     undefined,
   );
 });
+test("a trusted reproducer can replace a known bad blob but never an empty probe", () => {
+  const { signature, path, goal } = rule;
+  assert.equal(
+    confirmedBug(bug, { signature, path, goal, probe: ["node", "trusted.js"] }, rule.blob),
+    goal,
+  );
+  assert.throws(() => confirmedBug(bug, { signature, path, goal, probe: [] }, rule.blob));
+});
