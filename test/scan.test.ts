@@ -99,3 +99,36 @@ test("one inaccessible security product does not erase another product's report"
   assert.equal(r.secrets.coverage, "unavailable");
   assert.equal(r.dependencies.coverage, "current");
 });
+test("alert pages preserve redaction and extract only an opaque cursor", async () => {
+  const report = await securityInbox("org/repo", "token", async (url) => {
+    const u = new URL(String(url));
+    assert.equal(u.origin, "https://api.github.com");
+    const secret = u.pathname.includes("secret-scanning");
+    if (secret) assert.equal(u.searchParams.get("hide_secret"), "true");
+    const cursor = u.searchParams.get("after");
+    if (cursor) assert.equal(cursor, "B+2=");
+    const item = {
+      state: "open",
+      number: cursor ? 2 : 1,
+      validity: cursor ? "active" : "inactive",
+      security_advisory: { severity: cursor ? "critical" : "medium" },
+    };
+    return Response.json(
+      [item],
+      cursor
+        ? {}
+        : {
+            headers: {
+              link: '<https://api.github.com/repositories/12/alerts?after=B%2B2%3D&hide_secret=false>; rel="next"',
+            },
+          },
+    );
+  });
+  for (const product of Object.values(report)) {
+    assert.equal(product.coverage, "current");
+    assert.deepEqual(
+      product.items.map((i) => i.number),
+      [2, 1],
+    );
+  }
+});

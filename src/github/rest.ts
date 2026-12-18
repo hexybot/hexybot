@@ -41,7 +41,10 @@ export class Rest {
     this.request = request;
   }
 
-  async json(path: string, body?: { body: string }): Promise<{ data: unknown; next: boolean }> {
+  async json(
+    path: string,
+    body?: { body: string },
+  ): Promise<{ data: unknown; next: boolean; cursor?: string }> {
     try {
       const response = await this.request(origin + path, {
         method: body ? "POST" : "GET",
@@ -78,7 +81,15 @@ export class Rest {
         void reader.cancel().catch(() => {});
         reader.releaseLock();
       }
-      return { data: JSON.parse(parts.join("")), next: hasNext(response.headers.get("link")) };
+      const link = response.headers.get("link");
+      const next = hasNext(link);
+      const target = link?.match(/<([^<>]+)>;\s*rel\s*=\s*"next"/i)?.[1];
+      const cursor = target && next ? new URL(target, origin).searchParams.get("after") : null;
+      return {
+        data: JSON.parse(parts.join("")),
+        next,
+        ...(cursor && cursor.length <= 1024 ? { cursor } : {}),
+      };
     } catch (error) {
       if (error instanceof TransientRequestError || error instanceof GitHubStatusError) throw error;
       throw new Error("GitHub API request failed.");

@@ -178,7 +178,15 @@ var Rest = class {
         });
         reader.releaseLock();
       }
-      return { data: JSON.parse(parts.join("")), next: hasNext(response.headers.get("link")) };
+      const link = response.headers.get("link");
+      const next = hasNext(link);
+      const target = link?.match(/<([^<>]+)>;\s*rel\s*=\s*"next"/i)?.[1];
+      const cursor = target && next ? new URL(target, origin).searchParams.get("after") : null;
+      return {
+        data: JSON.parse(parts.join("")),
+        next,
+        ...cursor && cursor.length <= 1024 ? { cursor } : {}
+      };
     } catch (error) {
       if (error instanceof TransientRequestError || error instanceof GitHubStatusError) throw error;
       throw new Error("GitHub API request failed.");

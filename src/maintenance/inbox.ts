@@ -14,9 +14,11 @@ export async function securityInbox(repo: string, token: string, request: typeof
       ? "secret-scanning/alerts?hide_secret=true"
       : "dependabot/alerts?sort=created";
     try {
-      for (let page = 1; page <= (secret ? 5 : 1); page++) {
+      let cursor = "";
+      const seen = new Set<string>();
+      for (let page = 1; page <= 5; page++) {
         const result = await api.json(
-          `/repos/${repo}/${endpoint}&state=open&per_page=50${secret ? `&page=${page}` : ""}`,
+          `/repos/${repo}/${endpoint}&state=open&per_page=50${cursor ? `&after=${encodeURIComponent(cursor)}` : ""}`,
         );
         ok(Array.isArray(result.data) && result.data.length <= 50);
         for (const row of result.data) {
@@ -46,7 +48,11 @@ export async function securityInbox(repo: string, token: string, request: typeof
             });
           }
         }
-        if (!result.next) {
+        if (result.next) {
+          if (!result.cursor || seen.has(result.cursor)) break;
+          seen.add(result.cursor);
+          cursor = result.cursor;
+        } else {
           const order = { urgent: 0, high: 1, normal: 2 };
           items.sort((a, b) => order[a.priority] - order[b.priority]);
           return { coverage: "current", items };

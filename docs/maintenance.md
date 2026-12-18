@@ -57,7 +57,7 @@ credential values into issues, prompts, logs or chat. The adapter does not
 open location URLs, test credentials, change settings or dismiss alerts.
 
 Check each product's coverage separately. Disabled products and denied reads
-return unavailable. The limit is 250 secret alerts and 50 Dependabot alerts.
-More pages yield partial coverage. The built-in Actions token does not grant
+return unavailable. The limit is 250 alerts per product.
+Extra pages or missing or repeated cursors yield partial coverage. The built-in Actions token does not grant
 all of these reads. Use the separate optional inbox workflow with an isolated
 read-only credential and keep GitHub's native private notifications enabled.
