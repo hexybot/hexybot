@@ -742,3 +742,22 @@ test("progress is visible only while the worker owns its lease", async (t) => {
   q.cancel(id);
   assert.throws(() => q.progress(job, "publishing"));
 });
+
+test("gateway draft reviewer budgets cover every round and exclude the author", () => {
+  const profile = { provider: "command-code", model: "mock", secret: "HEXYBOT_MODEL_KEY" };
+  const input = {
+    ...config,
+    mode: "approval",
+    maxCalls: 6,
+    revisions: 1,
+    profiles: { first: profile, second: profile },
+    draftReviewers: ["first", "second"],
+    paths: ["src/math.js"],
+    check: ["test"],
+    image: `node@sha256:${"b".repeat(64)}`,
+  };
+  assert.equal(policy(input).draftReviewers?.length, 2);
+  assert.throws(() => policy({ ...input, maxCalls: 5 }));
+  assert.throws(() => policy({ ...input, draftReviewers: ["first", "default"] }));
+  assert.throws(() => policy({ ...input, draftReviewers: ["first", "first"] }));
+});

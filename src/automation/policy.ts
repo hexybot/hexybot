@@ -30,6 +30,7 @@ export function policy(input: unknown) {
     "enabled",
     "profiles",
     "draftWorkers",
+    "draftReviewers",
     "routes",
     "provider",
     "credentials",
@@ -211,18 +212,32 @@ export function policy(input: unknown) {
         new Set([...names, selected.draft.profile]).size === names.length + 1,
     );
   const draftWorkers = names?.map((name: unknown) => select(profiles, name));
+  const reviewers = c.draftReviewers;
+  if (reviewers !== undefined)
+    ok(
+      mode === "approval" &&
+        !draftWorkers &&
+        Array.isArray(reviewers) &&
+        [2, 3].includes(reviewers.length) &&
+        new Set([...reviewers, selected.draft.profile]).size === reviewers.length + 1 &&
+        maxCalls >= (1 + revisions) * (1 + reviewers.length),
+    );
+  const draftReviewers = reviewers?.map((name: unknown) => select(profiles, name));
   const revision = digest(
-    draftWorkers
-      ? { ...result, routes: selected, draftWorkers }
-      : !Object.keys(overrides).length &&
-          selected.triage.profile === "default" &&
-          selected.draft.profile === "default"
-        ? result
-        : { ...result, routes: selected },
+    draftReviewers
+      ? { ...result, routes: selected, draftReviewers }
+      : draftWorkers
+        ? { ...result, routes: selected, draftWorkers }
+        : !Object.keys(overrides).length &&
+            selected.triage.profile === "default" &&
+            selected.draft.profile === "default"
+          ? result
+          : { ...result, routes: selected },
   );
   return {
     ...result,
     draftWorkers,
+    draftReviewers,
     routes: selected,
     tenant: `${installation}/${repoId}`,
     revision,

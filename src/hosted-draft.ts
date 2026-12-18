@@ -38,7 +38,7 @@ export async function hostedDraft(input: Request) {
   const label = typeof input.issue === "number" ? input.issue : input.issue.label;
   const config = policy(input.policy);
   ok(!config.deletePaths || (!input.repair && !input.decision));
-  ok(!config.draftWorkers && !(input.team && config.revisions));
+  ok(!config.draftReviewers && !config.draftWorkers && !(input.team && config.revisions));
   if (input.team)
     ok(
       input.team.mode === "team" &&

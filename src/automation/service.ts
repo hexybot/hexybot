@@ -25,6 +25,7 @@ type Deps = {
   engine: Engine;
   taskEngines?: Partial<Record<Task, Engine>>;
   draftEngine?: Engine;
+  reviewers?: Engine[];
   workerEngines?: Engine[];
   notification?: string;
   request?: typeof fetch;
@@ -385,6 +386,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
   }
   if (job.kind === "draft") {
     ok(input.actor && p.mode !== "triage");
+    if (p.draftReviewers) ok(deps.reviewers?.length === p.draftReviewers.length);
     const lead = metered(deps.draftEngine ?? deps.engine);
     const team = p.draftWorkers
       ? teamEngine(
@@ -414,6 +416,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       deletePaths: p.deletePaths,
       token: await deps.token("draft"),
       authorize: recheck,
+      reviewers: p.draftReviewers ? deps.reviewers?.map(metered) : undefined,
       engine: team,
       progress: (stage) => q.progress(job, stage),
       signal: AbortSignal.timeout(600000),

@@ -105,6 +105,7 @@ async function run() {
                 p.paths.every((path) => task.paths.includes(path)) &&
                 typeof task.ref === "string" &&
                 key &&
+                !p.draftReviewers &&
                 !p.draftWorkers &&
                 p.routes.draft.secret === "HEXYBOT_MODEL_KEY",
             );

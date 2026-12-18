@@ -189,8 +189,8 @@ repository and a trusted verifier. Each setting affects the policy revision.
   before enabling it.
 - In single-model approval mode, set `revisions` to 1 or 2 to allow that
   many additional attempts per run. Reserve enough calls for the initial
-  patch and revisions. The default is zero. Only a trusted candidate check
-  reporting regression exit 42 triggers a revision. The model receives
+  patch and revisions. The default is zero. A trusted candidate check
+  reporting regression exit 42 triggers a revision. [Gateway reviewers](gateway.md#review-candidates-before-publication) can also request a revision. The model receives
   the rejected patch and original inputs. Raw logs stay local. Infrastructure
   errors and failed authorization stop the run. The final tree must pass.
 - For a gateway proposal or manually dispatched hosted draft, allow removal

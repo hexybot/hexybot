@@ -623,3 +623,26 @@ test("revision budget never retries infrastructure failures or publishes a red t
     assert.deepEqual(f.writes, []);
   }
 });
+
+test("independent candidate reviewers can request a bounded revision followed by fresh checks", async () => {
+  const f = fixture();
+  f.options.revisions = 1;
+  let reviews = 0;
+  f.options.reviewers = [
+    async () => JSON.stringify({ concern: reviews++ ? "" : "Missing boundary case" }),
+    async () => JSON.stringify({ concern: "" }),
+  ];
+  const engine = f.options.engine;
+  let revisions = 0;
+  f.options.engine = async (...args) => {
+    if (JSON.parse(args[1]).rejected) {
+      assert.match(args[1], /Missing boundary case/);
+      revisions++;
+    }
+    return engine(...args);
+  };
+  await runDraft(f.options, f.verify);
+  assert.equal(reviews, 2);
+  assert.equal(revisions, 1);
+  assert.equal(f.checked.length, 3);
+});

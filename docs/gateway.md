@@ -120,3 +120,19 @@ Set `HEXYBOT_WORKERS` from 1 through 4 to process independent issues
 concurrently. The default is 1. Only one job can run on a given issue at
 a time. All workers share the installation's daily call budget. Provision
 Docker capacity before increasing the worker count.
+
+## Review candidates before publication
+
+In approval mode, set `draftReviewers` to two or three distinct named
+profiles other than the draft author. Each profile receives the approved
+inputs and validated patch independently after the candidate passes
+verification. Choose profiles allowed to process all of that data.
+A concern can trigger another attempt within the shared `revisions` limit.
+The new candidate must pass the checks and another review. Unresolved
+concerns or invalid replies stop publication. Human approval and the
+trusted verifier remain required.
+
+Use this option with a single author and no `draftWorkers`. Allow at least
+`(1 + revisions) * (1 + reviewer count)` model calls per draft plus
+triage, retries and credential fallback. Gateway reservations enforce the
+daily cap. Hosted workflows reject this gateway-only setting.
