@@ -119,6 +119,7 @@ function setup(
   });
   const user = { id: 14, login: "maintainer", type: "User" };
   const issue = {
+    assignees: [] as { id: number }[],
     id: 99,
     number: 5,
     title: "Handle missing value",
@@ -165,6 +166,25 @@ function setup(
   };
   const request: typeof fetch = async (url, init) => {
     const path = String(url).replace("https://api.github.com/repos/org/repo", "");
+    if (path === "/issues/5/events?per_page=100") return Response.json([]);
+    if (path === "https://api.github.com/graphql")
+      return Response.json({
+        data: {
+          repository: {
+            databaseId: 7,
+            issue: {
+              number: 5,
+              closedByPullRequestsReferences: { pageInfo: { hasNextPage: false }, nodes: [] },
+            },
+          },
+        },
+      });
+    if (path === "/branches?per_page=100" || path === "/pulls?state=open&per_page=100")
+      return Response.json([]);
+    if (path === "/issues/5/labels") {
+      issue.labels.push({ name: "hexybot:watch" });
+      return Response.json(issue.labels);
+    }
     if (path === "https://notify.example/") {
       calls.notices.push(String(init?.body));
       return new Response("ok", { status: calls.notifyOk ? 200 : 400 });
@@ -267,7 +287,15 @@ function setup(
       },
     });
   const drain = async () => {
-    for (let n = 0; n < 12; n++) if (!(await run())) return;
+    for (let n = 0; n < 12; n++) {
+      if (!(await run())) return;
+      // Advance an automatic draft through the initial grace interval.
+      q.db
+        .prepare(
+          "UPDATE work SET created=created-900000 WHERE kind='draft' AND status='queued' AND until=0",
+        )
+        .run();
+    }
     assert.fail("queue never emptied");
   };
   return { q, send, calls, issue, comment, drain, run };
@@ -902,4 +930,26 @@ test("hosted agent sessions resume only a matching leased prompt and clear on su
   const resume = agentRecovery(q, retry, "default");
   assert.equal(await resume(binding, async (s) => s.id ?? "lost"), "opaque-one");
   assert.equal(await resume(binding, async (s) => s.id ?? "fresh"), "fresh");
+});
+
+test("gateway defers assigned issues without draft spend or retry attempts", async (t) => {
+  const { send, issue, q, calls, drain } = setup(t, "automatic");
+  issue.assignees.push({ id: 19 });
+  send();
+  await drain();
+  assert.equal(calls.drafts, 0);
+  assert.equal(q.cost(), 1);
+  assert.equal(q.list("queued").find((j) => j.kind === "draft")?.attempt, 0);
+  assert.ok(issue.labels.some((l) => l.name === "hexybot:watch"));
+});
+
+test("automatic drafts wait for the correction window without spending a draft attempt", async (t) => {
+  const { send, run, q, calls } = setup(t, "automatic");
+  send();
+  for (let n = 0; n < 10 && (await run()); n++) {}
+  const draft = q.list("queued").find((j) => j.kind === "draft");
+  assert.ok(draft);
+  assert.equal(draft.attempt, 0);
+  assert.equal(Number(draft.until) - Number(draft.created), 900000);
+  assert.equal(calls.drafts, 0);
 });

@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { id, string } from "../connectors/http.ts";
 import { digest } from "../core.ts";
 import { object, requireValue as ok, positiveId } from "../github/rest.ts";
+import { scanWork, sha } from "../github/work.ts";
 import type { github } from "./github.ts";
 import type { Task } from "./select.ts";
 
@@ -87,10 +88,6 @@ export function revokeMissing(db: DatabaseSync, namespace: string, live: Set<str
   }
 }
 
-function sha(value: unknown) {
-  ok(typeof value === "string" && /^[a-f0-9]{40}$/.test(value));
-  return value;
-}
 export function guard(
   db: DatabaseSync,
   api: ReturnType<typeof github>,
@@ -202,82 +199,25 @@ export function guard(
     if (link?.claim) active.push(`claim:${id(link.claim)}`);
     try {
       const get = preflight ? ctx.initialRead : api.get;
-      const branches = await get("/branches?per_page=100");
-      const pulls = await get("/pulls?state=open&per_page=100");
-      ok(
-        Array.isArray(branches) &&
-          Array.isArray(pulls) &&
-          branches.length <= 1000 &&
-          pulls.length <= 1000,
-      );
-      const tracked = new Set(s.pulls);
-      if (link?.pull !== undefined) {
-        ok(positiveId(link.pull));
-        tracked.add(link.pull);
-      }
-      const open = new Set<number>();
-      const refs = new Set<string>();
-      for (const raw of pulls) {
-        const p = object(raw),
-          h = object(p.head),
-          ref = string(h.ref);
-        ok(positiveId(p.number) && p.state === "open");
-        const origin = h.repo === null ? null : object(h.repo).id;
-        ok(origin === null || positiveId(origin));
-        const local = origin === repoId;
-        if (local && ref === own) {
-          if (
-            sha(h.sha) !== s.expected ||
-            (ctx.published && !ctx.published.endsWith(`/${p.number}`))
-          )
-            edited = true;
-          continue;
-        }
-        if (tracked.has(p.number) || (local && (ref === link?.branch || match.test(ref)))) {
-          tracked.add(p.number);
-          open.add(p.number);
-          if (local) refs.add(ref);
-          active.push(`pr:${p.number}:${sha(h.sha)}:${string(object(p.base).ref)}`);
-        } else if (match.test(ref) || (typeof p.title === "string" && match.test(p.title)))
-          weak = true;
-      }
-      ok(tracked.size <= 20);
-      for (const n of tracked) {
-        if (open.has(n)) continue;
-        const p = object(await api.get(`/pulls/${n}`));
-        ok(p.number === n && p.state === "closed" && typeof p.merged === "boolean");
-        if (p.merged && object(p.base).ref === target.branch) merged = true;
-      }
-      s.pulls = [...tracked].sort((a, b) => a - b);
-      let foundOwn = false;
-      for (const raw of branches) {
-        const b = object(raw),
-          name = string(b.name),
-          head = sha(object(b.commit).sha);
-        if (name === own) {
-          foundOwn = true;
-          if (head !== s.expected) edited = true;
-          continue;
-        }
-        if (name === target.branch || refs.has(name) || head === target.head) continue;
-        if (name === link?.branch) active.push(`branch:${head}`);
-        else if (match.test(name)) {
-          weak = true;
-          const diff = object(await api.get(`/compare/${target.head}...${head}`));
-          ok(Array.isArray(diff.files) && diff.files.length < 300);
-          if (
-            diff.files.some((raw) => {
-              const f = object(raw);
-              return (
-                scope.paths.includes(string(f.filename)) ||
-                (typeof f.previous_filename === "string" &&
-                  scope.paths.includes(f.previous_filename))
-              );
-            })
-          )
-            active.push(`overlap:${head}`);
-        }
-      }
+      const scan = await scanWork({
+        get,
+        read: api.get,
+        repoId,
+        target,
+        own,
+        match,
+        expected: s.expected,
+        published: ctx.published,
+        paths: scope.paths,
+        linkedBranch: link?.branch,
+        previous: link?.pull ? [...s.pulls, link.pull] : s.pulls,
+      });
+      const { foundOwn } = scan;
+      active.push(...scan.active);
+      weak = scan.weak;
+      edited = scan.edited;
+      merged = scan.merged;
+      s.pulls = scan.pulls;
       if (foundOwn && s.expected) s.seenBranch = true;
       if ((ctx.published || s.seenBranch) && s.expected && !foundOwn) edited = true;
       if (edited) active.push("draft-changed");

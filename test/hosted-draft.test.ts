@@ -8,6 +8,7 @@ const owner = { id: 9, login: "maintainer", type: "User" };
 const base = "a".repeat(40);
 function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1) {
   const state = {
+    assigned: false,
     vote: "@hexybot approve",
     second: false,
     goal: "",
@@ -32,6 +33,21 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
   };
   const request: typeof fetch = async (url) => {
     const path = new URL(String(url)).pathname;
+    if (path.endsWith("/events")) return Response.json([]);
+    if (path === "/graphql")
+      return Response.json({
+        data: {
+          repository: {
+            databaseId: 7,
+            issue: {
+              number: 5,
+              closedByPullRequestsReferences: { pageInfo: { hasNextPage: false }, nodes: [] },
+            },
+          },
+        },
+      });
+    if (path.endsWith("/branches") || path.endsWith("/pulls")) return Response.json([]);
+    if (path.endsWith("/issues/5/labels")) return Response.json([{ name: "hexybot:watch" }]);
     const other = { ...owner, id: 10, login: "another" };
     if (path.endsWith("/another/permission"))
       return Response.json({ permission: "write", user: other });
@@ -60,6 +76,8 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
       return Response.json({ permission: state.permission, user: owner });
     if (path.endsWith("/issues/5"))
       return Response.json({
+        assignees: state.assigned ? [owner] : [],
+        labels: [],
         id: 88,
         number: 5,
         state: "open",
@@ -381,4 +399,12 @@ test("external draft sources reject public, inactive or unverifiable tickets", a
     { project: "different" },
   ])
     await deny("itsaplan", { ...plan, ...changes });
+});
+
+test("hosted drafts defer before minting a write token when someone takes the issue", async () => {
+  const f = fixture();
+  const preview = await f.run();
+  Object.assign(f.state, { assigned: true });
+  await assert.rejects(f.run(preview.approval), /ownership/);
+  assert.equal(f.state.writes, 0);
 });

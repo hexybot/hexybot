@@ -11,7 +11,9 @@ import { repositoryContext } from "../drafts/context.ts";
 import { draft } from "../drafts/index.ts";
 import { checkCredentials } from "../drafts/workflow.ts";
 import { verifyCodeOwner } from "../github/codeowners.ts";
+import { issueGuard, markWatch, OwnershipHold } from "../github/ownership.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "../github/rest.ts";
+import { interruptible } from "../github/work.ts";
 import { investigate, upstreamPatch } from "../maintenance/index.ts";
 import { personality } from "../personality.ts";
 import type { Engine } from "../review.ts";
@@ -253,11 +255,11 @@ async function execute(q: Queue, job: Job, deps: Deps) {
           /^[0-9a-f]{40}$/.test(head) &&
           (!input.head || input.head === head),
       );
-      return { issue, base, head, privateRepo: repo.private === true };
+      return { issue, branch, base, head, privateRepo: repo.private === true };
     }
-    return { issue, base, head: base, privateRepo: repo.private === true };
+    return { issue, branch, base, head: base, privateRepo: repo.private === true };
   }
-  const { issue, base, head, privateRepo } = await live();
+  const { issue, branch, base, head, privateRepo } = await live();
   async function authorize(who: unknown, current: typeof issue) {
     const actor = object(who);
     let user = object(current.user);
@@ -296,6 +298,24 @@ async function execute(q: Queue, job: Job, deps: Deps) {
     guard();
   }
   if (input.actor) await authorize(input.actor, issue);
+  const ownership =
+    job.kind === "draft" || job.kind === "security-update"
+      ? issueGuard(p, readToken, request, job.id, p.paths, p.owners)
+      : undefined;
+  async function checkOwnership(current: typeof issue) {
+    await ownership?.check(current, { branch, head: base }, async () => {
+      const token = await deps.token("comment");
+      guard();
+      await markWatch(p, Number(number), token, request);
+    });
+  }
+  if (ownership) {
+    if (job.kind === "draft" && !object(input.actor).comment && Date.now() < job.created + 900000) {
+      q.defer(job, job.created + 900000);
+      return;
+    }
+    await checkOwnership(issue);
+  }
   const gated =
     job.kind === "draft" && plans(q).find((plan) => plan.issue === number)?.gates.length;
   if (gated && !(await track(q, deps.env ?? {}, request, number)).gatesPassed) {
@@ -307,6 +327,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
     const next = await live();
     ok(base === next.base && head === next.head);
     if (input.actor) await authorize(input.actor, next.issue);
+    await checkOwnership(next.issue);
     guard();
   };
   if (job.kind === "security-update") {
@@ -326,6 +347,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       repo: p.repo,
       base,
       taskId: job.id,
+      issueNumber: number,
       goal: "Apply the approved direct dependency version update.",
       paths: ["package.json"],
       image: p.image,
@@ -335,6 +357,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       request,
       signal: AbortSignal.timeout(480000),
       authorize: authorizeUpdate,
+      recordCommit: ownership?.receipt,
       verifyCandidate: (original, candidate) => {
         for (const lock of [
           "package-lock.json",
@@ -443,7 +466,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
         q.reserve(job);
       };
       await reserve();
-      return run(system, data, signal, reserve);
+      return (ownership ? interruptible(run, recheck) : run)(system, data, signal, reserve);
     };
   const routeTask = input.routeTask ?? task;
   const override = isTask(routeTask) ? deps.taskEngines?.[routeTask] : undefined;
@@ -544,6 +567,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       goal,
       paths: p.paths,
       taskId: job.id,
+      issueNumber: number,
       image: p.image,
       check: p.check,
       repairBaseline: p.repairBaseline,
@@ -555,6 +579,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       deletePaths: p.deletePaths,
       token: await deps.token("draft"),
       authorize: recheck,
+      recordCommit: ownership?.receipt,
       reviewers: p.draftReviewers ? deps.reviewers?.map(metered) : undefined,
       engine: team,
       progress: (stage) => q.progress(job, stage),
@@ -657,7 +682,8 @@ export async function work(q: Queue, deps: Deps | ((job: Job) => Deps)) {
     await execute(q, job, typeof deps === "function" ? deps(job) : deps);
   } catch (error) {
     try {
-      if (error instanceof TransientRequestError) q.transient(job, error.retryAt);
+      if (error instanceof OwnershipHold) q.defer(job, Date.now() + 900000);
+      else if (error instanceof TransientRequestError) q.transient(job, error.retryAt);
       else q.finish(job, "failed", job.payload);
     } catch {
       /* The lease expired or the operator stopped this task. */

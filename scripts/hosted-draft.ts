@@ -8,6 +8,7 @@ import { policy } from "../src/automation/policy.ts";
 import { draftSource } from "../src/connectors/source.ts";
 import { type Recovery, resume } from "../src/drafts/recovery.ts";
 import { mintAppToken, revokeAppToken } from "../src/github/app.ts";
+import { OwnershipHold } from "../src/github/ownership.ts";
 import { acknowledge } from "../src/github/reactions.ts";
 import { hostedDraft } from "../src/hosted-draft.ts";
 import { chat, route } from "../src/review.ts";
@@ -170,7 +171,13 @@ async function main() {
 }
 
 try {
-  await main();
+  await main().catch((error) => {
+    if (!(error instanceof OwnershipHold)) throw error;
+    appendFileSync(
+      required("GITHUB_STEP_SUMMARY"),
+      "Draft paused for ownership review. Check assignment, linked PRs and HexyBot labels before approving again.\n",
+    );
+  });
 } catch (error) {
   const location =
     error instanceof Error

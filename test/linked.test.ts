@@ -238,6 +238,7 @@ test("a gate delays the draft without spending an attempt and rechecks the issue
   const issue = {
     number: 5,
     id: 22,
+    assignees: [],
     user,
     title: "Add estimate",
     body: "Display estimated time",
@@ -261,6 +262,20 @@ test("a gate delays the draft without spending an attempt and rechecks the issue
         state: completed ? "closed" : "open",
         state_reason: completed ? "completed" : null,
       });
+    if (path.endsWith("/events")) return Response.json([]);
+    if (path === "/graphql")
+      return Response.json({
+        data: {
+          repository: {
+            databaseId: 2,
+            issue: {
+              number: 5,
+              closedByPullRequestsReferences: { pageInfo: { hasNextPage: false }, nodes: [] },
+            },
+          },
+        },
+      });
+    if (path.endsWith("/branches") || path.endsWith("/pulls")) return Response.json([]);
     if (path.endsWith("issues/5")) return Response.json(issue);
     if (path.endsWith("commits/main")) return Response.json({ sha });
     if (path.endsWith("permission")) return Response.json({ permission: "write", user });
@@ -284,6 +299,10 @@ test("a gate delays the draft without spending an attempt and rechecks the issue
   assert.equal(q.get(job)?.attempt, 0);
   assert.equal(q.cost(), 0);
   assert.equal(published, 0);
+  q.db.prepare("UPDATE work SET created=created-900000,until=0 WHERE id=?").run(job);
+  await run();
+  assert.equal(q.get(job)?.status, "queued");
+  assert.equal(q.get(job)?.attempt, 0);
   completed = true;
   q.db.prepare("UPDATE work SET until=0 WHERE id=?").run(job);
   await run();

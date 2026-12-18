@@ -5,7 +5,8 @@ import { draft } from "../drafts/index.ts";
 import { verify } from "../drafts/sandbox.ts";
 import { targetPasses } from "../drafts/workflow.ts";
 import { requireValue as ok } from "../github/rest.ts";
-import { chat, type Engine, route } from "../review.ts";
+import { interruptible } from "../github/work.ts";
+import { chat, route } from "../review.ts";
 import { github, type Repository } from "./github.ts";
 import { type Coordination, type Decision, guard, revokeMissing, setup } from "./ownership.ts";
 import type { CiRule, Task } from "./select.ts";
@@ -52,32 +53,6 @@ type Options = {
   now?: () => number;
   scheduled?: boolean;
 };
-// A slow provider must not keep working on a revoked ticket. Join any
-// outstanding check before returning so it cannot race publication or db.close().
-function interruptible(engine: Engine, authorize: () => Promise<void>): Engine {
-  return async (system, data, signal, fallback) => {
-    const controller = new AbortController();
-    const combined = AbortSignal.any([signal, controller.signal]);
-    let pending: Promise<void> | undefined;
-    const timer = setInterval(() => {
-      if (pending || combined.aborted) return;
-      pending = authorize()
-        .catch(() => controller.abort())
-        .finally(() => {
-          pending = undefined;
-        });
-    }, 30000);
-    let result: string;
-    try {
-      result = await engine(system, data, combined, fallback);
-    } finally {
-      clearInterval(timer);
-      await pending;
-    }
-    combined.throwIfAborted();
-    return result;
-  };
-}
 export async function reconcile(
   c: Policy,
   db: DatabaseSync,

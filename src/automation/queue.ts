@@ -231,14 +231,14 @@ export class Queue {
       WHERE tenant=? AND kind='notify' ORDER BY created DESC LIMIT 500`)
       .all(this.p.tenant);
   }
-  defer(job: Job) {
+  defer(job: Job, until = Date.now() + 300000) {
     this.tx(() => {
       this.guard(job);
       this.db
         .prepare(
           "UPDATE work SET status='queued',attempt=attempt-1,until=?,lease='' WHERE tenant=? AND id=?",
         )
-        .run(Date.now() + 300000, this.p.tenant, job.id);
+        .run(until, this.p.tenant, job.id);
     });
   }
   list(status?: string) {

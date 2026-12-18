@@ -4,7 +4,9 @@ import { digest, instructionOverride, riskyText, unsafeChar } from "./core.ts";
 import { draft } from "./drafts/index.ts";
 import type { Recovery } from "./drafts/recovery.ts";
 import { verifyCodeOwner } from "./github/codeowners.ts";
+import { issueGuard, markWatch } from "./github/ownership.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "./github/rest.ts";
+import { interruptible } from "./github/work.ts";
 import { confirmedBug, type Repair } from "./intake.ts";
 import type { Engine } from "./review.ts";
 import type { Plan } from "./teams.ts";
@@ -89,7 +91,7 @@ export async function hostedDraft(input: Request) {
         typeof issue.title === "string" &&
         (typeof issue.body === "string" || issue.body === null),
     );
-    return { id: issue.id, title: issue.title, body: issue.body };
+    return { id: issue.id, title: issue.title, body: issue.body, raw: issue };
   };
   const live = async () => {
     if (!input.repair) await verifyActor();
@@ -191,7 +193,15 @@ export async function hostedDraft(input: Request) {
         )
           votes.set(u.id, u.login);
       }
-      if (votes.size < quorum) return { base, goal, approval, waiting: true };
+      if (votes.size < quorum)
+        return {
+          base,
+          branch,
+          raw: "raw" in issue ? issue.raw : undefined,
+          goal,
+          approval,
+          waiting: true,
+        };
       for (const [id, login] of [...votes].slice(0, quorum)) {
         await verifyActor(login, id);
         if (config.codeOwners)
@@ -202,7 +212,14 @@ export async function hostedDraft(input: Request) {
           );
       }
     }
-    return { base, goal, approval, waiting: false };
+    return {
+      base,
+      branch,
+      raw: "raw" in issue ? issue.raw : undefined,
+      goal,
+      approval,
+      waiting: false,
+    };
   };
   const approved = await live();
   const preview = {
@@ -218,9 +235,29 @@ export async function hostedDraft(input: Request) {
   if (approved.waiting || (!input.approval && !input.decision && !input.repair))
     return { ...preview, url: undefined };
   if (!input.decision && !input.repair) ok(input.approval === approved.approval);
+  const taskId = approved.approval.slice(0, 32);
+  const ownership = issueGuard(
+    config,
+    input.readToken,
+    request,
+    taskId,
+    config.paths,
+    config.owners,
+  );
+  const check = async (snapshot: typeof approved) => {
+    const number = input.issue;
+    if (typeof number === "number")
+      await ownership.check(
+        object(snapshot.raw),
+        { head: snapshot.base, branch: snapshot.branch },
+        () => markWatch(config, number, input.readToken, request),
+      );
+  };
+  await check(approved);
   const authorize = async () => {
     const current = await live();
     ok(!current.waiting && current.approval === approved.approval);
+    await check(current);
   };
   const recovery = input.recovery?.(approved.approval);
   await input.started?.();
@@ -229,8 +266,9 @@ export async function hostedDraft(input: Request) {
   const result = await (input.publish ?? draft)({
     repo,
     base: approved.base,
-    issueNumber: input.decision && typeof input.issue === "number" ? input.issue : undefined,
-    taskId: approved.approval.slice(0, 32),
+    issueNumber: !input.repair && typeof input.issue === "number" ? input.issue : undefined,
+    taskId,
+    recordCommit: ownership.receipt,
     goal: approved.goal,
     paths: config.paths,
     image: config.image,
@@ -248,7 +286,7 @@ export async function hostedDraft(input: Request) {
     signal: AbortSignal.timeout(8 * 60_000),
     authorize,
     request,
-    engine: input.engine,
+    engine: interruptible(input.engine, authorize),
     checkpoint: recovery?.checkpoint,
   });
   return { ...preview, ...result };

@@ -34,7 +34,11 @@ export async function installationToken(
           ? { contents: "write", pull_requests: "write" }
           : scope === "comment"
             ? { issues: "write" }
-            : { issues: "read", contents: "read" };
+            : {
+                issues: "read",
+                contents: "read",
+                ...(p.mode !== "triage" ? { pull_requests: "read" as const } : {}),
+              };
   return mintAppToken(appId, p.installation, p.repoId, pem, permissions, request);
 }
 
