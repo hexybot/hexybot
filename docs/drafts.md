@@ -37,7 +37,7 @@ any dependencies needed by the fixed check. Trusted images must have no
 implicit Docker volumes and must support running as UID and GID 65534. The
 worker runs the same argv against independent read-only baseline and candidate
 mounts, with networking disabled, temporary storage capped, and CPU, memory,
-process and time limits. Both runs must pass. Checks that require modifying the
+process and time limits. Both runs must pass. The baseline runs before patch generation. A failed check or a moved base stops the draft before a model call. Checks that require modifying the
 checkout, access to credentials or external services, or repair of a failing
 baseline are outside this verifier's contract. Exit status is the verification
 signal. Dispose of a runner if it loses Docker connectivity during cleanup.

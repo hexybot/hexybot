@@ -416,31 +416,33 @@ export async function runDraft(
       await rm(dir, { recursive: true, force: true });
     }
   }
+  async function checkTree(files: Map<string, File>, name: "baseline" | "candidate") {
+    signal.throwIfAborted();
+    const root = await mkdtemp(join(await realpath(tmpdir()), "hexybot-draft-"));
+    try {
+      const path = join(root, name);
+      await materialize(path, files.values());
+      await authorize();
+      signal.throwIfAborted();
+      await verify(path, image, check, signal);
+      if (name === "candidate" && options.regression) {
+        await authorize();
+        signal.throwIfAborted();
+        await verify(path, image, options.regression, signal);
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+  await checkTree(baseline, "baseline");
+  await requireFresh(api, target, base, primary);
   const candidate = existing
     ? await loadTree(api, await commitTree(api, existing, base, marker))
     : await generate(options, baseline, allowed);
   if (existing) await readFiles(api, candidate);
   const edits = changes(baseline, candidate, allowed, token);
   const tree = treeHash(candidate.values());
-  const root = await mkdtemp(join(await realpath(tmpdir()), "hexybot-draft-"));
-  try {
-    for (const [name, files] of [
-      ["baseline", baseline],
-      ["candidate", candidate],
-    ] as const) {
-      signal.throwIfAborted();
-      const path = join(root, name);
-      await materialize(path, files.values());
-      await authorize();
-      signal.throwIfAborted();
-      await verify(path, image, check, signal);
-      if (name === "candidate" && options.regression)
-        await verify(path, image, options.regression, signal);
-    }
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-
+  await checkTree(candidate, "candidate");
   await requireFresh(api, target, base, primary);
   let commit = existing;
   if (!commit) {

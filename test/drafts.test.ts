@@ -278,7 +278,7 @@ test("retry reuses a validated patch after interrupted verification and verifies
   };
   await assert.rejects(
     runDraft(f.options, async () => {
-      throw new Error("interrupted");
+      if (saved) throw new Error("interrupted");
     }),
     /interrupted/,
   );
@@ -420,4 +420,24 @@ test("only a confirmed red to green regression authorizes a patch", async () => 
   });
   assert.equal(calls, 2);
   assert.equal(f.writes.at(-1), "/pulls");
+});
+
+test("a failing or superseded baseline consumes no model call", async () => {
+  for (const stale of [false, true]) {
+    const f = fixture();
+    let calls = 0;
+    const engine = f.options.engine;
+    f.options.engine = async (...args) => {
+      calls++;
+      return engine(...args);
+    };
+    await assert.rejects(
+      runDraft(f.options, async () => {
+        if (stale) f.advanceBase();
+        else throw Error("broken baseline");
+      }),
+    );
+    assert.equal(calls, 0);
+    assert.deepEqual(f.writes, []);
+  }
 });
