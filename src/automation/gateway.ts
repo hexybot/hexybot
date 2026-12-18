@@ -7,6 +7,7 @@ import { mintAppToken } from "../github/app.ts";
 import { requireValue as ok, positiveId } from "../github/rest.ts";
 import { chat, type Usage } from "../review.ts";
 import { agentRecovery } from "./agent-session.ts";
+import { codexEntry, codexPanel } from "./codex-panel.ts";
 import { dashboard, operator } from "./dashboard.ts";
 import { acceptDispatch } from "./dispatch.ts";
 import { refreshPlans } from "./linked.ts";
@@ -113,9 +114,36 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
       active.add(worker);
     }
   }
+  const accounts = new Map<string, string>();
+  if (admin && password && env.HEXYBOT_CODEX_SECRET) {
+    ok(password !== env.HEXYBOT_CODEX_SECRET);
+    for (const profile of [
+      ...Object.values(p.routes),
+      ...(p.draftWorkers ?? []),
+      ...(p.draftReviewers ?? []),
+    ]) {
+      if (profile?.provider !== "codex") continue;
+      for (const name of profile.credentials)
+        if (!accounts.has(name)) accounts.set(name, profile.model);
+    }
+  }
+  const panel =
+    password && accounts.size
+      ? codexPanel(
+          password,
+          Array.from(accounts, ([name, model]) =>
+            codexEntry(name, model, vault(p.tenant, name, env.HEXYBOT_CODEX_SECRET ?? ""), () => {
+              ok(current());
+              q.reservePanelTest();
+            }),
+          ),
+          current,
+        )
+      : undefined;
   const server = createServer(
     { requestTimeout: 15000, headersTimeout: 10000 },
     async (req, res) => {
+      if (panel && req.url === "/operator/codex") return panel.handle(req, res);
       if (password && admin && req.method === "POST" && req.url === "/operator") {
         try {
           const host = `127.0.0.1:${port}`;
@@ -145,7 +173,11 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
         return;
       }
       if (password && req.method === "GET" && req.url === "/operator" && current()) {
-        const html = dashboard(q, password, req.headers.authorization, { admin, price });
+        const html = dashboard(q, password, req.headers.authorization, {
+          admin,
+          price,
+          codex: !!panel,
+        });
         res.setHeader("Cache-Control", "no-store");
         if (!html) res.writeHead(401, { "WWW-Authenticate": 'Basic realm="HexyBot"' }).end();
         else
@@ -223,6 +255,7 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
       stopping = true;
       clearInterval(tick);
       clearInterval(poll);
+      panel?.close();
       server.close(() => resolve());
     };
     process.once("SIGINT", halt);

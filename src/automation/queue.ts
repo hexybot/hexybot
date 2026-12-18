@@ -268,6 +268,12 @@ export class Queue {
       .run(this.p.tenant, day, bucket, max);
     if (!r.changes) throw new Error("Daily limit exceeded.");
   }
+  reservePanelTest() {
+    this.tx(() => {
+      ok(!this.stopped());
+      this.charge("model", this.p.maxCalls);
+    });
+  }
   cost() {
     return Number(
       this.db

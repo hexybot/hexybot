@@ -141,26 +141,55 @@ export const loggedIn = () => existsSync(join(directory, "codex.json"));
 export async function account(action: "login" | "logout" | "status", scope?: Vault) {
   if (action === "login" && (!process.stdin.isTTY || !process.stderr.isTTY))
     throw new Error("Interactive login required.");
+  if (action === "login")
+    return deviceLogin(
+      scope,
+      (code) =>
+        console.error(`Open https://auth.openai.com/codex/device and enter ${code} to sign in.`),
+      AbortSignal.timeout(600000),
+    );
   return withAccount(scope, async (read, save) => {
     if (action === "logout") return save();
-    if (action === "status") return read().reauth ? "reauthentication required" : "connected";
-    const store = new InMemoryCredentialStore();
-    await modelsFor(store).login(provider, "oauth", {
-      signal: AbortSignal.timeout(600000),
-      async prompt(p) {
-        if (p.type === "select" && p.options.some((o) => o.id === "device_code"))
-          return "device_code";
-        throw new Error("Unexpected prompt.");
-      },
-      notify(event) {
-        if (event.type === "device_code")
-          console.error(`Open ${event.verificationUri} and enter ${event.userCode} to sign in.`);
-      },
-    });
-    const value = await store.read(provider);
-    if (value?.type !== "oauth") throw Error("No credential.");
-    save(value);
+    return read().reauth ? "reauthentication required" : "connected";
   });
+}
+
+export async function deviceLogin(
+  scope: Vault | undefined,
+  show: (code: string) => void,
+  signal: AbortSignal,
+  current = () => true,
+) {
+  return withAccount(
+    scope,
+    async (_, save) => {
+      const store = new InMemoryCredentialStore();
+      await modelsFor(store).login(provider, "oauth", {
+        signal,
+        async prompt(p) {
+          if (p.type === "select" && p.options.some((o) => o.id === "device_code"))
+            return "device_code";
+          throw new Error("Unexpected prompt.");
+        },
+        notify(event) {
+          if (event.type === "device_code") {
+            if (
+              event.verificationUri !== "https://auth.openai.com/codex/device" ||
+              !/^[A-Z0-9-]{4,32}$/.test(event.userCode)
+            )
+              throw Error("Invalid sign-in prompt.");
+            show(event.userCode);
+          }
+        },
+      });
+      const value = await store.read(provider);
+      if (value?.type !== "oauth") throw Error("No credential.");
+      signal.throwIfAborted();
+      if (!current()) throw Error("Stale enrollment.");
+      save(value);
+    },
+    signal,
+  );
 }
 
 export function codex(modelId: string, scopes: (Vault | undefined)[] = [undefined]): Engine {

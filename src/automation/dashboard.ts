@@ -7,7 +7,7 @@ function htmlText(value: unknown) {
   return String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
-function authenticated(secret: string, authorization?: string) {
+export function authenticated(secret: string, authorization?: string) {
   if (secret.length < 32 || !authorization) return;
   const expected = Buffer.from(`Basic ${Buffer.from(`operator:${secret}`).toString("base64")}`);
   const actual = Buffer.from(authorization);
@@ -51,7 +51,7 @@ export function dashboard(
   q: Queue,
   secret: string,
   authorization?: string,
-  settings: { admin?: boolean; price?: number } = {},
+  settings: { admin?: boolean; price?: number; codex?: boolean } = {},
 ) {
   if (!authenticated(secret, authorization)) return;
   const form = (buttons: string, id = "") =>
@@ -102,6 +102,7 @@ export function dashboard(
  <p>${health.paused ? "Paused" : health.alert ? "Needs attention" : "Active"} · ${health.failed} failed · ${health.overdue} overdue · ${health.expired} expired · ${health.stale} stale</p>
  <p><meter value="${q.cost()}" max="${q.p.maxCalls}"></meter> ${q.cost()} of ${q.p.maxCalls} model calls reserved today (UTC)</p>
  ${settings.admin && !health.paused ? form(button("pause")) : ""}
+ ${settings.admin && settings.codex ? '<p><a href="/operator/codex">Manage Codex accounts</a></p>' : ""}
  <h2>Last seven days · UTC</h2>
  ${usage.map((day) => `<p>${htmlText(day.day)} · ${day.used} calls <meter value="${day.used}" max="${q.p.maxCalls}"></meter> ${settings.price ? `Estimated USD ${((Number(day.used) * settings.price) / 1000000).toFixed(6)}` : ""}</p>`).join("")}
  ${tokens.length ? `<h2>Reported model usage · seven days</h2><p>Token estimates are separate from the flat call estimate.</p><div><table><thead><tr><th>Provider / model</th><th>Input</th><th>Output</th><th>Priced responses</th><th>Estimated USD</th></tr></thead><tbody>${tokens.map((t) => `<tr><td>${htmlText(t.model)}</td><td>${t.input}</td><td>${t.output}</td><td>${t.priced} of ${t.calls}</td><td>${t.priced ? Number(t.estimate).toFixed(6) : "No rate"}</td></tr>`).join("")}</tbody></table></div>` : ""}
