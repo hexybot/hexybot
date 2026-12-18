@@ -5,7 +5,7 @@ branding:
   color: yellow
 inputs:
   phase:
-    description: Run offline, app-check, or prepare, reason or publish for comment reviews
+    description: Run offline, app-check, triage, or prepare, reason and publish for PR reviews
     required: true
   provider:
     description: API provider (command-code or openai)

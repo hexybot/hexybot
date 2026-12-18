@@ -1,0 +1,46 @@
+# Install HexyBot as a GitHub assistant
+
+Install the same pinned Action in each repository. Each organization supplies its own credentials, permissions, billing and runner policies. Use separate App installations and secrets. Repository-level configuration can narrow organization defaults.
+
+| Situation                                           | What HexyBot can do today                                                                                      | Default authority                                                          |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Review an open PR                                   | Apply scoped analysis to changed lines. Use a named provider profile for an explicit second pass.              | Advisory comment requested by a maintainer                                 |
+| Handle a PR                                         | Run the review workflow and check Node typings against the base branch runtime when applicable.                | Advisory comment. A runtime mismatch recommends closing or revising the PR |
+| Handle a feature request or bug                     | Triage an issue, challenge weak evidence or ask a focused question.                                            | Maintainer request with issue triage enabled                               |
+| Update a dependency                                 | Create PRs through GitHub Dependabot. The repository policy can squash an eligible, green, exact patch update. | Report only unless explicitly enabled                                      |
+| Inspect failed CI, dependencies or upstream changes | Run the read-only CLI reports. A configured gateway can attach their evidence to a draft task.                 | Read-only report by default                                                |
+| Plan and implement                                  | The gateway can prepare a proposal, collect an owner decision, verify both trees and open a draft.             | Scoped paths and tests, with owner approval by default                     |
+| Assist a release or deployment                      | Deployment automation remains a roadmap item.                                                                  | Deployment disabled                                                        |
+| Review with another agent                           | Use local Codex through Pi or a pinned ACP review agent.                                                       | Advisory review                                                            |
+
+## Installation settings
+
+| Setting                                                                | Default                                 | Use it to                                                                    |
+| ---------------------------------------------------------------------- | --------------------------------------- | ---------------------------------------------------------------------------- |
+| `HEXYBOT_PROVIDER`, `HEXYBOT_MODEL`                                    | Command Code and its configured default | Pick the installation's standard review model                                |
+| `HEXYBOT_MODEL_KEY`                                                    | Unset                                   | Authorize paid API calls through a repository secret                         |
+| `HEXYBOT_REVIEW_PROFILES`                                              | Empty                                   | Map review profile names to approved provider, model and secret combinations |
+| `HEXYBOT_APP_ID`, `HEXYBOT_INSTALLATION_ID`, `HEXYBOT_APP_PRIVATE_KEY` | Unset                                   | Publish with the installed App. Keep the private key in Actions secrets      |
+| `HEXYBOT_ISSUE_TRIAGE`                                                 | Off                                     | Enable maintainer-requested issue triage on GitHub Actions                   |
+| `HEXYBOT_DEPENDABOT_AUTOMERGE`                                         | Off                                     | Allow the repository's Dependabot workflow to perform eligible squash merges |
+
+Use a new comment containing exactly `@hexybot handle`. On a PR, HexyBot examines the changed lines and recommends a next step. On an issue with triage enabled, it reads the current title and description and posts a recommendation. Both check the human author's current GitHub permission. The hosted triage workflow makes at most one call per execution and checks its existing comment before calling the model again. Inference can repeat if a run stops before publishing. Durable hosted draft approvals remain separate work.
+
+See [model routing](orchestration.md), [the review installer](review.md), and the [gateway settings](gateway.md). Pi handles local Codex authentication today. The hosted API adapters currently support Command Code and OpenAI. Broader Pi model catalogs and durable delegated sessions are roadmap work. Each installation must opt in to the providers it can use.
+
+## Dependabot and security updates
+
+Enable GitHub Dependabot alerts and security updates where available. Security PRs can appear independently of the weekly version-update schedule. For repositories without the GitHub security feature, use a separately configured advisory source or keep security review manual until a trusted integration is available.
+
+The [repository policy](../.github/workflows/dependabot-policy.yml) requires successful project checks, a current same-repository Dependabot PR, one exact stable npm patch bump, and a diff limited to the package manifest and every tracked JavaScript lockfile. Other updates, including major security changes and unsupported layouts, go through review. The policy needs GitHub Actions, squash merges, and a workflow token allowed to merge. It uses the regular merge API, so native auto-merge is optional. GitHub branch rules still apply. On installations without strict branch protection, there is a small window for the base branch to advance between the final read and the merge request. The merge request pins the head SHA.
+
+Keep Node typings aligned to the deployed runtime. For this repository, Dependabot's version-update policy excludes major `@types/node` bumps. Move the runtime and typings together after the JavaScript Action, CLI, package managers and workflows pass a migration test.
+
+## Additional scenarios to design and test
+
+- Handle merge conflicts, stale branches, failed checks and missing owner responses. Diagnose first and use a verified draft path when changes are authorized.
+- Scan dependency and secret alerts and build remediation PRs from trusted advisory metadata. Keep sensitive details private and leave unsupported alert sources in report-only mode.
+- Port a bounded upstream change into a diverged fork, preserving the local architecture and attribution.
+- Route tracker tickets and production alerts through a tenant-specific allowlist. Escalate requests that require a product decision or privileged operation.
+- Dispatch an existing deployment workflow only when explicitly enabled for the repository. Reuse its environment approvals and record the deployed revision.
+- Let independent reviewers evaluate the same evidence with a fixed task and call budget. Show disagreements and retain resumable checkpoints where the harness supports them.

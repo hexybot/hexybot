@@ -2,6 +2,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { mintAppToken, revokeAppToken } from "./github/app.ts";
 import { GitHubStatusError, object } from "./github/rest.ts";
 import { GitHub } from "./github.ts";
+import { hostedTriage } from "./hosted.ts";
 import { offline } from "./offline.ts";
 import { phase } from "./phases.ts";
 import { catalog, selectReview } from "./profiles.ts";
@@ -45,6 +46,42 @@ async function main() {
   }
   if (required("GITHUB_EVENT_NAME") !== "issue_comment" || required("GITHUB_RUN_ATTEMPT") !== "1")
     throw new Error();
+  if (step === "triage") {
+    let appToken: string | undefined;
+    try {
+      await hostedTriage({
+        actor: required("GITHUB_ACTOR"),
+        repo: required("GITHUB_REPOSITORY"),
+        repoId: Number(required("GITHUB_REPOSITORY_ID")),
+        event,
+        eventName: required("GITHUB_EVENT_NAME"),
+        readToken: required("INPUT_GITHUB-TOKEN"),
+        appId: appId ? Number(appId) : undefined,
+        engine: (system, data, signal) =>
+          chat(
+            route(required("INPUT_PROVIDER"), process.env.INPUT_MODEL),
+            required("INPUT_MODEL-KEY"),
+          )(system, data, signal),
+        write: async () => {
+          if (!appId) return { token: required("INPUT_GITHUB-TOKEN") };
+          appToken = await mintAppToken(
+            Number(appId),
+            Number(required("HEXYBOT_INSTALLATION_ID")),
+            Number(required("GITHUB_REPOSITORY_ID")),
+            required("HEXYBOT_APP_PRIVATE_KEY"),
+            { issues: "write" },
+          );
+          return { token: appToken };
+        },
+      });
+    } finally {
+      if (appToken)
+        await revokeAppToken(appToken).catch(() =>
+          console.warn("App token revocation could not be confirmed."),
+        );
+    }
+    return;
+  }
   const profiles = catalog(
     route(required("INPUT_PROVIDER"), process.env.INPUT_MODEL),
     JSON.parse(process.env.HEXYBOT_REVIEW_PROFILES || "{}"),
@@ -52,6 +89,7 @@ async function main() {
   const config = selectReview(object(event.comment).body, profiles);
   const ctx = {
     profile: config.profile,
+    handle: object(event.comment).body === "@hexybot handle",
     repo: required("GITHUB_REPOSITORY"),
     actor: required("GITHUB_ACTOR"),
     triggeringActor: required("GITHUB_TRIGGERING_ACTOR"),
@@ -60,7 +98,8 @@ async function main() {
 
   const run = { ctx, config, id: required("GITHUB_RUN_ID") };
   if (step === "reason") {
-    const engine = chat(config, required("INPUT_MODEL-KEY"));
+    const engine: import("./review.ts").Engine = (system, data, signal) =>
+      chat(config, required("INPUT_MODEL-KEY"))(system, data, signal);
     const report = await phase({ ...run, step, engine, packet: required("INPUT_PACKET") });
     appendFileSync(required("GITHUB_OUTPUT"), `report=${report}\n`);
   } else if (step === "prepare" || step === "publish") {

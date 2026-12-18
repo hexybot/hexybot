@@ -89,6 +89,8 @@ flowchart LR
 - **Investigate a failed build.** Use `@hexybot ci` or `@hexybot dependencies` on an issue with reproduction steps. Review the evidence before approving a draft.
 - **Bring your existing tools.** [Read a Linear, Trello or It’s a Plan ticket and run scoped MCP diagnostics](docs/connectors.md). [Send task status](docs/gateway.md#operate-and-recover) to Slack, Mattermost or an HTTPS webhook.
 
+[GitHub assistant scenarios, defaults and organization settings](docs/github-assistant.md)
+
 ## Your repository, your setup
 
 - **Choose your engine.** The current reviewer supports Codex login, Command Code and OpenAI. Local reviews also support operator-pinned ACP agents. [Runtime and compatibility](docs/runtime.md)

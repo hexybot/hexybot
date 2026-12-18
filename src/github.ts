@@ -11,6 +11,7 @@ import { reviewName } from "./profiles.ts";
 
 export type Context = {
   profile?: string;
+  handle?: boolean;
   repo: string;
   actor: string;
   triggeringActor: string;
@@ -184,6 +185,28 @@ export class GitHub {
       after.head === auth.head && after.base === auth.base && after.count === before.count,
     );
     return files;
+  }
+
+  async nodeMajor(ctx: Context, auth: Authorization): Promise<number | undefined> {
+    try {
+      const { data } = await this.rest.json(
+        `${repositoryPath(ctx.repo)}/contents/.node-version?ref=${auth.base}`,
+      );
+      const file = object(data);
+      if (
+        file.encoding !== "base64" ||
+        typeof file.content !== "string" ||
+        file.content.length > 128
+      )
+        return;
+      const major = /^v?(\d{1,3})(?:\.\d+){0,2}$/.exec(
+        Buffer.from(file.content, "base64").toString("utf8").trim(),
+      )?.[1];
+      return major ? Number(major) : undefined;
+    } catch (error) {
+      if (error instanceof GitHubStatusError && error.status === 404) return;
+      throw error;
+    }
   }
 
   private async alreadyPublished(path: string, marker: string): Promise<boolean> {

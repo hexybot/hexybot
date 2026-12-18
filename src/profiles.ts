@@ -37,6 +37,7 @@ export function select(profiles: Map<string, Profile>, name: unknown = "default"
 }
 export function reviewName(body: unknown) {
   ok(typeof body === "string");
+  if (body === "@hexybot handle") return "default";
   const match = /^[/@]hexybot review(?: ([a-z][a-z0-9-]{0,30}))?$/.exec(body);
   ok(match && match[0] === body);
   return match[1] ?? "default";

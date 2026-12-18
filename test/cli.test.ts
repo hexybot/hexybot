@@ -85,7 +85,7 @@ test("GitHub installer previews its exact pinned workflow, refuses overwrite and
     assert.equal(preview.status, 0, preview.stderr);
     assert.equal(existsSync(join(cwd, ".github")), false);
     const pins = preview.stdout.match(/hexybot\/hexybot@[a-f0-9]{40}/g) ?? [];
-    assert.equal(pins.length, 3);
+    assert.equal(pins.length, 4);
     assert.equal(new Set(pins).size, 1);
     symlinkSync(cwd, join(cwd, ".github"));
     assert.equal(init().status, 1);

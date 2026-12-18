@@ -60,3 +60,31 @@ test("empty snapshots skip billing and report omissions", async () => {
   });
   assert.match(posted, /incomplete/i);
 });
+
+test("handle recommends closing an incompatible Node typings update without inference", async () => {
+  const handle = { ...run, ctx: { ...ctx, handle: true } };
+  let posted = "";
+  const client = {
+    ...api,
+    nodeMajor: async () => 24,
+    files: async () => [
+      {
+        path: "package.json",
+        patch: '@@ -3 +3 @@\n-  "@types/node": "24.19.5",\n+  "@types/node": "26.6.12",',
+      },
+    ],
+    publish: async (_ctx: unknown, _auth: unknown, body: string) => {
+      posted = body;
+    },
+  };
+  const packet = await phase({ ...handle, step: "prepare", api: client });
+  const report = await phase({
+    ...handle,
+    step: "reason",
+    packet,
+    engine: async () => assert.fail("deterministic check should not bill"),
+  });
+  await phase({ ...handle, step: "publish", report, api: client });
+  assert.match(posted, /Close or revise/);
+  assert.match(posted, /package\\\.json:3/);
+});

@@ -16,7 +16,8 @@ jobs:
     if: >-
       github.event.issue.pull_request &&
       github.event.comment.user.type == 'User' &&
-      (github.event.comment.body == '/hexybot review' ||
+      (github.event.comment.body == '@hexybot handle' ||
+       github.event.comment.body == '/hexybot review' ||
        github.event.comment.body == '@hexybot review' ||
        startsWith(github.event.comment.body, '/hexybot review ') ||
        startsWith(github.event.comment.body, '@hexybot review ')) &&
@@ -79,3 +80,31 @@ jobs:
           model: ${{ env.MODEL }}
           github-token: ${{ github.token }}
           report: ${{ needs.reason.outputs.report }}
+
+  triage:
+    if: >-
+      !github.event.issue.pull_request &&
+      github.event.comment.user.type == 'User' &&
+      (github.event.comment.body == '@hexybot handle' ||
+       github.event.comment.body == '@hexybot triage') &&
+      github.run_attempt == '1' &&
+      vars.HEXYBOT_ISSUE_TRIAGE == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    concurrency:
+      group: hexybot-triage-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    permissions:
+      issues: write
+    steps:
+      - env:
+          HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
+          HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
+          HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
+        uses: hexybot/hexybot@8c59d2ea16b52f9a20ff7186285c89c31468840f
+        with:
+          phase: triage
+          provider: ${{ env.PROVIDER }}
+          model: ${{ env.MODEL }}
+          github-token: ${{ github.token }}
+          model-key: ${{ secrets.HEXYBOT_MODEL_KEY }}
