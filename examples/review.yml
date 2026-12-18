@@ -37,7 +37,7 @@ jobs:
       provider: ${{ steps.prepare.outputs.provider }}
     steps:
       - id: prepare
-        uses: hexybot/hexybot@776c84e046654d28f2a00e11130ec75c07ff1c4e
+        uses: hexybot/hexybot@9c60283592252bc76ad3249c713018f87723031f
         with:
           phase: prepare
           provider: ${{ env.PROVIDER }}
@@ -54,19 +54,19 @@ jobs:
     steps:
       - id: reason
         if: "!startsWith(needs.prepare.outputs.provider, 'pi/')"
-        uses: hexybot/hexybot@776c84e046654d28f2a00e11130ec75c07ff1c4e
+        uses: hexybot/hexybot@9c60283592252bc76ad3249c713018f87723031f
         with:
           phase: reason
           provider: ${{ env.PROVIDER }}
           model: ${{ env.MODEL }}
           packet: ${{ needs.prepare.outputs.packet }}
-          model-key: ${{ secrets[needs.prepare.outputs.key] }}
+          model-key: ${{ (needs.prepare.outputs.key == 'HEXYBOT_MODEL_KEY' && secrets.HEXYBOT_MODEL_KEY) || (needs.prepare.outputs.key == 'HEXYBOT_MODEL_KEY_DEEP' && secrets.HEXYBOT_MODEL_KEY_DEEP) || (needs.prepare.outputs.key == 'HEXYBOT_MODEL_KEY_FAST' && secrets.HEXYBOT_MODEL_KEY_FAST) || (needs.prepare.outputs.key == 'HEXYBOT_MODEL_KEY_SECONDARY' && secrets.HEXYBOT_MODEL_KEY_SECONDARY) || '' }}
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: startsWith(needs.prepare.outputs.provider, 'pi/')
         with:
           repository: hexybot/hexybot
-          ref: 776c84e046654d28f2a00e11130ec75c07ff1c4e
+          ref: 9c60283592252bc76ad3249c713018f87723031f
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: startsWith(needs.prepare.outputs.provider, 'pi/')
@@ -82,7 +82,7 @@ jobs:
           INPUT_PROVIDER: ${{ env.PROVIDER }}
           INPUT_MODEL: ${{ env.MODEL }}
           INPUT_PACKET: ${{ needs.prepare.outputs.packet }}
-          HEXYBOT_REASON_KEY: ${{ secrets[needs.prepare.outputs.key] }}
+          HEXYBOT_REASON_KEY: ${{ (needs.prepare.outputs.key == 'HEXYBOT_MODEL_KEY' && secrets.HEXYBOT_MODEL_KEY) || (needs.prepare.outputs.key == 'HEXYBOT_MODEL_KEY_DEEP' && secrets.HEXYBOT_MODEL_KEY_DEEP) || (needs.prepare.outputs.key == 'HEXYBOT_MODEL_KEY_FAST' && secrets.HEXYBOT_MODEL_KEY_FAST) || (needs.prepare.outputs.key == 'HEXYBOT_MODEL_KEY_SECONDARY' && secrets.HEXYBOT_MODEL_KEY_SECONDARY) || '' }}
 
   publish:
     needs: reason
@@ -100,7 +100,7 @@ jobs:
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
-        uses: hexybot/hexybot@776c84e046654d28f2a00e11130ec75c07ff1c4e
+        uses: hexybot/hexybot@9c60283592252bc76ad3249c713018f87723031f
         with:
           phase: publish
           provider: ${{ env.PROVIDER }}
@@ -129,7 +129,7 @@ jobs:
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
-        uses: hexybot/hexybot@776c84e046654d28f2a00e11130ec75c07ff1c4e
+        uses: hexybot/hexybot@9c60283592252bc76ad3249c713018f87723031f
         with:
           phase: triage
           provider: ${{ env.PROVIDER }}
@@ -140,7 +140,7 @@ jobs:
         if: startsWith(env.PROVIDER, 'pi/')
         with:
           repository: hexybot/hexybot
-          ref: 776c84e046654d28f2a00e11130ec75c07ff1c4e
+          ref: 9c60283592252bc76ad3249c713018f87723031f
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: startsWith(env.PROVIDER, 'pi/')

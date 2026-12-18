@@ -22,3 +22,25 @@ Example `maintenance.json`:
 Treat the output as potentially private. CI reports unsuccessful runs on the first page. Dependencies checks up to ten individual PRs if list results omit merge status. Unknown states and pagination produce partial reports. Upstream scans compare two refs in the upstream repository, so the downstream fork can have unrelated history.
 
 Use the [App commands](gateway.md#ask-about-an-issue) to attach a report or a pinned upstream patch to an issue. The CLI itself makes no edits. Keep security alert reports private.
+
+## Code scanning without Copilot Autofix
+
+Install the [scan workflow](../examples/scan.yml) to read GitHub code scanning
+results after CodeQL completes or on manual dispatch. Add third-party workflow
+names to the trigger when needed. The public summary shows coverage and a link
+to GitHub's access-controlled report. The workflow never posts alert text,
+uploads findings, calls a model, dismisses alerts or requests secret scanning
+data. It uses only contents and security events read permissions.
+
+For private triage, run `node dist/cli.js inspect code-scanning scan.json` with
+`GH_TOKEN` and a JSON file containing `repo`, `branch` and the expected full
+commit `sha`. The CLI sorts open alert numbers by severity, omits source and
+descriptions, and reports missing, stale, inaccessible or partial coverage.
+Coverage checks the newest analysis per tool and category in the last 100
+analyses. A capped history cannot establish coverage for older tools.
+
+The default `HEXYBOT_SCAN_THRESHOLD=report` makes no merge decision. Use
+`critical`, `high`, `medium` or `low` to fail this reporting job for that
+security severity or higher or for incomplete coverage. Quality-only results
+are still listed by the CLI. The default-branch report is not a PR gate.
+Keep GitHub's native scanning checks and protection rules for merge controls.

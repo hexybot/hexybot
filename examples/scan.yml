@@ -1,0 +1,34 @@
+name: HexyBot scan triage
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: [CodeQL]
+    types: [completed]
+
+permissions:
+  contents: read
+  security-events: read
+concurrency:
+  group: hexybot-scan
+  cancel-in-progress: true
+jobs:
+  scan:
+    if: >-
+      github.ref_name == github.event.repository.default_branch &&
+      (github.event_name == 'workflow_dispatch' ||
+       github.event.workflow_run.head_branch == github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: hexybot/hexybot
+          ref: 9c60283592252bc76ad3249c713018f87723031f
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+      - run: node scripts/scan.ts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEXYBOT_SCAN_THRESHOLD: ${{ vars.HEXYBOT_SCAN_THRESHOLD || 'report' }}
