@@ -1,0 +1,20 @@
+name: HexyBot council smoke
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+      - run: node scripts/council-smoke.ts
+        env:
+          HEXYBOT_MODEL_KEY: ${{ secrets.HEXYBOT_MODEL_KEY }}

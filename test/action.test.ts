@@ -88,3 +88,71 @@ test("handle recommends closing an incompatible Node typings update without infe
   assert.match(posted, /Close or revise/);
   assert.match(posted, /package\\\.json:3/);
 });
+
+import { council } from "../src/council.ts";
+import { catalog } from "../src/profiles.ts";
+
+test("council binds independent briefs and validates all votes before one publication", async () => {
+  const profiles = catalog(config, {
+    deep: { ...config, model: "second", secret: "HEXYBOT_MODEL_KEY_DEEP" },
+  });
+  for (const policy of [
+    [],
+    ["default"],
+    ["default", "default"],
+    ["default", "missing"],
+    ["default", "deep", "deep", "deep"],
+  ])
+    assert.throws(() => council(profiles, policy));
+  const members = council(profiles, ["default", "deep"]);
+  const work = { ...run, members };
+  const packet = await phase({ ...work, step: "prepare", api });
+  const calls: string[] = [];
+  const finding = {
+    path: "file",
+    line: 1,
+    title: "Missing guard",
+    severity: "low",
+    evidence: "Input throws",
+    suggestion: "Reject invalid inputs",
+  };
+  const reason = {
+    ...work,
+    step: "reason" as const,
+    engine: async () => assert.fail(),
+    packet,
+    worker: (member: (typeof members)[number]) => async (system: string, data: string) => {
+      calls.push(system);
+      assert.ok(data.includes("new"));
+      return JSON.stringify({
+        findings: [{ ...finding, severity: member.profile === "deep" ? "high" : "low" }],
+      });
+    },
+  };
+  const report = await phase(reason);
+  assert.equal(new Set(calls).size, 2);
+  await assert.rejects(phase({ ...reason, members: [...members].reverse() }));
+  let posted = "";
+  const publish = {
+    ...work,
+    step: "publish" as const,
+    report,
+    api: {
+      ...api,
+      publish: async (_ctx: unknown, _auth: unknown, text: string) => {
+        posted = text;
+      },
+    },
+  };
+  const bad = JSON.parse(Buffer.from(report, "base64").toString());
+  bad.votes[1][0].line = 7;
+  await assert.rejects(
+    phase({ ...publish, report: Buffer.from(JSON.stringify(bad)).toString("base64") }),
+  );
+  assert.equal(posted, "");
+  await phase(publish);
+  assert.equal(posted.match(/Missing guard/g)?.length, 1);
+  assert.match(posted, /default.*low.*deep.*high/);
+  assert.match(posted, /second/);
+  await assert.rejects(phase({ ...reason, worker: () => async () => "invalid" }));
+});

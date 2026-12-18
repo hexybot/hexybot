@@ -174,6 +174,7 @@ if (process.env.TEST_DIST)
     const originalEnv = process.env;
     const posted: string[] = [];
     let billed = 0;
+    let activeCommand = command;
     const errors: string[] = [];
     try {
       const run = async (step: string, input: Record<string, string>) => {
@@ -192,7 +193,7 @@ if (process.env.TEST_DIST)
         };
         writeFileSync(output, "");
         const entry = new URL("../dist/action/index.js", import.meta.url);
-        entry.searchParams.set("phase", step);
+        entry.searchParams.set("phase", step + activeCommand.body);
         await import(entry.href);
         assert.deepEqual(errors, []);
         assert.ok(!process.exitCode);
@@ -239,7 +240,7 @@ if (process.env.TEST_DIST)
         ) {
           if (target.pathname.endsWith("/permission"))
             return Response.json({ user, permission: "write" });
-          if (target.pathname.endsWith("/issues/comments/23")) return Response.json(command);
+          if (target.pathname.endsWith("/issues/comments/23")) return Response.json(activeCommand);
           if (target.pathname.endsWith("/pulls/7")) return Response.json(pull);
           if (target.pathname.endsWith("/files")) return Response.json(fixture().state.files);
           if (target.pathname.endsWith("/comments")) {
@@ -259,6 +260,26 @@ if (process.env.TEST_DIST)
       assert.equal(billed, 1);
       assert.equal(posted.length, 1);
       assert.match(posted[0] ?? "", /Test regression/);
+      activeCommand = { ...command, body: "@hexybot review council" };
+      writeFileSync(event, JSON.stringify({ ...ctx.event, comment: activeCommand }));
+      const settings = {
+        HEXYBOT_COUNCIL: '["default","edge"]',
+        HEXYBOT_REVIEW_PROFILES: JSON.stringify({
+          edge: { provider: "command-code", model: "alt", secret: "HEXYBOT_MODEL_KEY_FAST" },
+        }),
+      };
+      const evidence = await run("prepare", { ...settings, "INPUT_GITHUB-TOKEN": "prepare" });
+      const votes = await run("reason", {
+        ...settings,
+        HEXYBOT_MODEL_KEY: "model",
+        HEXYBOT_MODEL_KEY_FAST: "model",
+        INPUT_PACKET: evidence,
+      });
+      await run("publish", { ...settings, "INPUT_GITHUB-TOKEN": "publish", INPUT_REPORT: votes });
+      assert.equal(billed, 3);
+      assert.equal(posted.length, 2);
+      assert.match(posted[1] ?? "", /default.*edge/);
+      assert.equal(posted[1]?.match(/Test regression/g)?.length, 1);
     } finally {
       process.env = originalEnv;
       globalThis.fetch = original;

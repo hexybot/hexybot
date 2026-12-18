@@ -28,6 +28,8 @@ inputs:
 outputs:
   provider:
     description: Validated provider for the reason job
+  keys:
+    description: JSON array of selected council key names
   key:
     description: Name of the selected repository secret for the reason job
   packet:

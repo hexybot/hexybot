@@ -1,4 +1,5 @@
 import { appendFileSync, readFileSync } from "node:fs";
+import { council } from "./council.ts";
 import { mintAppToken, revokeAppToken } from "./github/app.ts";
 import { acknowledge } from "./github/reactions.ts";
 import { GitHubStatusError, object } from "./github/rest.ts";
@@ -6,7 +7,7 @@ import { GitHub } from "./github.ts";
 import { hostedTriage } from "./hosted.ts";
 import { offline } from "./offline.ts";
 import { phase } from "./phases.ts";
-import { catalog, selectReview } from "./profiles.ts";
+import { catalog, reviewName, select } from "./profiles.ts";
 import { chat, route } from "./review.ts";
 
 function required(key: string) {
@@ -99,9 +100,14 @@ async function main() {
     route(required("INPUT_PROVIDER"), process.env.INPUT_MODEL),
     JSON.parse(process.env.HEXYBOT_REVIEW_PROFILES || "{}"),
   );
-  const config = selectReview(object(event.comment).body, profiles);
+  const profile = reviewName(object(event.comment).body);
+  const members =
+    profile === "council" && process.env.HEXYBOT_COUNCIL
+      ? council(profiles, JSON.parse(process.env.HEXYBOT_COUNCIL))
+      : undefined;
+  const config = members?.[0] ?? select(profiles, profile);
   const ctx = {
-    profile: config.profile,
+    profile,
     handle: object(event.comment).body === "@hexybot handle",
     repo: required("GITHUB_REPOSITORY"),
     actor: required("GITHUB_ACTOR"),
@@ -109,7 +115,7 @@ async function main() {
     event,
   };
 
-  const run = { ctx, config, id: required("GITHUB_RUN_ID") };
+  const run = { ctx, config, members, id: required("GITHUB_RUN_ID") };
   if (step === "reason") {
     const engine: import("./review.ts").Engine = (system, data, signal) =>
       chat(config, process.env.HEXYBOT_REASON_KEY ?? required("INPUT_MODEL-KEY"))(
@@ -117,7 +123,13 @@ async function main() {
         data,
         signal,
       );
-    const report = await phase({ ...run, step, engine, packet: required("INPUT_PACKET") });
+    const report = await phase({
+      ...run,
+      step,
+      engine,
+      worker: (member) => chat(member, required(member.secret)),
+      packet: required("INPUT_PACKET"),
+    });
     appendFileSync(required("GITHUB_OUTPUT"), `report=${report}\n`);
   } else if (step === "prepare" || step === "publish") {
     let appToken: string | undefined;
@@ -133,7 +145,7 @@ async function main() {
       const packet = await phase({ ...run, step, api });
       appendFileSync(
         required("GITHUB_OUTPUT"),
-        `key=${config.secret}\nprovider=${config.provider}\npacket=${packet}\n`,
+        `key=${config.secret}\nkeys=${JSON.stringify(members?.map((m) => m.secret) ?? [])}\nprovider=${members?.find((m) => m.provider.startsWith("pi/"))?.provider ?? config.provider}\npacket=${packet}\n`,
       );
     } else {
       try {

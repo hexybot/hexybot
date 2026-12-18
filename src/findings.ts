@@ -74,7 +74,11 @@ function safeText(input: string): string {
     .replace(/https?:/gi, "blocked:");
 }
 
-export function renderComment(snapshot: Snapshot, findings: Finding[]): string {
+export function renderComment(
+  snapshot: Snapshot,
+  findings: Finding[],
+  attribution?: string[],
+): string {
   const out = [
     "## HexyBot advisory review",
     "",
@@ -88,6 +92,7 @@ export function renderComment(snapshot: Snapshot, findings: Finding[]): string {
     out.push(
       `**${i + 1}. ${safeText(f.title)}** (${f.severity})`,
       "",
+      ...(attribution?.[i] ? [`Reported by ${attribution[i]}`, ""] : []),
       `Location: ${safeText(f.path)}:${f.line}`,
       "",
       `Evidence: ${safeText(f.evidence)}`,
