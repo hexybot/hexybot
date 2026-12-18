@@ -645,11 +645,11 @@ async function execute(q: Queue, job: Job, deps: Deps) {
     ]);
   } else q.finish(job, waiting ? "waiting" : "done", proposal, effects);
 }
-export async function work(q: Queue, deps: Deps) {
+export async function work(q: Queue, deps: Deps | ((job: Job) => Deps)) {
   const job = q.claim();
   if (!job) return false;
   try {
-    await execute(q, job, deps);
+    await execute(q, job, typeof deps === "function" ? deps(job) : deps);
   } catch (error) {
     try {
       if (error instanceof TransientRequestError) q.transient(job);

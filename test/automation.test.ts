@@ -874,3 +874,29 @@ test("private owner-approved security jobs recheck alerts and bypass inference a
     assert.deepEqual(calls.messages, []);
   }
 });
+
+test("hosted agent sessions resume only a matching leased prompt and clear on success", async (t) => {
+  const { q } = setup(t);
+  const { agentRecovery } = await import("../src/automation/agent-session.ts");
+  const id = q.enqueue("question", { number: 5 }, "session");
+  const job = q.claim();
+  assert.ok(job);
+  const recover = agentRecovery(q, job, "default");
+  const binding = "a".repeat(64);
+  await assert.rejects(
+    recover(binding, async (s) => {
+      assert.equal(s.id, undefined);
+      s.save("opaque-one");
+      throw Error("interrupted");
+    }),
+  );
+  assert.equal(await recover("b".repeat(64), async (s) => s.id ?? "fresh"), "fresh");
+  q.finish(job, "failed", job.payload);
+  await assert.rejects(recover(binding, async () => "stale"));
+  q.retry(id);
+  const retry = q.claim();
+  assert.ok(retry);
+  const resume = agentRecovery(q, retry, "default");
+  assert.equal(await resume(binding, async (s) => s.id ?? "lost"), "opaque-one");
+  assert.equal(await resume(binding, async (s) => s.id ?? "fresh"), "fresh");
+});

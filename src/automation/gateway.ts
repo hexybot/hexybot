@@ -1,15 +1,17 @@
 import { createServer } from "node:http";
 import { codex, vault } from "../codex.ts";
 import { acpEngine } from "../connectors/acp.ts";
+import type { Recovery } from "../connectors/session.ts";
 import { ordered, withQuota } from "../credentials.ts";
 import { mintAppToken } from "../github/app.ts";
 import { requireValue as ok, positiveId } from "../github/rest.ts";
 import { chat } from "../review.ts";
+import { agentRecovery } from "./agent-session.ts";
 import { dashboard, operator } from "./dashboard.ts";
 import { track } from "./linked.ts";
 import { type GatewayProfile, tasks } from "./models.ts";
 import type { Policy } from "./policy.ts";
-import type { Queue } from "./queue.ts";
+import type { Job, Queue } from "./queue.ts";
 import { receive, work } from "./service.ts";
 
 export async function installationToken(
@@ -54,28 +56,38 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
   const admin = env.HEXYBOT_DASHBOARD_ADMIN === "true";
   const price = Number(env.HEXYBOT_CALL_MICRO_USD ?? 0);
   ok(Number.isSafeInteger(price) && price >= 0 && price <= 100000000 && (!admin || password));
-  const makeEngine = (profile: GatewayProfile) => gatewayEngine(profile, p.tenant, env);
-  const taskEngines = Object.fromEntries(
-    tasks.flatMap((task) => {
-      const profile = p.routes[task];
-      return profile ? [[task, makeEngine(profile)]] : [];
-    }),
-  );
-  const engine = makeEngine(p.routes.triage);
-  const draftEngine = p.mode === "triage" ? undefined : makeEngine(p.routes.draft);
-  const deps = {
-    appId,
-    current,
-    env,
-    notification: env.HEXYBOT_NOTIFY_URL,
-    engine,
-    taskEngines,
-    draftEngine,
-    reviewers: p.draftReviewers?.map(makeEngine),
-    workerEngines: p.draftWorkers?.map(makeEngine),
-    token: (scope: "read" | "comment" | "draft" | "ci" | "dependencies") =>
-      installationToken(p, scope, appId, pem),
+  const dependencies = (job?: Job) => {
+    const makeEngine = (profile: GatewayProfile) =>
+      gatewayEngine(
+        profile,
+        p.tenant,
+        env,
+        job && profile.provider === "acp" ? agentRecovery(q, job, profile.profile) : undefined,
+      );
+    const taskEngines = Object.fromEntries(
+      tasks.flatMap((task) => {
+        const profile = p.routes[task];
+        return profile ? [[task, makeEngine(profile)]] : [];
+      }),
+    );
+    const engine = makeEngine(p.routes.triage);
+    const draftEngine = p.mode === "triage" ? undefined : makeEngine(p.routes.draft);
+    return {
+      appId,
+      current,
+      env,
+      notification: env.HEXYBOT_NOTIFY_URL,
+      engine,
+      taskEngines,
+      draftEngine,
+      reviewers: p.draftReviewers?.map(makeEngine),
+      workerEngines: p.draftWorkers?.map(makeEngine),
+      token: (scope: "read" | "comment" | "draft" | "ci" | "dependencies") =>
+        installationToken(p, scope, appId, pem),
+    };
   };
+  const initial = dependencies();
+  const deps = env.HEXYBOT_ACP_RESUME === "true" ? dependencies : initial;
   const workers = Number(env.HEXYBOT_WORKERS ?? 1);
   ok(Number.isSafeInteger(workers) && workers >= 1 && workers <= 4);
   const active = new Set<Promise<void>>();
@@ -203,7 +215,12 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
   await Promise.all([...active, tracking]);
 }
 
-export function gatewayEngine(profile: GatewayProfile, tenant: string, env: NodeJS.ProcessEnv) {
+export function gatewayEngine(
+  profile: GatewayProfile,
+  tenant: string,
+  env: NodeJS.ProcessEnv,
+  recovery?: Recovery,
+) {
   if (profile.provider === "codex") {
     const secret = env.HEXYBOT_CODEX_SECRET;
     ok(secret && secret !== env.HEXYBOT_STATE_SECRET && secret !== env.HEXYBOT_WEBHOOK_SECRET);
@@ -213,7 +230,7 @@ export function gatewayEngine(profile: GatewayProfile, tenant: string, env: Node
     );
   }
   if (profile.provider === "acp")
-    return acpEngine({ ...profile.agent, args: ["acp"], model: profile.model }, {});
+    return acpEngine({ ...profile.agent, args: ["acp"], model: profile.model }, {}, recovery);
   const engines = (profile.secrets ?? [profile.secret]).map((name) => {
     const key =
       name === "HEXYBOT_MODEL_KEY"

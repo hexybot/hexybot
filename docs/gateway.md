@@ -420,3 +420,14 @@ job posts no issue reply or external status. A successful draft is visible
 to repository readers and may trigger normal GitHub notifications. Review
 the draft and check the alert again after merging. This mechanism is
 unsuitable for embargoed issues requiring narrower access.
+
+### Resume an interrupted gateway agent
+
+For a trusted ACP agent with resume or load support, set
+`HEXYBOT_ACP_RESUME=true`. An interrupted request stores its opaque session
+reference in the tenant database. A retry requires the same job, policy,
+profile, executable digest and prompt. Each launch gets a new empty directory.
+The agent must support reopening from that directory. Changed inputs start
+a separate session. Successful calls, cancellation and tenant purge remove
+the relevant references. The external agent controls its own retention.
+Use a separate agent account per tenant. Each retry consumes call budget.

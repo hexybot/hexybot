@@ -55,6 +55,7 @@ export class Queue {
   CREATE TABLE IF NOT EXISTS stops(tenant TEXT PRIMARY KEY);
   CREATE INDEX IF NOT EXISTS ready ON work(tenant,revision,status,created);
   CREATE TABLE IF NOT EXISTS checkpoints(tenant TEXT, id TEXT, input TEXT, patch TEXT, publishing INTEGER NOT NULL DEFAULT 0, fresh INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(tenant,id));
+  CREATE TABLE IF NOT EXISTS sessions(tenant TEXT,id TEXT,binding TEXT,reference TEXT,PRIMARY KEY(tenant,id,binding));
   CREATE TABLE IF NOT EXISTS team_steps(tenant TEXT,id TEXT,slot INTEGER,input TEXT,value TEXT,PRIMARY KEY(tenant,id,slot));
   CREATE TABLE IF NOT EXISTS links(tenant TEXT,id TEXT,number INTEGER,PRIMARY KEY(tenant,id));
   CREATE TABLE IF NOT EXISTS snapshots(tenant TEXT,revision TEXT,sequence INTEGER,report TEXT,PRIMARY KEY(tenant,revision));
@@ -349,7 +350,7 @@ export class Queue {
       this.db
         .prepare("UPDATE work SET status=?,payload=?,until=0,lease='' WHERE tenant=? AND id=?")
         .run(status, JSON.stringify(payload), this.p.tenant, job.id);
-      if (status === "done" || status === "rejected") this.clearTeam(job.id);
+      if (status !== "failed") this.clearTeam(job.id);
       if (status === "done")
         this.db
           .prepare("DELETE FROM checkpoints WHERE tenant=? AND id=?")
@@ -389,7 +390,25 @@ export class Queue {
         .run(this.p.tenant, job.id);
     });
   }
+  agentSession(job: Job, binding: string, value?: string | null) {
+    return this.tx(() => {
+      this.guard(job);
+      const args = [this.p.tenant, job.id, binding] as const;
+      if (value === null)
+        this.db.prepare("DELETE FROM sessions WHERE tenant=? AND id=? AND binding=?").run(...args);
+      else if (value !== undefined) {
+        ok(value.length && Buffer.byteLength(value) <= 4096);
+        this.db.prepare("INSERT INTO sessions VALUES(?,?,?,?)").run(...args, value);
+      } else {
+        const row = this.db
+          .prepare("SELECT reference FROM sessions WHERE tenant=? AND id=? AND binding=?")
+          .get(...args);
+        return row ? String(row.reference) : undefined;
+      }
+    });
+  }
   private clearTeam(id: string) {
+    this.db.prepare("DELETE FROM sessions WHERE tenant=? AND id=?").run(this.p.tenant, id);
     this.db.prepare("DELETE FROM team_steps WHERE tenant=? AND id=?").run(this.p.tenant, id);
   }
   teamSteps(job: Job): TeamSteps {
@@ -587,6 +606,7 @@ export class Queue {
   purge() {
     this.tx(() => {
       ok(this.stopped());
+      this.db.prepare("DELETE FROM sessions WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM concepts WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM links WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM snapshots WHERE tenant=?").run(this.p.tenant);
