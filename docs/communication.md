@@ -22,6 +22,35 @@ Choose one lowercase value in the trusted configuration for each surface.
 
 Unknown names are rejected. The gateway reads its own installation policy. Conversation text, source files and model replies cannot select the preset. To tune the presets in a fork, edit [personality.ts](../src/personality.ts), run the checks and rebuild. The prompts guide wording. Trusted templates supply the facts, signed commands, destinations and verification status. A preset cannot change access, severity criteria, spend limits or approval requirements.
 
+## Repository style
+
+HexyBot chooses the commit subject, PR title, issue title and body sections independently. A PR template can set the section order while recent PRs supply the title style. The personality setting controls how she asks for review.
+
+1. **Read the repository.** Start with its templates, configuration and written guidance. A matching feature or bug template takes precedence over a general one. Ambiguous choices stay unset.
+2. **Check existing work.** For anything still undecided, sample up to 12 recent commits at the approved base, closed PRs targeting the default branch or issues in the destination repository. Use a pattern only if at least two examples agree and they form a strict majority. Skip identifiable bots, merge and revert commits, and PRs returned in the issue list.
+3. **Use standard Markdown.** Without a clear pattern, use a short imperative commit subject, a descriptive PR title, `What changed` and `Verification` sections, and a `Summary` for a new issue. A repeated layout without headings can keep the body short.
+
+For example, this repository asks for short imperative titles. A draft for “Add CSV export” can use that title, link `Refs #42` under `What changed?` and put the checks under `Verification`. A repository using Conventional Commits could get `feat: add src/export.ts` for the same file addition. The task receipt goes in the commit body.
+
+### Tune a repository
+
+Existing repositories need no setup. To specify one or more title styles, add `.github/hexybot-style.json` on the base branch. Omitted keys still use the normal lookup.
+
+```json
+{
+  "commit": "conventional",
+  "pull": "plain",
+  "issue": "bracketed"
+}
+```
+
+Use `plain`, `lowercase`, `conventional` or `bracketed`. For a feature, the last option produces a title like `[Feature] Add estimates`. An explicit issue form prefix or an operator-supplied prefix takes priority. Keep an operator’s existing Markdown structure when it already has sections.
+
+- **Guide files** include `CONTRIBUTING.md` at the root, in `.github` or in `docs`, root `AGENTS.md` and `.github/copilot-instructions.md`. Use direct instructions such as “Use Conventional Commits” or “Use imperative PR titles”. HexyBot also recognizes common conventional commitlint presets and typed examples in `.gitmessage` and `COMMIT_TEMPLATE.md`. She never executes repository configuration.
+- **Templates** include `PULL_REQUEST_TEMPLATE.md` and `ISSUE_TEMPLATE.md` at the root, in `docs` or in `.github`, named Markdown templates in their corresponding directories and GitHub issue forms such as `.github/ISSUE_TEMPLATE/feature.yml`. Filename case is flexible. Known English headings retain their order, Markdown level or bold style. Review checkboxes start unchecked. Unknown fields, arbitrary prose, instructions and old examples are never copied. Custom lint rules, required scopes, ticket IDs and nonstandard headings may need manual editing.
+- **Scope** stays within the repository. Drafts use the verified base files available to the worker. Sparse builds use only selected files. New [prerequisite issues](gateway.md#create-a-prerequisite) use the destination reader and default branch. Include the relevant files in the reader’s scope if you want them used. Style files over 32 KiB are skipped. Unavailable optional reads fall back to the next source. History stays out of model prompts.
+- **Approval** covers the final issue text, including any backlink. Missing form answers stay marked as unanswered. If the preview changes, request a fresh approval. Check results and the draft receipt always come from the worker. An existing draft with unexpected text stops replay for inspection.
+
 ## What a contributor sees
 
 ### Reviews and replies

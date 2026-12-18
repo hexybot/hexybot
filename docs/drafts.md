@@ -156,7 +156,7 @@ Run **HexyBot draft sandbox smoke** in HexyBot's repository to exercise Docker
 against synthetic before and after trees with a simulated GitHub publisher.
 The smoke test uses no model key or write credentials.
 
-See [draft titles, verification summaries and handoffs](communication.md#drafts-ci-and-handoff) for what the reviewer sees. Existing drafts with the previous receipt format can still be resumed.
+See [repository style](communication.md#repository-style) for how HexyBot formats commit subjects and PRs. See [draft titles, verification summaries and handoffs](communication.md#drafts-ci-and-handoff) for what the reviewer sees. Existing drafts with the previous receipt format can still be resumed.
 
 ## Public issue intake
 
@@ -164,8 +164,8 @@ Install the [issue intake workflow](../examples/issue-intake.yml) alongside host
 `HEXYBOT_INTAKE=true` for human-authored issues. The workflow uses the GitHub
 workflow token and Node alone to classify form responses, add one missing
 `bug`, `enhancement` or `question` label and ask for missing details once on
-opening. It keeps human labels. Set `HEXYBOT_TIDY_TITLES=false` to disable
-whitespace and form-prefix cleanup. Keep the standard labels and English
+opening. It keeps human labels and title prefixes such as `[Bug]` and `[Feature]`. Set `HEXYBOT_TIDY_TITLES=false` to disable
+whitespace cleanup. Keep the standard labels and English
 [issue forms](../.github/ISSUE_TEMPLATE/feature.yml) or adapt the rules for your project.
 Classification is heuristic. It never grants write access based on a label.
 

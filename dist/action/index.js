@@ -2048,7 +2048,8 @@ ${body}`.replace(/\bgit[ \t]+add\b/gi, "git")
   const label = feature ? "enhancement" : bug ? "bug" : "question";
   const valid = title.length >= 10 && title.length <= 150 && !unsafeChar.test(title) && !riskyText.test(title) && !/[<>@]/.test(title);
   const question = !valid ? "Could you give this issue a short, descriptive title of 10 to 150 characters?" : feature ? !response("What are you trying to get done?") ? "What are you trying to do, and where do you get stuck?" : !response("What would success look like?") ? "What would one successful result look like?" : void 0 : bug ? !response("Smallest reproduction") ? "What’s the smallest example that reproduces the problem?" : !response("Expected and actual behavior") ? "What did you expect to happen, and what happened instead?" : void 0 : "What would you like help with? A small example will help me understand the request.";
-  return { title: valid ? title : issue.title, label, question };
+  const tidy = issue.title.trim().replace(/\s+/g, " ");
+  return { title: valid ? tidy : issue.title, label, question };
 }
 function intake(issue) {
   const { title, label, question } = assess(issue);

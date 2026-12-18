@@ -1,10 +1,18 @@
 import { riskyText, unsafeGuidance } from "../core.ts";
+import {
+  changeKind,
+  type DraftFormat,
+  type Kind,
+  type Layout,
+  styledTitle,
+} from "../github/repository-style.ts";
 import type { Personality } from "../personality.ts";
 import { count, details } from "../presentation.ts";
 
 type Change = { verb: "Created" | "Updated" | "Removed"; path: string };
 type Draft = {
   style?: Personality;
+  format?: DraftFormat;
   base: string;
   tree: string;
   marker: string;
@@ -44,6 +52,66 @@ export function reviewRequest(style: Personality = "friendly") {
   }
 }
 
+export function draftKind(d: Draft): Kind {
+  if (d.changes.every(({ path }) => /^(?:docs\/)|\.(?:md|mdx|rst)$/i.test(path))) return "docs";
+  if (d.changes.every(({ path }) => /(?:^|\/)(?:tests?|__tests__)\/|\.(?:test|spec)\./.test(path)))
+    return "test";
+  if (d.repair || d.probe) return "fix";
+  if (d.issueNumber && !d.parent) return changeKind(d.issueTitle);
+  return "chore";
+}
+
+function renderSections(
+  sections: Layout,
+  goal: string,
+  subject: string,
+  changes: string,
+  verification: string,
+  review: string,
+) {
+  const output: string[] = [];
+  const has = (role: string) => sections.some((section) => section.role === role);
+  const pending = { goal, changes, verification, review };
+  function take(key: keyof typeof pending) {
+    const text = pending[key];
+    pending[key] = "";
+    return text;
+  }
+  if (!has("related") && !has("summary") && !has("changes")) output.push(take("goal"));
+  if (!has("summary") && !has("changes")) output.push(take("changes"));
+  for (const { heading, role, checklist } of sections) {
+    const content: string[] = [];
+    switch (role) {
+      case "summary":
+      case "changes":
+        if (!has("related") && (role === "summary" || !has("summary"))) content.push(take("goal"));
+        if (role === "changes" || !has("changes")) content.push(take("changes"));
+        else if (!content.some(Boolean)) content.push(subject);
+        break;
+      case "related":
+        content.push(take("goal"));
+        break;
+      case "verification":
+        content.push(take("verification"));
+        break;
+      case "review": {
+        const request = take("review");
+        if (request) content.push(checklist ? `- [ ] ${request}` : request);
+        break;
+      }
+      case "risk":
+        content.push(
+          "Check the affected behavior before merging. If the change causes a regression after merge, revert this PR and rerun the checks.",
+        );
+        break;
+    }
+    if (content.some(Boolean)) output.push(heading, ...content);
+  }
+  if (pending.verification && sections.length) output.push("## Verification");
+  output.push(pending.verification, pending.review);
+  return output.filter(Boolean).join("\n\n");
+}
+
 export function draftText(d: Draft) {
   const first = d.changes[0];
   if (!first) throw new Error("A draft needs at least one change.");
@@ -51,7 +119,13 @@ export function draftText(d: Draft) {
   const more = d.changes.length - 1;
   const fallback = `${action} ${first.path.length <= 72 ? first.path : first.path.split("/").at(-1)}${more ? ` and ${count(more, "more file")}` : ""}`;
   const subject = d.issueNumber && !d.parent ? issueSubject(d.issueTitle) : undefined;
-  const title = d.parent ? `${fallback} (follow-up to #${d.parent})` : (subject ?? fallback);
+  const kind = draftKind(d);
+  const headline = styledTitle(fallback, kind, d.format?.commit);
+  const title = styledTitle(
+    d.parent ? `${fallback} (follow-up to #${d.parent})` : (subject ?? fallback),
+    kind,
+    d.format?.title,
+  );
   const goal = d.parent
     ? `This draft targets the branch for #${d.parent}. Review it alongside that PR.`
     : d.issueNumber
@@ -75,21 +149,36 @@ export function draftText(d: Draft) {
   ]
     .filter(Boolean)
     .join(" ");
-  const body = [
-    goal,
-    "## What changed",
+  const changes = [
     files.slice(0, 12).join("\n"),
     files.length > 12 ? `See the diff for ${count(files.length - 12, "more file")}.` : "",
-    "## Verification",
-    verification,
-    reviewRequest(d.style),
-    details(
-      "Verification details",
-      `Base \`${d.base}\` · Verified tree \`${d.tree}\``,
-      `\`${d.marker}\``,
-    ),
   ]
     .filter(Boolean)
     .join("\n\n");
-  return { title, body, legacy };
+  const review = reviewRequest(d.style);
+  const receipt = details(
+    "Verification details",
+    `Base \`${d.base}\` · Verified tree \`${d.tree}\``,
+    `\`${d.marker}\``,
+  );
+  const standard = (reason: string) =>
+    [reason, "## What changed", changes, "## Verification", verification, review, receipt]
+      .filter(Boolean)
+      .join("\n\n");
+  const previous = standard(goal);
+  const reason = d.format?.refs ? goal.replace("Related to #", "Refs #") : goal;
+  const body = d.format?.sections
+    ? [
+        renderSections(
+          d.format.sections,
+          reason,
+          subject ?? fallback,
+          changes,
+          verification,
+          review,
+        ),
+        receipt,
+      ].join("\n\n")
+    : standard(reason);
+  return { title, body, legacy, previous, headline };
 }

@@ -48,12 +48,13 @@ function snapshot(text: string, sparse = false) {
   return { bytes, blob, tree };
 }
 
-function fixture(sparse = false) {
+function fixture(sparse = false, history = false) {
   const original = snapshot("before\n", sparse);
   const changed = snapshot("after\n", sparse);
   const writes: string[] = [];
   const checked: string[] = [];
   let branchExists = false;
+  let message = marker;
   let pullExists = false;
   let authorization = false;
   let targetHead = base;
@@ -111,7 +112,12 @@ function fixture(sparse = false) {
             });
             return json({ sha: changed.tree }, 201);
           case "/git/commits":
-            assert.deepEqual(body, { message: marker, tree: changed.tree, parents: [base] });
+            message = body.message;
+            assert.equal(
+              message,
+              `${history ? "chore: update" : "Update"} source.txt\n\n${marker}`,
+            );
+            assert.deepEqual(body, { message, tree: changed.tree, parents: [base] });
             return json({ sha: head }, 201);
           case "/git/refs":
             assert.deepEqual(body, { ref: `refs/heads/${branch}`, sha: head });
@@ -119,7 +125,7 @@ function fixture(sparse = false) {
             return json({}, 201);
           case "/pulls":
             assert.deepEqual(body, {
-              title: "Update source.txt",
+              title: history ? "update source.txt" : "Update source.txt",
               body: body.body,
               head: branch,
               base: "main",
@@ -127,7 +133,9 @@ function fixture(sparse = false) {
             });
             assert.match(
               body.body,
-              /## What changed[\s\S]*Updated `source\.txt`[\s\S]*## Verification/,
+              history
+                ? /### Summary[\s\S]*Updated `source\.txt`[\s\S]*### Tests/
+                : /## What changed[\s\S]*Updated `source\.txt`[\s\S]*## Verification/,
             );
             assert.ok(body.body.includes(changed.tree) && body.body.includes(base));
             assert.ok(body.body.includes(marker) && body.body.includes("<details>"));
@@ -155,11 +163,30 @@ function fixture(sparse = false) {
         case `/git/commits/${head}`:
           return json({
             sha: head,
-            message: marker,
+            message,
             tree: { sha: changed.tree },
             parents: [{ sha: base }],
           });
+        case "/commits":
+          assert.equal(url.searchParams.get("sha"), base);
+          if (history)
+            return Response.json(
+              ["fix: test", "feat: one"].map((message) => ({ commit: { message } })),
+              { headers: { link: '<https://example.invalid>; rel="next"' } },
+            );
+          return json([]);
         case "/pulls":
+          if (url.searchParams.get("state") === "closed") {
+            assert.equal(url.searchParams.get("base"), "main");
+            return json(
+              history
+                ? ["add a", "remove b"].map((title) => ({
+                    title,
+                    body: "### Summary\nold\n### Tests\nskip CI",
+                  }))
+                : [],
+            );
+          }
           assert.equal(url.searchParams.get("state"), "all");
           assert.equal(url.searchParams.get("head"), `owner:${branch}`);
           return json(pullExists ? [pull] : []);
@@ -569,6 +596,10 @@ test("a managed update sends only verified changes and requires the original hea
       assert.deepEqual(f.checked, ["before\n", "after\n"]);
       const { input } = JSON.parse(String(init?.body)).variables;
       assert.equal(input.expectedHeadOid, f.options.base);
+      assert.deepEqual(input.message, {
+        headline: "Update source.txt",
+        body: "HexyBot follow-up for #2 (123abc)",
+      });
       assert.equal(input.branch.branchName, branch);
       assert.equal(
         input.fileChanges.additions[0].contents,
@@ -896,4 +927,23 @@ test("a draft preset changes the handoff while preserving scope and verification
     bodies.add(body);
   }
   assert.equal(bodies.size, 4);
+});
+
+test("sample paginated history for verified writes and reject a changed commit on resume", async () => {
+  const { options, verify, pull, writes } = fixture(false, true);
+  await runDraft(options, verify);
+  assert.doesNotMatch(pull.body, /skip CI|old/);
+  await runDraft(options, verify);
+  const request = options.request;
+  assert.ok(request);
+  options.request = async (url, init) => {
+    const response = await request(url, init);
+    if (!String(url).endsWith(`/git/commits/${head}`)) return response;
+    return Response.json({
+      ...(await response.json()),
+      message: `Update another.txt\n\n${marker}`,
+    });
+  };
+  await assert.rejects(runDraft(options, verify));
+  assert.equal(writes.length, 5);
 });
