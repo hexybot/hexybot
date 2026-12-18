@@ -80,6 +80,25 @@ export class Queue {
       .get(this.p.tenant, id);
     if (row) return { ...row, payload: JSON.parse(String(row.payload)) } as Job;
   }
+  progress(job: Job, stage: import("../drafts/workflow.ts").Stage) {
+    this.tx(() => {
+      this.guard(job);
+      ok(job.kind === "draft");
+      this.db
+        .prepare("UPDATE work SET payload=json_set(payload,'$.stage',?) WHERE tenant=? AND id=?")
+        .run(stage, this.p.tenant, job.id);
+    });
+  }
+  history(number: number, owner: number, base: string, version: string) {
+    return this.db
+      .prepare(`SELECT json_extract(payload,'$.question') AS question,json_extract(payload,'$.message') AS answer
+      FROM work WHERE tenant=? AND revision=? AND kind='question' AND status='done'
+      AND json_extract(payload,'$.number')=? AND json_extract(payload,'$.actor.id')=?
+      AND json_extract(payload,'$.base')=? AND json_extract(payload,'$.version')=?
+      ORDER BY created DESC,rowid DESC LIMIT 3`)
+      .all(this.p.tenant, this.p.revision, number, owner, base, version)
+      .reverse();
+  }
   list(status?: string) {
     return this.db
       .prepare(
@@ -160,7 +179,10 @@ export class Queue {
         .run(tenant, now);
       const row = this.db
         .prepare(
-          "SELECT id FROM work WHERE tenant=? AND revision=? AND status='queued' AND until<=? ORDER BY created,rowid LIMIT 1",
+          `SELECT w.id FROM work w WHERE w.tenant=? AND w.revision=? AND w.status='queued' AND w.until<=?
+           AND NOT EXISTS (SELECT 1 FROM work a WHERE a.tenant=w.tenant AND a.status='running'
+           AND json_extract(a.payload,'$.number')=json_extract(w.payload,'$.number'))
+           ORDER BY w.created,w.rowid LIMIT 1`,
         )
         .get(tenant, this.p.revision, now);
       if (!row) return;

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { policy } from "../src/automation/policy.ts";
 import { Queue } from "../src/automation/queue.ts";
+import { gitHash } from "../src/drafts/tree.ts";
 
 const config = {
   repo: "org/repo",
@@ -74,11 +75,13 @@ function setup(
   codeOwners = false,
   team = false,
   routed = false,
+  context = false,
 ) {
   const p = policy({
     ...config,
     mode,
     publicIntake: true,
+    ...(context ? { contextPaths: ["src/math.js"] } : {}),
     codeOwners,
     maxCalls: team ? 5 : 3,
     ...(routed ? { routes: { fix: "default" } } : {}),
@@ -155,8 +158,15 @@ function setup(
       calls.messages.push(JSON.parse(String(init.body)).body);
       return Response.json({ id: 7 }, { status: 201 });
     }
+    const bytes = Buffer.from("function add(a,b){return a+b}");
+    const sha = gitHash("blob", bytes);
     const routes: Record<string, unknown> = {
       "": repository,
+      [`/git/trees/${(calls.changed ? "b" : "a").repeat(40)}?recursive=1`]: {
+        truncated: false,
+        tree: [{ path: "src/math.js", type: "blob", sha, mode: "100644", size: bytes.length }],
+      },
+      [`/git/blobs/${sha}`]: { sha, encoding: "base64", content: bytes.toString("base64") },
       [`/contents/.github/CODEOWNERS?ref=${"a".repeat(40)}`]: {
         type: "file",
         encoding: "base64",
@@ -179,7 +189,13 @@ function setup(
       request,
       appId: 11,
       token: async () => "synthetic",
-      engine: async () => JSON.stringify({ recommendation: calls.answer, message: calls.message }),
+      engine: async (_s, data) => {
+        if (context) {
+          calls.goal = data;
+          return JSON.stringify({ message: calls.message });
+        }
+        return JSON.stringify({ recommendation: calls.answer, message: calls.message });
+      },
       ...(routed
         ? {
             taskEngines: {
@@ -608,4 +624,121 @@ test("an authorized fix override reserves budget again on credential fallback", 
   await drain();
   assert.match(calls.messages[0] ?? "", /Selected fix profile/);
   assert.equal(q.cost(), 2);
+});
+
+test("owner questions and plans use pinned context without creating approval or draft", async (t) => {
+  for (const verb of ["ask", "plan"]) {
+    const { q, send, comment, drain, calls } = setup(t, "automatic", false, false, false, true);
+    comment.body = `@hexybot ${verb} How does addition work?`;
+    assert.ok(send(true));
+    await drain();
+    assert.match(calls.goal, /function add/);
+    assert.match(calls.messages[0] ?? "", /Add a missing value test/);
+    assert.equal(calls.drafts, 0);
+    assert.equal(q.list("waiting").length, 0);
+  }
+});
+
+test("operator dashboard exposes only tenant job metadata after authentication", async (t) => {
+  const { dashboard } = await import("../src/automation/dashboard.ts");
+  const { q } = setup(t);
+  q.enqueue("triage", { message: "private fixture" }, "unique");
+  const secret = "z".repeat(36);
+  assert.equal(dashboard(q, secret, "Basic wrong"), undefined);
+  const html = dashboard(
+    q,
+    secret,
+    `Basic ${Buffer.from(`operator:${secret}`).toString("base64")}`,
+  );
+  assert.ok(html);
+  assert.match(html, /triage/);
+  assert.doesNotMatch(html, /private fixture|zzzz/);
+});
+
+test("conversation follows the same owner and revision until the base changes", async (t) => {
+  const { send, comment, drain, calls } = setup(t, "approval", false, false, false, true);
+  comment.body = "@hexybot ask Explain addition";
+  send(true);
+  await drain();
+  comment.id++;
+  comment.body = "@hexybot ask Which inputs?";
+  send(true);
+  await drain();
+  assert.match(calls.goal, /Explain addition/);
+  calls.changed = true;
+  comment.id++;
+  comment.body = "@hexybot ask And now?";
+  send(true);
+  await drain();
+  assert.doesNotMatch(calls.goal, /Explain addition/);
+});
+
+test("a free-form implementation request preserves the specific goal through approval", async (t) => {
+  const { q, send, comment, drain, calls } = setup(t);
+  comment.body = "@hexybot implement Add a case for null input";
+  const id = send(true);
+  assert.ok(id);
+  await drain();
+  assert.equal(q.get(id)?.status, "waiting");
+  assert.match(calls.messages[0] ?? "", /null input/);
+  comment.id++;
+  comment.body = `@hexybot approve ${q.sign(id)}`;
+  send(true);
+  await drain();
+  assert.equal(calls.drafts, 1);
+  assert.match(calls.goal, /Add a case for null input/);
+});
+
+test("concurrent workers can claim independent issues while preserving per-issue order", (t) => {
+  const { q } = setup(t);
+  const first = q.enqueue("question", { number: 2 }, "a");
+  const second = q.enqueue("question", { number: 2 }, "b");
+  const other = q.enqueue("question", { number: 3 }, "c");
+  const active = q.claim();
+  assert.ok(active && active.id === first);
+  assert.equal(q.claim()?.id, other);
+  assert.equal(q.claim(), undefined);
+  q.finish(active, "done", {});
+  assert.equal(q.claim()?.id, second);
+});
+
+test("context, deletion, and retry policies reject ambiguous grants", () => {
+  const p = {
+    ...config,
+    mode: "approval",
+    paths: ["src/a.ts"],
+    check: ["test"],
+    image: `node@sha256:${"a".repeat(64)}`,
+    maxCalls: 4,
+  };
+  for (const extra of [
+    { contextPaths: ["../"] },
+    { contextPaths: ["src/../"] },
+    { deletePaths: ["other.ts"] },
+    { deletePaths: p.paths, createPaths: p.paths },
+    { revisions: 3 },
+    { mode: "triage", revisions: 1 },
+  ])
+    assert.throws(() => policy({ ...p, ...extra }));
+  const scoped = policy({ ...p, contextPaths: ["src/"], revisions: 2, deletePaths: p.paths });
+  assert.notEqual(scoped.revision, policy(p).revision);
+});
+
+test("progress is visible only while the worker owns its lease", async (t) => {
+  const { q } = setup(t);
+  const id = q.enqueue("draft", { number: 5, goal: "hidden" }, "key");
+  const job = q.claim();
+  assert.ok(job);
+  q.progress(job, "verifying");
+  const { dashboard } = await import("../src/automation/dashboard.ts");
+  const password = "z".repeat(35);
+  const page = dashboard(
+    q,
+    password,
+    `Basic ${Buffer.from(`operator:${password}`).toString("base64")}`,
+  );
+  assert.match(page ?? "", /verifying/);
+  assert.doesNotMatch(page ?? "", /hidden/);
+  q.cancel(id);
+  assert.throws(() => q.progress(job, "publishing"));
 });

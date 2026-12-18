@@ -5,6 +5,7 @@ import { ordered, withQuota } from "../credentials.ts";
 import { mintAppToken } from "../github/app.ts";
 import { requireValue as ok, positiveId } from "../github/rest.ts";
 import { chat } from "../review.ts";
+import { dashboard } from "./dashboard.ts";
 import { type GatewayProfile, tasks } from "./models.ts";
 import type { Policy } from "./policy.ts";
 import type { Queue } from "./queue.ts";
@@ -46,6 +47,9 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
       secret.length >= 32 &&
       secret !== env.HEXYBOT_STATE_SECRET,
   );
+  const password = env.HEXYBOT_DASHBOARD_PASSWORD;
+  if (password)
+    ok(password.length >= 32 && password !== secret && password !== env.HEXYBOT_STATE_SECRET);
   const makeEngine = (profile: GatewayProfile) => gatewayEngine(profile, p.tenant, env);
   const taskEngines = Object.fromEntries(
     tasks.flatMap((task) => {
@@ -66,25 +70,44 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
     token: (scope: "read" | "comment" | "draft" | "ci" | "dependencies") =>
       installationToken(p, scope, appId, pem),
   };
-  let active: Promise<void> | undefined,
-    stopping = false;
+  const workers = Number(env.HEXYBOT_WORKERS ?? 1);
+  ok(Number.isSafeInteger(workers) && workers >= 1 && workers <= 4);
+  const active = new Set<Promise<void>>();
+  let stopping = false;
   function drain() {
-    if (active || stopping) return;
-    active = (async () => {
-      while (!stopping && current() && (await work(q, deps))) {
-        /* drain durable work in order */
-      }
-    })()
-      .catch(() => {
-        console.error("HexyBot worker stopped. Check policy and state access.");
-      })
-      .finally(() => {
-        active = undefined;
-      });
+    if (stopping) return;
+    while (active.size < workers) {
+      const worker = (async () => {
+        while (!stopping && current() && (await work(q, deps))) {
+          /* drain durable work in order */
+        }
+      })()
+        .catch(() => {
+          console.error("HexyBot worker stopped. Check policy and state access.");
+        })
+        .finally(() => {
+          active.delete(worker);
+        });
+      active.add(worker);
+    }
   }
   const server = createServer(
     { requestTimeout: 15000, headersTimeout: 10000 },
     async (req, res) => {
+      if (password && req.method === "GET" && req.url === "/operator" && current()) {
+        const html = dashboard(q, password, req.headers.authorization);
+        res.setHeader("Cache-Control", "no-store");
+        if (!html) res.writeHead(401, { "WWW-Authenticate": 'Basic realm="HexyBot"' }).end();
+        else
+          res
+            .writeHead(200, {
+              "Content-Type": "text/html; charset=utf-8",
+              "Content-Security-Policy":
+                "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+            })
+            .end(html);
+        return;
+      }
       if (req.method !== "POST" || req.url !== "/github") {
         res.writeHead(404).end();
         return;
@@ -128,7 +151,7 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
     process.once("SIGINT", halt);
     process.once("SIGTERM", halt);
   });
-  await active;
+  await Promise.all(active);
 }
 
 export function gatewayEngine(profile: GatewayProfile, tenant: string, env: NodeJS.ProcessEnv) {

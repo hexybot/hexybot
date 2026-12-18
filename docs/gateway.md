@@ -84,3 +84,39 @@ days. Repeat until the count is zero. Each transaction processes at most
 upgrade. Task IDs remain for replay protection. Uncertain publications,
 waiting and failed work need operator review. This logical redaction does
 not securely erase SQLite pages, logs or external backups.
+
+## Questions and implementation requests
+
+Configured owners can comment on an open issue. For example, use
+`@hexybot ask Where does pagination stop?`, then
+`@hexybot plan How would we test the last page?`. Set the installation's
+`contextPaths` to enable these read-only commands. The App posts its response
+on the issue. Use only files appropriate for that audience and provider.
+The queue keeps up to three previous exchanges in the next prompt, scoped
+to the same installation, policy, owner, issue version and base commit.
+Completed payloads stay on disk until the operator redacts them.
+
+Use `@hexybot implement Add an empty-page test` or
+`@hexybot fix Stop after the last page` to request a specific change.
+The proposal repeats the instruction for review. An owner must approve
+the signed proposal before implementation, even in automatic mode.
+Use a single line of up to 600 characters. A question or plan never grants
+edit authority. See [draft controls](drafts.md#context-and-revisions).
+
+## Monitor the queue
+
+Set `HEXYBOT_DASHBOARD_PASSWORD` to a separate random password of at least
+32 characters. Open `http://127.0.0.1:8484/operator` on the gateway host
+with username `operator` and that password. Keep this route on loopback or
+use an SSH tunnel. Expose only the webhook path through the public proxy.
+Unset the password to disable the dashboard.
+
+The page refreshes every 30 seconds. It shows the latest 50 jobs, draft
+stage, queue health and today's UTC model reservations. Reservations count
+calls, not currency. Use the existing local administration commands for
+pause, resume, cancellation and retry.
+
+Set `HEXYBOT_WORKERS` from 1 through 4 to process independent issues
+concurrently. The default is 1. Only one job can run on a given issue at
+a time. All workers share the installation's daily call budget. Provision
+Docker capacity before increasing the worker count.
