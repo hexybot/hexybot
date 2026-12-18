@@ -127,3 +127,74 @@ The gateway must support MCP 2025-11-25 Streamable HTTP and bearer
 authentication. The client performs initialization and calls one tool.
 It accepts JSON and SSE responses and forwards the negotiated session ID.
 [Streamable HTTP specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+
+## Draft from an existing QA ticket
+
+Keep test execution and reporting in your QA system. An authorized maintainer
+can use the [hosted draft workflow](drafts.md#run-a-draft-entirely-on-github-actions)
+to work directly from an existing ticket. HexyBot checks the proposed fix with
+the repository verifier. It leaves ticket creation, updates and closure to your
+team. The separate [Linear submission workflow](linear-qa.md) is optional.
+
+GitHub Issues works without tracker settings. In a **private repository**, add
+only the providers you use to the Actions variable `HEXYBOT_TRACKERS`. Each
+entry selects one private team, project or board and the state IDs eligible for
+work. Replace these placeholders with your own IDs and adapter URL.
+
+```json
+{
+  "linear": {
+    "tenant": "organization-id",
+    "scope": "team-id",
+    "states": ["ready-state-id"]
+  },
+  "itsaplan": {
+    "tenant": "organization-id",
+    "scope": "project-id",
+    "states": ["ready"],
+    "endpoint": "https://adapter.example.org/tickets",
+    "fields": {
+      "id": "key",
+      "tenant": "organization",
+      "scope": "project",
+      "title": "summary",
+      "description": "details",
+      "state": "status",
+      "revision": "version",
+      "private": "restricted"
+    }
+  },
+  "trello": {
+    "tenant": "workspace-id",
+    "scope": "board-id",
+    "states": ["ready-list-id"]
+  }
+}
+```
+
+| Source   | Read-only Actions secrets                      | Dispatch ID         |
+| -------- | ---------------------------------------------- | ------------------- |
+| github   | Built-in workflow token                        | Issue number        |
+| linear   | `HEXYBOT_LINEAR_READ`                          | Full issue UUID     |
+| itsaplan | `HEXYBOT_PLAN_READ`                            | Canonical ticket ID |
+| trello   | `HEXYBOT_TRELLO_KEY` and `HEXYBOT_TRELLO_READ` | Full card ID        |
+
+For Linear OAuth set `oauth` to true in its entry. The It's a Plan adapter must
+return a nonempty string revision, an eligible state ID and boolean true for
+the private field. Use eight distinct fields and exclude closed work from
+eligible states. Keep endpoint configuration under administrator control.
+
+1. Select a source and enter the canonical ID. Leave approval blank. Check the
+   ticket in its tracker and review the scope in the job summary.
+2. Dispatch again with the same selection and the preview digest. This allows
+   the configured model or team to receive the title and description. Ensure
+   repository readers and model providers are trusted with this work.
+3. HexyBot rechecks access, eligibility and revision before publication. A
+   changed ticket needs a fresh preview. An unavailable tracker stops the run.
+   A failed lookup never redirects work to another tracker.
+
+External tickets require single-owner dispatch. Repositories requiring multiple
+owners can use the GitHub issue approval flow. There is no polling or mirroring.
+During migration, keep Linear enabled for existing work and choose It's a Plan
+for new tickets. Choose one source for each task because approvals and retries
+are independent across trackers. Remove the old entry and secrets after cutover.

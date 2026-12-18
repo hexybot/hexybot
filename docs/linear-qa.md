@@ -1,5 +1,9 @@
 # GitHub-hosted Linear QA intake
 
+Already have a QA ticket? [Start a verified draft](connectors.md#draft-from-an-existing-qa-ticket)
+directly from the existing ticket. Leave this workflow disabled unless your
+QA system needs a way to create a new Linear issue through GitHub.
+
 The [opt-in workflow](../examples/linear-qa.yml) accepts a GitHub
 `repository_dispatch` event and creates one issue in a configured private Linear
 team. It checks the event repository and the current GitHub repository ID and

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { policy } from "../src/automation/policy.ts";
+import { draftSource } from "../src/connectors/source.ts";
 import { type Recovery, resume } from "../src/drafts/recovery.ts";
 import { mintAppToken, revokeAppToken } from "../src/github/app.ts";
 import { acknowledge } from "../src/github/reactions.ts";
@@ -106,7 +107,10 @@ async function main() {
       ref: required("GITHUB_REF"),
       actor: required("GITHUB_ACTOR"),
       triggeringActor: required("GITHUB_TRIGGERING_ACTOR"),
-      issue: Number(required("HEXYBOT_ISSUE")),
+      issue: draftSource(
+        required("HEXYBOT_ISSUE"),
+        kind === "workflow_dispatch" ? process.env : {},
+      ),
       approval: process.env.HEXYBOT_APPROVAL || undefined,
       policy: settings,
       decision: comment
@@ -147,7 +151,7 @@ async function main() {
     success = Boolean(result.url);
     appendFileSync(
       required("GITHUB_STEP_SUMMARY"),
-      `## HexyBot draft\n${team ? `Team ${team.name} · ${team.members.map((m) => `${m.profile} (${m.provider}/${m.model})`).join(", ")} · up to ${team.calls} calls` : ""}\n\nIssue #${result.issue} · base \`${result.base}\`\n\nProvider \`${result.provider} / ${result.model}\`\n\nEditable files: ${result.paths.map((path) => `\`${path}\``).join(", ")}\n\n${result.url ? `[Verified draft](${result.url})` : quorum > 1 ? `Require ${quorum} distinct owners. Each must comment \`@hexybot approve ${result.approval}\` on this issue.` : `Approval digest \`${result.approval}\`\n\nCopy the digest into a second dispatch after reviewing the issue and policy.`}\n`,
+      `## HexyBot draft\n${team ? `Team ${team.name} · ${team.members.map((m) => `${m.profile} (${m.provider}/${m.model})`).join(", ")} · up to ${team.calls} calls` : ""}\n\n${typeof result.issue === "number" ? "Issue #" : ""}${result.issue} · base \`${result.base}\`\n\nProvider \`${result.provider} / ${result.model}\`\n\nEditable files: ${result.paths.map((path) => `\`${path}\``).join(", ")}\n\n${result.url ? `[Verified draft](${result.url})` : quorum > 1 ? `Require ${quorum} distinct owners. Each must comment \`@hexybot approve ${result.approval}\` on this issue.` : `Approval digest \`${result.approval}\`\n\nCopy the digest into a second dispatch after reviewing the issue and policy.`}\n`,
     );
   } finally {
     await finish?.(success);

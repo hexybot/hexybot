@@ -5,6 +5,7 @@ export async function ticket(
   input: Record<string, unknown>,
   env: NodeJS.ProcessEnv,
   request: typeof fetch,
+  gate?: (state: unknown, revision: unknown) => void,
 ) {
   const tenant = id(config.tenant);
   const scope = id(config.scope);
@@ -21,8 +22,9 @@ export async function ticket(
             method: "POST",
             headers: { authorization, "content-type": "application/json" },
             body: JSON.stringify({
-              query:
-                "query Ticket($id: String!) { organization { id } issue(id: $id) { id identifier title description team { id } } }",
+              query: gate
+                ? "query Ticket($id: String!) { organization { id } issue(id: $id) { id identifier title description updatedAt archivedAt trashed team { id visibility } state { id type } } }"
+                : "query Ticket($id: String!) { organization { id } issue(id: $id) { id identifier title description team { id } } }",
               variables: { id: requested },
             }),
           }),
@@ -34,6 +36,17 @@ export async function ticket(
       const issue = record(data.issue);
       same(record(issue.team).id, scope);
       same(issue.id === requested ? issue.id : issue.identifier, requested);
+      if (gate) {
+        same(record(issue.team).visibility, "private");
+        const state = record(issue.state);
+        if (
+          issue.archivedAt !== null ||
+          !(issue.trashed === false || issue.trashed === null) ||
+          !["started", "unstarted", "backlog", "triage"].includes(string(state.type))
+        )
+          throw new Error("Inactive Linear issue");
+        gate(state.id, issue.updatedAt);
+      }
       result = { id: issue.id, title: issue.title, description: issue.description };
       break;
     }
@@ -49,7 +62,7 @@ export async function ticket(
         await json(
           await send(
             request,
-            `https://api.trello.com/1/cards/${requested}?fields=id,idBoard,name,desc,shortLink`,
+            `https://api.trello.com/1/cards/${requested}?fields=id,idBoard,name,desc,shortLink${gate ? ",idList,closed,dateLastActivity" : ""}`,
             options,
           ),
         ),
@@ -60,33 +73,47 @@ export async function ticket(
         await json(
           await send(
             request,
-            `https://api.trello.com/1/boards/${scope}?fields=id,idOrganization`,
+            `https://api.trello.com/1/boards/${scope}?fields=id,idOrganization${gate ? ",closed,prefs" : ""}`,
             options,
           ),
         ),
       );
       same(board.id, scope);
       same(board.idOrganization, tenant);
+      if (gate) {
+        same(record(board.prefs).permissionLevel, "private");
+        if (board.closed !== false || card.closed !== false)
+          throw new Error("Inactive Trello card");
+        gate(card.idList, card.dateLastActivity);
+      }
       result = { id: card.id, title: card.name, description: card.desc };
       break;
     }
     case "itsaplan": {
       const base = https(config.endpoint);
       const fields = record(config.fields);
-      const names = [fields.id, fields.tenant, fields.scope, fields.title, fields.description].map(
-        id,
-      );
+      const names = [
+        fields.id,
+        fields.tenant,
+        fields.scope,
+        fields.title,
+        fields.description,
+        ...(gate ? [fields.state, fields.revision, fields.private] : []),
+      ].map(id);
       if (new Set(names).size !== names.length) throw new Error("Duplicate ticket fields");
       base.pathname = `${base.pathname.replace(/\/$/, "")}/${requested}`;
       const issue = record(
         await json(await send(request, base, { headers: { authorization: `Bearer ${token}` } })),
       );
-      const [ticketId, organization, project, title, description] = names.map((name) =>
-        Object.hasOwn(issue, name) ? issue[name] : undefined,
-      );
+      const [ticketId, organization, project, title, description, state, revision, isPrivate] =
+        names.map((name) => (Object.hasOwn(issue, name) ? issue[name] : undefined));
       same(ticketId, requested);
       same(organization, tenant);
       same(project, scope);
+      if (gate) {
+        if (isPrivate !== true) throw new Error("Expected private project");
+        gate(state, revision);
+      }
       result = { id: ticketId, title, description };
       break;
     }

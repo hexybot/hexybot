@@ -1,4 +1,5 @@
 import { policy } from "./automation/policy.ts";
+import type { draftSource } from "./connectors/source.ts";
 import { digest, riskyText, unsafeChar } from "./core.ts";
 import { draft } from "./drafts/index.ts";
 import type { Recovery } from "./drafts/recovery.ts";
@@ -14,7 +15,7 @@ type Request = {
   ref: string;
   actor: string;
   triggeringActor: string;
-  issue: number;
+  issue: ReturnType<typeof draftSource>;
   approval?: string;
   quorum?: number;
   started?: () => Promise<void>;
@@ -33,6 +34,8 @@ type Request = {
 };
 
 export async function hostedDraft(input: Request) {
+  const external = typeof input.issue === "object" ? input.issue : undefined;
+  const label = typeof input.issue === "number" ? input.issue : input.issue.label;
   const config = policy(input.policy);
   ok(!config.draftWorkers);
   if (input.team)
@@ -47,12 +50,13 @@ export async function hostedDraft(input: Request) {
       config.mode === "approval" &&
       config.repo === repo &&
       config.repoId === repoId &&
-      positiveId(input.issue) &&
+      (external || positiveId(input.issue)) &&
       actor.toLowerCase() === triggeringActor.toLowerCase() &&
       /^[a-z\d-]+$/i.test(actor),
   );
   const quorum = input.quorum ?? 1;
   ok(positiveId(quorum) && quorum <= Math.min(5, new Set(config.owners).size));
+  if (external) ok(!input.repair && !input.decision && quorum === 1);
   if (quorum > 1) ok(!input.repair && !input.approval);
   const rest = new Rest(input.readToken, request);
   const get = async (path: string) => object((await rest.json(`/repos/${repo}${path}`)).data);
@@ -69,9 +73,23 @@ export async function hostedDraft(input: Request) {
         ["admin", "write"].includes(String(access.permission)),
     );
   };
+  const readIssue = async () => {
+    if (external) return external.read();
+    const issue = await get(`/issues/${input.issue}`);
+    ok(
+      issue.number === input.issue &&
+        positiveId(issue.id) &&
+        issue.state === "open" &&
+        !issue.pull_request &&
+        typeof issue.title === "string" &&
+        (typeof issue.body === "string" || issue.body === null),
+    );
+    return { id: issue.id, title: issue.title, body: issue.body };
+  };
   const live = async () => {
     if (!input.repair) await verifyActor();
     const repository = await get("");
+    if (external) ok(repository.private === true && repository.visibility === "private");
     const branch = repository.default_branch;
     ok(
       repository.id === repoId &&
@@ -85,15 +103,7 @@ export async function hostedDraft(input: Request) {
     ok(typeof base === "string" && /^[a-f0-9]{40}$/.test(base));
     if (config.codeOwners)
       verifyCodeOwner(await get(`/contents/.github/CODEOWNERS?ref=${base}`), config.paths, actor);
-    const issue = await get(`/issues/${input.issue}`);
-    ok(
-      issue.number === input.issue &&
-        positiveId(issue.id) &&
-        issue.state === "open" &&
-        !issue.pull_request &&
-        typeof issue.title === "string" &&
-        (typeof issue.body === "string" || issue.body === null),
-    );
+    const issue = await readIssue();
     let command: unknown;
     if (input.decision) {
       const d = input.decision;
@@ -153,7 +163,7 @@ export async function hostedDraft(input: Request) {
       ...(input.team ? [input.team] : []),
       repo,
       input.repair ? "repair" : issue.id,
-      input.repair ? [input.repair.rule.blob, input.repair.rule.probe] : input.issue,
+      input.repair ? [input.repair.rule.blob, input.repair.rule.probe] : label,
       base,
       goal,
     ]);
@@ -192,7 +202,7 @@ export async function hostedDraft(input: Request) {
   const preview = {
     approval: approved.approval,
     base: approved.base,
-    issue: input.issue,
+    issue: label,
     paths: config.paths,
     provider: input.team?.members[0]?.provider ?? config.routes.draft.provider,
     model: input.team?.members[0]?.model ?? config.routes.draft.model,
@@ -211,7 +221,7 @@ export async function hostedDraft(input: Request) {
   const result = await (input.publish ?? draft)({
     repo,
     base: approved.base,
-    issueNumber: input.decision ? input.issue : undefined,
+    issueNumber: input.decision && typeof input.issue === "number" ? input.issue : undefined,
     taskId: approved.approval.slice(0, 32),
     goal: approved.goal,
     paths: config.paths,

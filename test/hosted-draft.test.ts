@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { draftSource } from "../src/connectors/source.ts";
 import { hostedDraft } from "../src/hosted-draft.ts";
 import type { Repair } from "../src/intake.ts";
 
@@ -14,6 +15,8 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
     body: "Fix minimum",
     base,
     writes: 0,
+    private: true,
+    beforeWrite: () => {},
   };
   const policy = {
     repo: "example/repo",
@@ -65,13 +68,20 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
       });
     if (path.endsWith("/commits/main")) return Response.json({ sha: state.base });
     if (path === "/repos/example/repo")
-      return Response.json({ id: 7, full_name: "example/repo", default_branch: "main" });
+      return Response.json({
+        id: 7,
+        visibility: state.private ? "private" : "public",
+        private: state.private,
+        full_name: "example/repo",
+        default_branch: "main",
+      });
     throw new Error("unexpected endpoint");
   };
   const run = (
     approval?: string,
     decision?: { base: string; title: string; body: string; comment: number },
     repair?: { base: string; rule: Repair },
+    source: ReturnType<typeof draftSource> = 5,
   ) =>
     hostedDraft({
       repo: "example/repo",
@@ -79,7 +89,7 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
       ref: "refs/heads/main",
       actor: "maintainer",
       triggeringActor: "maintainer",
-      issue: 5,
+      issue: source,
       approval,
       decision,
       quorum,
@@ -96,6 +106,7 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
       engine: async () => assert.fail("mock publisher decides when to call engine"),
       publish: async (opts) => {
         state.goal = opts.goal;
+        state.beforeWrite();
         await opts.authorize();
         return { url: "https://github.com/example/repo/pull/9", tree: "c".repeat(40) };
       },
@@ -174,4 +185,200 @@ test("team cost and roster bind to approval before minting", async () => {
   const changed = fixture(1, { ...team, members: [profile, { ...profile, profile: "second" }] }, 3);
   await assert.rejects(changed.run(first.approval));
   assert.equal(changed.state.writes, 0);
+});
+
+const trackers = {
+  linear: { tenant: "org", scope: "team", states: ["ready"] },
+  itsaplan: {
+    tenant: "org",
+    scope: "project",
+    states: ["queued"],
+    endpoint: "https://plan.example.test/tickets",
+    fields: {
+      id: "key",
+      tenant: "org",
+      scope: "project",
+      title: "summary",
+      description: "details",
+      state: "status",
+      revision: "version",
+      private: "restricted",
+    },
+  },
+  trello: { tenant: "org", scope: "board", states: ["list"] },
+};
+const env = {
+  HEXYBOT_TRACKERS: JSON.stringify(trackers),
+  HEXYBOT_LINEAR_READ: "linear-secret",
+  HEXYBOT_PLAN_READ: "plan-secret",
+  HEXYBOT_TRELLO_READ: "card-secret",
+  HEXYBOT_TRELLO_KEY: "board-key",
+};
+
+test("GitHub defaults ignore unused trackers and explicit selections never fall through", () => {
+  assert.equal(draftSource("5", {}), 5);
+  assert.equal(draftSource("5", { HEXYBOT_TRACKERS: "bad" }), 5);
+  for (const source of ["linear", "constructor", "random", "itsaplan", "trello"])
+    assert.throws(() => draftSource("5", { HEXYBOT_SOURCE: source }));
+  assert.throws(() => draftSource("ENG-5", {}));
+});
+
+test("parallel private trackers isolate credentials, approvals and revisions", async () => {
+  const f = fixture();
+  let revision = "one",
+    reads = 0,
+    status = "ready";
+  const request: typeof fetch = async (url, options) => {
+    reads++;
+    const auth = new Headers(options?.headers).get("authorization");
+    assert.equal(options?.redirect, "error");
+    if (String(url).includes("api.linear.app")) {
+      assert.equal(auth, "linear-secret");
+      return Response.json({
+        data: {
+          organization: { id: "org" },
+          issue: {
+            id: "ticket",
+            title: "Update minimum",
+            description: "Fix minimum",
+            updatedAt: revision,
+            archivedAt: null,
+            trashed: false,
+            team: { id: "team", visibility: "private" },
+            state: { id: status, type: "started" },
+          },
+        },
+      });
+    }
+    if (String(url).includes("api.trello.com")) {
+      assert.match(auth ?? "", /card-secret/);
+      return Response.json(
+        String(url).includes("boards/")
+          ? {
+              id: "board",
+              idOrganization: "org",
+              prefs: { permissionLevel: "private" },
+              closed: false,
+            }
+          : {
+              id: "ticket",
+              name: "Update minimum",
+              desc: "Fix minimum",
+              idBoard: "board",
+              idList: "list",
+              closed: false,
+              dateLastActivity: revision,
+            },
+      );
+    }
+    assert.equal(String(url), "https://plan.example.test/tickets/ticket");
+    assert.equal(auth, "Bearer plan-secret");
+    return Response.json({
+      key: "ticket",
+      org: "org",
+      project: "project",
+      summary: "Update minimum",
+      details: "Fix minimum",
+      status: "queued",
+      restricted: true,
+      version: revision,
+    });
+  };
+  const run = (source: string, a?: string, ctx = f) =>
+    ctx.run(
+      a,
+      undefined,
+      undefined,
+      draftSource("ticket", { ...env, HEXYBOT_SOURCE: source }, request),
+    );
+  f.state.private = false;
+  await assert.rejects(run("linear"));
+  assert.equal(reads, 0);
+  f.state.private = true;
+  const a = await run("linear");
+  assert.doesNotMatch(JSON.stringify(a), /Fix minimum|Update minimum|secret/);
+  await assert.rejects(run("itsaplan", a.approval));
+  await assert.rejects(run("linear", undefined, fixture(2)));
+  assert.equal(f.state.writes, 0);
+  for (const name of Object.keys(trackers)) {
+    const preview = await run(name);
+    assert.ok((await run(name, preview.approval)).url);
+    assert.equal(f.state.goal, "Update minimum\nFix minimum");
+  }
+  status = "done";
+  await assert.rejects(run("linear", a.approval));
+  status = "ready";
+  f.state.beforeWrite = () => {
+    revision = "two";
+  };
+  await assert.rejects(run("linear", a.approval));
+  await assert.rejects(run("linear", a.approval));
+});
+
+test("external draft sources reject public, inactive or unverifiable tickets", async () => {
+  const linear = {
+    id: "ticket",
+    title: "Repair",
+    description: null,
+    updatedAt: "v1",
+    archivedAt: null,
+    trashed: false,
+    team: { id: "team", visibility: "private" },
+    state: { id: "ready", type: "started" },
+  };
+  const card = {
+    id: "ticket",
+    idBoard: "board",
+    name: "Repair",
+    desc: null,
+    idList: "list",
+    closed: false,
+    dateLastActivity: "v1",
+  };
+  const board = {
+    id: "board",
+    idOrganization: "org",
+    closed: false,
+    prefs: { permissionLevel: "private" },
+  };
+  const plan = {
+    key: "ticket",
+    org: "org",
+    project: "project",
+    summary: "Repair",
+    details: null,
+    status: "queued",
+    restricted: true,
+    version: "v1",
+  };
+  const deny = async (source: string, ...responses: unknown[]) => {
+    const f = fixture();
+    const selection = draftSource("ticket", { ...env, HEXYBOT_SOURCE: source }, async () =>
+      Response.json(responses.shift()),
+    );
+    await assert.rejects(f.run(undefined, undefined, undefined, selection));
+    assert.equal(responses.length, 0);
+    assert.equal(f.state.writes, 0);
+  };
+  for (const changes of [
+    { team: { id: "team", visibility: "public" } },
+    { trashed: true },
+    { archivedAt: "yesterday" },
+    { state: { id: "ready", type: "completed" } },
+    { updatedAt: null },
+  ]) {
+    await deny("linear", {
+      data: { organization: { id: "org" }, issue: { ...linear, ...changes } },
+    });
+  }
+  await deny("trello", card, { ...board, prefs: { permissionLevel: "org" } });
+  await deny("trello", { ...card, closed: true }, board);
+  await deny("trello", card, { ...board, closed: true });
+  for (const changes of [
+    { restricted: false },
+    { status: "done" },
+    { version: "" },
+    { project: "different" },
+  ])
+    await deny("itsaplan", { ...plan, ...changes });
 });

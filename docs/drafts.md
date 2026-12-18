@@ -80,7 +80,7 @@ objects. Use a small pilot repository that fits the tree limits above.
    `HEXYBOT_APP_PRIVATE_KEY`. Set `HEXYBOT_DRAFT_MODEL_KEY` for the selected draft
    provider. For repositories where the App only has contents read access, see the installed HexyBot workflow. Its approved job grants contents write to the workflow token and supplies it as `HEXYBOT_GIT_WRITE_TOKEN` only for Git object and ref creation. The App opens the PR, which allows normal PR checks to run. Installation scope comes from the validated policy.
 3. Dispatch **HexyBot verified draft** on the default branch with an open issue
-   number. Leave approval blank. The job summary shows the selected model, paths,
+   number. Private repositories can also select an [existing QA ticket](connectors.md#draft-from-an-existing-qa-ticket). Leave approval blank. The job summary shows the selected model, paths,
    base and approval digest. This run makes no model call and mints no write token.
 4. Review the issue and configured scope. Dispatch again with the digest. Any
    change to the issue text, base or policy requires a new preview. HexyBot
@@ -90,7 +90,7 @@ A successful run creates a draft PR. The workflow serializes runs for the
 same issue. The deterministic draft branch allows a retry to recover work after
 branch creation. A failure before branch creation can require another model
 call. Hosted drafts currently require an explicit dispatch by an allowed
-maintainer and use one inference call per run. The gateway provides the shared
+maintainer. A single model makes one generation call by default. A configured team can make additional calls. The gateway provides the shared
 daily call ledger and pre-publication checkpoints. Keep redeployment and merge
 automation in your existing workflows.
 
