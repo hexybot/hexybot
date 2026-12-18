@@ -68,7 +68,7 @@ flowchart LR
 
 - **Choose your engine.** Planned routes include Pi with Codex login, Command Code or GLM credentials, plus ACP agents such as Antigravity, OpenCode, Codex and Claude. [Runtime and compatibility](docs/runtime.md)
 - **Decide what needs a human.** Turn on suggestions, require owner approval or permit tested drafts for selected tasks. Keep credentials, budgets, rules and data inside each installation. [Configuration guide](docs/configuration.md)
-- **Spend minutes on useful work.** Skip duplicate events, stop runners while waiting for answers and test only the relevant scope first. Compare GitHub-hosted runners, Blacksmith and InstaBox. [Runner guide](docs/runners.md)
+- **Spend minutes on useful work.** Skip duplicate events, stop runners while waiting for answers and test only the relevant scope first. Compare [GitHub-hosted runners, Blacksmith and InstaBox](docs/runners.md), or [run private jobs on your Kubernetes cluster](docs/arc.md) with GitHub Actions Runner Controller.
 
 ## Try the development tools
 

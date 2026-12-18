@@ -1,0 +1,22 @@
+name: Test private ARC runner
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/main'
+    runs-on: hexybot-linux
+    timeout-minutes: 2
+    steps:
+      - name: Check runner tools and isolation
+        shell: bash
+        run: |
+          test "$(uname -s)" = Linux
+          test "$(uname -m)" = x86_64
+          test "$(id -u)" -ne 0
+          test ! -e /var/run/secrets/kubernetes.io/serviceaccount/token
+          test ! -e /var/run/docker.sock
+          git --version

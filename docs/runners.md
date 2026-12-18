@@ -8,6 +8,7 @@ For this public project, keep standard GitHub-hosted Linux runners as the defaul
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | Public project or occasional use             | GitHub-hosted Linux and explicit commands                                                                                             | Simple setup and disposable workers                                         |
 | Private team using many minutes              | Compare [Blacksmith](https://docs.blacksmith.sh/introduction/quickstart) and [InstaBox](https://instabox.sh/docs/ci) on actual builds | Existing jobs can select provider labels after onboarding                   |
+| Teams already operating Kubernetes           | [Actions Runner Controller setup and smoke test](arc.md)                                                                              | GitHub queues jobs and your cluster runs up to two at a time in the example |
 | Private networks or special hardware         | Organization-managed ephemeral runners in a restricted group                                                                          | Control network routes, isolation, architecture and toolchains              |
 | High-volume issue intake                     | Optional event gateway for screening, model calls and replies                                                                         | No GitHub job for a duplicate, a question, or a model waiting on a response |
 | Verification requiring macOS, GPU or Windows | Use a specific runner only for that test suite                                                                                        | Avoid moving routine tasks onto expensive machines                          |
@@ -21,6 +22,7 @@ The [Checks workflow](../.github/workflows/checks.yml) uses one read-only job. A
 | Unset                               | `ubuntu-latest`                                                                  |
 | `blacksmith-2vcpu-ubuntu-2604`      | Blacksmith’s documented Linux example                                            |
 | `instabox-medium`                   | An InstaBox Linux machine                                                        |
+| `hexybot-linux`                     | [ARC scale set](arc.md) for a private installation with restricted access        |
 | Another provisioned Linux x64 label | A compatible ephemeral runner with Bash, Git and current Actions runtime support |
 
 Use the exact label advertised by your installation. A mistyped or offline label may leave work queued. Delete the variable and cancel the affected run before retrying on GitHub. Use a reviewed workflow edit for runner groups or multi-label selectors. Never derive a runner from an issue, fork or user-controlled job input.

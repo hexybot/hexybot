@@ -1,0 +1,6 @@
+# Run the controller in arc-systems. Watch only this pool's runner namespace.
+serviceAccount:
+  name: hexybot-arc-controller
+flags:
+  watchSingleNamespace: arc-runners
+  logLevel: info
