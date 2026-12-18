@@ -19,6 +19,12 @@ GitHub-hosted drafts apply and verify a bounded patch from an explicitly approve
 
 ### Experimental multi-repository work
 
+[Verified campaigns](docs/campaigns.md) stage grouped edits across enrolled
+repositories and run combined checks before releasing drafts. Browser
+exploration, screenshot comparison, OCR, scanner reproduction and offline
+lockfile resolution have local fixtures. Live campaign publication remains
+unverified.
+
 The App can [track linked issues and stacked PRs](docs/gateway.md#track-linked-issues-and-stacked-prs),
 gate a root draft, create an operator-approved prerequisite, select
 [private diagnostic context](docs/gateway.md#select-private-mcp-context)

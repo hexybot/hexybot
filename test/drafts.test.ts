@@ -795,3 +795,20 @@ test("additional suites run on both trees and block publication on failure", asy
   assert.deepEqual(commands, [options.check.join(" "), "extra", options.check.join(" "), "extra"]);
   assert.deepEqual(writes, []);
 });
+
+test("staging a verified campaign member performs no write and publishes only on release", async () => {
+  const { prepareDraft } = await import("../src/drafts/workflow.ts");
+  const f = fixture();
+  const staged = await prepareDraft({ ...f.options, batches: [[path]] }, f.verify);
+  assert.deepEqual(f.writes, []);
+  assert.equal(staged.files.get(path)?.bytes.toString(), "after\n");
+  await staged.publish();
+  assert.equal(f.writes.at(-1), "/pulls");
+});
+test("approved batches cover every editable file once", async () => {
+  for (const batches of [[], [[]], [[path], [path]], [["other.js"]]]) {
+    const f = fixture();
+    await assert.rejects(runDraft({ ...f.options, batches }, f.verify));
+    assert.deepEqual(f.writes, []);
+  }
+});

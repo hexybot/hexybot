@@ -1,0 +1,45 @@
+{
+  "installation": 41,
+  "owner": 17,
+  "actor": "maintainer",
+  "actorId": 19,
+  "visibility": "private",
+  "goal": "Preserve backward compatibility when rejecting malformed records.",
+  "maxCalls": 6,
+  "integration": {
+    "image": "integration@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "check": ["node", "/opt/check-contract.mjs", "101", "102"]
+  },
+  "repositories": [
+    {
+      "repo": "example/api",
+      "id": 101,
+      "base": "1111111111111111111111111111111111111111",
+      "kind": "security",
+      "goal": "Validate the input before dispatch and cover the rejection path.",
+      "groups": [["src/parser.ts", "test/parser.test.ts"]],
+      "context": ["src/schema.ts"],
+      "revisions": 2,
+      "image": "api@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "check": ["node", "--test"],
+      "probe": ["node", "/opt/scan.mjs", "/opt/scanner.json"]
+    },
+    {
+      "repo": "example/web",
+      "id": 102,
+      "base": "2222222222222222222222222222222222222222",
+      "kind": "dependencies",
+      "goal": "Update the client to the patched release and handle rejected records.",
+      "groups": [["package.json", "src/client.ts"]],
+      "imports": [{ "id": 101, "paths": ["src/parser.ts"] }],
+      "solver": {
+        "command": ["node", "/opt/resolve.mjs", "/opt/npm.json"],
+        "locks": ["package-lock.json"]
+      },
+      "revisions": 2,
+      "image": "client@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "check": ["node", "/opt/check.mjs"],
+      "checks": [["node", "/opt/browser.mjs", "/opt/browser.json"]]
+    }
+  ]
+}

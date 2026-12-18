@@ -22,7 +22,7 @@ export class BuildFailure extends Error {
     const notes = new Set<string>();
     for (const line of this.#output.split("\n")) {
       const category =
-        /^\s*(AssertionError|TypeError|SyntaxError|ReferenceError|RangeError|ValueError|ImportError|ModuleNotFoundError|KeyError|IndexError|NameError|TimeoutError|RuntimeError|AttributeError|IndentationError|ZeroDivisionError|ERR_ASSERTION)\b/.exec(
+        /^\s*(ScreenTextMismatch|ScreenshotMismatch|BrowserError|LayoutOverflow|AssertionError|TypeError|SyntaxError|ReferenceError|RangeError|ValueError|ImportError|ModuleNotFoundError|KeyError|IndexError|NameError|TimeoutError|RuntimeError|AttributeError|IndentationError|ZeroDivisionError|ERR_ASSERTION)\b/.exec(
           line,
         )?.[1];
       if (category) notes.add(category);
@@ -37,7 +37,12 @@ export class BuildFailure extends Error {
   }
 }
 
-function docker(args: string[], signal: AbortSignal, capture = false): Promise<void> {
+function docker(
+  args: string[],
+  signal: AbortSignal,
+  capture = false,
+  result = false,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn("docker", args, {
       env: { PATH: process.env.PATH },
@@ -48,7 +53,9 @@ function docker(args: string[], signal: AbortSignal, capture = false): Promise<v
     let output = "";
     for (const stream of [child.stdout, child.stderr])
       stream?.on("data", (chunk: Buffer) => {
-        if (output.length < 32768) output += chunk.toString("utf8", 0, 32768 - output.length);
+        if (result && stream !== child.stdout) return;
+        const limit = result ? 8 * 1024 * 1024 : 32768;
+        if (output.length <= limit) output += chunk.toString("utf8", 0, limit + 1 - output.length);
       });
     let failed = false;
     child.once("error", () => {
@@ -59,18 +66,32 @@ function docker(args: string[], signal: AbortSignal, capture = false): Promise<v
       else if (capture && !failed && (code === 1 || code === 2))
         reject(new BuildFailure(code, output));
       else if (failed || code !== 0) reject(new Error("Docker sandbox command failed."));
-      else resolve();
+      else if (result && output.length > 8 * 1024 * 1024)
+        reject(new Error("Solver result too large."));
+      else resolve(output);
     });
   });
 }
 
-export const verify: Verify = async (root, image, [command, ...args], signal) => {
+export const verify: Verify = async (root, image, check, signal) => {
+  await run(root, image, check, signal, false);
+};
+export function sandboxOutput(root: string, image: string, check: string[], signal: AbortSignal) {
+  return run(root, image, check, signal, true);
+}
+async function run(
+  root: string,
+  image: string,
+  [command, ...args]: string[],
+  signal: AbortSignal,
+  result: boolean,
+) {
   if (!command || /[,\r\n]/.test(root)) throw new Error("Invalid sandbox command or mount.");
   const name = `hexybot-${randomUUID()}`;
   const config = `${root}/../docker-config`;
   const options = ["--config", config, "--host", "unix:///var/run/docker.sock"];
   try {
-    await docker(
+    return await docker(
       [
         ...options,
         "run",
@@ -101,8 +122,9 @@ export const verify: Verify = async (root, image, [command, ...args], signal) =>
       ],
       AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
       true,
+      result,
     );
   } finally {
     await docker([...options, "rm", "-f", "-v", name], AbortSignal.timeout(10_000));
   }
-};
+}
