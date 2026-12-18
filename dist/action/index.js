@@ -956,7 +956,7 @@ async function main() {
       Number(required("HEXYBOT_INSTALLATION_ID")),
       repoId,
       required("HEXYBOT_APP_PRIVATE_KEY"),
-      { issues: "write", pull_requests: "read" }
+      { pull_requests: "write" }
     );
   }
   if (step === "app-check") {
