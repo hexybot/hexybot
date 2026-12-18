@@ -12,6 +12,7 @@ const help = `HexyBot · advisory review
   hexybot review --staged --provider codex|command-code|openai [--model ID] [--json]
   hexybot login codex | logout codex
   hexybot review --staged --acp PROFILE.json [--session NAME [--restart]] [--json]
+  hexybot evaluate-learning OWNER_ID REPO_ID TRIAL.json
   hexybot learn OWNER_ID REPO_ID FEEDBACK.json
   hexybot analyze --staged [DIAGNOSTICS.json]
   hexybot map SCOPE.json PATHS.json
@@ -20,7 +21,7 @@ const help = `HexyBot · advisory review
   hexybot inspect ci|dependencies|security|security-inbox|code-scanning|upstream-scan CONFIG.json
   hexybot connect ticket|webhook|mcp CONFIG.json INPUT.json
   hexybot gateway POLICY.json STATE.sqlite
-  hexybot admin config|status|cost|pending|cancel|retry|restart|pause|resume|export|rollback|delete POLICY.json STATE.sqlite [ID]
+  hexybot admin health|redact|config|status|cost|pending|cancel|retry|restart|pause|resume|export|rollback|delete POLICY.json STATE.sqlite [ID]
   hexybot orchestration SETTINGS.json [--github]
   hexybot models pi/PROVIDER
   hexybot preflight
@@ -79,6 +80,7 @@ async function main() {
   if (
     [
       "learn",
+      "evaluate-learning",
       "analyze",
       "graph",
       "callers",
@@ -93,6 +95,15 @@ async function main() {
     try {
       const result = await (await import("./commands.ts")).command(args, !!v.staged);
       if (result !== undefined) console.log(JSON.stringify(result, null, 2));
+      if (
+        command === "admin" &&
+        args[1] === "health" &&
+        result &&
+        typeof result === "object" &&
+        "alert" in result &&
+        result.alert
+      )
+        return 2;
       return 0;
     } catch {
       console.error(

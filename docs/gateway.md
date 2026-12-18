@@ -67,3 +67,18 @@ node dist/cli.js admin cancel /srv/hexy/policy.json /srv/hexy/tasks.sqlite TASK_
 ```
 
 See the [policy schema](../schema/installation.json), [maintenance reports](maintenance.md) and [manual tracker and MCP commands](connectors.md). External tickets and chat messages carry no GitHub approval authority.
+
+## Health and retention
+
+Run `hexybot admin health POLICY.json STATE.sqlite` under your existing
+monitor. Exit 2 signals failed jobs, expired leases, ready jobs overdue
+by 15 minutes, stale policy work or an exhausted daily budget. Exit 1
+signals a command error. Only tenant-scoped counts and flags are printed.
+
+Run `hexybot admin redact POLICY.json STATE.sqlite 30` to clear completed,
+cancelled and rejected task payloads after 30 days. Choose 1 through 3650
+days. Repeat until the count is zero. Each transaction processes at most
+1000 records. Existing completed rows start their retention period on
+upgrade. Task IDs remain for replay protection. Uncertain publications,
+waiting and failed work need operator review. This logical redaction does
+not securely erase SQLite pages, logs or external backups.

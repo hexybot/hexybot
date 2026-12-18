@@ -218,3 +218,14 @@ user posts the request and response. It uses live GitHub with a local
 synthetic engine and simulates revocation at publication. Only exact
 unchanged comments recorded by that invocation are allowed during cleanup.
 Interrupted runs with comments require manual reconciliation.
+
+### Evaluate reminders
+
+Run `hexybot evaluate-learning OWNER_ID REPO_ID TRIAL.json` with a private
+object containing `training` (the normal learning input) and `holdout`.
+Use separate PRs reviewed twice with a fixed model and revision. Each
+holdout row has ownerId, repoId, pr, baseline and guided. Both runs
+contain integer counts for findings, accepted, falsePositives, duplicates
+and costMicros in the same currency. Record adjudicated outcomes. The
+command checks overlap and scope and reports paired totals. It does
+not invoke a provider or establish that the reviewers were blinded.

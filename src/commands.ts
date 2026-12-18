@@ -16,6 +16,10 @@ export function load(file?: string): unknown {
 }
 function admin(q: Queue, op?: string, id?: string) {
   switch (op) {
+    case "health":
+      return q.health();
+    case "redact":
+      return { redacted: q.redact(Number(id)) };
     case "config":
       return q.p;
     case "pending":
@@ -66,6 +70,10 @@ export async function command(args: string[], staged: boolean) {
     return analyze(stagedFiles(process.cwd()), a ? load(a) : undefined);
   }
   ok(!staged);
+  if (name === "evaluate-learning") {
+    ok(args.length === 4);
+    return (await import("./learning.ts")).evaluateLearning(load(c), Number(a), Number(b));
+  }
   if (name === "learn") {
     ok(args.length === 4);
     return (await import("./learning.ts")).learn(load(c), Number(a), Number(b));

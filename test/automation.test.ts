@@ -543,3 +543,40 @@ test("gateway team dispatch accounts for planner, worker and final lead separate
   assert.equal(q.cost(), 4);
   assert.equal(q.db.prepare("SELECT count(*) n FROM team_steps").get()?.n, 0);
 });
+test("tenant health and retention preserve replay guards and unrelated payloads", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hexy-retention-"));
+  const open = (repoId: number) =>
+    new Queue(join(dir, "state.sqlite"), policy({ ...config, repoId }), "x".repeat(40));
+  const q = open(7),
+    other = open(8);
+  try {
+    const complete = (queue: Queue) => {
+      const id = queue.enqueue("triage", {}, "test");
+      const job = queue.claim();
+      assert.ok(job);
+      queue.finish(job, "done", { private: "example" });
+      return id;
+    };
+    const id = complete(q),
+      alt = complete(other);
+    assert.equal(q.redact(30), 0);
+    q.db.exec("UPDATE completed SET finished=1");
+    const live = q.enqueue("triage", { private: "live" }, "active");
+    const job = q.claim();
+    assert.ok(job);
+    q.finish(job, "failed", { private: "live" });
+    assert.equal(q.health().failed, 1);
+    assert.equal(other.health().failed, 0);
+    assert.equal(q.redact(30), 1);
+    assert.deepEqual(q.get(id)?.payload, {});
+    assert.equal(q.get(live)?.payload.private, "live");
+    assert.equal(other.get(alt)?.payload.private, "example");
+    assert.equal(q.enqueue("triage", {}, "test"), id);
+    assert.equal(q.claim(), undefined);
+    assert.throws(() => q.redact(0));
+  } finally {
+    q.close();
+    other.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

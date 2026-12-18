@@ -37,6 +37,11 @@ export class Queue {
   CREATE INDEX IF NOT EXISTS ready ON work(tenant,revision,status,created);
   CREATE TABLE IF NOT EXISTS checkpoints(tenant TEXT, id TEXT, input TEXT, patch TEXT, publishing INTEGER NOT NULL DEFAULT 0, fresh INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(tenant,id));
   CREATE TABLE IF NOT EXISTS team_steps(tenant TEXT,id TEXT,slot INTEGER,input TEXT,value TEXT,PRIMARY KEY(tenant,id,slot));
+  CREATE TABLE IF NOT EXISTS completed(tenant TEXT, id TEXT, finished INTEGER, PRIMARY KEY(tenant,id));
+  CREATE TRIGGER IF NOT EXISTS mark_complete AFTER UPDATE OF status ON work
+    WHEN NEW.status IN ('done','rejected','cancelled') BEGIN
+    INSERT OR REPLACE INTO completed VALUES(NEW.tenant,NEW.id,unixepoch()*1000); END;
+  INSERT OR IGNORE INTO completed SELECT tenant,id,unixepoch()*1000 FROM work WHERE status IN ('done','rejected','cancelled');
   PRAGMA user_version=3;`);
   }
   close() {
@@ -343,9 +348,52 @@ export class Queue {
         .run(this.p.tenant, id);
     });
   }
+  health() {
+    const now = Date.now();
+    const counts = this.db
+      .prepare(`SELECT count(*) FILTER(WHERE status='failed') AS failed,
+    count(*) FILTER(WHERE status='running' AND until<=?) AS expired,
+    count(*) FILTER(WHERE status='queued' AND until<=? AND created<=?) AS overdue,
+    count(*) FILTER(WHERE status IN ('waiting','queued') AND revision<>?) AS stale
+    FROM work WHERE tenant=?`)
+      .get(now, now, now - 900000, this.p.revision, this.p.tenant);
+    ok(counts);
+    const budgetExhausted = this.cost() >= this.p.maxCalls;
+    return {
+      failed: Number(counts.failed),
+      expired: Number(counts.expired),
+      overdue: Number(counts.overdue),
+      stale: Number(counts.stale),
+      paused: this.stopped(),
+      budgetExhausted,
+      alert: budgetExhausted || Object.values(counts).some((n) => Number(n) > 0),
+    };
+  }
+  redact(days: number) {
+    ok(Number.isSafeInteger(days) && days >= 1 && days <= 3650);
+    return this.tx(() => {
+      const tenant = this.p.tenant,
+        cutoff = Date.now() - days * 86400000;
+      const ids = this.db
+        .prepare(`SELECT w.id FROM work w JOIN completed c USING(tenant,id)
+      WHERE w.tenant=? AND c.finished<? AND w.status IN ('done','cancelled','rejected')
+      AND NOT EXISTS(SELECT 1 FROM checkpoints p WHERE p.tenant=w.tenant AND p.id=w.id AND p.publishing=1)
+      AND c.finished>0 LIMIT 1000`)
+        .all(tenant, cutoff);
+      for (const row of ids) {
+        const id = String(row.id);
+        this.clearTeam(id);
+        this.db.prepare("DELETE FROM checkpoints WHERE tenant=? AND id=?").run(tenant, id);
+        this.db.prepare("UPDATE work SET payload='{}' WHERE tenant=? AND id=?").run(tenant, id);
+        this.db.prepare("UPDATE completed SET finished=0 WHERE tenant=? AND id=?").run(tenant, id);
+      }
+      return ids.length;
+    });
+  }
   purge() {
     this.tx(() => {
       ok(this.stopped());
+      this.db.prepare("DELETE FROM completed WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM team_steps WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM checkpoints WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM work WHERE tenant=?").run(this.p.tenant);

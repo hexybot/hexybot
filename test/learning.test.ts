@@ -47,3 +47,24 @@ test("only fixed guidance reaches the engine and rules expire with evidence", as
   )("base", "[]", AbortSignal.timeout(100));
   assert.equal(sent, "base");
 });
+test("compare matched held-out PRs without leaking training observations", async () => {
+  const { evaluateLearning } = await import("../src/learning.ts");
+  const run = { findings: 3, falsePositives: 1, duplicates: 1, accepted: 1, costMicros: 100 };
+  const row = {
+    ownerId: 12,
+    repoId: 42,
+    pr: 4,
+    baseline: run,
+    guided: { ...run, accepted: 2, duplicates: 0 },
+  };
+  const evaluate = (rows: unknown[]) =>
+    evaluateLearning({ training: samples, holdout: rows }, 12, 42, now);
+  assert.equal(evaluate([row]).guided.accepted, 2);
+  for (const rows of [
+    [row, row],
+    [{ ...row, pr: 1 }],
+    [{ ...row, repoId: 2 }],
+    [{ ...row, guided: { ...run, accepted: 10 } }],
+  ])
+    assert.throws(() => evaluate(rows));
+});

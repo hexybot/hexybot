@@ -97,3 +97,63 @@ export function guided(
       signal,
     );
 }
+
+// Matched outcomes only. No issue text or model-generated instructions.
+export function evaluateLearning(
+  input: unknown,
+  ownerId: number,
+  repoId: number,
+  now = Date.now(),
+) {
+  const { training, holdout } = object(input);
+  const compiled = learn(training, ownerId, repoId, now);
+  ok(
+    Array.isArray(training) &&
+      Array.isArray(holdout) &&
+      holdout.length > 0 &&
+      holdout.length <= 5000,
+  );
+  const seen = new Set(training.map((row) => row.pr));
+  const totals = () => ({
+    findings: 0,
+    accepted: 0,
+    falsePositives: 0,
+    duplicates: 0,
+    costMicros: 0,
+  });
+  const baseline = totals(),
+    guided = totals();
+  function add(sum: ReturnType<typeof totals>, raw: unknown) {
+    const row = object(raw);
+    const keys = Object.keys(sum) as (keyof typeof sum)[];
+    ok(Object.keys(row).length === keys.length);
+    for (const key of keys) {
+      const n = row[key];
+      ok(
+        typeof n === "number" &&
+          Number.isSafeInteger(n) &&
+          n >= 0 &&
+          Number.isSafeInteger(sum[key] + n),
+      );
+      sum[key] += n;
+    }
+    ok(
+      Number(row.accepted) + Number(row.falsePositives) <= Number(row.findings) &&
+        Number(row.duplicates) <= Number(row.findings),
+    );
+  }
+  for (const raw of holdout) {
+    const r = object(raw);
+    ok(
+      Object.keys(r).length === 5 &&
+        r.ownerId === ownerId &&
+        r.repoId === repoId &&
+        positiveId(r.pr) &&
+        !seen.has(r.pr),
+    );
+    seen.add(r.pr);
+    add(baseline, r.baseline);
+    add(guided, r.guided);
+  }
+  return { reviews: holdout.length, reminders: compiled.rules.length, baseline, guided };
+}
