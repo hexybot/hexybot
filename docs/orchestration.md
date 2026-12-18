@@ -31,9 +31,34 @@ node dist/cli.js admin restart policy.json tasks.sqlite TASK_ID
 
 Provider API calls produce one response per request. If one stops halfway through generation, the worker can reuse only a previously validated checkpoint. The current ACP integration starts a fresh agent session for each local review.
 
-## Future subagents and council
+## Council review
 
-Start a council with a small, operator-selected set of independent reviewers and a fixed call budget. Give each reviewer the same pinned evidence and a specific brief. Show which model raised each finding and where reviewers disagree. A deterministic stage validates changed-line anchors and deduplicates overlapping reports.
+Set the Actions variable `HEXYBOT_COUNCIL` to `["default","deep"]` after
+configuring the deep profile above. Request `@hexybot review council` on an
+eligible PR. A council takes two or three distinct profile names in order.
+Reserve the name `council` for the command. Without that variable, existing
+named profiles keep their original behavior.
+
+1. The first reviewer looks for changes in behavior.
+2. The second focuses on failure cases and missing tests.
+3. The optional third checks compatibility, concurrency and state transitions.
+
+Each receives the same bounded diff and its own brief. One reason job runs
+the calls concurrently, without sharing responses. It has access to all
+selected credentials. Use profiles whose providers are authorized to receive
+the same code. A shared model with different briefs gives two perspectives
+but does not provide model diversity. A missing key stops dispatch. An empty
+snapshot costs nothing. Each nonempty review uses one call per profile with
+no automatic retries. Requesting a new council repeats those calls.
+
+The publisher rechecks the PR and every changed-line anchor. It combines
+identical path, line and title matches, shows each reported severity and
+keeps the highest-severity explanation. Different titles remain separate.
+The comment shows up to ten findings. Invalid or oversized reports stop the
+run. Silence from a reviewer does not count as approval. The council cannot
+merge or publish a patch.
+
+## Implementation workers under consideration
 
 For implementation, assign one worker to each independent change and use separate worktrees. Keep publication with the parent worker. Reserve budget before dispatch. Persist child task IDs, input revisions, dispositions and validated artifacts so a resumed parent can reuse completed work. For a harness that supports session resume, store its session reference scoped to the task and execution environment. If the harness cannot resume that session, restart the current step from its latest usable checkpoint.
 
