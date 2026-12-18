@@ -1,4 +1,5 @@
 import { readFileSync, statSync } from "node:fs";
+import { addPlan, plans, refreshPlans } from "./automation/linked.ts";
 import { policy } from "./automation/policy.ts";
 import type { Queue } from "./automation/queue.ts";
 import { connect } from "./connectors/index.ts";
@@ -18,16 +19,27 @@ function admin(q: Queue, op?: string, id?: string) {
   switch (op) {
     case "deliveries":
       return q.deliveries();
-    case "linked":
+    case "add-plan":
+      return { issue: addPlan(q, load(id)) };
+    case "plans":
+      return {
+        budget: q.budget(),
+        plans: plans(q).map((p) => ({
+          issue: p.issue,
+          steps: p.steps.length,
+          ...q.snapshot(p.issue),
+        })),
+      };
+    case "linked": {
+      const roots = plans(q);
       if (id) {
-        ok(
-          Array.isArray(q.p.linked)
-            ? q.p.linked.some((p) => p.issue === Number(id))
-            : q.p.linked?.issue === Number(id),
-        );
+        ok(roots.some((p) => p.issue === Number(id)));
         return q.snapshot(Number(id));
       }
-      return Array.isArray(q.p.linked) ? q.p.linked.map((p) => q.snapshot(p.issue)) : q.snapshot();
+      return Array.isArray(q.p.linked) || roots.length > 1
+        ? roots.map((p) => q.snapshot(p.issue))
+        : q.snapshot();
+    }
     case "health":
       return q.health();
     case "redact":
@@ -161,11 +173,8 @@ export async function command(args: string[], staged: boolean) {
     if (a === "track" || a === "prerequisite") {
       const { track, prerequisite } = await import("./automation/linked.ts");
       if (a === "track") {
-        if (!d && Array.isArray(q.p.linked)) {
-          const reports = [];
-          for (const p of q.p.linked) reports.push(await track(q, process.env, fetch, p.issue));
-          return reports;
-        }
+        if (!d && (Array.isArray(q.p.linked) || plans(q).length > 1))
+          return await refreshPlans(q, process.env, fetch, () => true, false, false);
         return await track(q, process.env, fetch, d ? Number(d) : undefined);
       }
       ok(d);

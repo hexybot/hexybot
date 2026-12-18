@@ -7,7 +7,7 @@ import { codeFix } from "./code-fix.ts";
 import { profiles as diagnosticProfiles } from "./context.ts";
 import { incoming } from "./dispatch.ts";
 import { knowledgeConfig } from "./knowledge.ts";
-import { linkedConfig } from "./linked.ts";
+import { linkedConfig, trackingConfig } from "./linked.ts";
 import { type GatewayProfile, gatewayModels, isTask, type Task } from "./models.ts";
 import { destinations } from "./notifications.ts";
 import { securityPaths, securityRule } from "./security-updates.ts";
@@ -69,6 +69,7 @@ export function policy(input: unknown) {
     "autoLabel",
     "notify",
     "linked",
+    "tracking",
     "acceptDispatch",
     "notifications",
     "diagnostics",
@@ -221,12 +222,19 @@ export function policy(input: unknown) {
         !c.linked &&
         !c.acceptDispatch,
     );
+  const tracking = trackingConfig(c.tracking, repoId);
+  if (tracking.templates.length) ok(!fix && !c.securityUpdate && githubIssues);
   const result = {
+    ...(c.tracking === undefined ? {} : { tracking }),
     ...(fix ? { codeFix: fix } : {}),
     ...(c.securityUpdate !== undefined ? { securityUpdate: securityRule(c.securityUpdate) } : {}),
-    ...(c.notifications !== undefined ? { notifications: destinations(c.notifications) } : {}),
-    ...(c.linked !== undefined ? { linked: linkedConfig(c.linked, repoId) } : {}),
-    ...(c.acceptDispatch !== undefined ? { acceptDispatch: incoming(c.acceptDispatch) } : {}),
+    ...(c.notifications !== undefined
+      ? { notifications: destinations(c.notifications, tracking.destinations) }
+      : {}),
+    ...(c.linked !== undefined ? { linked: linkedConfig(c.linked, repoId, tracking) } : {}),
+    ...(c.acceptDispatch !== undefined
+      ? { acceptDispatch: incoming(c.acceptDispatch, tracking.incomingRules) }
+      : {}),
     ...(c.diagnostics !== undefined ? { diagnostics: diagnosticProfiles(c.diagnostics) } : {}),
     upstream,
     repo,
@@ -304,6 +312,7 @@ export function policy(input: unknown) {
   );
   return {
     ...result,
+    tracking,
     draftWorkers,
     draftReviewers,
     routes: selected,

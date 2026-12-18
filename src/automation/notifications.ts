@@ -25,8 +25,8 @@ export function statusText(status: string) {
   return descriptions[status as keyof typeof descriptions];
 }
 const events = Object.keys(descriptions);
-export function destinations(input: unknown) {
-  ok(Array.isArray(input) && input.length <= 8);
+export function destinations(input: unknown, maximum = 8) {
+  ok(Array.isArray(input) && input.length <= maximum);
   const seen = new Set();
   return input.map((raw) => {
     const { id, type, events: filter, issue, ticket } = object(raw);

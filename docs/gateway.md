@@ -225,7 +225,7 @@ The default read-only page refreshes every 30 seconds. It shows the latest
 optional [operator controls](#operator-controls-and-estimates) and
 [reported usage](#reported-usage-and-cost) for pricing and administration.
 
-Set `HEXYBOT_WORKERS` from 1 through 4 to process independent issues
+Set `HEXYBOT_WORKERS` from 1 through 32 to process independent issues
 concurrently. The default is 1. Only one job can run on a given issue at
 a time. All workers share the installation's daily call budget. Provision
 Docker capacity before increasing the worker count.
@@ -290,7 +290,7 @@ issue 5. The API PR gates the web draft. Both React PRs are tracked.
 }
 ```
 
-Use at most 16 unique steps. Enter the final target branch for each PR.
+The default limit is 32 unique steps per plan. Enter the final target branch for each PR.
 Optional PR fields `owners`, `approvals` and `reviewers` select human IDs,
 a minimum owner count and bot IDs for review advice. Without these fields,
 only check and mergeability advice applies. The tracker flags a branch
@@ -310,16 +310,97 @@ node dist/cli.js admin linked policy.json tasks.sqlite
 ```
 
 The first command refreshes GitHub state. The second reads the last saved
-snapshot. The gateway refreshes on startup and every five minutes.
+snapshot. The gateway checks for due plans at startup and every 30 seconds.
 An empty `gates` list leaves the root draft ungated. A queued draft for the root issue waits for
 all named gates, including transitive dependencies. The worker retries after
-five minutes without spending an attempt. It checks gates again during draft
+the active interval without spending an attempt. Passing gates wake waiting drafts immediately. It checks gates again during draft
 authorization. A stale approval or a gate lost during verification can stop
 the run. Refresh approvals after changing policy. The gateway leaves merges and parent closure to owners.
 
+### Configure tracking and budgets
+
+Subscribe the App to issues, pull requests, reviews, review comments,
+check runs, check suites, commit statuses and pushes for prompt updates.
+A signed event schedules a fresh GitHub read. The multi-repository gateway
+also wakes plans referencing the enrolled source repository. Other sources
+rely on polling. Identical dependencies share a read within one sweep.
+Draft authorization always performs a separate check.
+
+Changed plans refresh after five minutes by default. Unchanged plans back
+off to an hour. Fully completed plans remain in SQLite and stop polling.
+A matching issue or PR event can reactivate them even at capacity.
+Use `admin track` to recover from missed events on archived plans.
+
+Set these optional fields under `tracking` in the installation policy.
+The defaults favor small installations. Size the budgets for the number
+of repositories, checks and review pages each sweep reads.
+
+| Setting           |  Default |       Maximum |
+| ----------------- | -------: | ------------: |
+| maxPlans          |       25 |          1000 |
+| maxSteps          |      100 |          5000 |
+| stepsPerPlan      |       32 |           256 |
+| incomingRules     |       32 |          1000 |
+| destinations      |        8 |            64 |
+| workers           |        1 |            32 |
+| activeSeconds     |      300 |         86400 |
+| idleSeconds       |     3600 |        604800 |
+| readsPerHour      |     3000 |        100000 |
+| writesPerDay      |      500 |        100000 |
+| callMicros        | disabled |    1000000000 |
+| modelMicrosPerDay | disabled | 1000000000000 |
+
+Use positive integers. Keep the active interval at least 30 seconds and
+the idle interval at least as long. `HEXYBOT_WORKERS` overrides `workers`.
+Budgets use UTC hours and days per tenant. Reads count GitHub requests
+during tracking, including draft gate checks. Writes count worker GitHub
+repository mutations, prerequisite creation reservations and peer dispatch
+attempts. Feedback destinations and unrelated reads are outside these
+budgets. Failed attempts consume capacity. Unavailable reads leave the
+affected dependency unsatisfied.
+
+For estimated model spending, set both `callMicros` and `modelMicrosPerDay`.
+For example, 50000 and 5000000 reserve $0.05 per attempt against $5 per
+day. The daily estimate must cover one call. The existing `maxCalls`
+limit also applies. Actual provider charges can differ.
+
+### Register plans while running
+
+Save a single linked plan object in a file and register it locally.
+
+```sh
+node dist/cli.js admin add-plan policy.json tasks.sqlite plan.json
+node dist/cli.js admin plans policy.json tasks.sqlite
+```
+
+The second command shows budgets, snapshots and polling state. Registration
+is immutable and repeatable for the same definition. It rejects a new plan
+while its draft runs. Archived plans free space for new registrations.
+Static policy entries must always fit the configured limits. After a policy
+revision, re-register stored plans before drafting those roots.
+
+To enroll new issues automatically, put up to 32 templates in `tracking`.
+An owner must open the issue with exactly one matching label. Templates
+can observe existing issues and PRs. They cannot create issues or dispatch
+work. The operator supplies all targets and gates.
+
+```json
+{
+  "tracking": {
+    "templates": [
+      {
+        "label": "needs-api",
+        "steps": [{ "id": "api", "repo": "org/api", "repoId": 1, "issue": 17, "needs": [] }],
+        "gates": ["api"]
+      }
+    ]
+  }
+}
+```
+
 ### Multiple plans and automatic dispatch
 
-Use up to 12 distinct roots and 48 total steps per policy. Step names are
+The defaults allow 25 distinct roots and 100 total steps per policy. Step names are
 local to a root. Gates, snapshots and notification sequences are independent.
 The queue, pause switch and budgets remain shared. Cycles within a plan
 and between local gated roots are rejected. Check dependencies spanning
@@ -437,7 +518,7 @@ Deleting state also deletes duplicate protection.
 
 ## Route and track feedback
 
-Use `notifications` with up to eight routes and omit the legacy `notify`
+Use `notifications` with up to eight routes by default and omit the legacy `notify`
 setting. Each route can filter by root GitHub issue number. The It's a Plan
 route requires a fixed issue and ticket pair.
 
