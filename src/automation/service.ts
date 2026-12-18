@@ -50,7 +50,7 @@ type Deps = {
 const command =
   /^@hexybot (triage|implement|fix|ci|dependencies|upstream-port|approve|approve-original|reject|answer|cancel)(?: ([a-f0-9]{32}\.[a-f0-9]{32})(?: (.{1,600}))?)?$/;
 
-export function receive(q: Queue, event: string, body: Buffer, signature: string, key: string) {
+export function verifyDelivery(body: Buffer, signature: string, key: string) {
   ok(key.length >= 32 && body.length <= 1_048_576 && /^sha256=[0-9a-f]{64}$/.test(signature));
   ok(
     timingSafeEqual(
@@ -58,7 +58,10 @@ export function receive(q: Queue, event: string, body: Buffer, signature: string
       createHmac("sha256", key).update(body).digest(),
     ),
   );
-  const data = object(JSON.parse(body.toString("utf8")));
+  return object(JSON.parse(body.toString("utf8")));
+}
+export function receive(q: Queue, event: string, body: Buffer, signature: string, key: string) {
+  const data = verifyDelivery(body, signature, key);
   if (event === "ping") return;
   ok(object(data.installation).id === q.p.installation);
   if (event === "installation" && (data.action === "deleted" || data.action === "suspend")) {

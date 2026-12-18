@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { codex, vault } from "../codex.ts";
 import { acpEngine } from "../connectors/acp.ts";
 import { claudeCode } from "../connectors/claude-code.ts";
@@ -46,12 +46,12 @@ export async function installationToken(
   return mintAppToken(appId, p.installation, p.repoId, pem, permissions, request);
 }
 
-export async function gateway(q: Queue, current: () => boolean, env: NodeJS.ProcessEnv) {
+export function repositoryGateway(q: Queue, current: () => boolean, env: NodeJS.ProcessEnv) {
   const { p } = q;
   const port = Number(env.HEXYBOT_PORT ?? 8484),
     appId = Number(env.HEXYBOT_APP_ID),
     pem = env.HEXYBOT_PRIVATE_KEY,
-    secret = env.HEXYBOT_WEBHOOK_SECRET;
+    secret = env.HEXYBOT_WEBHOOK_SECRET ?? "";
   ok(
     positiveId(port) &&
       port < 65536 &&
@@ -195,104 +195,96 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
   }
   const panel =
     admin && password ? codexPanel(password, [...accounts.values()], current) : undefined;
-  const server = createServer(
-    { requestTimeout: 15000, headersTimeout: 10000 },
-    async (req, res) => {
-      const protectedPath = req.url?.startsWith("/operator");
-      const session = login && protectedPath ? await login.authorize(req, res) : undefined;
-      if (login && protectedPath && !session) return;
-      const authorization = session ? githubAdmin : req.headers.authorization;
-      if (panel && req.url === "/operator/codex") return panel.handle(req, res, session);
-      if (password && admin && req.method === "POST" && req.url === "/operator") {
-        try {
-          const host = origin ? new URL(origin).host : `127.0.0.1:${port}`;
-          ok(
-            req.headers.host === host &&
-              req.headers.origin === (origin ?? `http://${host}`) &&
-              req.headers["content-type"] === "application/x-www-form-urlencoded",
-          );
-          const parts: Buffer[] = [];
-          let length = 0;
-          for await (const part of req) {
-            length += part.length;
-            ok(length <= 8192);
-            parts.push(part);
-          }
-          ok(current());
-          operator(
-            q,
-            session?.id ?? password,
-            authorization,
-            new URLSearchParams(Buffer.concat(parts).toString()),
-          );
-          res.writeHead(303, { Location: "/operator", "Cache-Control": "no-store" }).end();
-        } catch {
-          res.writeHead(403).end();
-        }
-        return;
-      }
-      if (password && req.method === "GET" && req.url === "/operator" && current()) {
-        const html = dashboard(q, session?.id ?? password, authorization, {
-          admin,
-          price,
-          codex: !!panel,
-        });
-        res.setHeader("Cache-Control", "no-store");
-        if (!html) res.writeHead(401, { "WWW-Authenticate": 'Basic realm="HexyBot"' }).end();
-        else
-          res
-            .writeHead(200, {
-              "Content-Type": "text/html; charset=utf-8",
-              "Content-Security-Policy":
-                "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-            })
-            .end(html);
-        return;
-      }
-      const peer = req.url === "/dispatch" && p.acceptDispatch?.length;
-      if (req.method !== "POST" || (!peer && req.url !== "/github")) {
-        res.writeHead(404).end();
-        return;
-      }
+  async function handle(req: IncomingMessage, res: ServerResponse) {
+    const protectedPath = req.url?.startsWith("/operator");
+    const session = login && protectedPath ? await login.authorize(req, res) : undefined;
+    if (login && protectedPath && !session) return;
+    const authorization = session ? githubAdmin : req.headers.authorization;
+    if (panel && req.url === "/operator/codex") return panel.handle(req, res, session);
+    if (password && admin && req.method === "POST" && req.url === "/operator") {
       try {
+        const host = origin ? new URL(origin).host : `127.0.0.1:${port}`;
+        ok(
+          req.headers.host === host &&
+            req.headers.origin === (origin ?? `http://${host}`) &&
+            req.headers["content-type"] === "application/x-www-form-urlencoded",
+        );
         const parts: Buffer[] = [];
         let length = 0;
-        for await (const chunk of req) {
-          length += chunk.length;
-          ok(length <= (peer ? 2048 : 1048576));
-          parts.push(chunk);
+        for await (const part of req) {
+          length += part.length;
+          ok(length <= 8192);
+          parts.push(part);
         }
         ok(current());
-        if (peer)
-          await acceptDispatch(
-            q,
-            Buffer.concat(parts).toString(),
-            String(req.headers["x-hexybot-signature"]),
-            env,
-            () => initial.token("read"),
-            fetch,
-            current,
-          );
-        else
-          receive(
-            q,
-            String(req.headers["x-github-event"]),
-            Buffer.concat(parts),
-            String(req.headers["x-hub-signature-256"]),
-            secret,
-          );
-        res.writeHead(202).end();
-        drain();
+        operator(
+          q,
+          session?.id ?? password,
+          authorization,
+          new URLSearchParams(Buffer.concat(parts).toString()),
+        );
+        res.writeHead(303, { Location: "/operator", "Cache-Control": "no-store" }).end();
       } catch {
-        res.writeHead(400).end();
+        res.writeHead(403).end();
       }
-    },
-  );
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(port, bind, resolve);
-  });
-  console.log(`HexyBot listening on ${bind}:${port}/github`);
+      return;
+    }
+    if (password && req.method === "GET" && req.url === "/operator" && current()) {
+      const html = dashboard(q, session?.id ?? password, authorization, {
+        admin,
+        price,
+        codex: !!panel,
+      });
+      res.setHeader("Cache-Control", "no-store");
+      if (!html) res.writeHead(401, { "WWW-Authenticate": 'Basic realm="HexyBot"' }).end();
+      else
+        res
+          .writeHead(200, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Security-Policy":
+              "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+          })
+          .end(html);
+      return;
+    }
+    const peer = req.url === "/dispatch" && p.acceptDispatch?.length;
+    if (req.method !== "POST" || (!peer && req.url !== "/github")) {
+      res.writeHead(404).end();
+      return;
+    }
+    try {
+      const parts: Buffer[] = [];
+      let length = 0;
+      for await (const chunk of req) {
+        length += chunk.length;
+        ok(length <= (peer ? 2048 : 1048576));
+        parts.push(chunk);
+      }
+      ok(current());
+      if (peer)
+        await acceptDispatch(
+          q,
+          Buffer.concat(parts).toString(),
+          String(req.headers["x-hexybot-signature"]),
+          env,
+          () => initial.token("read"),
+          fetch,
+          current,
+        );
+      else
+        receive(
+          q,
+          String(req.headers["x-github-event"]),
+          Buffer.concat(parts),
+          String(req.headers["x-hub-signature-256"]),
+          secret,
+        );
+      res.writeHead(202).end();
+      drain();
+    } catch {
+      res.writeHead(400).end();
+    }
+  }
   let tracking: Promise<void> | undefined;
   const refresh = () => {
     if (!p.linked || tracking || stopping || !current() || q.stopped()) return;
@@ -305,22 +297,58 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
         tracking = undefined;
       });
   };
-  const poll = setInterval(refresh, 300000);
-  void refresh();
-  const tick = setInterval(drain, 5000);
-  drain();
-  await new Promise<void>((resolve) => {
-    const halt = () => {
+  let poll: NodeJS.Timeout | undefined, tick: NodeJS.Timeout | undefined;
+  return {
+    handle,
+    port,
+    bind,
+    drain,
+    start() {
+      poll = setInterval(refresh, 300000);
+      void refresh();
+      tick = setInterval(drain, 5000);
+      drain();
+    },
+    async stop() {
       stopping = true;
       clearInterval(tick);
       clearInterval(poll);
       panel?.close();
-      server.close(() => resolve());
+      await Promise.all([...active, tracking]);
+    },
+  };
+}
+
+export async function serve(server: Server, sites: ReturnType<typeof repositoryGateway>[]) {
+  const first = sites[0];
+  ok(first);
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(first.port, first.bind, resolve);
+  });
+  console.log(
+    `HexyBot listening on ${first.bind}:${first.port}/github for ${sites.length} repositories`,
+  );
+  for (const site of sites) site.start();
+  await new Promise<void>((resolve) => {
+    const halt = () => {
+      process.off("SIGINT", halt);
+      process.off("SIGTERM", halt);
+      resolve();
     };
     process.once("SIGINT", halt);
     process.once("SIGTERM", halt);
   });
-  await Promise.all([...active, tracking]);
+}
+
+export async function gateway(q: Queue, current: () => boolean, env: NodeJS.ProcessEnv) {
+  const site = repositoryGateway(q, current, env);
+  const server = createServer({ requestTimeout: 15000, headersTimeout: 10000 }, site.handle);
+  try {
+    await serve(server, [site]);
+  } finally {
+    await Promise.all([site.stop(), new Promise<void>((resolve) => server.close(() => resolve()))]);
+  }
 }
 
 export function gatewayEngine(
