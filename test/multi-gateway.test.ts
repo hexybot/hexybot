@@ -257,13 +257,22 @@ test("cold queues see CLI changes and wake for deferred jobs without reopening o
   group.pool.evict(Infinity);
   assert.equal(due(), false);
   assert.equal(group.pool.size, 0);
+  assert.equal(due("plans"), false);
+  assert.equal(due("linked"), false);
+  q.db.prepare("INSERT INTO plans VALUES(?,?,?,?)").run(q.p.tenant, q.p.revision, 7, '{"issue":7}');
+  assert.equal(due("plans"), true);
+  assert.equal(due(), false);
   const later = Date.now() + 60000;
+  q.db.prepare("INSERT INTO polling VALUES(?,?,?,?,0,1)").run(q.p.tenant, q.p.revision, 7, later);
+  assert.equal(due("plans"), false);
   q.db
     .prepare("INSERT INTO work VALUES(?,?,?,?,'{}','queued',0,'',?,0)")
     .run(q.p.tenant, "pending", "triage", q.p.revision, later);
   assert.equal(due(), false);
+  assert.equal(due("linked"), true);
   t.mock.timers.enable({ apis: ["Date"], now: later + 1 });
   assert.equal(due(), true);
+  assert.equal(due("plans"), true);
   q.stop();
   assert.equal(due(), false);
 });

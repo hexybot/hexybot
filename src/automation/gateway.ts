@@ -56,7 +56,7 @@ export function repositoryGateway(
   shared?: {
     run: ReturnType<typeof jobSlots>;
     login?: ReturnType<typeof githubLogin>;
-    due: () => boolean;
+    due: (kind?: "plans") => boolean;
   },
 ) {
   const { p } = q;
@@ -347,7 +347,7 @@ export function repositoryGateway(
       }, 250);
   };
   const refresh = () => {
-    if (stopping) return;
+    if (stopping || (shared && !shared.due("plans"))) return;
     if (tracking) {
       again = true;
       return;

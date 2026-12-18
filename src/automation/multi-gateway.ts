@@ -83,7 +83,12 @@ export function multiGateway(
   const hosts = new Map<string, ReturnType<typeof repositoryGateway>>();
   const records = new Map<
     string,
-    { q: Queue; current: () => boolean; site: ReturnType<typeof repositoryGateway> }
+    {
+      q: Queue;
+      current: () => boolean;
+      hasLinks: () => boolean;
+      site: ReturnType<typeof repositoryGateway>;
+    }
   >();
   try {
     for (const file of files) {
@@ -109,13 +114,14 @@ export function multiGateway(
       const q = new Queue(database, p, env.HEXYBOT_STATE_SECRET ?? "", pool);
       queues.push(q);
       const useShared = login && origin === env.HEXYBOT_DASHBOARD_ORIGIN;
+      const due = wakeQueue(q, database);
       const site = repositoryGateway(q, current, env, {
         run,
         login: useShared ? login : undefined,
-        due: wakeQueue(q, database),
+        due,
       });
       sites.push(site);
-      records.set(p.tenant, { q, current, site });
+      records.set(p.tenant, { q, current, site, hasLinks: () => due("linked") });
       if (useShared) shared.set(p.repoId, site);
       else if (env.HEXYBOT_DASHBOARD_ORIGIN) {
         const host = new URL(env.HEXYBOT_DASHBOARD_ORIGIN).host;
@@ -210,7 +216,7 @@ export function multiGateway(
           }
           if (!broadcast) {
             for (const other of records.values()) {
-              if (targets.includes(other) || !other.current()) continue;
+              if (targets.includes(other) || !other.hasLinks() || !other.current()) continue;
               if (hint(other.q, event, payload)) other.site.signal();
             }
           }

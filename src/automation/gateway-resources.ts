@@ -77,10 +77,14 @@ export function wakeQueue(q: Queue, file: string) {
   function stamp() {
     const main = statSync(file, { bigint: true });
     const wal = statSync(`${file}-wal`, { bigint: true, throwIfNoEntry: false });
-    return `${main.mtimeNs}:${wal?.size ? wal.mtimeNs : ""}`;
+    return `${main.mtimeNs}:${wal?.size ? `${wal.mtimeNs}:${wal.size}` : ""}`;
   }
-  let previous = "";
-  let next = Infinity;
+  let previous = "",
+    linkedPlans = false;
+  let next = Infinity,
+    nextPlan = Infinity;
+  const linked = q.p.linked;
+  const configured = Array.isArray(linked) ? linked : linked ? [linked] : [];
   function scan() {
     const before = stamp();
     const row = q.db
@@ -88,14 +92,27 @@ export function wakeQueue(q: Queue, file: string) {
         "SELECT min(until) AS due FROM work WHERE tenant=? AND (status='running' OR (status='queued' AND revision=?))",
       )
       .get(q.p.tenant, q.p.revision);
-    next = row?.due == null || q.stopped() ? Infinity : Number(row.due);
+    const paused = q.stopped();
+    next = row?.due == null || paused ? Infinity : Number(row.due);
+    const stored = q.db
+      .prepare(`SELECT count(*) AS total,min(CASE WHEN archived IS NULL OR archived=0 THEN coalesce(next,0) END) AS due FROM plans LEFT JOIN polling USING(tenant,revision,issue)
+      WHERE tenant=? AND revision=?`)
+      .get(q.p.tenant, q.p.revision);
+    linkedPlans = !paused && (configured.length > 0 || Number(stored?.total) > 0);
+    nextPlan = Number(stored?.due ?? Infinity);
+    for (const plan of configured) {
+      const state = q.snapshot(plan.issue);
+      if (!state.archived) nextPlan = Math.min(nextPlan, state.nextAt);
+    }
+    if (paused) nextPlan = Infinity;
     previous = before;
   }
   scan();
-  return () => {
+  return (kind?: "plans" | "linked") => {
     try {
       if (previous !== stamp()) scan();
-      return next <= Date.now();
+      if (kind === "linked") return linkedPlans;
+      return (kind === "plans" ? nextPlan : next) <= Date.now();
     } catch {
       console.error("Could not inspect repository queue. Will retry.");
       return false;
