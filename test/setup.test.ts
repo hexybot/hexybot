@@ -27,9 +27,17 @@ test("local onboarding creates disabled policies and scopes the Actions setup to
   assert.match(html, /\["23\/701"\]/);
   assert.match(html, /octo\/project\/settings\/environments/);
   assert.doesNotMatch(html, /policy.json/);
-  data.set("repo", "octo/project<script>");
-  assert.throws(() => starterPolicy(data));
-  assert.doesNotMatch(setupPage(data), /<script>/);
+  for (const invalid of [
+    "octo/project<script>",
+    "octo/project<SCRIPT>",
+    "octo/project<ScRiPt src=x>",
+  ]) {
+    data.set("repo", invalid);
+    assert.throws(() => starterPolicy(data));
+    const rejected = setupPage(data);
+    assert.match(rejected, /No settings were applied/);
+    assert.ok(!rejected.toLowerCase().includes("octo/project"));
+  }
 });
 
 test("an optional CLI lookup fills numeric IDs and flags private repository limits", async () => {
