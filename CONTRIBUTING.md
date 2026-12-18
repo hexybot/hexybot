@@ -46,12 +46,12 @@ In review, point to the code or a reproducible example. Explain the impact, dist
 
 ## Finish a task
 
-A repository change is done when it has merged into `main` and the task branches are cleaned up.
+A repository change is done when it has merged into the target repository’s `main` and any unused task branches are cleaned up.
 
 1. Follow the PR through review and CI. Fix failures, resolve feedback and rerun the affected checks. If a required approval or permission is missing, report the blocker and keep the task open.
-2. Merge when authorized and required checks and reviews pass. Confirm GitHub shows the PR as merged, fetch `origin/main` and verify it contains the merge result.
-3. Check for uncommitted work, newer commits and dependent PRs. Remove the task’s clean temporary worktree and delete its local and remote branches. Preserve branches still in use by another contributor or session.
-4. Confirm no open PRs or unused branches remain for the task. Share the PR link, merge commit, check results and any remaining risks.
+2. Merge when authorized and required checks and reviews pass. Confirm GitHub shows the PR as merged. Use `git remote -v` to find the target repository. For a fork, `origin` usually points to your own copy. Run `git fetch <target-remote-or-url> refs/heads/main`, then `git merge-base --is-ancestor <merge-result-sha> FETCH_HEAD` with the resulting commit from GitHub. Proceed only if both commands succeed.
+3. Compare both local and remote branch tips with the PR head at merge time. Keep branches and worktrees with uncommitted changes or new unmerged commits until that work is merged, transferred or explicitly discarded by its owner. Preserve any branch or worktree another session or contributor is using. Keep branches targeted by open PRs until those PRs close or you verify their new bases.
+4. Remove the task’s clean, unused temporary worktree and delete only its verified, unused local and remote branches. Confirm no open PRs or unused branches remain for the task. Report the PR link, merge commit, checks, risks and the reason for any retained branch.
 
 ## Local commands
 
