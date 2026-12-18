@@ -7,6 +7,7 @@ import type { Engine } from "../review.ts";
 import { checkTransientStatus } from "../transient.ts";
 import { inspectContext, selectContext } from "./context.ts";
 import { BuildFailure, RegressionObserved, type Verify } from "./sandbox.ts";
+import { isLock, type Solver, solve } from "./solver.ts";
 import {
   type File,
   gitHash,
@@ -26,6 +27,8 @@ import {
 export type Stage =
   "reviewing" | "baseline" | "generating" | "verifying" | "revising" | "publishing";
 export type Options = {
+  batches?: string[][];
+  solver?: Solver;
   verifyCandidate?: (
     original: ReadonlyMap<string, File>,
     candidate: ReadonlyMap<string, File>,
@@ -138,7 +141,10 @@ function approvedPaths(options: Options): Set<string> {
   );
   requireValue(shaPattern.test(base) && /^[a-f0-9]{1,64}(?![\s\S])/.test(taskId));
   requireValue(
-    goal.trim().length > 0 && goal.length <= 4000 && paths.length > 0 && paths.length <= 20,
+    goal.trim().length > 0 &&
+      goal.length <= 4000 &&
+      paths.length > 0 &&
+      paths.length <= (options.batches ? maxFiles : 20),
   );
   requireValue(
     /^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}(?![\s\S])/.test(image) && image.length <= 300,
@@ -255,6 +261,7 @@ async function generate(
   allowed: Set<string>,
   rejected?: string,
   concerns?: string[],
+  contextTree = base,
 ) {
   const files = [...allowed].map((path) => {
     const file = base.get(path);
@@ -263,7 +270,7 @@ async function generate(
     return { path, before: file.sha, content: checkedText(file, options.token) };
   });
   const context = options.contextPaths
-    ? selectContext(base, options.contextPaths, allowed, options.goal).map((file) => ({
+    ? selectContext(contextTree, options.contextPaths, allowed, options.goal).map((file) => ({
         ...file,
         content: checkCredentials(file.content, options.token),
       }))
@@ -382,6 +389,7 @@ function changes(
   token: string,
   create: string[] = [],
   remove: string[] = [],
+  locks: string[] = [],
 ) {
   const visible = [...candidate.values()].filter((f) => !f.excluded);
   requireValue(visible.length > 0 && visible.length <= maxFiles);
@@ -407,10 +415,9 @@ function changes(
       prior ? prior.mode === file.mode : create.includes(path) && file.mode === "100644",
     );
     if (file.sha === prior?.sha) continue;
+    const limit = locks.includes(path) && isLock(path) ? 2 * 1024 * 1024 : 32768;
     requireValue(
-      allowed.has(path) &&
-        file.bytes.length <= 32 * 1024 &&
-        (!prior || prior.bytes.length <= 32 * 1024),
+      allowed.has(path) && file.bytes.length <= limit && (!prior || prior.bytes.length <= limit),
     );
     if (prior) checkedText(prior, token);
     requireValue(checkedText(file, token).trim().length > 0);
@@ -519,6 +526,9 @@ export async function runDraft(
   input: Options,
   verify: Verify,
 ): Promise<{ url: string; tree: string }> {
+  return (await prepareDraft(input, verify)).publish();
+}
+export async function prepareDraft(input: Options, verify: Verify) {
   const options = {
     ...input,
     paths: [...input.paths],
@@ -534,6 +544,28 @@ export async function runDraft(
     await options.authorize();
   }
   const allowed = approvedPaths(options);
+  const { batches, solver } = options;
+  if (solver)
+    requireValue(
+      batches &&
+        solver.locks.length &&
+        solver.locks.every(isLock) &&
+        solver.command.length &&
+        solver.command.every((a) => typeof a === "string" && a.length && a.length <= 1024),
+    );
+  if (batches) {
+    const union = [...batches.flat(), ...(solver?.locks ?? [])];
+    requireValue(
+      !options.checkpoint &&
+        !options.reviewers &&
+        !options.parent &&
+        batches.length &&
+        batches.every((g) => Array.isArray(g) && g.length && g.length <= 20) &&
+        union.length === allowed.size &&
+        new Set(union).size === allowed.size &&
+        union.every((p) => allowed.has(p)),
+    );
+  }
   requireValue(
     options.additionalChecks.length <= 3 &&
       options.additionalChecks.every(
@@ -665,6 +697,38 @@ export async function runDraft(
   const revisions = options.revisions ?? 0;
   requireValue(Number.isSafeInteger(revisions) && revisions >= 0 && revisions <= 2);
   if (!existing) options.progress?.("generating");
+  async function propose(rejected?: string, concerns?: string[]) {
+    if (!batches) return generate(options, baseline, allowed, rejected, concerns);
+    const previous: string[] = rejected ? JSON.parse(rejected) : [];
+    const answers: string[] = [];
+    let candidate = new Map(baseline);
+    for (const [i, group] of batches.entries()) {
+      const local = {
+        ...options,
+        deletePaths: options.deletePaths?.filter((p) => group.includes(p)),
+        createPaths: options.createPaths?.filter((p) => group.includes(p)),
+      };
+      const part = await generate(
+        local,
+        baseline,
+        new Set(group),
+        previous[i],
+        concerns,
+        candidate,
+      );
+      answers.push(part.answer);
+      for (const path of group) {
+        const file = part.candidate.get(path);
+        if (file) candidate.set(path, file);
+        else candidate.delete(path);
+      }
+    }
+    if (solver) {
+      await authorize();
+      candidate = await solve(candidate, solver, image, signal, token);
+    }
+    return { answer: JSON.stringify(answers), candidate, data: "" };
+  }
   let attempt = existing
     ? {
         candidate: await loadTree(
@@ -675,10 +739,31 @@ export async function runDraft(
         answer: "",
         data: "",
       }
-    : await generate(options, baseline, allowed);
-  if (existing) await readFiles(api, attempt.candidate);
+    : await propose();
+  if (existing) {
+    await readFiles(api, attempt.candidate);
+    if (solver) {
+      await authorize();
+      const source = new Map(attempt.candidate);
+      for (const path of solver.locks) {
+        const prior = baseline.get(path);
+        requireValue(prior);
+        source.set(path, prior);
+      }
+      const resolved = await solve(source, solver, image, signal, token);
+      requireValue(treeHash(resolved.values()) === treeHash(attempt.candidate.values()));
+    }
+  }
   for (let n = 0; ; n++) {
-    changes(baseline, attempt.candidate, allowed, token, options.createPaths, options.deletePaths);
+    changes(
+      baseline,
+      attempt.candidate,
+      allowed,
+      token,
+      options.createPaths,
+      options.deletePaths,
+      solver?.locks,
+    );
     options.verifyCandidate?.(baseline, attempt.candidate);
     const concerns: string[] = [];
     let failed = false;
@@ -725,7 +810,7 @@ export async function runDraft(
     if (existing || n >= revisions) throw new RegressionObserved();
     await requireFresh(api, target, base, primary);
     options.progress?.("revising");
-    attempt = await generate(options, baseline, allowed, attempt.answer, concerns);
+    attempt = await propose(attempt.answer, concerns);
   }
   const { candidate } = attempt;
   const patch = changes(
@@ -735,79 +820,86 @@ export async function runDraft(
     token,
     options.createPaths,
     options.deletePaths,
+    solver?.locks,
   );
   const tree = treeHash(candidate.values());
+  const publish = async () => {
+    requireValue(treeHash(candidate.values()) === tree);
+    for (const f of candidate.values())
+      if (!f.excluded) requireValue(gitHash("blob", f.bytes) === f.sha);
 
-  await requireFresh(api, target, base, primary);
-  options.progress?.("publishing");
-  if (options.parent?.update) {
-    requireValue(
-      !existing &&
-        !takeover &&
-        /^hexybot\/draft-[a-f0-9]{32}$/.test(target) &&
-        patch.edits.every((file) => file.mode === "100644"),
-    );
-    const input = {
-      branch: { repositoryNameWithOwner: repo, branchName: target },
-      expectedHeadOid: base,
-      message: { headline: marker },
-      fileChanges: {
-        additions: patch.edits.map((file) => ({
-          path: file.path,
-          contents: file.bytes.toString("base64"),
-        })),
-      },
-    };
-    await authorize();
-    signal.throwIfAborted();
-    const response = await (options.request ?? fetch)("https://api.github.com/graphql", {
-      method: "POST",
-      redirect: "error",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
-      headers: {
-        Authorization: `Bearer ${options.gitWriteToken ?? token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        query:
-          "mutation Update($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { tree { oid } } } }",
-        variables: { input },
-      }),
-    });
-    requireValue(response.ok);
-    const result = await response.json();
-    requireValue(!result.errors && result.data?.createCommitOnBranch?.commit?.tree?.oid === tree);
-    return { url: `https://github.com/${repo}/pull/${options.parent.pr}`, tree };
-  }
-  let commit = existing;
-  if (!commit) {
-    commit = await publishCommit(api, base, baseTree, tree, patch, marker);
     await requireFresh(api, target, base, primary);
-    await authorize();
-    options.recordCommit?.(commit);
-    options.checkpoint?.publishing();
-    const created = await api("/git/refs", { ref: `refs/heads/${branch}`, sha: commit }, 422);
-    if (!created) {
-      const winner = await readRef(api, branch);
-      requireValue(winner && (await commitTree(api, winner, base, marker)) === tree);
-      commit = winner;
+    options.progress?.("publishing");
+    if (options.parent?.update) {
+      requireValue(
+        !existing &&
+          !takeover &&
+          /^hexybot\/draft-[a-f0-9]{32}$/.test(target) &&
+          patch.edits.every((file) => file.mode === "100644"),
+      );
+      const input = {
+        branch: { repositoryNameWithOwner: repo, branchName: target },
+        expectedHeadOid: base,
+        message: { headline: marker },
+        fileChanges: {
+          additions: patch.edits.map((file) => ({
+            path: file.path,
+            contents: file.bytes.toString("base64"),
+          })),
+        },
+      };
+      await authorize();
+      signal.throwIfAborted();
+      const response = await (options.request ?? fetch)("https://api.github.com/graphql", {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+        headers: {
+          Authorization: `Bearer ${options.gitWriteToken ?? token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          query:
+            "mutation Update($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { tree { oid } } } }",
+          variables: { input },
+        }),
+      });
+      requireValue(response.ok);
+      const result = await response.json();
+      requireValue(!result.errors && result.data?.createCommitOnBranch?.commit?.tree?.oid === tree);
+      return { url: `https://github.com/${repo}/pull/${options.parent.pr}`, tree };
     }
-  }
-  requireValue((await readRef(api, branch)) === commit);
-  const summary = [
-    ...patch.edits.map(
-      (file) => `- ${baseline.has(file.path) ? "Updated" : "Created"} \`${file.path}\``,
-    ),
-    ...patch.deleted.map((file) => `- Removed \`${file.path}\``),
-  ]
-    .sort()
-    .join("\n");
-  const before = options.repairBaseline
-    ? "Baseline reproduced the approved regression."
-    : "Baseline passed.";
-  const body = `${marker}\n\nVerified tree \`${tree}\` against \`${base}\`.\n\n${summary}\n\n${before} Candidate passed the configured check.${options.regression ? " Regression probe passed." : ""}\n\nReview the diff and required CI before merging.`;
-  const url = await publishPull(api, repo, branch, target, commit, marker, base, primary, body);
-  return { url, tree };
+    let commit = existing;
+    if (!commit) {
+      commit = await publishCommit(api, base, baseTree, tree, patch, marker);
+      await requireFresh(api, target, base, primary);
+      await authorize();
+      options.recordCommit?.(commit);
+      options.checkpoint?.publishing();
+      const created = await api("/git/refs", { ref: `refs/heads/${branch}`, sha: commit }, 422);
+      if (!created) {
+        const winner = await readRef(api, branch);
+        requireValue(winner && (await commitTree(api, winner, base, marker)) === tree);
+        commit = winner;
+      }
+    }
+    requireValue((await readRef(api, branch)) === commit);
+    const summary = [
+      ...patch.edits.map(
+        (file) => `- ${baseline.has(file.path) ? "Updated" : "Created"} \`${file.path}\``,
+      ),
+      ...patch.deleted.map((file) => `- Removed \`${file.path}\``),
+    ]
+      .sort()
+      .join("\n");
+    const before = options.repairBaseline
+      ? "Baseline reproduced the approved regression."
+      : "Baseline passed.";
+    const body = `${marker}\n\nVerified tree \`${tree}\` against \`${base}\`.\n\n${summary}\n\n${before} Candidate passed the configured check.${options.regression ? " Regression probe passed." : ""}\n\nReview the diff and required CI before merging.`;
+    const url = await publishPull(api, repo, branch, target, commit, marker, base, primary, body);
+    return { url, tree };
+  };
+  return { tree, files: candidate as ReadonlyMap<string, File>, publish };
 }
 
 // Read only the pinned default tree. No model, patch or write credentials.
