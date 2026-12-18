@@ -61,6 +61,7 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
     notification: env.HEXYBOT_NOTIFY_URL,
     engine,
     draftEngine,
+    workerEngines: p.draftWorkers?.map(makeEngine),
     token: (scope: "read" | "comment" | "draft" | "ci" | "dependencies") =>
       installationToken(p, scope, appId, pem),
   };

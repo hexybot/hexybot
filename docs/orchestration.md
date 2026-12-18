@@ -142,3 +142,20 @@ other integrations listed in the [installation schema](../schema/installation.js
 Codex device login remains a separate local option. Providers that need ambient
 cloud credentials, local accounts or runtime model discovery require a separate
 integration. Exact available models come from the pinned SDK catalog.
+
+## Gateway team recovery
+
+In a gateway installation policy set `routes.draft` to the lead profile and
+`draftWorkers` to one or two other profile names, for example `["edge"]`.
+These names come from the policy's own `profiles`. GitHub-hosted workflows
+use the separate orchestration variable described above. Set the gateway
+daily call limit high enough for triage, both lead calls and each specialist.
+
+The SQLite queue stores the validated assignment list and completed notes
+privately. After an interrupted call, retry reuses matching work. A change
+to the input, instructions or roster prevents reuse. Each new provider call
+rechecks authorization and consumes a reservation. A failed worker does not
+discard another worker's successful response. Use the admin restart command
+to clear both notes and the patch before publication. Completion, cancellation
+and tenant deletion remove saved notes. Protect the database and backups as
+source code. Schema version 3 requires a matching gateway binary.

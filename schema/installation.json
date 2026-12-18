@@ -166,6 +166,13 @@
         }
       }
     },
+    "draftWorkers": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,30}$" },
+      "minItems": 1,
+      "maxItems": 2,
+      "uniqueItems": true
+    },
     "routes": {
       "type": "object",
       "additionalProperties": false,

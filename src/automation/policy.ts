@@ -29,6 +29,7 @@ export function policy(input: unknown) {
     "maxCalls",
     "enabled",
     "profiles",
+    "draftWorkers",
     "routes",
     "provider",
     "model",
@@ -142,11 +143,30 @@ export function policy(input: unknown) {
     triage: select(profiles, routes.triage),
     draft: select(profiles, routes.draft),
   };
+  const names = c.draftWorkers;
+  if (names !== undefined)
+    ok(
+      mode !== "triage" &&
+        Array.isArray(names) &&
+        names.length >= 1 &&
+        names.length <= 2 &&
+        maxCalls >= names.length + 2 &&
+        new Set([...names, selected.draft.profile]).size === names.length + 1,
+    );
+  const draftWorkers = names?.map((name: unknown) => select(profiles, name));
   const revision = digest(
-    selected.triage.profile === "default" && selected.draft.profile === "default"
-      ? result
-      : { ...result, routes: selected },
+    draftWorkers
+      ? { ...result, routes: selected, draftWorkers }
+      : selected.triage.profile === "default" && selected.draft.profile === "default"
+        ? result
+        : { ...result, routes: selected },
   );
-  return { ...result, routes: selected, tenant: `${installation}/${repoId}`, revision };
+  return {
+    ...result,
+    draftWorkers,
+    routes: selected,
+    tenant: `${installation}/${repoId}`,
+    revision,
+  };
 }
 export type Policy = ReturnType<typeof policy>;

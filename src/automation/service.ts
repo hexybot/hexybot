@@ -5,6 +5,7 @@ import { verifyCodeOwner } from "../github/codeowners.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "../github/rest.ts";
 import { investigate, upstreamPatch } from "../maintenance/index.ts";
 import type { Engine } from "../review.ts";
+import { teamEngine } from "../teams.ts";
 import { checkTransientStatus, TransientRequestError } from "../transient.ts";
 import type { Job, Queue } from "./queue.ts";
 
@@ -13,6 +14,7 @@ type Deps = {
   appId: number;
   engine: Engine;
   draftEngine?: Engine;
+  workerEngines?: Engine[];
   notification?: string;
   request?: typeof fetch;
   publish?: typeof draft;
@@ -268,17 +270,34 @@ async function execute(q: Queue, job: Job, deps: Deps) {
         goal,
       ),
   );
-  const engine: Engine = async (system, data, signal) => {
-    await recheck();
-    q.reserve(job);
-    const run = job.kind === "draft" ? (deps.draftEngine ?? deps.engine) : deps.engine;
-    return run(system, data, signal);
-  };
+  const metered =
+    (run: Engine): Engine =>
+    async (system, data, signal) => {
+      await recheck();
+      signal.throwIfAborted();
+      q.reserve(job);
+      return run(system, data, signal);
+    };
+  const engine = metered(deps.engine);
   const notices = (status: string) =>
     p.notify === "none" ? [] : [{ kind: "notify", payload: { task: job.id, status } }];
   const common = { number, base, version: input.version, actor: input.actor };
   if (job.kind === "draft") {
     ok(input.actor && p.mode !== "triage");
+    const lead = metered(deps.draftEngine ?? deps.engine);
+    const team = p.draftWorkers
+      ? teamEngine(
+          [p.routes.draft, ...p.draftWorkers],
+          (member) => {
+            if (member === p.routes.draft) return lead;
+            const worker = deps.workerEngines?.[p.draftWorkers?.indexOf(member) ?? -1];
+            ok(worker);
+            return metered(worker);
+          },
+          "draft",
+          q.teamSteps(job),
+        )
+      : lead;
     const result = await (deps.publish ?? draft)({
       repo: p.repo,
       base,
@@ -289,7 +308,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       check: p.check,
       token: await deps.token("draft"),
       authorize: recheck,
-      engine,
+      engine: team,
       signal: AbortSignal.timeout(600000),
       checkpoint: {
         restore: (key) => q.restore(job, key),

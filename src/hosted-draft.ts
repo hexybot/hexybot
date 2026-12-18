@@ -32,6 +32,7 @@ type Request = {
 
 export async function hostedDraft(input: Request) {
   const config = policy(input.policy);
+  ok(!config.draftWorkers);
   if (input.team)
     ok(
       input.team.mode === "team" &&

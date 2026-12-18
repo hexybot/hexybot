@@ -68,13 +68,26 @@ test("queues scope duplicates, reservations, leases and signed decisions across 
 import { createHmac } from "node:crypto";
 import { receive, work } from "../src/automation/service.ts";
 
-function setup(t: import("node:test").TestContext, mode = "approval", codeOwners = false) {
+function setup(
+  t: import("node:test").TestContext,
+  mode = "approval",
+  codeOwners = false,
+  team = false,
+) {
   const p = policy({
     ...config,
     mode,
     publicIntake: true,
     codeOwners,
-    maxCalls: 3,
+    maxCalls: team ? 5 : 3,
+    ...(team
+      ? {
+          draftWorkers: ["edge"],
+          profiles: {
+            edge: { provider: "command-code", model: "mock", secret: "HEXYBOT_MODEL_KEY" },
+          },
+        }
+      : {}),
     paths: ["src/math.js"],
     image: `node@sha256:${"a".repeat(64)}`,
     check: ["node", "--test"],
@@ -166,8 +179,16 @@ function setup(t: import("node:test").TestContext, mode = "approval", codeOwners
       token: async () => "synthetic",
       engine: async () => JSON.stringify({ recommendation: calls.answer, message: calls.message }),
       notification: "https://notify.example/",
+      ...(team
+        ? {
+            draftEngine: async (system: string) =>
+              system.includes("Plan exactly") ? '{"assignments":["probe null"]}' : "final",
+            workerEngines: [async () => '{"note":"check null"}'],
+          }
+        : {}),
       publish: async (opts) => {
         await opts.authorize();
+        if (team) assert.equal(await opts.engine("draft", "{}", opts.signal), "final");
         calls.goal = opts.goal;
         calls.drafts++;
         return { tree: "c".repeat(40), url: "https://github.com/org/repo/pull/33" };
@@ -456,4 +477,69 @@ test("a restart cannot repeat or erase a possible GitHub publication", (t) => {
   assert.throws(() => q.restart(id));
   q.retry(id);
   assert.ok(q.claim());
+});
+
+import { teamEngine } from "../src/teams.ts";
+
+test("interrupted team resumes only unfinished specialists across processes and restart discards all notes", async (t) => {
+  const { q } = setup(t);
+  const id = q.enqueue("draft", { number: 42 }, "draft");
+  const profile = {
+    profile: "default",
+    provider: "command-code" as const,
+    model: "test",
+    secret: "HEXYBOT_MODEL_KEY",
+  };
+  const members = [profile, { ...profile, profile: "first" }, { ...profile, profile: "second" }];
+  const calls: string[] = [];
+  let fail = true;
+  const attempt = async (queue: Queue) => {
+    const job = queue.claim();
+    assert.ok(job);
+    const run = teamEngine(
+      members,
+      (m) => async (system) => {
+        calls.push(m.profile);
+        if (system.includes("Plan exactly"))
+          return '{"assignments":["check inputs","check outputs"]}';
+        if (m.profile === "second" && fail) throw Error("transient");
+        if (m.profile === "default") return "final";
+        return '{"note":"private advice"}';
+      },
+      "draft",
+      queue.teamSteps(job),
+    );
+    try {
+      return await run("edit", "{}", new AbortController().signal);
+    } finally {
+      queue.finish(job, "failed", job.payload);
+    }
+  };
+  await assert.rejects(attempt(q), /transient/);
+  assert.doesNotMatch(JSON.stringify(q.get(id)), /private advice/);
+  const fresh = new Queue(q.db.location() ?? "", q.p, "a".repeat(36));
+  try {
+    fresh.retry(id);
+    fail = false;
+    assert.equal(await attempt(fresh), "final");
+    assert.deepEqual(calls, ["default", "first", "second", "second", "default"]);
+    fresh.restart(id);
+    calls.length = 0;
+    assert.equal(await attempt(fresh), "final");
+    assert.deepEqual(calls, ["default", "first", "second", "default"]);
+    fresh.cancel(id);
+    assert.equal(fresh.db.prepare("SELECT count(*) n FROM team_steps").get()?.n, 0);
+  } finally {
+    fresh.close();
+  }
+});
+
+test("gateway team dispatch accounts for planner, worker and final lead separately", async (t) => {
+  const { q, calls, drain, send, comment } = setup(t, "automatic", false, true);
+  comment.body = "@hexybot fix";
+  send(true);
+  await drain();
+  assert.equal(calls.drafts, 1);
+  assert.equal(q.cost(), 4);
+  assert.equal(q.db.prepare("SELECT count(*) n FROM team_steps").get()?.n, 0);
 });

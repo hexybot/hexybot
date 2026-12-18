@@ -2,6 +2,7 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { digest } from "../core.ts";
 import { requireValue as ok } from "../github/rest.ts";
+import type { TeamSteps } from "../teams.ts";
 import type { Policy } from "./policy.ts";
 
 export type Job = {
@@ -25,7 +26,7 @@ export class Queue {
     this.p = p;
     this.secret = secret;
     const version = Number(this.db.prepare("PRAGMA user_version").get()?.user_version);
-    if (version > 2) {
+    if (version > 3) {
       this.close();
       throw new Error("Unsupported HexyBot database version.");
     }
@@ -35,7 +36,8 @@ export class Queue {
   CREATE TABLE IF NOT EXISTS stops(tenant TEXT PRIMARY KEY);
   CREATE INDEX IF NOT EXISTS ready ON work(tenant,revision,status,created);
   CREATE TABLE IF NOT EXISTS checkpoints(tenant TEXT, id TEXT, input TEXT, patch TEXT, publishing INTEGER NOT NULL DEFAULT 0, fresh INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(tenant,id));
-  PRAGMA user_version=2;`);
+  CREATE TABLE IF NOT EXISTS team_steps(tenant TEXT,id TEXT,slot INTEGER,input TEXT,value TEXT,PRIMARY KEY(tenant,id,slot));
+  PRAGMA user_version=3;`);
   }
   close() {
     this.db.close();
@@ -188,6 +190,7 @@ export class Queue {
       this.db
         .prepare("UPDATE work SET status=?,payload=?,until=0,lease='' WHERE tenant=? AND id=?")
         .run(status, JSON.stringify(payload), this.p.tenant, job.id);
+      if (status === "done" || status === "rejected") this.clearTeam(job.id);
       if (status === "done")
         this.db
           .prepare("DELETE FROM checkpoints WHERE tenant=? AND id=?")
@@ -220,14 +223,51 @@ export class Queue {
         .run(this.p.tenant, job.id);
     });
   }
+  private clearTeam(id: string) {
+    this.db.prepare("DELETE FROM team_steps WHERE tenant=? AND id=?").run(this.p.tenant, id);
+  }
+  teamSteps(job: Job): TeamSteps {
+    const scope = (slot: number, input: string) => {
+      this.guard(job);
+      ok(
+        job.kind === "draft" &&
+          Number.isInteger(slot) &&
+          slot >= 0 &&
+          slot <= 2 &&
+          /^[a-f0-9]{64}$/.test(input),
+      );
+      return [this.p.tenant, job.id, slot, input] as const;
+    };
+    return {
+      read: (slot, input) =>
+        this.tx(() => {
+          const row = this.db
+            .prepare("SELECT value FROM team_steps WHERE tenant=? AND id=? AND slot=? AND input=?")
+            .get(...scope(slot, input));
+          if (!row) return;
+          ok(typeof row.value === "string");
+          return row.value;
+        }),
+      save: (slot, input, value) =>
+        this.tx(() => {
+          ok(Buffer.byteLength(value) <= 16384);
+          this.db
+            .prepare("INSERT OR REPLACE INTO team_steps VALUES(?,?,?,?,?)")
+            .run(...scope(slot, input), value);
+        }),
+    };
+  }
   cancel(id: string) {
-    ok(
-      this.db
-        .prepare(
-          "UPDATE work SET status='cancelled',lease='',until=0 WHERE tenant=? AND id=? AND status IN ('waiting','queued','running','failed')",
-        )
-        .run(this.p.tenant, id).changes,
-    );
+    this.tx(() => {
+      ok(
+        this.db
+          .prepare(
+            "UPDATE work SET status='cancelled',lease='',until=0 WHERE tenant=? AND id=? AND status IN ('waiting','queued','running','failed')",
+          )
+          .run(this.p.tenant, id).changes,
+      );
+      this.clearTeam(id);
+    });
   }
   retry(id: string) {
     ok(
@@ -288,6 +328,7 @@ export class Queue {
   restart(id: string) {
     this.tx(() => {
       ok(this.checkpoint(id)?.publishing !== 1);
+      this.clearTeam(id);
       ok(
         this.db
           .prepare(
@@ -305,6 +346,7 @@ export class Queue {
   purge() {
     this.tx(() => {
       ok(this.stopped());
+      this.db.prepare("DELETE FROM team_steps WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM checkpoints WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM work WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM reservations WHERE tenant=?").run(this.p.tenant);

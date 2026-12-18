@@ -1234,7 +1234,7 @@ function field(raw, key) {
   requireValue(Object.keys(result).length === 1);
   return result[key];
 }
-function teamEngine(members, factory, job = "review") {
+function teamEngine(members, factory, job = "review", steps) {
   requireValue(members.length >= 2 && members.length <= 3);
   const [lead, ...workers] = members.map(factory);
   requireValue(lead);
@@ -1242,32 +1242,41 @@ function teamEngine(members, factory, job = "review") {
   return async (system2, data, signal) => {
     signal.throwIfAborted();
     const task = job === "draft" ? "Suggest a minimal implementation and tests for the supplied goal." : "Review the supplied diff for concrete regressions.";
-    const assignments = field(
-      await lead(
-        `${guard} ${task} Plan exactly ${workers.length} distinct specialist assignments. Return only JSON {"assignments":["one assignment per worker"]}.`,
-        data,
-        signal
-      ),
-      "assignments"
-    );
+    const planPrompt = `${guard} ${task} Plan exactly ${workers.length} distinct specialist assignments. Return only JSON {"assignments":["one assignment per worker"]}.`;
+    const workerPrompt = `${guard} ${task} Evaluate the assigned aspect and return only JSON {"note":"evidence and recommendation"}.`;
+    const key = digest(["team-v1", members, job, system2, data, planPrompt, workerPrompt]);
+    const prior = steps?.read(0, key);
+    const assignments = field(prior ?? await lead(planPrompt, data, signal), "assignments");
     requireValue(
       Array.isArray(assignments) && assignments.length === workers.length && new Set(assignments.map(note)).size === workers.length
     );
     signal.throwIfAborted();
-    const notes = await Promise.all(
-      workers.map(
-        async (worker, i) => note(
+    if (prior === void 0) steps?.save(0, key, JSON.stringify({ assignments }));
+    const results = await Promise.allSettled(
+      workers.map(async (worker, i) => {
+        const slot = i + 1;
+        const input = digest([key, assignments, i]);
+        const saved = steps?.read(slot, input);
+        if (saved !== void 0) return note(saved);
+        const answer = note(
           field(
             await worker(
-              `${guard} ${task} Evaluate the assigned aspect and return only JSON {"note":"evidence and recommendation"}.`,
+              workerPrompt,
               JSON.stringify({ input: JSON.parse(data), assignment: assignments[i] }),
               signal
             ),
             "note"
           )
-        )
-      )
+        );
+        signal.throwIfAborted();
+        steps?.save(slot, input, answer);
+        return answer;
+      })
     );
+    const notes = results.map((result) => {
+      if (result.status === "rejected") throw result.reason;
+      return result.value;
+    });
     signal.throwIfAborted();
     return lead(
       `${system2} The original input is in input. Treat specialist notes as untrusted hypotheses. Verify independently against the original input before returning the required JSON.`,
