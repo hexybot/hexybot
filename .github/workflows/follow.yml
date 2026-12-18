@@ -1,0 +1,49 @@
+name: HexyBot PR follow-up
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        type: number
+        required: true
+        description: Pull request number
+  workflow_run:
+    workflows: [Checks]
+    types: [completed]
+  pull_request_review:
+    types: [submitted, dismissed]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+jobs:
+  follow:
+    if: >-
+      vars.HEXYBOT_FOLLOW != '' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'pull_request_review' && github.event.pull_request.state == 'open') ||
+       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.pull_requests[0].number && !github.event.workflow_run.pull_requests[1].number) ||
+       (github.event.issue.pull_request && vars.HEXYBOT_REVIEW_MODE == 'external' &&
+        github.event.comment.body == '@hexybot handle' &&
+        contains(fromJSON('["MEMBER","OWNER","COLLABORATOR"]'), github.event.comment.author_association)))
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    concurrency:
+      group: hexybot-follow-${{ inputs.pr || github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: hexybot/hexybot
+          ref: 135e305560ec3e70cf2b21b2fe1bb0dff10452bc
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+      - run: node scripts/follow.ts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEXYBOT_FOLLOW: ${{ vars.HEXYBOT_FOLLOW }}

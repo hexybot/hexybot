@@ -59,8 +59,7 @@ can leave unreferenced Git objects or a task branch awaiting retry. This module
 does not schedule work or persist leases, decisions or receipts.
 
 Run the offline fixtures with `node --test test/drafts.test.ts`. They inject a
-synthetic engine, GitHub API and verifier. A live Docker run and disposable
-GitHub installation remain deployment checks.
+synthetic engine, GitHub API and verifier. The [public pilot](https://github.com/hexybot/hexybot/actions/runs/50295295744) ran Docker and published a draft through the installed App.
 
 ## Run a draft entirely on GitHub Actions
 
@@ -101,7 +100,7 @@ The smoke test uses no model key or write credentials.
 
 ## Public issue intake
 
-Install the issue intake workflow alongside hosted drafts. Set
+Install the [issue intake workflow](../examples/issue-intake.yml) alongside hosted drafts. Set
 `HEXYBOT_INTAKE=true` for human-authored issues. The workflow uses the GitHub
 workflow token and Node alone to classify form responses, add one missing
 `bug`, `enhancement` or `question` label and ask for missing details once on

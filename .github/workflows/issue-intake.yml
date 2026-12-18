@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: 9488254f3865c65969b01903a41f6f44e44a3369
+          ref: 135e305560ec3e70cf2b21b2fe1bb0dff10452bc
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -46,7 +46,7 @@ jobs:
       github.event.issue.state == 'open' &&
       (needs.tidy.outputs.repair == 'true' ||
        (github.event_name == 'issue_comment' && github.event.comment.user.type == 'User' &&
-        github.event.comment.body == '@hexybot approve' &&
+        (github.event.comment.body == '@hexybot approve' || startsWith(github.event.comment.body, '@hexybot approve ')) &&
         contains(fromJSON(vars.HEXYBOT_DRAFT_POLICY).owners, github.event.comment.user.id)))
     concurrency: hexybot-draft-${{ github.repository_id }}-${{ github.event_name == 'issues' && 'repair' || github.event.issue.number }}
     permissions:
@@ -58,7 +58,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: 9488254f3865c65969b01903a41f6f44e44a3369
+          ref: 135e305560ec3e70cf2b21b2fe1bb0dff10452bc
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -71,6 +71,8 @@ jobs:
           HEXYBOT_ISSUE: ${{ github.event.issue.number }}
           HEXYBOT_REPAIR: ${{ vars.HEXYBOT_REPAIR }}
           HEXYBOT_AUTO_BUGS: ${{ vars.HEXYBOT_AUTO_BUGS }}
+          HEXYBOT_APPROVALS: ${{ vars.HEXYBOT_APPROVALS }}
+          HEXYBOT_REACTIONS: ${{ vars.HEXYBOT_REACTIONS }}
           HEXYBOT_DRAFT_POLICY: ${{ vars.HEXYBOT_DRAFT_POLICY }}
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}

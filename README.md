@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="docs/gateway.md">Install the App</a> ·
-  <a href="docs/examples.md">See the workflows</a> ·
+  <a href="docs/scenarios.md">Choose a team setup</a> · <a href="docs/examples.md">See the workflows</a> ·
   <a href="ROADMAP.md">Roadmap</a> ·
   <a href="docs/configuration.md">Settings</a> ·
   <a href="CONTRIBUTING.md">Contribute</a>
@@ -53,7 +53,9 @@ On a same-repository PR targeting the default branch, a maintainer with write ac
 
 ## From an issue to a draft
 
-[Set up the GitHub App](docs/gateway.md) on your own server. Start with triage, then allow edits to a few specific files. No Actions runner stays busy while the bot waits for a decision.
+**GitHub Actions only.** Install [issue intake](examples/issue-intake.yml) and configure [verified drafts](docs/drafts.md#public-issue-intake). Anyone can file a feature request. HexyBot tidies the title, labels the issue and asks for missing details. An authorized owner can comment `@hexybot approve` to start a draft. A known regression with a matching source fingerprint can use a preapproved repair. Docker runs the configured checks before and after the edit. Inspect [a live draft](https://github.com/hexybot/hexybot/pull/4).
+
+**Optional gateway.** [Set up the GitHub App](docs/gateway.md) on your own server. Start with triage, then allow edits to a few specific files. No Actions runner stays busy while the bot waits for a decision.
 
 > **Contributor** · Clearing search brings the old results back.
 >

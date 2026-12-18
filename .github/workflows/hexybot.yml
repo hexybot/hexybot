@@ -7,6 +7,7 @@ on:
 permissions: {}
 
 env:
+  HEXYBOT_REACTIONS: ${{ vars.HEXYBOT_REACTIONS }}
   PROVIDER: ${{ vars.HEXYBOT_PROVIDER || 'command-code' }}
   HEXYBOT_REVIEW_PROFILES: ${{ vars.HEXYBOT_REVIEW_PROFILES }}
   MODEL: ${{ vars.HEXYBOT_MODEL }}
@@ -14,6 +15,8 @@ env:
 jobs:
   prepare:
     if: >-
+      vars.HEXYBOT_REVIEW_MODE != 'off' &&
+      (vars.HEXYBOT_REVIEW_MODE != 'external' || github.event.comment.body != '@hexybot handle') &&
       github.event.issue.pull_request &&
       github.event.comment.user.type == 'User' &&
       (github.event.comment.body == '@hexybot handle' ||
@@ -34,7 +37,7 @@ jobs:
       provider: ${{ steps.prepare.outputs.provider }}
     steps:
       - id: prepare
-        uses: hexybot/hexybot@190c52e2aa1dc91d704040cfa73c53e38edeca13
+        uses: hexybot/hexybot@135e305560ec3e70cf2b21b2fe1bb0dff10452bc
         with:
           phase: prepare
           provider: ${{ env.PROVIDER }}
@@ -51,7 +54,7 @@ jobs:
     steps:
       - id: reason
         if: "!startsWith(needs.prepare.outputs.provider, 'pi/')"
-        uses: hexybot/hexybot@190c52e2aa1dc91d704040cfa73c53e38edeca13
+        uses: hexybot/hexybot@135e305560ec3e70cf2b21b2fe1bb0dff10452bc
         with:
           phase: reason
           provider: ${{ env.PROVIDER }}
@@ -63,7 +66,7 @@ jobs:
         if: startsWith(needs.prepare.outputs.provider, 'pi/')
         with:
           repository: hexybot/hexybot
-          ref: 190c52e2aa1dc91d704040cfa73c53e38edeca13
+          ref: 135e305560ec3e70cf2b21b2fe1bb0dff10452bc
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: startsWith(needs.prepare.outputs.provider, 'pi/')
@@ -97,7 +100,7 @@ jobs:
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
-        uses: hexybot/hexybot@190c52e2aa1dc91d704040cfa73c53e38edeca13
+        uses: hexybot/hexybot@135e305560ec3e70cf2b21b2fe1bb0dff10452bc
         with:
           phase: publish
           provider: ${{ env.PROVIDER }}
@@ -126,7 +129,7 @@ jobs:
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
-        uses: hexybot/hexybot@190c52e2aa1dc91d704040cfa73c53e38edeca13
+        uses: hexybot/hexybot@135e305560ec3e70cf2b21b2fe1bb0dff10452bc
         with:
           phase: triage
           provider: ${{ env.PROVIDER }}
@@ -137,7 +140,7 @@ jobs:
         if: startsWith(env.PROVIDER, 'pi/')
         with:
           repository: hexybot/hexybot
-          ref: 190c52e2aa1dc91d704040cfa73c53e38edeca13
+          ref: 135e305560ec3e70cf2b21b2fe1bb0dff10452bc
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: startsWith(env.PROVIDER, 'pi/')
