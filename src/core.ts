@@ -65,7 +65,7 @@ export function instructionOverride(text: string) {
   );
 }
 
-function protectedPath(path: string) {
+export function protectedPath(path: string) {
   return (
     path.length > 500 ||
     unsafeChar.test(path) ||

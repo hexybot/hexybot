@@ -500,3 +500,125 @@ test("full tree verification supports over 256 files", async () => {
     600,
   );
 });
+
+test("candidate regression retries from original inputs with the rejected patch", async () => {
+  const f = fixture();
+  f.options.revisions = 1;
+  const engine = f.options.engine;
+  let calls = 0;
+  f.options.engine = async (...args) => {
+    if (calls++) assert.equal(JSON.parse(args[1]).rejected.edits[0].content, "after\n");
+    return engine(...args);
+  };
+  let runs = 0;
+  await runDraft(f.options, async (...args) => {
+    await f.verify(...args);
+    if (++runs === 2) throw new RegressionObserved();
+  });
+  assert.equal(calls, 2);
+  assert.equal(runs, 3);
+});
+
+test("a managed update sends only verified changes and requires the original head", async () => {
+  const f = fixture();
+  const branch = `hexybot/draft-${"d".repeat(32)}`;
+  f.options.parent = { branch, pr: 2, update: true };
+  const original = f.options.request;
+  assert.ok(original);
+  let updated = false;
+  f.options.request = async (url, init) => {
+    if (String(url).endsWith(`/git/ref/heads/${branch}`))
+      return Response.json({
+        ref: `refs/heads/${branch}`,
+        object: { type: "commit", sha: f.options.base },
+      });
+    if (String(url) === "https://api.github.com/graphql") {
+      assert.deepEqual(f.checked, ["before\n", "after\n"]);
+      const { input } = JSON.parse(String(init?.body)).variables;
+      assert.equal(input.expectedHeadOid, f.options.base);
+      assert.equal(input.branch.branchName, branch);
+      assert.equal(
+        input.fileChanges.additions[0].contents,
+        Buffer.from("after\n").toString("base64"),
+      );
+      updated = true;
+      return Response.json({
+        data: { createCommitOnBranch: { commit: { tree: { oid: f.changed.tree } } } },
+      });
+    }
+    return original(url, init);
+  };
+  assert.equal((await runDraft(f.options, f.verify)).url, "https://github.com/owner/repo/pull/2");
+  assert.ok(updated);
+  assert.deepEqual(f.writes, []);
+});
+
+test("context search follows identifiers inside approved directories and excludes sensitive paths", async () => {
+  const { selectContext } = await import("../src/drafts/context.ts");
+  const files = new Map(
+    [
+      "src/math.ts",
+      "src/math.test.ts",
+      "other/math.ts",
+      "src/secrets.ts",
+      "src/other.ts",
+      "src/link.ts",
+    ].map((path) => [
+      path,
+      {
+        path,
+        sha: "a".repeat(40),
+        mode: path === "src/link.ts" ? "120000" : "100644",
+        bytes: Buffer.from(path === "src/other.ts" ? "export const unrelated=4" : "addValues(a,b)"),
+      },
+    ]),
+  );
+  const found = selectContext(files, ["src/"], new Set(), "fix addValues");
+  assert.deepEqual(found.map((file) => file.path).sort(), ["src/math.test.ts", "src/math.ts"]);
+});
+
+test("a verified rename needs separate removal and creation grants", async () => {
+  for (const grant of [false, true]) {
+    const f = fixture();
+    f.options.paths = [path, "renamed.txt"];
+    f.options.createPaths = ["renamed.txt"];
+    if (grant) f.options.deletePaths = [path];
+    f.options.engine = async (_, data) => {
+      const old = JSON.parse(data).files[0];
+      return JSON.stringify({
+        edits: [
+          { ...old, content: null },
+          { path: "renamed.txt", before: null, content: old.content },
+        ],
+      });
+    };
+    let passes = 0;
+    await assert.rejects(
+      runDraft(f.options, async (root) => {
+        if (++passes === 1) return;
+        await assert.rejects(readFile(join(root, path)), { code: "ENOENT" });
+        assert.equal(await readFile(join(root, "renamed.txt"), "utf8"), "before\n");
+        passes++;
+        throw Error("stop before publish");
+      }),
+    );
+    assert.equal(passes, grant ? 3 : 1);
+    assert.deepEqual(f.writes, []);
+  }
+});
+
+test("revision budget never retries infrastructure failures or publishes a red tree", async () => {
+  for (const regression of [true, false]) {
+    const f = fixture();
+    f.options.revisions = 2;
+    let runs = 0;
+    await assert.rejects(
+      runDraft(f.options, async () => {
+        if (++runs > 1)
+          throw regression ? new RegressionObserved() : new Error("sandbox unavailable");
+      }),
+    );
+    assert.equal(runs, regression ? 4 : 2);
+    assert.deepEqual(f.writes, []);
+  }
+});

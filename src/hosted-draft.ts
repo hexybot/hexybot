@@ -37,7 +37,8 @@ export async function hostedDraft(input: Request) {
   const external = typeof input.issue === "object" ? input.issue : undefined;
   const label = typeof input.issue === "number" ? input.issue : input.issue.label;
   const config = policy(input.policy);
-  ok(!config.draftWorkers);
+  ok(!config.deletePaths || (!input.repair && !input.decision));
+  ok(!config.draftWorkers && !(input.team && config.revisions));
   if (input.team)
     ok(
       input.team.mode === "team" &&
@@ -205,6 +206,8 @@ export async function hostedDraft(input: Request) {
     base: approved.base,
     issue: label,
     paths: config.paths,
+    ...(config.deletePaths ? { deletePaths: config.deletePaths } : {}),
+    ...(config.contextPaths ? { contextPaths: config.contextPaths } : {}),
     provider: input.team?.members[0]?.provider ?? config.routes.draft.provider,
     model: input.team?.members[0]?.model ?? config.routes.draft.model,
   };
@@ -229,7 +232,10 @@ export async function hostedDraft(input: Request) {
     image: config.image,
     check: config.check,
     repairBaseline: config.repairBaseline,
+    revisions: config.revisions,
+    contextPaths: config.contextPaths,
     createPaths: config.createPaths,
+    deletePaths: config.deletePaths,
     regression: input.repair?.rule.probe,
     token: await input.token(),
     gitWriteToken: input.gitWriteToken,

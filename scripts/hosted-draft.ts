@@ -154,7 +154,7 @@ async function main() {
     success = Boolean(result.url);
     appendFileSync(
       required("GITHUB_STEP_SUMMARY"),
-      `## HexyBot draft\n${team ? `Team ${team.name} · ${team.members.map((m) => `${m.profile} (${m.provider}/${m.model})`).join(", ")} · up to ${team.calls} calls` : ""}\n\n${typeof result.issue === "number" ? "Issue #" : ""}${result.issue} · base \`${result.base}\`\n\nProvider \`${result.provider} / ${result.model}\`\n\nEditable files: ${result.paths.map((path) => `\`${path}\``).join(", ")}\n\n${result.url ? `[Verified draft](${result.url})` : quorum > 1 ? `Require ${quorum} distinct owners. Each must comment \`@hexybot approve ${result.approval}\` on this issue.` : `Approval digest \`${result.approval}\`\n\nCopy the digest into a second dispatch after reviewing the issue and policy.`}\n`,
+      `## HexyBot draft\n${team ? `Team ${team.name} · ${team.members.map((m) => `${m.profile} (${m.provider}/${m.model})`).join(", ")} · up to ${team.calls} calls` : ""}\n\n${typeof result.issue === "number" ? "Issue #" : ""}${result.issue} · base \`${result.base}\`\n\nProvider \`${result.provider} / ${result.model}\`\n\nEditable files: ${result.paths.map((path) => `\`${path}\``).join(", ")}\n\nRead-only context: ${result.contextPaths?.join(", ") ?? "none"} · Allowed removals: ${result.deletePaths?.join(", ") ?? "none"}\n\n${result.url ? `[Verified draft](${result.url})` : quorum > 1 ? `Require ${quorum} distinct owners. Each must comment \`@hexybot approve ${result.approval}\` on this issue.` : `Approval digest \`${result.approval}\`\n\nCopy the digest into a second dispatch after reviewing the issue and policy.`}\n`,
     );
   } finally {
     await finish?.(success);

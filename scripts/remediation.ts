@@ -36,6 +36,7 @@ async function main() {
     pr: Number(manual ? pr.pr : pr.number),
     head: manual ? pr.head : pr.head.sha,
     actor: e.GITHUB_ACTOR ?? "",
+    update: manual && pr.update === "true" && settings.update === true,
     goal: manual ? pr.goal : "",
     reviewers: settings.reviewers ?? [],
     author: settings.author,

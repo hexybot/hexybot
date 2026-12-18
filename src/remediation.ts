@@ -14,6 +14,7 @@ type Input = {
   author: number;
   reviewers: number[];
   goal: string;
+  update?: boolean;
   readToken: string;
   request?: typeof fetch;
   execute: (
@@ -27,6 +28,8 @@ type Input = {
       | "paths"
       | "check"
       | "repairBaseline"
+      | "revisions"
+      | "contextPaths"
       | "image"
       | "authorize"
     >,
@@ -36,7 +39,8 @@ export async function remedy(input: Input) {
   const p = policy(input.policy);
   const { repo, repoId, actor, pr, head, reviewers } = input;
   ok(
-    p.enabled &&
+    (!input.update || !!input.goal) &&
+      p.enabled &&
       p.mode === "approval" &&
       !p.codeOwners &&
       repo === p.repo &&
@@ -131,12 +135,14 @@ export async function remedy(input: Input) {
     repo,
     base: head,
     goal: original.goal,
-    parent: { pr, branch: original.branch },
+    parent: { pr, branch: original.branch, ...(input.update ? { update: true } : {}) },
     taskId: original.taskId,
     paths: p.paths,
     image: p.image,
     check: p.check,
     repairBaseline: p.repairBaseline,
+    revisions: p.revisions,
+    contextPaths: p.contextPaths,
     authorize: async () => ok((await live())?.taskId === original.taskId),
   });
 }

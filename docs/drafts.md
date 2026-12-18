@@ -60,7 +60,7 @@ Budget for one GitHub blob read per unique file and check rate limits.
 After verification, GitHub receives only the changed blobs, the resulting tree,
 and a single-parent commit. The published tree SHA must match the locally
 verified one. The worker creates the task branch and opens a draft against the
-default branch. It never updates refs. A retry can reverify an existing task
+default branch. Normal draft creation never advances an existing ref. A retry can reverify an existing task
 branch, finish an interrupted publication, or return the existing pull request,
 including one a maintainer has since closed or promoted. A conflicting branch
 or unrelated pull request fails closed. Use a new task ID for a new decision.
@@ -156,7 +156,7 @@ installation policy in `policy`, the draft bot's numeric user ID in `author`
 and trusted external reviewer bot user IDs in `reviewers`. Supply the PR number,
 exact head SHA and scoped owner goal. Only managed, open, same-repository
 drafts targeting the default branch qualify. A second draft targets the original
-branch. Review and merge that follow-up before its parent. No branch is rewritten.
+branch. Review and merge that follow-up before its parent. The [manual update option](#update-a-managed-draft) can instead add a commit.
 
 Set `HEXYBOT_AUTO_REVIEW_FIXES=true` to accept a formal change request from
 an allowlisted reviewer through the follow-up workflow. Feedback is untrusted.
@@ -172,3 +172,41 @@ GitHub or a provider. The JSON report contains counts, limits and rejection
 categories. Exit code 1 indicates a blocked tree or a failed inspection.
 Eligibility covers metadata only. Blob content, targets, permissions, Docker
 and baseline checks still run during a draft. Review-only use is independent.
+
+## Context and revisions
+
+These optional settings have synthetic coverage. Start with a disposable
+repository and a trusted verifier. Each setting affects the policy revision.
+
+- Set `contextPaths` to up to eight exact files or directory prefixes ending
+  in a slash, such as `["src/math.ts", "test/"]`. This adds read-only
+  context without expanding `paths`. Directory search ranks source and test
+  files by path and identifier matches at the pinned revision. The model
+  receives at most eight context files totaling 64,000 bytes. Individual
+  files must fit 32 KiB. Gateway questions inspect up to 64 eligible files
+  totaling 1 MiB and stop if the selection is larger. Hidden paths, known
+  sensitive files and symlinks are excluded. Inspect the scope for secrets
+  before enabling it.
+- In single-model approval mode, set `revisions` to 1 or 2 to allow that
+  many additional attempts per run. Reserve enough calls for the initial
+  patch and revisions. The default is zero. Only a trusted candidate check
+  reporting regression exit 42 triggers a revision. The model receives
+  the rejected patch and original inputs. Raw logs stay local. Infrastructure
+  errors and failed authorization stop the run. The final tree must pass.
+- For a gateway proposal or manually dispatched hosted draft, allow removal
+  by listing an existing file in both `paths` and `deletePaths` in approval
+  mode. To rename, grant removal of the old path and creation of the new
+  path separately. Do not enable deletion for public issue intake. Check
+  the allowed removals in the proposal or dispatch summary before approval.
+
+## Update a managed draft
+
+For manual [remediation](../examples/remediation.yml), set `update` to
+`true` alongside `policy` in `HEXYBOT_REMEDIATION` and select the workflow's
+update input. Both switches are required. An authorized owner must specify
+the exact head, managed draft number and goal. The worker verifies the
+candidate before committing regular non-executable file changes through
+GitHub's expected-head mutation. It checks the returned tree against the
+verified tree. Inspect the branch after a lost response or mismatch before
+retrying. Dispatch CI separately if the workflow token suppresses new runs.
+Automatic feedback still opens a separate follow-up draft.

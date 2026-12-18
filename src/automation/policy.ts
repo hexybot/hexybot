@@ -38,7 +38,10 @@ export function policy(input: unknown) {
     "model",
     "paths",
     "createPaths",
+    "deletePaths",
     "repairBaseline",
+    "revisions",
+    "contextPaths",
     "check",
     "image",
     "githubIssues",
@@ -104,7 +107,35 @@ export function policy(input: unknown) {
       ),
   );
   ok(typeof image === "string" && typeof autoLabel === "string");
+  const contextPaths = texts(c.contextPaths ?? []);
+  ok(
+    contextPaths.length <= 8 &&
+      new Set(contextPaths).size === contextPaths.length &&
+      contextPaths.every(
+        (path) =>
+          /^[\w-][\w./-]*$/.test(path) &&
+          !path
+            .replace(/\/$/, "")
+            .split("/")
+            .some((part) => !part || part.startsWith(".")),
+      ),
+  );
+  const revisions = c.revisions ?? 0;
+  ok(
+    typeof revisions === "number" &&
+      Number.isSafeInteger(revisions) &&
+      revisions >= 0 &&
+      revisions <= 2 &&
+      (!revisions || (mode === "approval" && !c.draftWorkers && maxCalls > revisions)),
+  );
   const createPaths = texts(c.createPaths ?? []);
+  const deletePaths = texts(c.deletePaths ?? []);
+  ok(
+    !deletePaths.length ||
+      (mode === "approval" &&
+        new Set(deletePaths).size === deletePaths.length &&
+        deletePaths.every((path) => paths.includes(path) && !createPaths.includes(path))),
+  );
   const repairBaseline = c.repairBaseline ?? false;
   ok(
     typeof repairBaseline === "boolean" &&
@@ -146,6 +177,9 @@ export function policy(input: unknown) {
     enabled,
     route: base,
     paths,
+    ...(contextPaths.length ? { contextPaths } : {}),
+    ...(revisions ? { revisions } : {}),
+    ...(deletePaths.length ? { deletePaths } : {}),
     ...(createPaths.length ? { createPaths } : {}),
     ...(repairBaseline ? { repairBaseline } : {}),
     check,
