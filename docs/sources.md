@@ -88,7 +88,9 @@ An optional `route` label selects a repository. For public drafts require a
 distinct `publicLabel` for disclosure approval. Use mutually exclusive routes.
 A change or reassignment stops stale work before publication. Configure
 `writeEnv` for an optional QA comment or a QA bridge POST to `/status`.
-The worker leaves ticket states and final QA acceptance to the team.
+Ticket states stay unchanged by default. A verified handoff can move a
+Linear or Plan ticket to a configured in-progress QA state. Final acceptance
+stays with the team.
 
 ## Authorize a bounded draft
 
@@ -297,8 +299,7 @@ acknowledged after success. Linear and QA retries reuse a stable receipt.
 For Plan, reconcile ambiguous writes manually before retrying. Investigate
 `report-pending` or `report-blocked` before clearing any local state.
 
-Verification follows draft publication.
-It gates the QA comment. Configure GitHub required checks separately to
+Verification follows draft publication and gates QA reporting. Configure GitHub required checks separately to
 enforce merge protection. Without verification rules the local sandbox
 result alone permits the QA comment. Live device execution, automated
 cross-provider task linking and live tracker handoff remain pilot work.
