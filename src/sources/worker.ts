@@ -10,6 +10,7 @@ import { chat, route } from "../review.ts";
 import { github, type Repository } from "./github.ts";
 import { type Coordination, type Decision, guard, revokeMissing, setup } from "./ownership.ts";
 import type { CiRule, Task } from "./select.ts";
+import { updateStatus } from "./status.ts";
 import { type Tracker, tracker } from "./trackers.ts";
 import { type Suite, verifyPull } from "./verification.ts";
 
@@ -312,9 +313,46 @@ export async function reconcile(
       summary.push({ ...item, action: "verification-blocked" });
       continue;
     }
+    async function status(message: string, url?: string) {
+      if (!binding?.statusComment || !owner) return;
+      try {
+        if (url) {
+          const prefix = `https://github.com/${c.repo}/pull/`;
+          ok(url.startsWith(prefix) && /^[1-9]\d*$/.test(url.slice(prefix.length)));
+        }
+        const body = `HexyBot · ${message}${url ? ` ${url}` : ""}`;
+        await updateStatus(
+          db,
+          digest([key, binding.kind]),
+          body,
+          now(),
+          async () => {
+            secret(env, binding.writeEnv);
+            await eligible();
+            await ownership();
+          },
+          async (comment) => {
+            ok(current());
+            return tracker(source, binding, env, request).status(issue, body, comment);
+          },
+        );
+      } catch {
+        summary.push({ ...item, action: "status-unconfirmed" });
+      }
+    }
     async function deliver(url: string, verified: boolean) {
       if (!binding?.writeEnv || !feed?.report) return;
       const row = db.prepare("SELECT revision,reported FROM published_trees WHERE key=?").get(key);
+      if (binding.statusComment) {
+        ok(row?.revision === task.revision);
+        await status(
+          verified
+            ? "Required checks passed. Ready for QA."
+            : "Draft ready. Confirm required CI before QA.",
+          url,
+        );
+        if (!binding.qaState) return;
+      }
       if (row?.reported) return;
       ok(row?.revision === task.revision);
       await eligible();
@@ -380,6 +418,19 @@ export async function reconcile(
       });
       summary.push({ ...item, url, action: `verification-${result}` });
       if (result === "passed") await deliver(url, true);
+      else
+        await status(
+          result === "waiting"
+            ? "Draft open. Waiting for required checks."
+            : result === "failed"
+              ? "Checks failed. Review the failed jobs."
+              : result === "closed"
+                ? "PR closed without merging."
+                : result === "merged"
+                  ? "PR merged. Confirm the fix in QA."
+                  : "Verification blocked. Check the workflow configuration.",
+          url,
+        );
       if (result === "closed" || result === "merged")
         db.prepare("DELETE FROM maintenance_watch WHERE key=?").run(key);
     }
@@ -517,6 +568,8 @@ export async function reconcile(
         secret(env, "HEXYBOT_MODEL_KEY"),
         request,
       );
+      await status("Started work. Reproducing the issue and checking the fix.");
+      if (binding?.statusComment) await authorize();
       const { url, tree } = await publish({
         repo: c.repo,
         taskId: key.slice(0, 32),
@@ -578,7 +631,8 @@ export async function reconcile(
         });
       }
     } catch {
-      finish("failed");
+      if (finish("failed").changes && ran && goal && scope)
+        await status("Work blocked. No verified draft is available. Review the worker summary.");
       summary.push({ ...item, ...(decision ?? { action: "blocked" }) });
     }
   }

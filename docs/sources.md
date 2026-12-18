@@ -74,7 +74,8 @@ in a separate triage queue. Polling does not authenticate the last editor.
   explicitly for a workspace-visible team. Use `oauth: true` for bearer tokens.
 - It's a Plan uses the HTTPS API base, project key as `tenant`, numeric
   project ID, column ID and label IDs as strings. Bind credentials to the
-  deployment. Archived and shared tickets are excluded.
+  deployment. Plan REST requests send the key in `x-api-key`. Archived and
+  shared tickets are excluded.
 - A trusted QA bridge uses `kind: qa` and an HTTPS collection endpoint.
   Return an object with matching `tenant`, `project`, `complete: true` and
   `items`. Each item has `id`, `title`, nullable `description`, `updatedAt`,
@@ -91,6 +92,34 @@ A change or reassignment stops stale work before publication. Configure
 Ticket states stay unchanged by default. A verified handoff can move a
 Linear or Plan ticket to a configured in-progress QA state. Final acceptance
 stays with the team.
+
+## Keep progress in one comment
+
+For Linear and It's a Plan, add `"statusComment": true` and a `writeEnv`
+variable name to the tracker binding. Use a dedicated account with access
+to read the project and create and edit its own comments. Keep the same
+worker database and source name across restarts. Observation mode makes
+no posts.
+
+After the worker accepts a draft, it creates one comment. It edits that
+comment on retries, a blocked draft, publication and subsequent verification
+changes. A passing local check alone leaves QA pending. Verification suites
+can report waiting, failed, passed, merged or closed while the ticket remains
+eligible. A verified `qaState` handoff can accompany the comment and ends
+tracking once the ticket leaves intake. Without `statusComment` the default
+remains a single final report or a configured state change.
+
+The message contains a short status and, when available, the PR link.
+No ticket text, model output, logs or mentions are copied. The tracker may
+still send notifications for edits. Identical messages are skipped. With
+this option, timestamps alone do not invalidate work. Changes to content,
+labels, routing, state and assignment still trigger eligibility checks.
+
+If creation is uncertain, `status-unconfirmed` flags the missing receipt.
+Check the ticket and worker database before intervening. The worker never
+guesses which existing comment to edit or automatically posts a replacement.
+Failed edits can retry on a later poll. Reporting never grants permission
+to publish or merge.
 
 ## Authorize a bounded draft
 
@@ -304,7 +333,7 @@ enforce merge protection. Without verification rules the local sandbox
 result alone permits the QA comment. Live device execution, automated
 cross-provider task linking and live tracker handoff remain pilot work.
 
-For a state change instead of a comment, set a Linear or Plan binding's
+For a verified state change, set a Linear or Plan binding's
 `qaState` to a distinct QA state ID (Plan column ID as a string). This
 requires `writeEnv` and verification suites. The destination must be a
 `started` state in the bound team or project. The worker rechecks ownership
