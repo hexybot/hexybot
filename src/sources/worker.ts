@@ -12,7 +12,15 @@ import type { Task } from "./select.ts";
 import { type Tracker, tracker } from "./trackers.ts";
 import { type Suite, verifyPull } from "./verification.ts";
 
-type Scope = { paths: string[]; check: string[]; image: string; regression?: string[] };
+type Scope = {
+  buildPaths?: string[];
+  contextPaths?: string[];
+  revisions?: number;
+  paths: string[];
+  check: string[];
+  image: string;
+  regression?: string[];
+};
 export type Policy = Repository & {
   coordination?: Coordination;
   verification?: Suite[];
@@ -194,6 +202,7 @@ export async function reconcile(
                       token: secret(env, "HEXYBOT_SOURCE_READ"),
                       base: repo.head,
                       image: scope.image,
+                      buildPaths: scope.buildPaths,
                       request,
                       signal: AbortSignal.timeout(180000),
                       authorize: eligible,
@@ -416,8 +425,11 @@ export async function reconcile(
         goal,
         base: task.parent?.sha ?? repo.head,
         paths: scope.paths,
+        contextPaths: scope.contextPaths,
+        revisions: scope.revisions,
         check: scope.check,
         image: scope.image,
+        buildPaths: scope.buildPaths,
         regression: scope.regression,
         repairBaseline: action === "repair",
         parent: task.parent && {

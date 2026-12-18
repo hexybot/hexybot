@@ -41,6 +41,7 @@ export type Options = {
   regression?: string[];
   goal: string;
   paths: string[];
+  buildPaths?: string[];
   createPaths?: string[];
   deletePaths?: string[];
   revisions?: number;
@@ -374,7 +375,8 @@ function changes(
   create: string[] = [],
   remove: string[] = [],
 ) {
-  requireValue(candidate.size > 0 && candidate.size <= maxFiles);
+  const visible = [...candidate.values()].filter((f) => !f.excluded);
+  requireValue(visible.length > 0 && visible.length <= maxFiles);
   const deleted: File[] = [];
   for (const [path, file] of base)
     if (!candidate.has(path)) {
@@ -383,7 +385,7 @@ function changes(
       deleted.push(file);
     }
   const entries = new Set<string>();
-  for (const path of candidate.keys()) {
+  for (const { path } of visible) {
     const parts = path.split("/");
     for (let i = 1; i <= parts.length; i++) entries.add(parts.slice(0, i).join("/"));
   }
@@ -550,7 +552,12 @@ export async function runDraft(
   );
   await requireFresh(api, target, base, primary);
   const baseTree = await commitTree(api, base);
-  const baseline = await loadTree(api, baseTree);
+  if (options.buildPaths) {
+    requireValue(!options.createPaths?.length && !options.deletePaths?.length);
+    for (const path of [...allowed, ...(options.contextPaths ?? [])])
+      requireValue(options.buildPaths.includes(path));
+  }
+  const baseline = await loadTree(api, baseTree, options.buildPaths);
   const keys = new Set([...baseline.keys()].map((p) => p.toLowerCase()));
   for (const path of allowed) {
     if (options.createPaths?.includes(path)) {
@@ -631,7 +638,11 @@ export async function runDraft(
   if (!existing) options.progress?.("generating");
   let attempt = existing
     ? {
-        candidate: await loadTree(api, await commitTree(api, existing, base, marker)),
+        candidate: await loadTree(
+          api,
+          await commitTree(api, existing, base, marker),
+          options.buildPaths,
+        ),
         answer: "",
         data: "",
       }
@@ -772,7 +783,10 @@ export async function runDraft(
 
 // Read only the pinned default tree. No model, patch or write credentials.
 export async function targetPasses(
-  options: Pick<Options, "repo" | "token" | "request" | "signal" | "authorize" | "image" | "base">,
+  options: Pick<
+    Options,
+    "repo" | "token" | "request" | "signal" | "authorize" | "image" | "base" | "buildPaths"
+  >,
   probe: string[],
   verify: Verify,
 ) {
@@ -786,7 +800,7 @@ export async function targetPasses(
       ),
   );
   const api = github(options);
-  const files = await loadTree(api, await commitTree(api, options.base));
+  const files = await loadTree(api, await commitTree(api, options.base), options.buildPaths);
   await readFiles(api, files);
   const dir = await mkdtemp(join(await realpath(tmpdir()), "hexybot-target-"));
   try {

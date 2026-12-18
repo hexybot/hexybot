@@ -253,3 +253,15 @@ It gates the QA comment. Configure GitHub required checks separately to
 enforce merge protection. Without verification rules the local sandbox
 result alone permits the QA comment. Live device execution, automated
 tracker state transitions and cross-provider task linking remain pilot work.
+
+## Sparse draft checks
+
+For a large repository set `buildPaths` in the draft scope to the exact existing
+files needed to run its offline checks, including every editable and context
+path. The verifier hashes the complete Git manifest and fetches only selected
+blobs. It preserves all excluded hashes when deriving the candidate tree.
+The same blob and byte budgets apply to selected content. Sparse mode rejects
+creation, deletion, sensitive selections and truncated manifests. The limit is
+50,000 manifest entries. A sparse check proves only the selected scope.
+Require full integration suites before merging. `contextPaths` gives the model
+additional read-only context and `revisions` bounds candidate corrections.
