@@ -67,3 +67,11 @@ but refused a new session during a gateway update pause.
 
 The [roadmap](../ROADMAP.md) records earlier live pilots. They do not
 validate the new authority rules or authorize installing them elsewhere.
+
+## Linear visibility evidence
+
+The [Linear pilot](connectors.md#draft-from-an-existing-qa-ticket) read a
+synthetic ticket in the approved project and rejected draft intake on a
+workspace-visible team. A local replay changing only visibility passed.
+The ticket and project were completed and their history retained. Live
+private-team intake and deployment credential access remain unverified.
