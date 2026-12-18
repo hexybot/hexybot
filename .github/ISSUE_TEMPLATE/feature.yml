@@ -2,22 +2,29 @@ name: Feature request
 description: Describe a workflow and how to know it works.
 title: "[Feature] "
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [roadmap](https://github.com/hexybot/hexybot/blob/main/ROADMAP.md) for related work.
+        Use synthetic examples and keep private data out of this public issue.
   - type: textarea
     id: need
     attributes:
       label: What are you trying to get done?
-      description: Give one real example and describe your current workaround.
+      description: Describe the workflow, where you get stuck and any workaround you use.
+      placeholder: I review several staged changes and need to see which files were skipped without reading each patch.
     validations:
       required: true
   - type: textarea
     id: acceptance
     attributes:
       label: What would success look like?
-      description: Include one expected result and one thing HexyBot should avoid.
+      description: Give one result a contributor could test and anything that should stay unchanged.
+      placeholder: A summary lists skipped paths and reasons without printing patch contents or calling a provider.
     validations:
       required: true
   - type: textarea
     id: constraints
     attributes:
       label: Permissions, privacy or cost constraints
-      description: Which decisions can the bot make alone? Never include actual keys.
+      description: Which actions need a maintainer's approval? What data or spending limits matter?
