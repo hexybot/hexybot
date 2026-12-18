@@ -71,8 +71,8 @@ function hasNext(link) {
 }
 var GitHubStatusError = class extends Error {
   status;
-  constructor(status) {
-    super(`GitHub API returned HTTP ${status}.`);
+  constructor(status, operation = "API read") {
+    super(`GitHub ${operation} returned HTTP ${status}.`);
     this.status = status;
   }
 };
@@ -101,7 +101,7 @@ var Rest = class {
       if (response.status !== (body ? 201 : 200)) {
         await response.body?.cancel().catch(() => {
         });
-        throw new GitHubStatusError(response.status);
+        throw new GitHubStatusError(response.status, body ? "comment POST" : "API read");
       }
       requireValue(response.body);
       const reader = response.body.getReader();
@@ -152,7 +152,7 @@ async function mintAppToken(appId, installation, repoId, pem, permissions, reque
       signal: AbortSignal.timeout(15e3)
     }
   );
-  if (response.status !== 201) throw new GitHubStatusError(response.status);
+  if (response.status !== 201) throw new GitHubStatusError(response.status, "App token mint");
   const result = object(await json(response));
   requireValue(typeof result.token === "string" && result.token.length > 0);
   return result.token;
@@ -515,7 +515,8 @@ var GitHub = class {
       const pull = await this.pull(ctx, issue.number);
       return { number: issue.number, commentId: comment.id, head: pull.head, base: pull.base };
     } catch (error) {
-      if (error instanceof GitHubStatusError) throw new GitHubStatusError(error.status);
+      if (error instanceof GitHubStatusError)
+        throw new GitHubStatusError(error.status, "authorization read");
       throw new Error("GitHub review request is not authorized.");
     }
   }

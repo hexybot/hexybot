@@ -33,7 +33,7 @@ export async function mintAppToken(
       signal: AbortSignal.timeout(15000),
     },
   );
-  if (response.status !== 201) throw new GitHubStatusError(response.status);
+  if (response.status !== 201) throw new GitHubStatusError(response.status, "App token mint");
   const result = object(await json(response));
   ok(typeof result.token === "string" && result.token.length > 0);
   return result.token;

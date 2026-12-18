@@ -26,8 +26,8 @@ export function hasNext(link: string | null): boolean {
 
 export class GitHubStatusError extends Error {
   readonly status: number;
-  constructor(status: number) {
-    super(`GitHub API returned HTTP ${status}.`);
+  constructor(status: number, operation = "API read") {
+    super(`GitHub ${operation} returned HTTP ${status}.`);
     this.status = status;
   }
 }
@@ -58,7 +58,7 @@ export class Rest {
       if (!body) checkTransientStatus(response.status);
       if (response.status !== (body ? 201 : 200)) {
         await response.body?.cancel().catch(() => {});
-        throw new GitHubStatusError(response.status);
+        throw new GitHubStatusError(response.status, body ? "comment POST" : "API read");
       }
       requireValue(response.body);
       const reader = response.body.getReader();

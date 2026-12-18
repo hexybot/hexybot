@@ -136,7 +136,8 @@ export class GitHub {
       const pull = await this.pull(ctx, issue.number);
       return { number: issue.number, commentId: comment.id, head: pull.head, base: pull.base };
     } catch (error) {
-      if (error instanceof GitHubStatusError) throw new GitHubStatusError(error.status);
+      if (error instanceof GitHubStatusError)
+        throw new GitHubStatusError(error.status, "authorization read");
       throw new Error("GitHub review request is not authorized.");
     }
   }
