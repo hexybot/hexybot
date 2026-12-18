@@ -1,0 +1,87 @@
+# Review code with HexyBot
+
+The preview runs from source or as a pinned GitHub Action. Both paths select bounded text changes, ask for concrete regressions and reject findings that cite anything outside the added lines. They cannot approve a PR, edit files, invoke tools or run project tests.
+
+## Build once
+
+Use Node.js 24 and Git. Clone [HexyBot](https://github.com/hexybot/hexybot) and choose one package manager. All three commands build the same CLI and standalone Action. No global package or cloud account is required.
+
+| Manager | Install                                           | Build            | Verify           |
+| ------- | ------------------------------------------------- | ---------------- | ---------------- |
+| Bun     | `bun install --frozen-lockfile --ignore-scripts`  | `bun run build`  | `bun run check`  |
+| pnpm    | `pnpm install --frozen-lockfile --ignore-scripts` | `pnpm run build` | `pnpm run check` |
+| npm     | `npm ci --ignore-scripts`                         | `npm run build`  | `npm run check`  |
+
+From the HexyBot checkout, save the executable location in your current shell.
+
+```sh
+export HEXYBOT="$PWD/dist/cli.js"
+node "$HEXYBOT" doctor
+```
+
+Change to the Git repository you want to review. Stage a change with Git, then preview the exact selected files, unified hunks and added line numbers offline.
+
+```sh
+node "$HEXYBOT" review --staged --dry-run
+node "$HEXYBOT" review --staged --dry-run --json
+```
+
+The JSON preview includes source code. Keep it out of public logs. An empty index is a successful preview. A live review with no eligible changes exits before calling a provider. Staged changes may differ between preview and submission, so rerun the preview if you edit the index.
+
+## Pick a provider
+
+Live reviews send selected source to a third party and can consume your subscription or API budget. Use a trusted local checkout and a provider approved for that code. Credentials and access are yours. HexyBot never switches providers on failure.
+
+### Local Codex login
+
+On a personal macOS or Linux machine, run the following in an interactive terminal with CI mode off. Follow the device sign-in prompt. Your account must allow device login. The [Pi model library](https://github.com/earendil-works/pi/tree/main/packages/ai) handles Codex authentication and model requests.
+
+```sh
+node "$HEXYBOT" login codex
+node "$HEXYBOT" review --staged --provider codex
+node "$HEXYBOT" logout codex
+```
+
+The default is `gpt-6.1-terra`. Override it with `--model` using an ID in the installed Pi catalog available to your account. The CLI keeps a separate refreshable login in `~/.hexybot/codex.json`, a plaintext file with mode `0600` in a private directory. It does not reuse another tool's login. Logout deletes that file. To revoke an exposed credential, also revoke access with the provider. A crashed process may leave `~/.hexybot/codex.lock`. Remove the empty lock directory only after confirming no other review or login is active.
+
+### Command Code or OpenAI API
+
+Inject the key through your shell's secret manager. Keep it out of arguments and the target repository. Use one of these routes.
+
+| Provider                                                                                                     | Environment variable | Default model                |
+| ------------------------------------------------------------------------------------------------------------ | -------------------- | ---------------------------- |
+| [Command Code](https://commandcode.ai/docs/provider)                                                         | `CMD_API_KEY`        | `deepseek/deepseek-v4-flash` |
+| [OpenAI](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) | `OPENAI_API_KEY`     | `gpt-5-mini`                 |
+
+```sh
+node "$HEXYBOT" review --staged --provider command-code
+node "$HEXYBOT" review --staged --provider openai --model gpt-5-mini --json
+```
+
+Each Command Code review uses a new session ID. The CLI makes a single model request with a 90-second deadline, requesting up to 4,096 output tokens. Actual limits and costs depend on your provider. Set spending limits there. There is no shared daily budget ledger in this preview.
+
+## Install in a GitHub repository
+
+1. In a target repository you administer, copy [review.yml](../examples/review.yml) to `.github/workflows/hexybot.yml`. Alternatively, from the target repository root, run `node "$HEXYBOT" init --github --dry-run` and then `node "$HEXYBOT" init --github`. The installer only writes the workflow, refuses existing files and does not push.
+2. Read the workflow and review its pinned [Action](../action.yml). Use the same full commit SHA in all three jobs. The target repository needs no checkout step, local Node installation or package manager.
+3. In **Settings → Secrets and variables → Actions**, add the repository secret `HEXYBOT_MODEL_KEY` for Command Code. For OpenAI, use an OpenAI key instead and set the **variable** `HEXYBOT_PROVIDER` to `openai`. Set `HEXYBOT_MODEL` to override the default. Keep personal Codex logins off hosted runners. Choose repositories where people who can edit workflows are trusted with this secret.
+4. Merge the reviewed workflow onto the default branch. On an open, same-repository PR targeting that branch, post a new standalone comment containing exactly `/hexybot review` or `@hexybot review`. Use the conversation tab. The requester needs write or admin access.
+5. Look for the **HexyBot review** run and an advisory comment from `github-actions[bot]`. Findings include the path, added line, severity, evidence and suggestion. Some models may return invalid JSON. A failed request never becomes a positive review.
+
+The workflow ignores unrelated comments. It rejects forks, edited commands, bots, unauthorized users and reruns. To request a fresh review, post a new command. New commands may incur another charge. If the base, head or authorization changes during review, publication stops. Inspect the run before retrying. To disable it, disable the workflow in Actions, cancel outstanding runs and remove the secret.
+
+### Why three jobs?
+
+- **Prepare** uses read permissions to verify the request and fetch the PR files via GitHub's API. It never checks out the contributor's code.
+- **Reason** has the model key and no GitHub repository permissions. It returns structured findings. The model receives the selected patches, paths and line numbers.
+- **Publish** has issue-comment write access and no model key. It fetches the diff again, verifies the run and snapshot, checks every finding, rechecks authorization and looks for a matching bot comment before posting.
+
+Treat workflow outputs and logs as readable by anyone with Actions access. Base64 encoding is transport only. Review within a single repository whose GitHub audience is allowed to see the diff. Each job can incur a rounded runner-minute charge. See [runner choices](runners.md).
+
+## Scope and failure behavior
+
+The reviewer rejects changes over 100 files. It selects at most 48 KiB of serialized file records and accepts up to 10 findings. Binary data, missing or incomplete patches, deletion-only files, common credential paths and text matching secret patterns are excluded. Local extraction also skips symlinks and submodules. These filters can miss secrets or omit safe files. Review the preview before sending sensitive code.
+
+A zero finding count applies only to the reviewed lines. No repository-wide reasoning, automatic merge or build verification is implied. Exit codes are `0` for an advisory result or successful preview, `1` for operational failure and `2` for invalid arguments.
+
+The test suite uses synthetic repositories, mocked providers and simulated GitHub requests. Test with a disposable private PR and an approved low-budget account before broader rollout. Report failures without sharing raw credentials or private diffs.

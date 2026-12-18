@@ -4,9 +4,9 @@
 
 **Architecture** — Use one typed task runner from a local CLI, a public GitHub Action and, later, an optional self-hosted GitHub App. A policy evaluator bounds each task. Pi or an external agent proposes work. Separate deterministic components verify and publish it.
 
-**Tech stack** — TypeScript on Node.js 24, npm lockfile, schema validation, a single test runner, Octokit, Pi SDK, optional ACP client and MCP connectors. Start with disposable GitHub-hosted jobs and local files. Introduce a durable queue, transactional store and secret broker when operating the App. Avoid a mandatory HexyBot service.
+**Tech stack** — TypeScript on Node.js 24, Bun, pnpm or npm, schema validation, a single test runner, GitHub REST, Pi SDK, optional ACP client and MCP connectors. Start with disposable GitHub-hosted jobs and local files. Introduce a durable queue, transactional store and secret broker when operating the App. Avoid a mandatory HexyBot service.
 
-**Status** — Proposed design and acceptance tests. No executable distribution yet. Publish source and release runnable builds separately. Select a license with the owner and review dependency and redistribution rights before distributing binaries or accepting code contributions.
+**Status** — Proposed design and acceptance tests. The [review preview](review.md) includes a buildable CLI and standalone Action. Unchecked items include remaining verification or design work. Publish source and release runnable builds separately. Select a license with the owner and review dependency and redistribution rights before distributing binaries or accepting code contributions.
 
 ## 1. Product boundaries
 
@@ -108,7 +108,7 @@ Every item is a reviewable change. Begin each with a failing fixture. Tests use 
 
 ### M0 — One offline vertical slice
 
-- [ ] Extend the development toolchain with `build` and `test:dist` when the first executable ships. No credentials in build or PR tests.
+- [x] Extend the development toolchain with `build` and `test:dist` when the first executable ships. No credentials in build or PR tests.
 - [ ] Add `src/core/{request,policy,limits,result}.ts` and `schema/*.json`. Test missing policies, narrowing, invalid fields, incompatible combinations, cost reservations and deterministic digests in `test/core/`.
 - [ ] Add `src/local/{staged,patch}.ts` and `src/context/filter.ts`. Use temporary Git repos with staged and unstaged versions of the same line. Disable external diffs and text conversion. Handle no initial commit, binary, Unicode, renamed, deleted and excluded files. Read no untracked files.
 - [ ] Add `src/cli.ts`, `src/tasks/review.ts`, `src/render/{json,terminal}.ts` and `test/fakes/engine.ts`. Show destinations and exclusions in dry run. Escape terminal control characters. Test unchanged index/worktree and zero outbound traffic.

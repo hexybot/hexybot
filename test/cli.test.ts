@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -63,6 +71,31 @@ test("account diagnostics stay offline and logout removes only HexyBot's stored 
     assert.equal(cmd("logout", "codex").status, 0);
     assert.equal(existsSync(file), false);
     assert.ok(existsSync(directory));
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("GitHub installer previews its exact pinned workflow, refuses overwrite and symlink paths", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "hexy-setup-"));
+  const init = (...args: string[]) =>
+    spawnSync(process.execPath, [cli, "init", "--github", ...args], { cwd, encoding: "utf8" });
+  try {
+    const preview = init("--dry-run");
+    assert.equal(preview.status, 0, preview.stderr);
+    assert.equal(existsSync(join(cwd, ".github")), false);
+    const pins = preview.stdout.match(/hexybot\/hexybot@[a-f0-9]{40}/g) ?? [];
+    assert.equal(pins.length, 3);
+    assert.equal(new Set(pins).size, 1);
+    symlinkSync(cwd, join(cwd, ".github"));
+    assert.equal(init().status, 1);
+    rmSync(join(cwd, ".github"));
+    assert.equal(init().status, 0);
+    const file = join(cwd, ".github/workflows/hexybot.yml");
+    assert.equal(readFileSync(file, "utf8").trim(), preview.stdout.trim());
+    writeFileSync(file, "owned");
+    assert.equal(init().status, 1);
+    assert.equal(readFileSync(file, "utf8"), "owned");
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

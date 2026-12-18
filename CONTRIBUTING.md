@@ -4,7 +4,7 @@ Read the [roadmap](ROADMAP.md) before starting a large change. Use the [issue fo
 
 ## Set up once
 
-Use Node 24, npm, Git and a checkout with symbolic links enabled. The workflow linter is [actionlint](https://github.com/rhysd/actionlint). Start with `npm ci --ignore-scripts`. There are no model keys or accounts to configure for development.
+Use Node 24, Git, a checkout with symbolic links enabled and [Bun, pnpm or npm](docs/review.md#build-once). The workflow linter is [actionlint](https://github.com/rhysd/actionlint). Start with `bun install --frozen-lockfile --ignore-scripts` or the matching frozen install for your package manager. Run `bun run check`, `pnpm run check` or `npm run check`. These commands build the CLI and standalone Action and exercise the generated output. Commit changes to `dist/action` with their sources. Keep all three lockfiles current when changing dependencies. There are no model keys or accounts to configure for development.
 
 ## Make one change
 

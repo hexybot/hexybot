@@ -1,6 +1,6 @@
 # Installation, settings and autonomy
 
-Design contract for the future CLI and Action. The examples are proposed settings. No released binary consumes them yet.
+Use the [review guide](review.md) for the current CLI options, Action secrets and variables. This document describes proposed settings for later releases. The preview does not read these JSON profiles.
 
 ## Installation paths
 

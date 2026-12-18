@@ -1,6 +1,6 @@
 # Connect one Linux server
 
-Use a dedicated machine you already own, a bare-metal host or a VPS. GitHub sends jobs to its official runner over an outbound connection. You need no cloud API key, public webhook, Docker or cluster. This sets up GitHub Actions compute. The HexyBot Action is still in development.
+Use a dedicated machine you already own, a bare-metal host or a VPS. GitHub sends jobs to its official runner over an outbound connection. You need no cloud API key, public webhook, Docker or cluster. This sets up GitHub Actions compute. Use the [review Action](review.md) on disposable hosted workers for untrusted changes.
 
 > [!IMPORTANT]
 > Use a **private repository with trusted writers and workflows**. A persistent machine can retain files and processes between jobs. Keep public PRs, unreviewed patches and agent-generated code on disposable workers. Never share the runner with production services, deploy keys or other tenants. A runner label selects a machine and grants no protection against a malicious workflow. [GitHub security guidance](https://docs.github.com/en/actions/reference/security/secure-use)

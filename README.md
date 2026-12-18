@@ -3,7 +3,7 @@
 ![HexyBot — a little robot bee following a Git branch](assets/banner.png)
 
 <p align="center">
-  <strong>From a bug report to a tested pull request, with your rules at every step.</strong>
+  <strong>Review a change before you commit it or ask for a second look on GitHub.</strong>
 </p>
 
 <p align="center">
@@ -15,12 +15,42 @@
 
 [![Project checks](https://github.com/hexybot/hexybot/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/hexybot/hexybot/actions/workflows/checks.yml)
 
-HexyBot is an engineering bot in development for people who maintain software. The goal is to give every repository a teammate that investigates issues, reviews code, fixes broken builds and brings useful changes across diverged forks. You choose the model, the runner and how far it can go on its own.
+HexyBot reviews staged changes and GitHub pull requests. Preview exactly which lines leave your machine, choose your own model and get findings tied to the lines you changed.
+
+**Review preview** · [Local setup](docs/review.md) · [Install on GitHub](docs/review.md#install-in-a-github-repository) · [Workflow file](examples/review.yml)
+
+## Try a local review
+
+With Node 24, Git and Bun, build once. [pnpm and npm work too](docs/review.md#build-once).
+
+```sh
+git clone https://github.com/hexybot/hexybot.git
+cd hexybot
+bun install --frozen-lockfile --ignore-scripts
+bun run build
+export HEXYBOT="$PWD/dist/cli.js"
+```
+
+From any trusted Git repository with a staged change, preview it offline. The last two commands sign in with Codex via Pi and send the selected patch for review.
+
+```sh
+node "$HEXYBOT" review --staged --dry-run
+node "$HEXYBOT" login codex
+node "$HEXYBOT" review --staged --provider codex
+```
+
+Prefer an API key? [Command Code and OpenAI](docs/review.md#command-code-or-openai-api) work locally and in the Action.
+
+## Request a GitHub review
+
+Copy [the pinned workflow](examples/review.yml) into your repository or run `node "$HEXYBOT" init --github` from its root. Add the `HEXYBOT_MODEL_KEY` secret, review the workflow and merge it to your default branch. By default it uses Command Code. [Switch providers or customize the model](docs/review.md#install-in-a-github-repository).
+
+On a same-repository PR targeting the default branch, a maintainer with write access can post `/hexybot review`. HexyBot checks the request, sends only selected changes to the model and posts an advisory comment. The publishing job checks every reported line against GitHub's current diff. The Action never checks out the PR.
 
 > [!IMPORTANT]
-> **Building the first preview.** You can run the development checks and runner-minute calculator today. The bot commands below illustrate the design. The CLI, Action and GitHub App have not been released.
+> This preview is tested with synthetic GitHub and model responses. Verify it on a small private PR before wider use. The issue, repair, automation and integration examples below describe planned features.
 
-## Meet HexyBot in an issue
+## Planned issue workflow
 
 > **Contributor** · Clearing search brings the old results back.
 >
@@ -66,8 +96,8 @@ flowchart LR
 
 ## Your repository, your setup
 
-- **Choose your engine.** Planned routes include Pi with Codex login, Command Code or GLM credentials, plus ACP agents such as Antigravity, OpenCode, Codex and Claude. [Runtime and compatibility](docs/runtime.md)
-- **Decide what needs a human.** Turn on suggestions, require owner approval or permit tested drafts for selected tasks. Keep credentials, budgets, rules and data inside each installation. [Configuration guide](docs/configuration.md)
+- **Choose your engine.** The current reviewer supports Codex login, Command Code and OpenAI. GLM and ACP agents are planned. [Runtime and compatibility](docs/runtime.md)
+- **Decide what needs a human.** The preview is advisory. Future policies will allow owner approval and tested drafts for selected tasks. Keep credentials, budgets, rules and data inside each installation. [Configuration guide](docs/configuration.md)
 - **Spend minutes on useful work.** Skip duplicate events, stop runners while waiting for answers and test only the relevant scope first. Start with GitHub-hosted runners, [connect a VPS or spare server](docs/vps.md) for trusted jobs, or [compare managed runners](docs/runners.md).
 
 ## Try the development tools
@@ -84,6 +114,6 @@ The last command estimates three rounded runner minutes for three short billable
 
 ## Help shape the first release
 
-The [roadmap](ROADMAP.md) starts with a local reviewer that shows exactly what it will send before it calls a model. The [implementation plan](docs/implementation-plan.md) breaks that goal into testable changes.
+The [roadmap](ROADMAP.md) tracks the review preview, live verification and future automation. The [implementation plan](docs/implementation-plan.md) breaks that goal into testable changes.
 
 [Describe a workflow](https://github.com/hexybot/hexybot/issues/new?template=feature.yml) · [Report a bug](https://github.com/hexybot/hexybot/issues/new?template=bug.yml) · [Report a security issue privately](SECURITY.md) · [Brand assets](assets/README.md)
