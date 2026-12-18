@@ -46,6 +46,12 @@ For API profiles use `"secret": "HEXYBOT_MODEL_KEY_FAST"` or an ordered `secrets
 
 For Codex use an ordered `credentials` array at the top level or inside a profile. Both arrays accept one or more unique entries. Each request starts at the first entry. HexyBot sends the same input to the next authorized account only after HTTP 402 or a recognized quota error in a 400, 403 or 429 response. This includes structured Codex usage limits and selected [GLM](https://docs.z.ai/api-reference/api-code) and [MiniMax](https://platform.minimax.io/docs/api-reference/errorcode) balance and plan codes. Unknown errors, ordinary throttling, authentication failures, timeouts and invalid model output never advance the list. Each extra gateway attempt rechecks authorization and consumes another call from `maxCalls`. The original deadline still applies. Exhaustion stops the request after one pass.
 
+## Recover from errors
+
+The gateway can retry a job after HTTP 408, ordinary 429 throttling, 500, 502, 503 or 504, including those statuses during Codex refresh. It also retries model connections refused before sending data, temporary DNS failures and connection timeouts. The queue waits 15 seconds before the first retry and doubles the delay up to the configured attempt limit. Each new attempt starts at the first credential and still consumes budget. A connection reset after sending data has an uncertain outcome and stops the job.
+
+The gateway inspects at most 16 KiB of an error response for quota codes and discards the body before the model SDK processes it. A malformed or oversized quota response cannot authorize another account. For a failed job, inspect the gateway status and budget, check the provider account, and use the [gateway administration commands](gateway.md) after correcting the problem. Cancellation discards late replies and cancels queued waits for a Codex login. If an ACP agent offers a model configuration option, it must confirm the requested selection before receiving task input.
+
 ## Enroll Codex on a private gateway
 
 Use a dedicated POSIX service user and persistent private home for each installation. Inject a separate stable random `HEXYBOT_CODEX_SECRET` of at least 32 characters into enrollment and the gateway. Keep it separate from the webhook and state secrets. Sign in once per account in an SSH terminal as that user and complete each device prompt in your browser.

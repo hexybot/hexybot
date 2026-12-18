@@ -134,6 +134,7 @@ async function prompt(
     return await new Promise<string>((resolve, reject) => {
       let requestId = 1;
       const promptId = model && model !== "default" ? 4 : 3;
+      let modelOption: string | undefined;
       let finished = false;
       let wireBytes = 0;
       let replyBytes = 0;
@@ -215,6 +216,7 @@ async function prompt(
               const option = options.find(
                 (o) => o?.category === "model" && typeof o.id === "string",
               );
+              modelOption = option?.id;
               if (option)
                 request("session/set_config_option", {
                   sessionId,
@@ -226,6 +228,12 @@ async function prompt(
             break;
           case 3:
             if (promptId === 4) {
+              if (modelOption !== undefined) {
+                const options = Array.isArray(result.configOptions) ? result.configOptions : [];
+                const selected = options.filter((o) => o?.id === modelOption);
+                if (selected.length !== 1 || selected[0].currentValue !== model)
+                  return fail("ACP model selection was not confirmed.");
+              }
               requestId++;
               sendPrompt();
               break;

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { acpEngine } from "../src/connectors/acp.ts";
 
-async function fixture(body: string, run: (config: object) => Promise<void>) {
+async function fixture(body: string, run: (config: object) => Promise<void>, session: object = {}) {
   const dir = await mkdtemp(join(tmpdir(), "acp-test-"));
   try {
     const executable = join(dir, "agent");
@@ -31,7 +31,7 @@ rl.on("line", (line) => {
     assert.equal(msg.params.cwd, process.cwd());
     assert.deepEqual(fs.readdirSync(process.cwd()), []);
     assert.deepEqual(msg.params.mcpServers, []);
-    result(msg.id, {sessionId:"test"});
+    result(msg.id, {sessionId:"test",...${JSON.stringify(session)}});
     return;
   }
   ${body}
@@ -124,5 +124,25 @@ test("selects an explicit ACP model before sending data", async () => {
         "selected",
       );
     },
+  );
+});
+
+test("ACP requires confirmation of the requested model when using config options", async () => {
+  await fixture(
+    `
+ if(msg.method==="session/set_config_option")result(msg.id,{configOptions:[{id:"model",category:"model",currentValue:"other"}]});
+ if(msg.method==="session/prompt"){update("wrong model");result(msg.id,{stopReason:"end_turn"});}
+ `,
+    async (config) => {
+      await assert.rejects(
+        acpEngine({ ...config, model: "expected" }, {})(
+          "system",
+          "data",
+          AbortSignal.timeout(4000),
+        ),
+        /model/,
+      );
+    },
+    { configOptions: [{ id: "model", category: "model", currentValue: "other" }] },
   );
 });

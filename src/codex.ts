@@ -53,6 +53,7 @@ const pending = new Map<string, Promise<void>>();
 async function withAccount<T>(
   scope: Vault | undefined,
   work: (read: () => Login, save: (value?: Login) => void) => Promise<T>,
+  signal?: AbortSignal,
 ) {
   if (process.env.CI || process.env.GITHUB_ACTIONS || !process.getuid)
     throw Error("Local POSIX login only.");
@@ -64,9 +65,27 @@ async function withAccount<T>(
   const next = new Promise<void>((resolve) => {
     release = resolve;
   });
-  pending.set(id, next);
-  await prior;
+  // An aborted waiter must never let a later caller overtake the current owner.
+  const tail = prior ? prior.then(() => next) : next;
+  pending.set(id, tail);
+  void tail.then(() => {
+    if (pending.get(id) === tail) pending.delete(id);
+  });
   try {
+    if (prior && signal) {
+      signal.throwIfAborted();
+      let abort!: () => void;
+      const cancelled = new Promise<never>((_, reject) => {
+        abort = () => reject(signal.reason);
+      });
+      signal.addEventListener("abort", abort, { once: true });
+      try {
+        await Promise.race([prior, cancelled]);
+      } finally {
+        signal.removeEventListener("abort", abort);
+      }
+    } else await prior;
+    signal?.throwIfAborted();
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     const folder = lstatSync(directory);
     const uid = process.getuid();
@@ -81,7 +100,9 @@ async function withAccount<T>(
       const value: Login = scope ? scope.decrypt(raw) : JSON.parse(raw);
       if (
         value.type !== "oauth" ||
+        typeof value.refresh !== "string" ||
         !value.refresh ||
+        typeof value.access !== "string" ||
         !value.access ||
         !Number.isFinite(value.expires)
       )
@@ -108,7 +129,6 @@ async function withAccount<T>(
     }
   } finally {
     release();
-    if (pending.get(id) === next) pending.delete(id);
   }
 }
 
@@ -151,54 +171,67 @@ export function codex(modelId: string, scopes: (Vault | undefined)[] = [undefine
     scopes.map((scope) =>
       withQuota(
         (request) => async (system, data, signal) =>
-          withAccount(scope, async (read, save) => {
-            signal.throwIfAborted();
-            let login = read();
-            if (login.reauth) throw Error("Reauthentication required.");
-            if (login.expires <= Date.now() + 60000) {
-              const oauth = openaiCodexProvider().auth.oauth;
-              if (!oauth) throw Error("OAuth unavailable.");
-              try {
-                login = await oauth.refresh(login, signal);
-              } catch (error) {
-                if (
-                  error instanceof Error &&
-                  /^OpenAI Codex token refresh failed \((400|401|403)\)/.test(error.message)
-                )
-                  save({ ...login, reauth: true });
-                throw Error("Codex refresh failed.");
+          withAccount(
+            scope,
+            async (read, save) => {
+              signal.throwIfAborted();
+              let login = read();
+              if (login.reauth) throw Error("Reauthentication required.");
+              if (login.expires <= Date.now() + 60000) {
+                const oauth = openaiCodexProvider().auth.oauth;
+                if (!oauth) throw Error("OAuth unavailable.");
+                try {
+                  login = await oauth.refresh(login, signal);
+                } catch (error) {
+                  signal.throwIfAborted();
+                  const match =
+                    error instanceof Error
+                      ? /^OpenAI Codex token refresh failed \((\d{3})\)/.exec(error.message)
+                      : null;
+                  const status = Number(match?.[1] ?? 0);
+                  checkTransientStatus(status);
+                  if ([400, 401, 403].includes(status)) save({ ...login, reauth: true });
+                  throw Error("Codex refresh failed.");
+                }
+                save(login);
+                signal.throwIfAborted();
               }
-              save(login);
-            }
-            const store = new InMemoryCredentialStore();
-            await store.modify(provider, async () => login);
-            let status = 0;
-            const response = await modelsFor(store).completeSimple(
-              model,
-              {
-                systemPrompt: system,
-                messages: [{ role: "user", content: data, timestamp: Date.now() }],
-              },
-              {
-                fetch: request,
-                transport: "sse",
-                signal,
-                maxTokens: 4096,
-                maxRetries: 0,
-                timeoutMs: 85000,
-                onResponse(r) {
-                  status = r.status;
+              const store = new InMemoryCredentialStore();
+              await store.modify(provider, async () => login);
+              let status = 0;
+              const response = await modelsFor(store).completeSimple(
+                model,
+                {
+                  systemPrompt: system,
+                  messages: [{ role: "user", content: data, timestamp: Date.now() }],
                 },
-              },
-            );
-            signal.throwIfAborted();
-            const updated = await store.read(provider);
-            if (updated?.type === "oauth" && (updated.refresh !== login.refresh || status === 401))
-              save({ ...updated, reauth: status === 401 });
-            checkTransientStatus(status);
-            if (response.stopReason !== "stop") throw Error("Incomplete Codex response.");
-            return response.content.map((part) => (part.type === "text" ? part.text : "")).join("");
-          }),
+                {
+                  fetch: request,
+                  transport: "sse",
+                  signal,
+                  maxTokens: 4096,
+                  maxRetries: 0,
+                  timeoutMs: 85000,
+                  onResponse(r) {
+                    status = r.status;
+                  },
+                },
+              );
+              const updated = await store.read(provider);
+              if (
+                updated?.type === "oauth" &&
+                (updated.refresh !== login.refresh || status === 401)
+              )
+                save({ ...updated, reauth: status === 401 });
+              signal.throwIfAborted();
+              checkTransientStatus(status);
+              if (response.stopReason !== "stop") throw Error("Incomplete Codex response.");
+              return response.content
+                .map((part) => (part.type === "text" ? part.text : ""))
+                .join("");
+            },
+            signal,
+          ),
       ),
     ),
   );

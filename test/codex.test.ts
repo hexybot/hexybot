@@ -136,6 +136,29 @@ test("headless Pi refresh persists, quota advances and revoked credentials stop 
  writeFileSync(dir+scope.id+".json",scope.encrypt({type:"oauth",access:token(name),refresh:"synthetic",expires:name==="one"?1:Date.now()+3600000}),{mode:0o600});
  return scope;
  });
+ const {TransientRequestError}=await import("./src/transient.ts");
+ globalThis.fetch=async()=>new Response("synthetic-private",{status:503});
+ const temporary=gatewayEngine(p.routes.triage,p.tenant,{HEXYBOT_CODEX_SECRET:secret});
+ await assert.rejects(temporary("system","data",AbortSignal.timeout(2000)),err=>err instanceof TransientRequestError&&!err.message.includes("synthetic-private"));
+ assert.equal(await account("status",scopes[0]),"connected");
+ const started=Promise.withResolvers();
+ const release=Promise.withResolvers();
+ let requests=0;
+ globalThis.fetch=async()=>{requests++;started.resolve();await release.promise;return new Response("unavailable",{status:503});};
+ const busy=gatewayEngine(p.routes.triage,p.tenant,{HEXYBOT_CODEX_SECRET:secret});
+ const first=busy("","",AbortSignal.timeout(5000));
+ await started.promise;
+ const controller=new AbortController();
+ const cancelled=busy("","",controller.signal);
+ controller.abort();
+ await assert.rejects(cancelled,{name:"AbortError"});
+ const third=busy("","",AbortSignal.timeout(5000));
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(requests,1);
+ release.resolve();
+ await assert.rejects(first,TransientRequestError);
+ await assert.rejects(third,TransientRequestError);
+ assert.equal(requests,2);
  let calls=[];
  globalThis.fetch=async(url,opts)=>{
  if(String(url).includes("/oauth/token")){
@@ -210,4 +233,128 @@ test("gateway key order is honored across coding providers without accepting HTT
       provider,
     );
   }
+});
+
+test("malformed quota fields and conflicting codes cannot authorize another account", async () => {
+  const { ordered, withQuota } = await import("../src/credentials.ts");
+  for (const error of [
+    { code: [1113] },
+    { code: "rate_limit_exceeded", type: "insufficient_quota" },
+    { code: {}, type: "usage_limit_reached" },
+  ]) {
+    const run = ordered([
+      withQuota(
+        (request) => async () => {
+          await request("https://example.invalid");
+          throw Error("denied");
+        },
+        async () => Response.json({ error }, { status: 403 }),
+        "pi/zai",
+      ),
+      async () => "unexpected",
+    ]);
+    await assert.rejects(run("", "", AbortSignal.timeout(1000)), /denied/);
+  }
+});
+
+test("temporary Pi errors remain retryable without disclosing response text or switching keys", async (t) => {
+  const { gatewayEngine } = await import("../src/automation/gateway.ts");
+  const { TransientRequestError } = await import("../src/transient.ts");
+  const { piCatalog } = await import("../src/pi.ts");
+  const p = policy({
+    ...base,
+    provider: "pi/deepseek",
+    model: piCatalog("deepseek")[0],
+    secrets: ["HEXYBOT_MODEL_KEY_A", "HEXYBOT_MODEL_KEY_B"],
+  });
+  const original = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = original;
+  });
+  for (const status of [429, 503]) {
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls++;
+      return Response.json(
+        { error: { code: "rate_limit_exceeded", message: "synthetic-private" } },
+        { status },
+      );
+    };
+    const run = gatewayEngine(p.routes.triage, p.tenant, {
+      HEXYBOT_MODEL_KEY_A: "first",
+      HEXYBOT_MODEL_KEY_B: "second",
+    });
+    await assert.rejects(
+      run("", "", AbortSignal.timeout(5000)),
+      (e) => e instanceof TransientRequestError && !e.message.includes("synthetic-private"),
+    );
+    assert.equal(calls, 1);
+  }
+});
+
+test("cancellation wins against late success and quota, and a denied reservation stops fallback", async () => {
+  const { ordered, Exhausted } = await import("../src/credentials.ts");
+  for (const success of [true, false]) {
+    const controller = new AbortController();
+    const run = ordered([
+      async () => {
+        controller.abort();
+        if (success) return "late";
+        throw new Exhausted();
+      },
+    ]);
+    await assert.rejects(run("", "", controller.signal), { name: "AbortError" });
+  }
+  const run = ordered([
+    async () => {
+      throw new Exhausted();
+    },
+    async () => assert.fail("unreserved request"),
+  ]);
+  await assert.rejects(
+    run("", "", AbortSignal.timeout(1000), async () => {
+      throw Error("budget");
+    }),
+    /budget/,
+  );
+});
+
+test("only pre-connection failures are retryable and oversized errors cannot trigger fallback", async () => {
+  const { withQuota } = await import("../src/credentials.ts");
+  const { TransientRequestError } = await import("../src/transient.ts");
+  const { chat, route } = await import("../src/review.ts");
+  for (const code of ["ECONNREFUSED", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT", "ECONNRESET"]) {
+    const engine = withQuota(
+      (request) => chat(route("openai"), "synthetic", request),
+      async () => {
+        throw new TypeError("private endpoint", { cause: { code } });
+      },
+    );
+    await assert.rejects(
+      engine("", "", AbortSignal.timeout(1000)),
+      (err) =>
+        err instanceof Error &&
+        !err.message.includes("private endpoint") &&
+        err instanceof TransientRequestError === (code !== "ECONNRESET"),
+    );
+  }
+  let cancelled = false;
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(
+        new TextEncoder().encode(
+          JSON.stringify({ error: { code: "insufficient_quota", message: "x".repeat(17000) } }),
+        ),
+      );
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const engine = withQuota(
+    (request) => chat(route("openai"), "synthetic", request),
+    async () => new Response(stream, { status: 403 }),
+  );
+  await assert.rejects(engine("", "", AbortSignal.timeout(1000)), /Provider request failed/);
+  assert.equal(cancelled, true);
 });
