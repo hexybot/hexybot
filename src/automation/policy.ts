@@ -2,6 +2,7 @@ import { digest, riskyText, unsafeChar } from "../core.ts";
 import { object, requireValue as ok, positiveId } from "../github/rest.ts";
 import { select } from "../profiles.ts";
 import { profiles as diagnosticProfiles } from "./context.ts";
+import { knowledgeConfig } from "./knowledge.ts";
 import { plan } from "./linked.ts";
 import { type GatewayProfile, gatewayModels, isTask, type Task } from "./models.ts";
 import { destinations } from "./notifications.ts";
@@ -47,6 +48,7 @@ export function policy(input: unknown) {
     "revisions",
     "explore",
     "buildRepair",
+    "knowledge",
     "contextPaths",
     "check",
     "image",
@@ -204,6 +206,7 @@ export function policy(input: unknown) {
     enabled,
     route: base,
     paths,
+    ...(c.knowledge !== undefined ? { knowledge: knowledgeConfig(c.knowledge) } : {}),
     ...(contextPaths.length ? { contextPaths } : {}),
     ...(explore ? { explore } : {}),
     ...(buildRepair ? { buildRepair } : {}),

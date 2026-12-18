@@ -51,6 +51,7 @@ export class Queue {
     this.db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;
   CREATE TABLE IF NOT EXISTS work(tenant TEXT, id TEXT, kind TEXT, revision TEXT, payload TEXT, status TEXT, attempt INTEGER, lease TEXT, until INTEGER, created INTEGER, PRIMARY KEY(tenant,id));
   CREATE TABLE IF NOT EXISTS reservations(tenant TEXT, day TEXT, bucket TEXT, used INTEGER, PRIMARY KEY(tenant,day,bucket));
+  CREATE TABLE IF NOT EXISTS concepts(tenant TEXT,id TEXT,terms TEXT,PRIMARY KEY(tenant,id));
   CREATE TABLE IF NOT EXISTS stops(tenant TEXT PRIMARY KEY);
   CREATE INDEX IF NOT EXISTS ready ON work(tenant,revision,status,created);
   CREATE TABLE IF NOT EXISTS checkpoints(tenant TEXT, id TEXT, input TEXT, patch TEXT, publishing INTEGER NOT NULL DEFAULT 0, fresh INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(tenant,id));
@@ -586,6 +587,7 @@ export class Queue {
   purge() {
     this.tx(() => {
       ok(this.stopped());
+      this.db.prepare("DELETE FROM concepts WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM links WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM snapshots WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM completed WHERE tenant=?").run(this.p.tenant);

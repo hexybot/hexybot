@@ -358,3 +358,34 @@ Resume through the existing operator procedure. A redirect cancels a queued
 or running draft before publication and starts fresh triage for the same
 issue with replacement instructions. It requires new approval. A running
 call can finish, but the revoked lease cannot authorize subsequent writes.
+
+### Searching code and history
+
+Context search splits identifiers and recognizes common programming
+synonyms locally. To cache hashed concepts and include history and pinned
+public dependencies in owner questions and plans, add this optional policy.
+
+```json
+{
+  "knowledge": {
+    "history": true,
+    "references": [
+      {
+        "repo": "example/library",
+        "repoId": 22,
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "paths": ["src/"]
+      }
+    ]
+  }
+}
+```
+
+Configure a separate read credential `HEXYBOT_READ_22` for the example.
+At most two public repositories, four scopes each and two matching files
+per reference are included. For up to three selected local paths, the
+gateway searches the ten most recent commit subjects at the pinned SHA and
+includes up to eight matches. It excludes commit bodies. The cache holds up
+to 256 blob entries per tenant, keyed by policy and blob. Purging the tenant
+deletes these terms. Protect the database as private metadata. This search
+uses a fixed vocabulary and can miss unfamiliar concepts.

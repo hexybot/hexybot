@@ -1,4 +1,5 @@
-import { protectedPath, riskyText } from "../core.ts";
+import { concepts } from "../concepts.ts";
+import { digest, protectedPath, riskyText } from "../core.ts";
 import { object, requireValue as ok } from "../github/rest.ts";
 import { type File, readFiles, safePath, secretPath, shaPattern, sourceText } from "./tree.ts";
 
@@ -27,6 +28,7 @@ export function selectContext(
   scope: string[],
   editable: Set<string>,
   query: string,
+  index?: (sha: string, content: string) => string[],
 ) {
   const terms = new Set(
     query
@@ -34,6 +36,7 @@ export function selectContext(
       .match(/[a-z_][a-z_0-9]{2,}/g)
       ?.slice(0, 128),
   );
+  const semantic = concepts(query).slice(0, 128).map(digest);
   const matches = [];
   for (const entry of scope) if (!entry.endsWith("/") && !editable.has(entry)) ok(files.has(entry));
   for (const file of files.values()) {
@@ -53,6 +56,10 @@ export function selectContext(
     let score = exact ? 10000 : 0;
     for (const term of terms)
       score += path.toLowerCase().includes(term) ? 5 : tokens.has(term) ? 1 : 0;
+    const related = new Set(
+      index ? index(file.sha, content) : concepts(content).slice(0, 512).map(digest),
+    );
+    for (const term of semantic) if (related.has(term)) score += 2;
     if (score) matches.push({ path, content, score });
   }
   const selected = [];
@@ -76,6 +83,7 @@ export async function repositoryContext(
   base: string,
   scope: string[],
   query: string,
+  index?: (sha: string, content: string) => string[],
 ) {
   const result = await read(`/git/trees/${base}?recursive=1`);
   ok(result.truncated === false && Array.isArray(result.tree));
@@ -103,7 +111,7 @@ export async function repositoryContext(
     files.set(path, { path, mode, sha, bytes: Buffer.alloc(size) });
   }
   await readFiles(read, files);
-  return selectContext(files, scope, new Set(), query);
+  return selectContext(files, scope, new Set(), query, index);
 }
 
 // Tool requests select data from the verified tree, never from the host filesystem.

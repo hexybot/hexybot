@@ -17,6 +17,7 @@ import type { Engine } from "../review.ts";
 import { teamEngine } from "../teams.ts";
 import { checkTransientStatus, TransientRequestError } from "../transient.ts";
 import { contextFor } from "./context.ts";
+import { indexFor, knowledge } from "./knowledge.ts";
 import { track } from "./linked.ts";
 import { isTask, type Task } from "./models.ts";
 import { deliver } from "./notifications.ts";
@@ -351,7 +352,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       deps.env ?? {},
       request,
     );
-    if (context.length) evidence += "\nUntrusted diagnostics: " + JSON.stringify(context);
+    if (context.length) evidence += `\nUntrusted diagnostics: ${JSON.stringify(context)}`;
   }
   const evidenceHash = digest(input.instruction ? [evidence, input.instruction] : evidence);
   if (input.evidenceHash) ok(input.evidenceHash === evidenceHash);
@@ -400,9 +401,22 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       head,
       p.contextPaths,
       [goal, ...history.map((h) => h.question)].join(" "),
+      p.knowledge ? indexFor(q) : undefined,
     );
-    ok(files.length);
-    const data = checkCredentials(JSON.stringify({ history, goal, files }), readToken);
+    const supplemental = await knowledge(
+      q,
+      readToken,
+      request,
+      head,
+      files.map((f) => f.path),
+      goal,
+      deps.env ?? {},
+    );
+    ok(files.length || supplemental?.references.some((r) => r.files.length));
+    const data = checkCredentials(
+      JSON.stringify({ history, goal, files, supplemental }),
+      readToken,
+    );
     ok(Buffer.byteLength(data) <= 96000);
     const instruction =
       input.verb === "plan"
