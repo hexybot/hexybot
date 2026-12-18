@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { object, requireValue as ok } from "../github/rest.ts";
 import { repositoryGateway, serve } from "./gateway.ts";
+import { hint } from "./linked.ts";
 import { policy } from "./policy.ts";
 import { Queue } from "./queue.ts";
 import { receive, verifyDelivery } from "./service.ts";
@@ -118,7 +119,16 @@ export function multiGateway(config: string, data: string, source: NodeJS.Proces
           for (const target of targets) {
             ok(target && (broadcast || target.current()));
             receive(target.q, event, body, signature, secret);
-            if (!broadcast) target.site.drain();
+            if (!broadcast) {
+              target.site.drain();
+              target.site.signal();
+            }
+          }
+          if (!broadcast) {
+            for (const other of records.values()) {
+              if (targets.includes(other) || !other.current()) continue;
+              if (hint(other.q, event, payload)) other.site.signal();
+            }
           }
         }
         res.writeHead(202).end();

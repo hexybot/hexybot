@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { digest } from "../core.ts";
 import { requireValue as ok } from "../github/rest.ts";
 import type { TeamSteps } from "../teams.ts";
+import type { plan } from "./linked.ts";
 import type { Policy } from "./policy.ts";
 
 type Observation = { review?: string; id: string; action: string; sha?: string; repoId?: number };
@@ -63,6 +64,8 @@ export class Queue {
   CREATE TABLE IF NOT EXISTS sessions(tenant TEXT,id TEXT,binding TEXT,reference TEXT,PRIMARY KEY(tenant,id,binding));
   CREATE TABLE IF NOT EXISTS team_steps(tenant TEXT,id TEXT,slot INTEGER,input TEXT,value TEXT,PRIMARY KEY(tenant,id,slot));
   CREATE TABLE IF NOT EXISTS links(tenant TEXT,id TEXT,number INTEGER,PRIMARY KEY(tenant,id));
+  CREATE TABLE IF NOT EXISTS plans(tenant TEXT,revision TEXT,issue INTEGER,definition TEXT,PRIMARY KEY(tenant,revision,issue));
+  CREATE TABLE IF NOT EXISTS polling(tenant TEXT,revision TEXT,issue INTEGER,next INTEGER,archived INTEGER,generation INTEGER,PRIMARY KEY(tenant,revision,issue));
   CREATE TABLE IF NOT EXISTS snapshots(tenant TEXT,revision TEXT,sequence INTEGER,report TEXT,PRIMARY KEY(tenant,revision));
   CREATE TABLE IF NOT EXISTS completed(tenant TEXT, id TEXT, finished INTEGER, PRIMARY KEY(tenant,id));
   CREATE TRIGGER IF NOT EXISTS mark_complete AFTER UPDATE OF status ON work
@@ -144,6 +147,7 @@ export class Queue {
   reserveIssue(id: string) {
     this.tx(() => {
       ok(!this.stopped());
+      this.writeAttempt();
       this.db.prepare("INSERT INTO links VALUES(?,?,NULL)").run(this.p.tenant, id);
     });
   }
@@ -154,33 +158,109 @@ export class Queue {
         .run(number, this.p.tenant, id).changes,
     );
   }
+  storedPlans(dueOnly = false): ReturnType<typeof plan>[] {
+    return this.db
+      .prepare(`SELECT definition FROM plans LEFT JOIN polling USING(tenant,revision,issue)
+        WHERE tenant=? AND revision=? AND (?=0 OR next IS NULL OR (archived=0 AND next<=?))
+        ORDER BY issue`)
+      .all(this.p.tenant, this.p.revision, Number(dueOnly), Date.now())
+      .map((row) => JSON.parse(String(row.definition)));
+  }
+  storePlan(entry: ReturnType<typeof plan>, validate: () => boolean) {
+    return this.tx(() => {
+      ok(!this.stopped());
+      if (!validate()) return entry.issue;
+      ok(
+        !this.db
+          .prepare(
+            "SELECT 1 FROM work WHERE tenant=? AND kind='draft' AND status='running' AND json_extract(payload,'$.number')=?",
+          )
+          .get(this.p.tenant, entry.issue),
+      );
+      this.db
+        .prepare("INSERT INTO plans VALUES(?,?,?,?)")
+        .run(this.p.tenant, this.p.revision, entry.issue, JSON.stringify(entry));
+      return entry.issue;
+    });
+  }
+  stalePlan(issue: number) {
+    return Boolean(
+      this.db
+        .prepare("SELECT 1 FROM plans WHERE tenant=? AND issue=? LIMIT 1")
+        .get(this.p.tenant, issue),
+    );
+  }
+  wake(issue: number) {
+    this.db
+      .prepare(`INSERT INTO polling VALUES(?,?,?,0,0,1)
+   ON CONFLICT(tenant,revision,issue) DO UPDATE SET next=0,archived=0,generation=generation+1`)
+      .run(this.p.tenant, this.p.revision, issue);
+  }
   singleRoot() {
     const linked = this.p.linked;
-    if (!Array.isArray(linked)) return linked?.issue;
-    ok(linked.length === 1);
-    return linked[0]?.issue;
+    const all = [
+      ...(Array.isArray(linked) ? linked : linked ? [linked] : []),
+      ...this.storedPlans(),
+    ];
+    ok(all.length <= 1);
+    return all[0]?.issue;
   }
   private snapshotKey(issue?: number) {
-    if (!Array.isArray(this.p.linked)) return this.p.revision;
-    ok(this.p.linked.some((p) => p.issue === issue));
+    if (!Array.isArray(this.p.linked) && this.p.linked?.issue === issue) return this.p.revision;
     return `${this.p.revision}/${issue}`;
   }
   snapshot(issue = this.singleRoot()) {
     const row = this.db
       .prepare("SELECT sequence,report FROM snapshots WHERE tenant=? AND revision=?")
       .get(this.p.tenant, this.snapshotKey(issue));
+    const state = this.db
+      .prepare(
+        "SELECT next,archived,generation FROM polling WHERE tenant=? AND revision=? AND issue=?",
+      )
+      .get(this.p.tenant, this.p.revision, issue ?? 0);
     return {
+      archived: state?.archived === 1,
+      nextAt: Number(state?.next ?? 0),
+      generation: Number(state?.generation ?? 0),
       sequence: Number(row?.sequence ?? 0),
       report: row ? JSON.parse(String(row.report)) : null,
     };
   }
   recordSnapshot(
     previous: ReturnType<Queue["snapshot"]>,
-    report: { status: string; issue: number; steps: Observation[] },
+    report: { status: string; issue: number; steps: Observation[]; gatesPassed?: boolean },
   ) {
     this.tx(() => {
-      ok(!this.stopped() && this.snapshot(report.issue).sequence === previous.sequence);
+      const state = this.snapshot(report.issue);
+      ok(
+        !this.stopped() &&
+          state.sequence === previous.sequence &&
+          state.generation === previous.generation,
+      );
+      if (report.gatesPassed)
+        this.db
+          .prepare(`UPDATE work SET until=0 WHERE tenant=? AND revision=? AND kind='draft' AND status='queued'
+        AND json_extract(payload,'$.waitingGate')=1 AND json_extract(payload,'$.number')=?`)
+          .run(this.p.tenant, this.p.revision, report.issue);
       const sequence = previous.sequence + 1;
+      const archived = ["merged", "completed"].includes(report.status);
+      const same =
+        JSON.stringify(previous.report) === JSON.stringify(report) &&
+        !report.steps.some((step) => step.action === "unavailable");
+      const next =
+        Date.now() + 1000 * (same ? this.p.tracking.idleSeconds : this.p.tracking.activeSeconds);
+      this.db
+        .prepare(`INSERT INTO polling VALUES(?,?,?,?,?,?)
+      ON CONFLICT(tenant,revision,issue) DO UPDATE SET next=excluded.next,archived=excluded.archived
+      WHERE generation=excluded.generation`)
+        .run(
+          this.p.tenant,
+          this.p.revision,
+          report.issue,
+          next,
+          Number(archived),
+          previous.generation,
+        );
       this.db
         .prepare("INSERT OR REPLACE INTO snapshots VALUES(?,?,?,?)")
         .run(this.p.tenant, this.snapshotKey(report.issue), sequence, JSON.stringify(report));
@@ -242,14 +322,14 @@ export class Queue {
       WHERE tenant=? AND kind='notify' ORDER BY created DESC LIMIT 500`)
       .all(this.p.tenant);
   }
-  defer(job: Job, until = Date.now() + 300000) {
+  defer(job: Job, until = Date.now() + 300000, gate = false) {
     this.tx(() => {
       this.guard(job);
       this.db
         .prepare(
-          "UPDATE work SET status='queued',attempt=attempt-1,until=?,lease='' WHERE tenant=? AND id=?",
+          "UPDATE work SET status='queued',attempt=attempt-1,until=?,lease='',payload=json_set(payload,'$.waitingGate',?) WHERE tenant=? AND id=?",
         )
-        .run(until, this.p.tenant, job.id);
+        .run(until, Number(gate), this.p.tenant, job.id);
     });
   }
   list(status?: string) {
@@ -270,19 +350,44 @@ export class Queue {
   start() {
     this.db.prepare("DELETE FROM stops WHERE tenant=?").run(this.p.tenant);
   }
-  private charge(bucket: string, max: number) {
+  budget() {
+    const rows = this.db
+      .prepare("SELECT bucket,used FROM reservations WHERE tenant=? AND day=?")
+      .all(this.p.tenant, new Date().toISOString().slice(0, 10));
+    const used = (name: string) => Number(rows.find((row) => row.bucket === name)?.used ?? 0);
+    return {
+      trackingReads: used(`tracking-${new Date().getUTCHours()}`),
+      writes: used("writes"),
+      modelMicros: used("model-micros"),
+      calls: used("model"),
+    };
+  }
+  writeAttempt() {
+    ok(!this.stopped());
+    this.charge("writes", this.p.tracking.writesPerDay);
+  }
+  trackingRead() {
+    ok(!this.stopped());
+    this.charge(`tracking-${new Date().getUTCHours()}`, this.p.tracking.readsPerHour);
+  }
+  private reserveModel() {
+    const { callMicros, modelMicrosPerDay } = this.p.tracking;
+    if (callMicros) this.charge("model-micros", modelMicrosPerDay, callMicros);
+    this.charge("model", this.p.maxCalls);
+  }
+  private charge(bucket: string, max: number, amount = 1) {
     const day = new Date().toISOString().slice(0, 10);
     const r = this.db
       .prepare(
-        "INSERT INTO reservations VALUES (?,?,?,1) ON CONFLICT(tenant,day,bucket) DO UPDATE SET used=used+1 WHERE used<?",
+        "INSERT INTO reservations VALUES (?,?,?,?) ON CONFLICT(tenant,day,bucket) DO UPDATE SET used=used+excluded.used WHERE used+excluded.used<=?",
       )
-      .run(this.p.tenant, day, bucket, max);
+      .run(this.p.tenant, day, bucket, amount, max);
     if (!r.changes) throw new Error("Daily limit exceeded.");
   }
   reservePanelTest() {
     this.tx(() => {
       ok(!this.stopped());
-      this.charge("model", this.p.maxCalls);
+      this.reserveModel();
     });
   }
   cost() {
@@ -296,7 +401,7 @@ export class Queue {
     this.tx(() => {
       this.guard(job);
       allocate?.();
-      this.charge("model", this.p.maxCalls);
+      this.reserveModel();
     });
   }
   private insert(kind: string, payload: Record<string, unknown>, key: string, reporter?: number) {
@@ -675,6 +780,8 @@ export class Queue {
       this.db.prepare("DELETE FROM sessions WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM concepts WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM links WHERE tenant=?").run(this.p.tenant);
+      this.db.prepare("DELETE FROM plans WHERE tenant=?").run(this.p.tenant);
+      this.db.prepare("DELETE FROM polling WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM snapshots WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM completed WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM team_steps WHERE tenant=?").run(this.p.tenant);

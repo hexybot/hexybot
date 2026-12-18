@@ -12,7 +12,7 @@ import { agentRecovery } from "./agent-session.ts";
 import { agentEntry, codexEntry, codexPanel } from "./codex-panel.ts";
 import { dashboard, githubAdmin, operator } from "./dashboard.ts";
 import { acceptDispatch } from "./dispatch.ts";
-import { refreshPlans } from "./linked.ts";
+import { duePlans } from "./linked.ts";
 import { dispatchEngine } from "./model-routing.ts";
 import { type GatewayProfile, tasks } from "./models.ts";
 import { githubLogin } from "./operator-login.ts";
@@ -129,8 +129,8 @@ export function repositoryGateway(q: Queue, current: () => boolean, env: NodeJS.
   };
   const initial = dependencies();
   const deps = dependencies;
-  const workers = Number(env.HEXYBOT_WORKERS ?? 1);
-  ok(Number.isSafeInteger(workers) && workers >= 1 && workers <= 4);
+  const workers = Number(env.HEXYBOT_WORKERS ?? p.tracking.workers);
+  ok(Number.isSafeInteger(workers) && workers >= 1 && workers <= 32);
   const active = new Set<Promise<void>>();
   let stopping = false;
   function drain() {
@@ -294,21 +294,41 @@ export function repositoryGateway(q: Queue, current: () => boolean, env: NodeJS.
           secret,
         );
       res.writeHead(202).end();
+      if (!peer) signal();
       drain();
     } catch {
       res.writeHead(400).end();
     }
   }
   let tracking: Promise<void> | undefined;
+  let timer: NodeJS.Timeout | undefined,
+    again = false;
+  const signal = () => {
+    if (!timer && !stopping)
+      timer = setTimeout(() => {
+        timer = undefined;
+        refresh();
+      }, 250);
+  };
   const refresh = () => {
-    if (!p.linked || tracking || stopping || !current() || q.stopped()) return;
-    tracking = refreshPlans(q, env, fetch, () => !stopping && current())
-      .then(() => {})
+    if (stopping || !current() || q.stopped()) return;
+    if (tracking) {
+      again = true;
+      return;
+    }
+    tracking = duePlans(q, env, fetch, () => !stopping && current())
+      .then((reports) => {
+        if (reports.length) drain();
+      })
       .catch(() => {
         console.error("Linked work refresh failed.");
       })
       .finally(() => {
         tracking = undefined;
+        if (again) {
+          again = false;
+          signal();
+        }
       });
   };
   let poll: NodeJS.Timeout | undefined, tick: NodeJS.Timeout | undefined;
@@ -317,8 +337,9 @@ export function repositoryGateway(q: Queue, current: () => boolean, env: NodeJS.
     port,
     bind,
     drain,
+    signal,
     start() {
-      poll = setInterval(refresh, 300000);
+      poll = setInterval(refresh, 30000);
       void refresh();
       tick = setInterval(drain, 5000);
       drain();
@@ -327,6 +348,7 @@ export function repositoryGateway(q: Queue, current: () => boolean, env: NodeJS.
       stopping = true;
       clearInterval(tick);
       clearInterval(poll);
+      clearTimeout(timer);
       panel?.close();
       await Promise.all([...active, tracking]);
     },

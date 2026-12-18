@@ -218,6 +218,8 @@ test("approved prerequisite survives a replay without a duplicate issue", async 
       17,
     );
   assert.equal(writes, 1);
+  assert.equal(fixture.q.budget().writes, 1);
+  assert.equal(fixture.q.snapshot(5).generation, 1);
 });
 
 test("a gate delays the draft without spending an attempt and rechecks the issue on resume", async () => {
@@ -304,7 +306,10 @@ test("a gate delays the draft without spending an attempt and rechecks the issue
   assert.equal(q.get(job)?.status, "queued");
   assert.equal(q.get(job)?.attempt, 0);
   completed = true;
-  q.db.prepare("UPDATE work SET until=0 WHERE id=?").run(job);
+  assert.ok((q.get(job)?.until ?? 0) > Date.now());
+  hint(q, "issues", { repository: { id: 1, full_name: "org/api" }, issue: { number: 11 } });
+  await duePlans(q, env, request);
+  assert.equal(q.get(job)?.until, 0);
   await run();
   assert.equal(q.get(job)?.status, "done");
   assert.equal(published, 1);
@@ -614,4 +619,193 @@ test("reject cycles between gated roots while allowing observation of another pl
     b = plan(6, 5);
   assert.throws(() => policy({ ...config, linked: [a, b] }));
   assert.doesNotThrow(() => policy({ ...config, linked: [a, { ...b, gates: [] }] }));
+});
+
+import { addPlan, duePlans, hint, plans } from "../src/automation/linked.ts";
+import { receive } from "../src/automation/service.ts";
+
+const shared = (issue: number) => ({ issue, gates: ["api"], steps: [api] });
+test("tracking capacity, immutable stored plans, shared reads, archive and signed event wakeups", async () => {
+  using site = setup({
+    tracking: { maxPlans: 2, maxSteps: 2, activeSeconds: 60, idleSeconds: 600 },
+  });
+  const { q } = site;
+  addPlan(q, shared(5));
+  addPlan(q, shared(6));
+  addPlan(q, shared(5));
+  assert.throws(() => addPlan(q, shared(7)));
+  assert.throws(() => addPlan(q, { ...shared(5), gates: [] }));
+  let reads = 0;
+  const request: typeof fetch = async () => {
+    reads++;
+    return Response.json({
+      number: 11,
+      state: "closed",
+      merged: true,
+      head: { sha },
+      base: { repo: { id: 1 }, ref: "main" },
+    });
+  };
+  await duePlans(q, env, request);
+  assert.equal(reads, 1);
+  assert.equal(q.snapshot(5).archived, true);
+  assert.equal((await duePlans(q, env, request)).length, 0);
+  addPlan(q, shared(7));
+  assert.equal(plans(q).length, 3);
+  const event = {
+    installation: { id: 7 },
+    repository: { id: 1, full_name: "org/api" },
+    pull_request: { number: 11 },
+  };
+  const body = Buffer.from(JSON.stringify(event));
+  const secret = "s".repeat(32);
+  assert.throws(() => receive(q, "pull_request", body, "bad", secret));
+  assert.equal(q.snapshot(5).archived, true);
+  receive(
+    q,
+    "pull_request",
+    body,
+    `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`,
+    secret,
+  );
+  assert.equal((await duePlans(q, env, request)).length, 3);
+  assert.equal(reads, 2);
+  assert.equal(q.cost(), 0);
+});
+test("tracking defaults allow 25 roots and budgets stop outbound calls before sending", async () => {
+  const linked = Array.from({ length: 25 }, (_, i) => shared(i + 5));
+  assert.throws(() => policy({ ...config, linked: [...linked, shared(30)] }));
+  using site = setup({
+    linked,
+    tracking: { readsPerHour: 1, writesPerDay: 1, modelMicrosPerDay: 50, callMicros: 50 },
+  });
+  const { q } = site;
+  let reads = 0;
+  const request: typeof fetch = async () => {
+    reads++;
+    return Response.json({
+      number: 11,
+      state: "closed",
+      merged: false,
+      head: { sha },
+      base: { repo: { id: 1 }, ref: "main" },
+    });
+  };
+  await refreshPlans(q, env, request);
+  assert.equal(reads, 1);
+  await track(q, env, request, 5);
+  assert.equal(reads, 1);
+  assert.equal(q.snapshot(5).report.gatesPassed, false);
+  q.writeAttempt();
+  assert.throws(() => q.writeAttempt());
+  q.reservePanelTest();
+  assert.throws(() => q.reservePanelTest());
+});
+test("idle reconciliation backs off, unrelated hints do not wake it", async () => {
+  using site = setup({ linked: shared(5), tracking: { activeSeconds: 60, idleSeconds: 600 } });
+  const { q } = site;
+  const request: typeof fetch = async () =>
+    Response.json({
+      number: 11,
+      state: "closed",
+      merged: false,
+      head: { sha },
+      base: { repo: { id: 1 }, ref: "main" },
+    });
+  await duePlans(q, env, request);
+  assert.equal((await duePlans(q, env, request)).length, 0);
+  await track(q, env, request);
+  assert.ok(q.snapshot(5).nextAt > Date.now() + 500000);
+  assert.equal(
+    hint(q, "check_run", { repository: { id: 1 }, check_run: { head_sha: "b".repeat(40) } }),
+    false,
+  );
+  assert.equal(hint(q, "check_run", { repository: { id: 1 }, check_run: { head_sha: sha } }), true);
+  assert.equal((await duePlans(q, env, request)).length, 1);
+});
+test("signed issue openings select only owner-approved templates", () => {
+  using site = setup({
+    tracking: { templates: [{ label: "needs-api", steps: [api], gates: ["api"] }] },
+  });
+  const { q } = site;
+  const key = "a".repeat(36);
+  const open = (id: number) => {
+    const body = Buffer.from(
+      JSON.stringify({
+        installation: { id: 7 },
+        repository: { id: 2, full_name: "org/web" },
+        action: "opened",
+        sender: { id, type: "User" },
+        issue: {
+          state: "open",
+          number: 7,
+          user: { id, type: "User" },
+          labels: [{ name: "needs-api" }],
+        },
+      }),
+    );
+    receive(
+      q,
+      "issues",
+      body,
+      `sha256=${createHmac("sha256", key).update(body).digest("hex")}`,
+      key,
+    );
+  };
+  open(4);
+  assert.equal(plans(q).length, 0);
+  open(1);
+  open(1);
+  assert.equal(plans(q).length, 1);
+});
+test("a webhook during observation invalidates the batch and survives restart", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "hexy-event-"));
+  const open = () => new Queue(join(dir, "tasks"), policy(config), "x".repeat(40));
+  let q = open();
+  try {
+    addPlan(q, shared(5));
+    addPlan(q, shared(6));
+    const reports = await duePlans(q, env, async () => {
+      hint(q, "pull_request", { repository: { id: 1 }, pull_request: { number: 11 } });
+      return Response.json({
+        number: 11,
+        state: "closed",
+        merged: true,
+        head: { sha },
+        base: { repo: { id: 1 }, ref: "main" },
+      });
+    });
+    assert.equal(
+      reports.some((r) => r.gatesPassed),
+      false,
+    );
+    q.close();
+    q = open();
+    assert.equal(plans(q).length, 2);
+    assert.equal(
+      (await duePlans(q, env, async () => new Response(null, { status: 403 }))).length,
+      2,
+    );
+    assert.equal(q.snapshot(5).report.gatesPassed, false);
+  } finally {
+    q.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+test("custom capacity accommodates hundreds of roots independently of workers", () => {
+  const batch = Array.from({ length: 200 }, (_, i) => shared(i + 100));
+  const elevated = policy({
+    ...config,
+    linked: batch,
+    tracking: { maxPlans: 200, maxSteps: 200, workers: 2 },
+  });
+  assert.equal(elevated.tracking.workers, 2);
+  for (const tracking of [
+    { workers: 0 },
+    { activeSeconds: 10 },
+    { maxPlans: 1001 },
+    { callMicros: 50 },
+    { maxStep: 1 },
+  ])
+    assert.throws(() => policy({ ...config, tracking }));
 });
