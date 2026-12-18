@@ -99,7 +99,7 @@ or marked resolved by takeover.
   permitting the requester and only paths already in the PR. It opens a
   separate verified draft targeting the PR branch. It never pushes to the
   contributor's branch. Apply the repair and request takeover again for the
-  new head. A failing offline baseline still blocks publication.
+  new head. A failing baseline blocks publication unless the approved verifier signals the expected regression.
 - Merge requires both switches, a protected branch, clean mergeability,
   required green checks, independent approval and no pending reviewers,
   teams or formal changes requested. It uses a SHA-bound squash merge.

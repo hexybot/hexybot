@@ -7,6 +7,24 @@ credential and agree on what private data it may process. Keep PR code
 and untrusted runners away from secrets. Publish the pinned Action
 revision before attempting a remote install.
 
+## Evidence from the isolated pilot
+
+A private synthetic repository exercised five branch-restricted environments
+with distinct test markers and one unrelated job without access. The pilot
+verified API creation, readback, cleanup after failure and recovery from a
+stale read. Duplicate tracked reads waited for CI. Untracked and stale heads
+were rejected. One advisory was published after a simulated revocation was
+cleared. The review used local phases, a deterministic engine and the pilot
+user token. No private App credentials were installed.
+
+The release verifier dispatched a permission-free workflow and confirmed
+its run and commit. The reservation remains to prevent replay. No test PR
+was merged. The private repository plan rejected branch protection. Keep
+automated merging off. Separately, a live council on the published default
+branch detected a synthetic regression. The offline Docker verifier ran
+with a pinned image. A local external agent completed ACP initialization
+but refused a new session during a gateway update pause.
+
 ## P0 before using a real private repository
 
 - Enforce [protected policy and workflow ownership](authority.md). Put
@@ -27,12 +45,12 @@ revision before attempting a remote install.
 - Test [late reviews](scenarios.md#follow-another-reviewer) with duplicate,
   missing and out-of-order events. Verify the tracked PR resumes and another
   PR cannot request work. No runner should wait for a reviewer.
-- Use [draft preflight](drafts.md) against the intended revision. Large
-  trees, new files and failing baselines require separate support. Exercise
-  offline verification on an isolated Docker host before enabling repairs.
+- Use [draft preflight](drafts.md) against the intended revision. Check the
+  larger full-tree budget and [approved exceptions](drafts.md#owner-approved-exceptions).
+  Test the repository-specific verifier on an isolated Docker host.
 - Prove takeover cancellation, branch protection, independent approval,
   stale-head rejection and ambiguous merge recovery in a disposable repo.
-  Validate release dispatch against a harmless workflow. Keep production
+  Verify actual deployment health independently of dispatch. Keep production
   merge and release disabled until these gates pass.
 
 ## P2 before wider rollout
@@ -40,8 +58,9 @@ revision before attempting a remote install.
 - Evaluate curated reminders against held-out reviews. Keep raw feedback
   private. Measure false positives, duplicate comments, cost and reviewer
   acceptance separately from deterministic fixture results.
-- Expand direct CODEOWNERS support only with equivalent GitHub ownership
-  checks. Add durable recovery for missed events and interrupted cleanup.
+- Validate [team membership and missed events](authority.md) under the
+  installation's actual permissions. Exercise interrupted cleanup with a
+  dedicated pilot token. Review ambiguous receipts manually.
 - Validate live provider and tracker contracts, external agent isolation,
   queue recovery, retention, tenant separation and operational alerts.
   Obtain license review before distribution.
