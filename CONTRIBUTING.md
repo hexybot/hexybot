@@ -44,6 +44,15 @@ Open a pull request against `main` using the [PR template](.github/pull_request_
 
 In review, point to the code or a reproducible example. Explain the impact, distinguish blockers from suggestions and give the author room to respond. Rerun affected checks after revisions.
 
+## Finish a task
+
+A repository change is done when it has merged into `main` and the task branches are cleaned up.
+
+1. Follow the PR through review and CI. Fix failures, resolve feedback and rerun the affected checks. If a required approval or permission is missing, report the blocker and keep the task open.
+2. Merge when authorized and required checks and reviews pass. Confirm GitHub shows the PR as merged, fetch `origin/main` and verify it contains the merge result.
+3. Check for uncommitted work, newer commits and dependent PRs. Remove the task’s clean temporary worktree and delete its local and remote branches. Preserve branches still in use by another contributor or session.
+4. Confirm no open PRs or unused branches remain for the task. Share the PR link, merge commit, check results and any remaining risks.
+
 ## Local commands
 
 | Command                    | Purpose                                                                                       |
