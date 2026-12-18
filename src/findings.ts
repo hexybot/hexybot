@@ -110,7 +110,8 @@ export function renderComment(
       : "Scoped to added lines in the supplied diff.",
     "",
   ];
-  if (!findings.length) out.push("No validated findings. Tests were not run.");
+  if (!findings.length)
+    out.push("I didn’t spot a concrete regression in the lines I reviewed. I didn’t run tests.");
   const anchors = new Set<string>();
   const key = (f: Finding) => JSON.stringify([f.path, f.line]);
   const fingerprint = (f: Finding) =>

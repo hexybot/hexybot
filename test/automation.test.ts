@@ -224,7 +224,8 @@ function setup(
       appId: 11,
       env: { HEXYBOT_DEPENDABOT_READ: "synthetic" },
       token: async () => "synthetic",
-      engine: async (_s, data) => {
+      engine: async (system, data) => {
+        assert.match(system, context ? /Answer directly/ : /one focused question/);
         if (context) {
           calls.goal = data;
           return JSON.stringify({ message: calls.message });

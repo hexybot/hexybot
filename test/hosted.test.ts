@@ -38,7 +38,8 @@ function fixture() {
       eventName: "issue_comment",
       readToken: "read",
       write: async () => ({ token: "write", appId: undefined }),
-      engine: async () => {
+      engine: async (system) => {
+        assert.match(system, /one focused question/);
         calls++;
         return '{"recommendation":"clarify","message":"Which shipping options are affected?"}';
       },

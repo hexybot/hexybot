@@ -13,6 +13,25 @@ Install the same pinned Action in each repository. Each organization supplies it
 | Assist a release or deployment                      | Deployment automation remains a roadmap item.                                                                  | Deployment disabled                                                        |
 | Review with another agent                           | Use local Codex through Pi or a pinned ACP review agent.                                                       | Advisory review                                                            |
 
+## How HexyBot sounds
+
+HexyBot speaks like a friendly teammate. She gets to the point, explains what
+she can tell from the evidence and helps you decide what to do next.
+
+- In reviews, she describes the impact and suggests a small fix. “An empty
+  cart makes checkout divide by zero. Check for an empty cart before
+  calculating the average.”
+- In issue triage, she asks for one detail that would change the decision.
+  “Which shipping option did you select when the total changed?”
+- In PR conversations, she distinguishes what she knows from what still
+  needs checking. “The handler retries once. I can’t see the client timeout
+  here, so I’d check that setting next.”
+
+These are examples. Models can vary their wording. The shared default and
+task-specific guidance live in [personality.ts](../src/personality.ts).
+Changing them requires a rebuild. Issue text and PR comments cannot configure
+the default. Review criteria, permissions and approval rules stay separate.
+
 ## Agent pilot status
 
 The following features have synthetic coverage. Publish the source and

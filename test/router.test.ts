@@ -125,3 +125,24 @@ test("offline route previews do not require model credentials", async () => {
   assert.ok(menu.options.length);
   assert.ok(!result.includes("HEXYBOT_MODEL_KEY"));
 });
+
+test("HexyBot speaks as a teammate in reviews and advice", async () => {
+  const engine: Engine = async (system, data) => {
+    assert.match(system, /HexyBot, a friendly/);
+    assert.doesNotMatch(data, /HexyBot, a friendly/);
+    if (system.includes('"findings"')) {
+      assert.match(system, /behavior, never the author/);
+      return '{"findings":[]}';
+    }
+    return '{"summary":"Check the first failing step."}';
+  };
+  const result = await dispatch(config, "single", input, () => engine);
+  assert.ok("report" in result);
+  assert.match(result.report, /I didn’t spot a concrete regression.*I didn’t run tests/);
+  await dispatch(
+    config,
+    "single",
+    { task: "ci", input: { title: "Build", body: "Failed" } },
+    () => engine,
+  );
+});
