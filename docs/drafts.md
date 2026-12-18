@@ -241,7 +241,9 @@ When `HEXYBOT_TRUSTED_SPEC_BOTS` is set:
   signature over `<!-- featureracer-spec-v1:... -->`, and visible-body safety
   checks. Unsigned, tampered, expired, or unlisted bot issues fail closed.
 - `stripSignedSpecFooter` removes the signed envelope comment before triage and
-  before `hostedDraft` checks the `goal` length limit.
+  before `hostedDraft` checks the `goal` length limit. Spec-bot issue bodies
+  must omit `@hexybot` mentions because `instructionOverride` rejects bot
+  command mentions inside issue bodies.
 - Draft tree verification (`gitHash`, `treeHash`, `shaPattern`) and commit checks
   accept both 40-character SHA-1 and 64-character SHA-256 Git repositories.
 - `createPaths` allows `.ts`, `.tsx`, `.js`, `.jsx`, `.py`, `.rs`, `.go`,
