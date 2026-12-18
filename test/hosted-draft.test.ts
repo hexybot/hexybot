@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { hostedDraft } from "../src/hosted-draft.ts";
+import type { Repair } from "../src/intake.ts";
 
 const owner = { id: 9, login: "maintainer", type: "User" };
 const base = "a".repeat(40);
 function fixture() {
-  const state = { permission: "write", body: "Fix minimum", base, writes: 0 };
+  const state = { goal: "", permission: "write", body: "Fix minimum", base, writes: 0 };
   const policy = {
     repo: "example/repo",
     repoId: 7,
@@ -20,6 +21,17 @@ function fixture() {
   };
   const request: typeof fetch = async (url) => {
     const path = new URL(String(url)).pathname;
+    if (path.endsWith("/issues/comments/22"))
+      return Response.json({
+        id: 22,
+        body: "@hexybot approve",
+        user: owner,
+        issue_url: "https://api.github.com/repos/example/repo/issues/5",
+        created_at: "now",
+        updated_at: "now",
+      });
+    if (path.includes("/contents/src/math.js"))
+      return Response.json({ type: "file", sha: "c".repeat(40) });
     if (path.endsWith("/permission"))
       return Response.json({ permission: state.permission, user: owner });
     if (path.endsWith("/issues/5"))
@@ -35,7 +47,11 @@ function fixture() {
       return Response.json({ id: 7, full_name: "example/repo", default_branch: "main" });
     throw new Error("unexpected endpoint");
   };
-  const run = (approval?: string) =>
+  const run = (
+    approval?: string,
+    decision?: { base: string; title: string; body: string; comment: number },
+    repair?: { base: string; rule: Repair },
+  ) =>
     hostedDraft({
       repo: "example/repo",
       repoId: 7,
@@ -44,6 +60,8 @@ function fixture() {
       triggeringActor: "maintainer",
       issue: 5,
       approval,
+      decision,
+      repair,
       policy,
       readToken: "read",
       request,
@@ -54,6 +72,7 @@ function fixture() {
       prepareImage: async () => {},
       engine: async () => assert.fail("mock publisher decides when to call engine"),
       publish: async (opts) => {
+        state.goal = opts.goal;
         await opts.authorize();
         return { url: "https://github.com/example/repo/pull/9", tree: "c".repeat(40) };
       },
@@ -74,4 +93,29 @@ test("preview cannot mint a write token and stale approvals stop before any writ
     await assert.rejects(f.run(proposal.approval));
     assert.equal(f.state.writes, 0);
   }
+});
+
+test("approval comment must still match the issue, actor and pinned revision", async () => {
+  const f = fixture();
+  const decision = { base, title: "Update minimum", body: "Fix minimum", comment: 22 };
+  await assert.rejects(f.run(undefined, { ...decision, body: "different" }));
+  assert.equal(f.state.writes, 0);
+  assert.ok((await f.run(undefined, decision)).url);
+});
+
+test("public reports can trigger only the trusted repair of a pinned bad blob", async () => {
+  const f = fixture();
+  f.state.permission = "read";
+  f.state.body =
+    "### Smallest reproduction\nReproduce on zero\n### Expected and actual behavior\nReceived one instead of zero";
+  const rule = {
+    signature: "Received one instead",
+    path: "src/math.js",
+    blob: "c".repeat(40),
+    goal: "Restore minimum behavior",
+  };
+  await assert.rejects(f.run(undefined, undefined, { base, rule: { ...rule, blob: base } }));
+  assert.equal(f.state.writes, 0);
+  assert.ok((await f.run(undefined, undefined, { base, rule })).url);
+  assert.equal(f.state.goal, rule.goal);
 });

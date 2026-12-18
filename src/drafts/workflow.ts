@@ -24,6 +24,7 @@ export type Options = {
   repo: string;
   base: string;
   taskId: string;
+  issueNumber?: number;
   goal: string;
   paths: string[];
   image: string;
@@ -352,7 +353,11 @@ export async function runDraft(
   const { repo, base, taskId, image, check, token, signal, authorize } = options;
   const api = github(options);
   const branch = `hexybot/draft-${taskId}`;
-  const marker = `HexyBot draft ${taskId}`;
+  if (options.issueNumber !== undefined)
+    requireValue(Number.isSafeInteger(options.issueNumber) && options.issueNumber > 0);
+  const marker = options.issueNumber
+    ? `HexyBot draft for #${options.issueNumber} (${taskId})`
+    : `HexyBot draft ${taskId}`;
   const target = object(await api("")).default_branch;
   requireValue(
     typeof target === "string" &&

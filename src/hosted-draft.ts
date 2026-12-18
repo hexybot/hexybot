@@ -3,6 +3,7 @@ import { digest, riskyText, unsafeChar } from "./core.ts";
 import { draft } from "./drafts/index.ts";
 import { verifyCodeOwner } from "./github/codeowners.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "./github/rest.ts";
+import { confirmedBug, type Repair } from "./intake.ts";
 import type { Engine } from "./review.ts";
 
 type Request = {
@@ -13,6 +14,8 @@ type Request = {
   triggeringActor: string;
   issue: number;
   approval?: string;
+  decision?: { base: string; title: string; body: string | null; comment: number };
+  repair?: { base: string; rule: Repair };
   policy: unknown;
   readToken: string;
   gitWriteToken?: string;
@@ -49,7 +52,7 @@ export async function hostedDraft(input: Request) {
     );
   };
   const live = async () => {
-    await verifyActor();
+    if (!input.repair) await verifyActor();
     const repository = await get("");
     const branch = repository.default_branch;
     ok(
@@ -73,7 +76,29 @@ export async function hostedDraft(input: Request) {
         typeof issue.title === "string" &&
         (typeof issue.body === "string" || issue.body === null),
     );
-    const goal = [issue.title, issue.body].filter(Boolean).join("\n");
+    if (input.decision) {
+      const d = input.decision;
+      ok(
+        !input.repair &&
+          base === d.base &&
+          issue.title === d.title &&
+          issue.body === d.body &&
+          positiveId(d.comment),
+      );
+      const comment = await get(`/issues/comments/${d.comment}`);
+      const user = object(comment.user);
+      ok(
+        comment.id === d.comment &&
+          comment.body === "@hexybot approve" &&
+          comment.issue_url === `https://api.github.com/repos/${repo}/issues/${input.issue}` &&
+          comment.created_at === comment.updated_at &&
+          user.type === "User" &&
+          sameName(user.login, actor) &&
+          positiveId(user.id) &&
+          config.owners.includes(user.id),
+      );
+    }
+    let goal = [issue.title, issue.body].filter(Boolean).join("\n");
     ok(
       goal.trim() &&
         goal.length <= 3900 &&
@@ -83,13 +108,27 @@ export async function hostedDraft(input: Request) {
           goal,
         ),
     );
+    if (input.repair) {
+      const { rule } = input.repair;
+      ok(
+        !config.codeOwners &&
+          input.repair.base === base &&
+          config.paths.length === 1 &&
+          config.paths[0] === rule.path,
+      );
+      const file = await get(`/contents/${rule.path}?ref=${base}`);
+      ok(file.type === "file" && typeof file.sha === "string");
+      const trusted = confirmedBug({ title: issue.title, body: issue.body }, rule, file.sha);
+      ok(trusted);
+      goal = trusted;
+    }
     const approval = digest([
-      "hexybot-hosted-draft-v1",
+      input.decision ? "hexybot-comment-draft-v1" : "hexybot-hosted-draft-v1",
       config.tenant,
       config.revision,
       repo,
-      issue.id,
-      input.issue,
+      input.repair ? "repair" : issue.id,
+      input.repair ? input.repair.rule.blob : input.issue,
       base,
       goal,
     ]);
@@ -104,8 +143,8 @@ export async function hostedDraft(input: Request) {
     provider: config.routes.draft.provider,
     model: config.routes.draft.model,
   };
-  if (!input.approval) return { ...preview, url: undefined };
-  ok(input.approval === approved.approval);
+  if (!input.approval && !input.decision && !input.repair) return { ...preview, url: undefined };
+  if (!input.decision && !input.repair) ok(input.approval === approved.approval);
   const authorize = async () => {
     ok((await live()).approval === approved.approval);
   };
@@ -114,6 +153,7 @@ export async function hostedDraft(input: Request) {
   const result = await (input.publish ?? draft)({
     repo,
     base: approved.base,
+    issueNumber: input.decision ? input.issue : undefined,
     taskId: approved.approval.slice(0, 32),
     goal: approved.goal,
     paths: config.paths,

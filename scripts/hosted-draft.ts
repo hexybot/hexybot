@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,7 +29,23 @@ async function pullImage(image: string) {
 }
 
 async function main() {
-  if (required("GITHUB_EVENT_NAME") !== "workflow_dispatch") throw new Error("Dispatch required.");
+  const kind = required("GITHUB_EVENT_NAME");
+  const event = JSON.parse(readFileSync(required("GITHUB_EVENT_PATH"), "utf8"));
+  const comment =
+    kind === "issue_comment" &&
+    event.action === "created" &&
+    event.comment.body === "@hexybot approve" &&
+    event.comment.user.type === "User";
+  const repair =
+    kind === "issues" && event.action === "opened" && process.env.HEXYBOT_AUTO_BUGS !== "false";
+  if (
+    kind !== "workflow_dispatch" &&
+    ((!comment && !repair) ||
+      event.issue.pull_request ||
+      event.issue.number !== Number(required("HEXYBOT_ISSUE")) ||
+      required("GITHUB_RUN_ATTEMPT") !== "1")
+  )
+    throw new Error("Unexpected event.");
   const settings: unknown = JSON.parse(required("HEXYBOT_DRAFT_POLICY"));
   const p = policy(settings);
   const gitWriteToken = process.env.HEXYBOT_GIT_WRITE_TOKEN;
@@ -44,6 +60,17 @@ async function main() {
       issue: Number(required("HEXYBOT_ISSUE")),
       approval: process.env.HEXYBOT_APPROVAL || undefined,
       policy: settings,
+      decision: comment
+        ? {
+            base: required("GITHUB_SHA"),
+            title: event.issue.title,
+            body: event.issue.body,
+            comment: event.comment.id,
+          }
+        : undefined,
+      repair: repair
+        ? { base: required("GITHUB_SHA"), rule: JSON.parse(required("HEXYBOT_REPAIR")) }
+        : undefined,
       gitWriteToken,
       readToken: required("GH_TOKEN"),
       engine: (system, data, signal) =>

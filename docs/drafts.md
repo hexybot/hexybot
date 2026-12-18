@@ -98,3 +98,35 @@ automation in your existing workflows.
 Run **HexyBot draft sandbox smoke** in HexyBot's repository to exercise Docker
 against synthetic before and after trees with a simulated GitHub publisher.
 The smoke test uses no model key or write credentials.
+
+## Public issue intake
+
+Install the issue intake workflow alongside hosted drafts. Set
+`HEXYBOT_INTAKE=true` for human-authored issues. The workflow uses the GitHub
+workflow token and Node alone to classify form responses, add one missing
+`bug`, `enhancement` or `question` label and ask for missing details once on
+opening. It keeps human labels. Set `HEXYBOT_TIDY_TITLES=false` to disable
+whitespace and form-prefix cleanup. Keep the standard labels and English
+[issue forms](../.github/ISSUE_TEMPLATE/feature.yml) or adapt the rules for your project.
+Classification is heuristic. It never grants write access based on a label.
+
+For a feature, review the request, paths and check in `HEXYBOT_DRAFT_POLICY`,
+then comment exactly `@hexybot approve`. The workflow checks the numeric owner
+list, current write permission and optional direct CODEOWNERS rules. It binds
+the original comment to the issue text and default branch commit. A changed
+issue or deleted approval stops publication. Close the issue to decline.
+Use a new approval after a change. This workflow uses the split Git token
+described above and the draft provider secret. The installed HexyBot copy
+uses its existing Command Code secret.
+
+A reproducible bug can proceed automatically when an operator has defined
+`HEXYBOT_REPAIR` as JSON with a `signature` (a distinctive error phrase of
+at least ten characters), `path` (the policy's sole editable file), `blob`
+(the full known-bad Git blob SHA) and `goal` (the approved repair instruction).
+Use a trusted verifier outside the editable scope. Only the fixed goal and
+approved source reach the model. A matching report cannot change that goal.
+Duplicate reports for that revision share a branch. Set
+`HEXYBOT_AUTO_BUGS=false` to disable this path. Direct CODEOWNERS enforcement
+requires manual approval instead. Unknown bugs and ambiguous reports still
+need review. No catalog entry is configured by default. There is no automatic
+merge or deployment.
