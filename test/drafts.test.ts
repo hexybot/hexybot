@@ -34,19 +34,23 @@ const branch = "hexybot/draft-123abc";
 const marker = "HexyBot draft 123abc";
 const path = "source.txt";
 
-function snapshot(text: string) {
+function snapshot(text: string, sparse = false) {
   const bytes = Buffer.from(text);
   const blob = gitHash("blob", bytes);
   const tree = gitHash(
     "tree",
-    Buffer.concat([Buffer.from("100644 source.txt\0"), Buffer.from(blob, "hex")]),
+    Buffer.concat([
+      ...(sparse ? [Buffer.from("100644 credentials.ts\0"), Buffer.alloc(20, 17)] : []),
+      Buffer.from("100644 source.txt\0"),
+      Buffer.from(blob, "hex"),
+    ]),
   );
   return { bytes, blob, tree };
 }
 
-function fixture() {
-  const original = snapshot("before\n");
-  const changed = snapshot("after\n");
+function fixture(sparse = false) {
+  const original = snapshot("before\n", sparse);
+  const changed = snapshot("after\n", sparse);
   const writes: string[] = [];
   const checked: string[] = [];
   let branchExists = false;
@@ -157,6 +161,17 @@ function fixture() {
                 sha: state.tree,
                 truncated: false,
                 tree: [
+                  ...(sparse
+                    ? [
+                        {
+                          path: "credentials.ts",
+                          mode: "100644",
+                          type: "blob",
+                          sha: "1".repeat(40),
+                          size: 9000000,
+                        },
+                      ]
+                    : []),
                   { path, mode: treeMode, type: "blob", sha: state.blob, size: state.bytes.length },
                 ],
               });
@@ -750,4 +765,19 @@ test("offline Docker repairs a failing candidate without sharing raw test output
   const result = await runDraft(f.options, verify);
   assert.equal(result.tree, f.changed.tree);
   assert.equal(calls, 2);
+});
+
+test("sparse publication rechecks the entire tree on replay without materializing excluded files", async () => {
+  const f = fixture(true);
+  f.options.buildPaths = [path];
+  const verify: Verify = async (...args) => {
+    await assert.rejects(readFile(join(args[0], "credentials.ts")), { code: "ENOENT" });
+    await f.verify(...args);
+  };
+  const result = await runDraft(f.options, verify);
+  assert.equal(result.tree, f.changed.tree);
+  f.options.engine = async () => assert.fail("unexpected model call on replay");
+  assert.deepEqual(await runDraft(f.options, verify), result);
+  assert.deepEqual(f.checked, ["before\n", "after\n", "before\n", "after\n"]);
+  assert.equal(f.writes.length, 5);
 });
