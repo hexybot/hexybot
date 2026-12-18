@@ -133,3 +133,10 @@ provider approval for private diffs before enabling reviews. Test a second
 unenrolled repository with synthetic data. Verify zero inference and publication
 there. [Optional feedback guidance](quality.md#repository-learning) is scoped
 to the same numeric identities.
+
+## Runtime compatibility
+
+Node 24 and 26 are supported for the CLI. Use Node 24 for release builds and
+the JavaScript Action. CI also verifies a frozen npm install, full checks and
+the generated Action on Node 26. The build target and Node types stay at 24
+so both runtimes can execute the same distribution.

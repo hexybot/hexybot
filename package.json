@@ -5,7 +5,7 @@
   "description": "Advisory review of staged changes and GitHub pull requests",
   "type": "module",
   "engines": {
-    "node": ">=24 <25"
+    "node": "24.x || 26.x"
   },
   "scripts": {
     "check": "biome check . && tsc --noEmit && node --test test/*.test.ts && markdownlint-cli2 && node scripts/check-docs.ts && node scripts/build.ts && node scripts/test-dist.ts",
