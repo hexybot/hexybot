@@ -173,3 +173,64 @@ test("release evidence binds run, attempt, repository, workflow, target and rese
     else assert.equal(await run(), "success");
   }
 });
+
+test("health evidence requires a unique successful job and executed revision probe in the reserved run", async () => {
+  const { releaseEvidence } = await import("../src/governance.ts");
+  const config = {
+    repo,
+    id: 7,
+    sha,
+    workflow: 99,
+    path: ".github/workflows/publish.yml",
+    run: 57,
+    health: { job: "health", step: "Verify served revision" },
+  };
+  const step = { name: config.health.step, status: "completed", conclusion: "success" };
+  const job = {
+    name: "health",
+    run_id: 57,
+    run_attempt: 1,
+    head_sha: sha,
+    status: "completed",
+    conclusion: "success",
+    steps: [step],
+  };
+  const verify = (jobs: unknown[], total = jobs.length) =>
+    releaseEvidence(config, "read", async (url) => {
+      const path = new URL(String(url)).pathname;
+      if (path.endsWith("/attempts/1/jobs")) return Response.json({ jobs, total_count: total });
+      if (path.endsWith("/runs/57"))
+        return Response.json({
+          id: 57,
+          repository: { id: 7 },
+          workflow_id: 99,
+          path: config.path,
+          head_sha: sha,
+          head_branch: "main",
+          event: "workflow_dispatch",
+          run_attempt: 1,
+          status: "completed",
+          conclusion: "success",
+        });
+      if (path.includes("/git/ref/"))
+        return Response.json({
+          ref: `refs/heads/hexybot/release-99-${sha}`,
+          object: { type: "commit", sha },
+        });
+      return Response.json({ id: 7, full_name: repo, default_branch: "main" });
+    });
+  for (const rows of [
+    [],
+    [job, job],
+    [{ ...job, head_sha: base }],
+    [{ ...job, run_id: 58 }],
+    [{ ...job, run_attempt: 2 }],
+    [{ ...job, steps: [] }],
+    [{ ...job, steps: [step, step] }],
+    [{ ...job, steps: [{ ...step, conclusion: "skipped" }] }],
+    [{ ...job, conclusion: "failure" }],
+  ])
+    await assert.rejects(verify(rows));
+  await assert.rejects(verify([job], 2));
+  assert.equal(await verify([job]), "success");
+});

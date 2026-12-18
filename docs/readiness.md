@@ -75,3 +75,19 @@ synthetic ticket in the approved project and rejected draft intake on a
 workspace-visible team. A local replay changing only visibility passed.
 The ticket and project were completed and their history retained. Live
 private-team intake and deployment credential access remain unverified.
+
+## Synthetic release and external agent evidence
+
+A second private dispatch followed six green checks. A separate job
+served the commit on runner loopback and queried it over HTTP. The
+[release verifier](governance.md#reconcile-a-release) confirmed the
+reservation, first attempt, commit, job and executed probe. This tests
+the handoff and evidence path only. Each deployment target still needs
+a protected health probe against the actual service.
+
+A local Codex ACP 2.16.1 adapter completed initialization, session creation
+and a synthetic review turn with a loopback model fixture. The macOS sandbox
+restricted outbound traffic to the fixture port and denied reads of user
+files outside the test directory and Node runtime. The test used no
+provider secrets. Authenticated inference, Hermes recovery and isolation
+on the intended worker remain separate checks.

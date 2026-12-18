@@ -182,7 +182,7 @@ export async function releaseEvidence(
   token: string,
   request: typeof fetch = fetch,
 ) {
-  const { repo, id, sha, workflow, path, run } = object(input);
+  const { repo, id, sha, workflow, path, run, health } = object(input);
   ok(
     typeof repo === "string" &&
       positiveId(id) &&
@@ -217,9 +217,32 @@ export async function releaseEvidence(
       observed.head_branch === name &&
       observed.head_sha === sha,
   );
-  return observed.status !== "completed"
-    ? "pending"
-    : observed.conclusion === "success"
-      ? "success"
-      : "unsuccessful";
+  if (observed.status !== "completed") return "pending";
+  if (observed.conclusion !== "success") return "unsuccessful";
+  if (health !== undefined) {
+    const { job, step } = object(health);
+    ok(typeof job === "string" && job.trim() && typeof step === "string" && step.trim());
+    const page = object(await get(`/actions/runs/${run}/attempts/1/jobs?per_page=100`));
+    const jobs = page.jobs;
+    ok(Array.isArray(jobs) && jobs.length === page.total_count);
+    const matching = jobs.map(object).filter((item) => item.name === job);
+    const target = matching[0];
+    ok(
+      matching.length === 1 &&
+        target &&
+        target.run_id === run &&
+        target.run_attempt === 1 &&
+        target.head_sha === sha &&
+        target.status === "completed" &&
+        target.conclusion === "success" &&
+        Array.isArray(target.steps),
+    );
+    const probes = target.steps.map(object).filter((item) => item.name === step);
+    ok(
+      probes.length === 1 &&
+        probes[0]?.status === "completed" &&
+        probes[0].conclusion === "success",
+    );
+  }
+  return "success";
 }
