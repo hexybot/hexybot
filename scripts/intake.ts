@@ -1,4 +1,5 @@
 import { appendFileSync, readFileSync } from "node:fs";
+import { parseTrustedSpecBotsEnv, verifySignedSpecIssue } from "../src/automation/spec-handoff.ts";
 import { object, requireValue as ok, positiveId, Rest } from "../src/github/rest.ts";
 import { confirmedBug, intake, intakeQuestion } from "../src/intake.ts";
 
@@ -6,13 +7,27 @@ const env = process.env;
 const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH ?? "", "utf8"));
 const repo = env.GITHUB_REPOSITORY;
 const n = event.issue.number;
+let issueForIntake = event.issue;
+let authorizedAuthor = event.issue.user.type === "User";
+if (!authorizedAuthor && event.issue.user.type === "Bot" && env.HEXYBOT_TRUSTED_SPEC_BOTS) {
+  const verified = verifySignedSpecIssue({
+    authorLogin: event.issue.user.login,
+    authorType: event.issue.user.type,
+    issueBody: event.issue.body ?? "",
+    trustedBots: parseTrustedSpecBotsEnv(env.HEXYBOT_TRUSTED_SPEC_BOTS),
+  });
+  if (verified.ok) {
+    authorizedAuthor = true;
+    issueForIntake = { ...event.issue, body: verified.visibleBody };
+  }
+}
 ok(
   env.GITHUB_EVENT_NAME === "issues" &&
     ["opened", "edited"].includes(event.action) &&
     event.repository.full_name === repo &&
     positiveId(n) &&
     !event.issue.pull_request &&
-    event.issue.user.type === "User" &&
+    authorizedAuthor &&
     env.GH_TOKEN,
 );
 const path = `/repos/${repo}/issues/${n}`;
@@ -24,7 +39,7 @@ ok(
     issue.title === event.issue.title &&
     issue.body === event.issue.body,
 );
-const result = intake(event.issue);
+const result = intake(issueForIntake);
 async function write(method: string, suffix: string, data?: object) {
   const response = await fetch(`https://api.github.com${path}${suffix}`, {
     method,
@@ -52,7 +67,7 @@ if (result.clarify && event.action === "opened") {
     Array.isArray(comments.data) &&
     !comments.data.some((c) => c.user?.login === "github-actions[bot]" && c.body?.endsWith(marker))
   ) {
-    const ask = intakeQuestion(event.issue);
+    const ask = intakeQuestion(issueForIntake);
     ok(ask);
     await write("POST", "/comments", {
       body: `${ask}\n\nPlease update the issue so the details stay with the request.\n\n${marker}`,
@@ -70,7 +85,7 @@ if (
   ok(
     /^[\w./-]+$/.test(rule.path) &&
       !rule.path.includes("..") &&
-      /^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? ""),
+      /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(env.GITHUB_SHA ?? ""),
   );
   const file = object(
     (await api.json(`/repos/${repo}/contents/${rule.path}?ref=${env.GITHUB_SHA}`)).data,
@@ -78,7 +93,7 @@ if (
   if (
     file.type === "file" &&
     typeof file.sha === "string" &&
-    confirmedBug(event.issue, rule, file.sha)
+    confirmedBug(issueForIntake, rule, file.sha)
   )
     appendFileSync(env.GITHUB_OUTPUT ?? "", "repair=true\n");
 }

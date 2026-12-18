@@ -11,6 +11,7 @@ import { linkedConfig, trackingConfig } from "./linked.ts";
 import { type GatewayProfile, gatewayModels, isTask, type Task } from "./models.ts";
 import { destinations } from "./notifications.ts";
 import { securityPaths, securityRule } from "./security-updates.ts";
+import { trustedSpecBots } from "./spec-handoff.ts";
 import { workflowFor } from "./workflows.ts";
 
 function texts(input: unknown): string[] {
@@ -77,6 +78,7 @@ export function policy(input: unknown) {
     "perReporter",
     "codeOwners",
     "upstream",
+    "trustedSpecBots",
   ];
   ok(Object.keys(c).every((k) => keys.includes(k)));
   const {
@@ -222,9 +224,11 @@ export function policy(input: unknown) {
         !c.linked &&
         !c.acceptDispatch,
     );
+  const specBots = c.trustedSpecBots === undefined ? undefined : trustedSpecBots(c.trustedSpecBots);
   const tracking = trackingConfig(c.tracking, repoId);
   if (tracking.templates.length) ok(!fix && !c.securityUpdate && githubIssues);
   const result = {
+    ...(specBots ? { trustedSpecBots: specBots } : {}),
     ...(c.tracking === undefined ? {} : { tracking }),
     ...(fix ? { codeFix: fix } : {}),
     ...(c.securityUpdate !== undefined ? { securityUpdate: securityRule(c.securityUpdate) } : {}),

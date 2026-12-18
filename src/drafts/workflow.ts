@@ -177,7 +177,11 @@ function approvedPaths(options: Options): Set<string> {
   requireValue(
     Array.isArray(create) &&
       new Set(create).size === create.length &&
-      create.every((p) => allowed.has(p) && /^[a-zA-Z0-9_-][\w/-]*\.(?:ts|js|py|md|txt)$/.test(p)),
+      create.every(
+        (p) =>
+          allowed.has(p) &&
+          /^[a-zA-Z0-9_-][\w/-]*\.(?:ts|tsx|js|jsx|py|rs|go|toml|json|md|txt)$/.test(p),
+      ),
   );
   requireValue(
     !options.deletePaths ||

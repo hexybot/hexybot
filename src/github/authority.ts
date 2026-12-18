@@ -5,7 +5,7 @@ import { object, requireValue as ok, positiveId, Rest, sameName } from "./rest.t
 
 export type Scope = { repo: string; repoId: number; ownerId: number; bot?: number };
 const capabilities = ["review", "takeover", "repair", "merge", "deploy", "own"];
-const sha = /^[a-f0-9]{40}$/;
+const sha = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 function reader(repo: string, token: string, request: typeof fetch) {
   const api = new Rest(token, request);
   return async (path: string) => {

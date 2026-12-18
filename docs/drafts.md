@@ -211,6 +211,46 @@ A changed head, superseded review, pagination, CODEOWNERS requirement or
 multiple-owner policy blocks this mode. Leave automatic remediation
 off for projects requiring human approval of each change.
 
+### Signed clean-room spec-bot bridge
+
+To accept `[feature]` issues published by a trusted specification bot (for
+example Feature Racer in `github_issue` mode), set repository variable
+`HEXYBOT_TRUSTED_SPEC_BOTS` to a raw JSON array or single-line base64 string of
+`{ login, keyId, publicKeyPem }` entries:
+
+```json
+[
+  {
+    "login": "github-actions[bot]",
+    "keyId": "ed25519:0123456789abcdef",
+    "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA...\n-----END PUBLIC KEY-----\n"
+  }
+]
+```
+
+You can also list the same entries under the optional `trustedSpecBots` key in
+the draft policy JSON (omitting it preserves existing policy `revision`
+digests). Wildcards in `login` are rejected, and each `keyId` must match the
+SHA-256 fingerprint of its Ed25519 SPKI public key.
+
+When `HEXYBOT_TRUSTED_SPEC_BOTS` is set:
+
+- `examples/issue-intake.yml` and `scripts/intake.ts` accept `Bot`-authored
+  issues only when `verifySignedSpecIssue` confirms the author login,
+  canonical JSON `specDigest` and `payloadDigest`, validity window, Ed25519
+  signature over `<!-- featureracer-spec-v1:... -->`, and visible-body safety
+  checks. Unsigned, tampered, expired, or unlisted bot issues fail closed.
+- `stripSignedSpecFooter` removes the signed envelope comment before triage and
+  before `hostedDraft` checks the `goal` length limit.
+- Draft tree verification (`gitHash`, `treeHash`, `shaPattern`) and commit checks
+  accept both 40-character SHA-1 and 64-character SHA-256 Git repositories.
+- `createPaths` allows `.ts`, `.tsx`, `.js`, `.jsx`, `.py`, `.rs`, `.go`,
+  `.toml`, `.json`, `.md`, and `.txt` files.
+- `formatSpecClarificationComment` formats behavioral clarification questions
+  as `@featureracer question <spec-id> <question>`.
+- Human approval comments (`@hexybot approve`) still require `User` accounts in
+  `owners`. Bot accounts cannot approve drafts or bypass owner permissions.
+
 ## Check repository size before enrollment
 
 After [building the CLI](review.md#build-once), run `node "$HEXYBOT" preflight` from the root of the repository you want to enroll. It checks the

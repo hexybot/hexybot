@@ -2,7 +2,7 @@ import { string } from "../connectors/http.ts";
 import type { Engine } from "../review.ts";
 import { object, requireValue as ok, positiveId } from "./rest.ts";
 export function sha(value: unknown) {
-  ok(typeof value === "string" && /^[a-f0-9]{40}$/.test(value));
+  ok(typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value));
   return value;
 }
 
