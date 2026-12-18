@@ -1,23 +1,28 @@
 # Hexybot
 
-Hexybot is a planned code reviewer for staged Git changes and GitHub pull requests. It will use the same Pi-powered reviewer in both places, so you can check a change before pushing and ask for a second look after opening a PR.
+Hexybot is a planned engineering bot for individual developers and teams. Ask it to review a change, investigate a broken build, implement a ticket, or adapt an upstream improvement to a fork that has gone its own way.
 
-**Status** — Planning. The CLI and GitHub integration are still to be built. The examples below show the intended interface.
+**Project status — design stage.** This repository contains the implementation plan. There is no runnable Action, CLI, GitHub App or published package yet. Commands below illustrate the proposed interface.
 
-## Review a change
+## A day with Hexybot
 
-| Where | Command | Expected result |
+| Where | Request | Expected result |
 | --- | --- | --- |
-| Terminal | `hexybot review --staged --dry-run` | Preview the files, omissions and model destination without sending code. |
-| Terminal | `hexybot review --staged` | Review only the staged diff and print findings with file and line references. |
-| GitHub PR | `/hexybot review` | Ask for one advisory comment tied to the reviewed commit. |
+| Terminal | `hexybot review --staged --dry-run` | See what would be sent, to which model, and what was excluded. |
+| Pull request | `/hexybot review` | Get evidence, affected lines, missing tests and a coverage summary. |
+| Issue | `/hexybot implement` | Turn acceptance criteria into a tested draft PR when policy permits. |
+| Fork | `/hexybot upstream scan editor` | Compare upstream changes with the fork’s current behavior and rank transferable improvements. |
+| Failed build | An approved CI workflow fails | Diagnose the failure and propose a narrow repair. |
+| Dependency update | A Dependabot PR stalls | Distinguish conflicts, broken tests and approval requirements. Fix what can be fixed. |
 
-A useful finding explains what can fail, points to the changed line and suggests a way to reproduce or fix the problem. Every review should say what it skipped.
+Each installation chooses its model, credentials, allowed tools, destinations, spending limits and level of automation. A developer can start with a local Pi login. A team can run a pinned Action with its own provider account. A self-hosted GitHub App can later handle cross-system events and resumable decisions.
 
-## First release
+## Design documents
 
-- Start locally with synthetic changes and a fake model. Add live reviews after the developer chooses a provider. A remote provider receives the selected diff.
-- Keep the reviewer read-only. It will have no shell tools and will never run code from the change. A separate GitHub job can post the review.
-- Let personal projects and teams choose their own credentials, budgets and access rules. Optional project settings live in `.hexybot/config.json`.
+- [Implementation plan and release gates](docs/implementation-plan.md)
+- [Installation, configuration and autonomy](docs/configuration.md)
+- [Task playbooks and verification](docs/playbooks.md)
+- [Pi, authentication, MCP and token efficiency](docs/runtime.md)
+- [Integrations, notifications and questions](docs/integrations.md)
 
-See the [implementation plan](docs/implementation-plan.md) for the design, test cases, rollout criteria and roadmap.
+The first milestone is one dependable review from both a laptop and a disposable GitHub repository. A later milestone lets a maintainer authorize Hexybot to open tested draft PRs without asking about every edit. Merging and production changes remain separate decisions.
