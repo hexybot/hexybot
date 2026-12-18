@@ -4,6 +4,8 @@ All adapters below are candidates. Documentation establishes an integration path
 
 ## One task, two ways to execute it
 
+Choose [where the job runs](runners.md) independently of the agent. A Linux server can run either option below. Keep one owner for job dispatch, approvals and publishing. An external agent must not start a second queue, forward credentials or provision another machine.
+
 **Direct model.** HexyBot controls the Pi session, tool list, context, usage and verification. Prefer this route for repeatable reviews, classification, constrained edits and installations that need detailed cost accounting.
 
 **External agent.** HexyBot gives an installed coding agent a bounded goal and isolated working copy via the Agent Client Protocol (ACP). Useful for complex fixes that benefit from an existing coding environment. The external agent owns its internal model loop. The HexyBot host still controls inputs, access, deadlines, evidence and publication.

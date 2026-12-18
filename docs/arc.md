@@ -2,7 +2,7 @@
 
 [Actions Runner Controller (ARC)](https://docs.github.com/en/actions/concepts/runners/actions-runner-controller) lets your organization supply compute while GitHub manages events, queues, checks and logs. The listener receives a job assignment and ARC starts a short-lived runner pod. GitHub shows the result in the usual Actions tab.
 
-Use this option if you already operate isolated Kubernetes capacity or need a custom toolchain. For personal projects and occasional jobs, start with [GitHub-hosted runners](runners.md). This example works independently of the planned HexyBot Action.
+Use this option if you already operate isolated Kubernetes capacity or need a custom toolchain. For a single machine, use the [VPS guide](vps.md). For occasional jobs, start with [GitHub-hosted runners](runners.md). This example works independently of the planned HexyBot Action.
 
 ## What the example runs
 
@@ -35,7 +35,7 @@ node --test test/arc.test.ts
 unset ARC_RENDER_DIR
 ```
 
-The extra test checks the rendered namespace, controller identity, pool limits and pod settings. Normal CI tests the files directly without fetching charts. To lint the [manual probe](../examples/arc/smoke.yml), run `actionlint -config-file examples/arc/actionlint.yaml examples/arc/smoke.yml`.
+The extra test checks the rendered namespace, controller identity, pool limits and pod settings. Normal CI tests the files directly without fetching charts. To lint the [manual probe](../examples/runner-check.yml), run `actionlint examples/runner-check.yml`.
 
 ## Prepare one private pilot
 
@@ -73,7 +73,7 @@ kubectl get autoscalingrunnersets -n arc-runners
 kubectl get pods -n arc-systems
 ```
 
-Copy [smoke.yml](../examples/arc/smoke.yml) into `.github/workflows/smoke.yml` on the pilot repository's protected `main` branch. Run **Actions → Test private ARC runner → Run workflow** on main. It checks Linux, Git, the user ID and the absence of a default Kubernetes token and Docker socket. It requests no token permissions, secrets or checkout.
+In a private pilot repository, set the Actions variable `HEXYBOT_CI_RUNNER` to `hexybot-linux`. Copy [runner-check.yml](../examples/runner-check.yml) into `.github/workflows/runner-check.yml` on its protected default branch. Run **Actions → Check private runner → Run workflow** on that branch. It checks Linux, Git, the user ID and the absence of a default Kubernetes token and Docker socket. It requests no token permissions, secrets or checkout.
 
 Watch `kubectl get pods -n arc-runners --watch`. Expect a runner pod for the job, a green check in GitHub and the runner pod disappearing after completion. If the job stays queued, check repository and workflow access, the exact scale-set name, listener logs, cluster capacity and image pulls.
 

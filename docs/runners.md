@@ -1,35 +1,30 @@
 # Spend fewer GitHub Actions minutes
 
-## Choose the execution path
+## Choose where jobs run
 
-For this public project, keep standard GitHub-hosted Linux runners as the default. [Standard public runners are free](https://docs.github.com/en/billing/concepts/product-billing/github-actions). On metered private repositories, [GitHub rounds each job up separately](https://docs.github.com/en/billing/reference/actions-runner-pricing). A cheaper rate is useful only if the whole job costs less after startup, transfer, retries, storage and any provider minimums.
+1. **Start on GitHub.** No setup is required. [Standard GitHub-hosted runners are free for public repositories](https://docs.github.com/en/billing/concepts/product-billing/github-actions).
+2. **Bring one machine.** For trusted private jobs, [connect a VPS, DigitalOcean Droplet or spare Linux server](vps.md). Install the official runner once and choose its label. No provider account integration is required.
+3. **Use a managed runner.** If you prefer disposable workers without maintaining a server, compare [Blacksmith](https://docs.blacksmith.sh/introduction/quickstart) and [InstaBox](https://instabox.sh/docs/ci) on actual builds.
 
-| Workload                                     | Recommended setup                                                                                                                     | Why                                                                         |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| Public project or occasional use             | GitHub-hosted Linux and explicit commands                                                                                             | Simple setup and disposable workers                                         |
-| Private team using many minutes              | Compare [Blacksmith](https://docs.blacksmith.sh/introduction/quickstart) and [InstaBox](https://instabox.sh/docs/ci) on actual builds | Existing jobs can select provider labels after onboarding                   |
-| Teams already operating Kubernetes           | [Actions Runner Controller setup and smoke test](arc.md)                                                                              | GitHub queues jobs and your cluster runs up to two at a time in the example |
-| Private networks or special hardware         | Organization-managed ephemeral runners in a restricted group                                                                          | Control network routes, isolation, architecture and toolchains              |
-| High-volume issue intake                     | Optional event gateway for screening, model calls and replies                                                                         | No GitHub job for a duplicate, a question, or a model waiting on a response |
-| Verification requiring macOS, GPU or Windows | Use a specific runner only for that test suite                                                                                        | Avoid moving routine tasks onto expensive machines                          |
+On metered private repositories, [GitHub rounds each job up separately](https://docs.github.com/en/billing/reference/actions-runner-pricing). A VPS usually costs money even when idle. Compare the total cost per successful job, including retries, storage, transfer and maintenance.
 
 ### Available in this repository now
 
-The [Checks workflow](../.github/workflows/checks.yml) uses one read-only job. All PR checks use `ubuntu-latest`. Trusted main pushes and manual runs on main may use an alternate runner. After connecting the provider to the repository, set **Settings → Secrets and variables → Actions → Variables → New repository variable**. Name it `HEXYBOT_CI_RUNNER` and use one label.
+The [Checks workflow](../.github/workflows/checks.yml) uses one read-only job. All PR checks use `ubuntu-latest`. Trusted main pushes and manual runs on main may use an alternate runner. After registering the runner or connecting a provider, set **Settings → Secrets and variables → Actions → Variables → New repository variable**. Name it `HEXYBOT_CI_RUNNER` and use one label.
 
-| Value                               | Result on trusted main                                                           |
-| ----------------------------------- | -------------------------------------------------------------------------------- |
-| Unset                               | `ubuntu-latest`                                                                  |
-| `blacksmith-2vcpu-ubuntu-2604`      | Blacksmith’s documented Linux example                                            |
-| `instabox-medium`                   | An InstaBox Linux machine                                                        |
-| `hexybot-linux`                     | [ARC scale set](arc.md) for a private installation with restricted access        |
-| Another provisioned Linux x64 label | A compatible ephemeral runner with Bash, Git and current Actions runtime support |
+| Value                               | Result on trusted main                                                 |
+| ----------------------------------- | ---------------------------------------------------------------------- |
+| Unset                               | `ubuntu-latest`                                                        |
+| `hexybot-vps`                       | [Your private Linux server](vps.md) with that custom label             |
+| `blacksmith-2vcpu-ubuntu-2604`      | Blacksmith’s documented Linux example                                  |
+| `instabox-medium`                   | An InstaBox Linux machine                                              |
+| Another provisioned Linux x64 label | A compatible runner with Bash, Git and current Actions runtime support |
 
 Use the exact label advertised by your installation. A mistyped or offline label may leave work queued. Delete the variable and cancel the affected run before retrying on GitHub. Use a reviewed workflow edit for runner groups or multi-label selectors. Never derive a runner from an issue, fork or user-controlled job input.
 
-A PR can propose changes to workflow YAML. Enforce [runner access restrictions](https://docs.github.com/en/actions/reference/security/secure-use) at the provider or organization boundary. Never attach a persistent privileged runner to untrusted public work. Limit repository access, require disposable machines and verify network, storage, credential handling and cleanup. Do not assume a fresh VM protects credentials within one job.
+A PR can propose changes to workflow YAML. Enforce [runner access restrictions](https://docs.github.com/en/actions/reference/security/secure-use) at the provider or organization boundary. Never attach a persistent privileged runner to untrusted public work. Restrict persistent runners to trusted private work. Use disposable machines for untrusted jobs and verify network, storage, credential handling and cleanup. Do not assume a fresh VM protects credentials within one job.
 
-These are routing options. Third-party jobs require an account, vendor setup and independent validation. No provider account is provisioned by this repository.
+For larger teams, an administrator can map the same label to a pool of temporary machines. Teams already running Kubernetes can use the optional [ARC example](arc.md). Providers that require dynamic job labels or multiple selectors need their own reviewed workflow. HexyBot does not create or manage cloud accounts.
 
 ### Compare providers before switching
 

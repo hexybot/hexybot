@@ -9,6 +9,8 @@ Design contract for the future CLI and Action. The examples are proposed setting
 3. **Organization.** Store a reviewed policy revision outside child repos. Pin it in the trusted workflow or serve it from a broker authenticated to the installation. Restrict secret distribution by repository and environment. Select permitted repositories, identities, data destinations and budgets. Roll out progressively, with an opt-out and a global stop control.
 4. **App.** Install a self-hosted App on selected repositories. Authorize read access first. Request separate grants for comments, draft branches and optional checks when enabled. Map external workspace IDs and principals explicitly. Test revocation before live work.
 
+Keep setup to one runner choice. Default to GitHub-hosted Linux. For trusted private jobs, accept the label of an [existing runner](vps.md). Provisioning and cloud credentials stay with the operator. A model or agent selection never changes the execution host.
+
 A public release is shared code. Each installation supplies its own identities and model billing. Do not collect keys in HexyBot’s public repository. A GitHub organization name is not an authenticated principal.
 
 ## Resolution rules

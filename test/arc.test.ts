@@ -8,21 +8,8 @@ function example(file: string) {
   return parse(readFileSync(new URL(`../examples/arc/${file}`, import.meta.url), "utf8"));
 }
 
-const workflow = example("smoke.yml");
 const pool = example("runners.yaml");
 const controller = example("controller.yaml");
-
-test("the manual ARC probe targets the private pool without permissions or checkout", () => {
-  assert.deepEqual(Object.keys(workflow.on), ["workflow_dispatch"]);
-  assert.deepEqual(workflow.permissions, {});
-  const job = workflow.jobs.probe;
-  assert.equal(job.permissions, undefined);
-  assert.equal(job["runs-on"], pool.runnerScaleSetName);
-  assert.equal(job.if, "github.ref == 'refs/heads/main'");
-  for (const step of job.steps) {
-    assert.equal(step.uses, undefined);
-  }
-});
 
 test("the example scales to zero and keeps runner pods separate from the controller", () => {
   assert.equal(pool.minRunners, 0);
