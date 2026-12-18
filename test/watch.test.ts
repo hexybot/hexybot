@@ -167,5 +167,5 @@ test("unassignment reads the issue directly while the label index is stale", asy
     new URL(String(url)).pathname.endsWith("/issues") ? Response.json([]) : request(url, init);
   await watch(repo, ["lib.ts"], "fake", stale, data.now, 42);
   assert.deepEqual(data.writes, ["POST"]);
-  assert.match(String(data.comments[0]?.body), /verify the fix/);
+  assert.match(String(data.comments[0]?.body), /stay paused until an owner takes over/);
 });
