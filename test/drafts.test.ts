@@ -314,7 +314,7 @@ test("validates a draft with real offline Docker checks and a simulated publishe
   ];
   const result = await runDraft(f.options, async (...args) => {
     await verify(...args);
-    if (args[2] === f.options.check) await f.verify(...args);
+    if (args[2][2] === f.options.check[2]) await f.verify(...args);
   });
   assert.equal(result.tree, f.changed.tree);
   assert.deepEqual(f.checked, ["before\n", "after\n"]);
