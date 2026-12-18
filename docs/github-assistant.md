@@ -19,14 +19,14 @@ The following features have synthetic coverage. Publish the source and
 rebuilt Action before installing the pinned templates. Start in a disposable
 repository. Existing installations keep their current behavior until upgraded.
 
-| Milestone | Available for a pilot                                                                                                                                            | Still open                                                                                   |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| M5        | [Automatic reviews](review.md#automatic-reviews), incremental file selection, replacements and tracking exact repeats across open and resolved threads           | Match reworded findings and follow outdated anchors                                          |
-| M6        | [Scoped context, file operations and retries](drafts.md#context-and-revisions), [independent candidate reviews](gateway.md#review-candidates-before-publication) | Interactive tool selection, general build diagnostics and broad repository edits             |
-| M7        | [Managed draft updates](drafts.md#bounded-automatic-updates) and [replacement drafts](authority.md#failed-checks-during-takeover)                                | General branch synchronization, automatic reviewer requests and private security remediation |
-| M8        | [Owner questions, plans and task assignments](gateway.md#questions-and-implementation-requests) with recent conversation history                                 | PR conversations, live redirection and hosted external sessions                              |
-| M9        | Pinned path and identifier search within approved files and directories                                                                                          | Persistent semantic indexing, history search and cross-repository retrieval                  |
-| M10       | [Local operations dashboard](gateway.md#monitor-the-queue), concurrent issue workers, stage and budget reporting                                                 | Browser administration, monetary cost reporting and production tenant validation             |
+| Milestone | Available for a pilot                                                                                                                                                     | Limits                                                                                                                   |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| M5        | [Automatic PR review](review.md#automatic-reviews), incremental selection, suggestions and thread tracking                                                                | Reworded or outdated findings receive hints. Only exact current matches are deduplicated.                                |
+| M6        | [Explore and repair](drafts.md#explore-and-repair-before-publication), edit approved files, run checks and get independent reviews                                        | At most four lookups, 20 approved targets and two revisions. The verifier command is fixed.                              |
+| M7        | [Branch sync, reviewer requests and feedback](authority.md#maintaining-an-authorized-pr), replacement drafts and [private updates](gateway.md#private-dependency-updates) | Owner authorization required. Private updates cover direct exact npm versions without root lockfiles.                    |
+| M8        | [PR conversations](gateway.md#pull-request-questions), task redirection and [gateway agent recovery](gateway.md#resume-an-interrupted-gateway-agent)                      | Same-repository PRs, three previous exchanges per owner and head. ACP recovery requires compatible agents.               |
+| M9        | [Local concept search, commit history and dependency context](gateway.md#searching-code-and-history)                                                                      | Bounded local vocabulary and similarity index. External code comes from pinned public references.                        |
+| M10       | [Operator controls](gateway.md#operator-controls-and-estimates), concurrent jobs and [token costs](gateway.md#reported-usage-and-cost)                                    | Loopback dashboard. Estimates depend on provider usage and configured rates. Production isolation needs live validation. |
 
 ## Installation settings
 
@@ -41,7 +41,7 @@ repository. Existing installations keep their current behavior until upgraded.
 
 Use a new comment containing exactly `@hexybot handle`. On a PR, HexyBot examines the changed lines and recommends a next step. On an issue with triage enabled, it reads the current title and description and posts a recommendation. Both check the human author's current GitHub permission. The hosted triage workflow makes at most one call per execution and checks its existing comment before calling the model again. Inference can repeat if a run stops before publishing. The [intake workflow](drafts.md#public-issue-intake) also accepts an exact `@hexybot approve` from an authorized owner. It revalidates the comment and issue before publishing.
 
-See [model routing](orchestration.md), [the review installer](review.md), [GitHub-hosted draft setup](drafts.md#run-a-draft-entirely-on-github-actions), and the [gateway settings](gateway.md). Pi handles local Codex authentication today. Hosted workflows support Command Code, OpenAI and the configured subset of Pi API-key providers. Durable delegated sessions are roadmap work. Each installation must opt in to the providers it can use.
+See [model routing](orchestration.md), [the review installer](review.md), [GitHub-hosted draft setup](drafts.md#run-a-draft-entirely-on-github-actions), and the [gateway settings](gateway.md). Pi handles local Codex authentication today. Hosted workflows support Command Code, OpenAI and the configured subset of Pi API-key providers. The gateway can resume interrupted ACP requests when configured. Each installation must opt in to the providers it can use.
 
 ## Dependabot and security updates
 
@@ -54,7 +54,7 @@ Keep Node typings aligned to the deployed runtime. For this repository, Dependab
 ## Additional scenarios to design and test
 
 - Validate the conflict and failed-check workflows in a private repository. Exercise missing owner responses and recovery after an interrupted update.
-- Scan dependency and secret alerts and build remediation PRs from trusted advisory metadata. Keep sensitive details private and leave unsupported alert sources in report-only mode.
+- Extend private dependency updates to lockfiles and other ecosystems. Evaluate secret alert handling separately. Keep sensitive details private and leave unsupported alert sources in report-only mode.
 - Port a bounded upstream change into a diverged fork, preserving the local architecture and attribution.
 - Route tracker tickets and production alerts through a tenant-specific allowlist. Escalate requests that require a product decision or privileged operation.
 - Dispatch an existing deployment workflow only when explicitly enabled for the repository. Reuse its environment approvals and record the deployed revision.
