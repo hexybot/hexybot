@@ -17,6 +17,7 @@ env:
 
 jobs:
   prepare:
+    environment: hexybot-prepare
     env:
       HEXYBOT_BOT_ID: ${{ vars.HEXYBOT_BOT_ID }}
       HEXYBOT_ORG_READ_TOKEN: ${{ secrets.HEXYBOT_ORG_READ_TOKEN }}
@@ -58,6 +59,7 @@ jobs:
           github-token: ${{ github.token }}
 
   reason:
+    environment: hexybot-reason
     if: >-
       startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
       endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
@@ -113,6 +115,7 @@ jobs:
           HEXYBOT_REASON_KEY: ${{ (needs.prepare.outputs.key == 'HEXYBOT_MODEL_KEY' && secrets.HEXYBOT_MODEL_KEY) || (needs.prepare.outputs.key == 'HEXYBOT_MODEL_KEY_DEEP' && secrets.HEXYBOT_MODEL_KEY_DEEP) || (needs.prepare.outputs.key == 'HEXYBOT_MODEL_KEY_FAST' && secrets.HEXYBOT_MODEL_KEY_FAST) || (needs.prepare.outputs.key == 'HEXYBOT_MODEL_KEY_SECONDARY' && secrets.HEXYBOT_MODEL_KEY_SECONDARY) || '' }}
 
   publish:
+    environment: hexybot-publish
     env:
       HEXYBOT_BOT_ID: ${{ vars.HEXYBOT_BOT_ID }}
       HEXYBOT_ORG_READ_TOKEN: ${{ secrets.HEXYBOT_ORG_READ_TOKEN }}
@@ -145,6 +148,7 @@ jobs:
           report: ${{ needs.reason.outputs.report }}
 
   triage:
+    environment: hexybot-triage
     if: >-
       startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
       endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&

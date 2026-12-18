@@ -153,3 +153,12 @@ test("pilot jobs require an exact owner and repository enrollment", async () => 
       assert.match(jobs.reason.env.HEXYBOT_REVIEW_LEARNING, /vars\.HEXYBOT_REVIEW_LEARNING/);
   }
 });
+
+test("review jobs name separate environments for branch-restricted credentials", async () => {
+  const { parse } = await import("yaml");
+  for (const file of [".github/workflows/hexybot.yml", "examples/review.yml"]) {
+    const { jobs } = parse(readFileSync(file, "utf8"));
+    for (const phase of ["prepare", "reason", "publish", "triage"])
+      assert.equal(jobs[phase].environment, `hexybot-${phase}`);
+  }
+});

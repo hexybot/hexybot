@@ -80,7 +80,7 @@ Each Command Code review uses a new session ID. The CLI makes a single model req
 
 1. In a target repository you administer, copy [review.yml](../examples/review.yml) to `.github/workflows/hexybot.yml`. Alternatively, from the target repository root, run `node "$HEXYBOT" init --github --dry-run` and then `node "$HEXYBOT" init --github`. The installer only writes the workflow, refuses existing files and does not push.
 2. Read the workflow and review its pinned [Action](../action.yml). Use the same full commit SHA in all three jobs. The target repository needs no checkout step, local Node installation or package manager.
-3. In **Settings → Secrets and variables → Actions**, [enroll this repository](#repository-enrollment) and add the repository secret `HEXYBOT_MODEL_KEY` for Command Code. For OpenAI, use an OpenAI key instead and set the **variable** `HEXYBOT_PROVIDER` to `openai`. Set `HEXYBOT_MODEL` to override the default. Keep personal Codex logins off hosted runners. Choose repositories where people who can edit workflows are trusted with this secret.
+3. In **Settings → Secrets and variables → Actions**, [enroll this repository](#repository-enrollment) and configure the protected environments below. In `hexybot-reason`, add the environment secret `HEXYBOT_MODEL_KEY` for Command Code. For OpenAI, use an OpenAI key instead and set the **variable** `HEXYBOT_PROVIDER` to `openai`. Set `HEXYBOT_MODEL` to override the default. Keep personal Codex logins off hosted runners. Choose repositories where people who can edit workflows are trusted with this secret.
 4. Merge the reviewed workflow onto the default branch. On an open, same-repository PR targeting that branch, post a new standalone comment containing exactly `/hexybot review` or `@hexybot review`. Use the conversation tab. To choose another provider or model, [configure named profiles](orchestration.md#choose-the-model-by-task). The requester needs write or admin access.
 5. Look for the **HexyBot review** run and an advisory comment from `github-actions[bot]`. Findings include the path, added line, severity, evidence and suggestion. Some models may return invalid JSON. A failed request never becomes a positive review.
 
@@ -109,6 +109,25 @@ HexyBot uses its offline Action in its own Checks workflow. The job summary repo
 The review workflow runs on GitHub-hosted runners. Keep the App webhook disabled for this setup. Install an App you administer on the target repository with Pull requests write permission. Set the Actions variables `HEXYBOT_APP_ID` and `HEXYBOT_INSTALLATION_ID`, and the Actions secret `HEXYBOT_APP_PRIVATE_KEY`. Only the publish step receives the key. It mints a token for issue comments on the current repository after rechecking the review, then revokes the token. Keep the workflow and default branch under trusted maintainer control.
 
 In HexyBot’s repository, run **HexyBot App credentials** from the default branch to check token issuance and revocation. This check makes no model calls and posts no comments. A real PR review remains an explicit maintainer command.
+
+### Protect review credentials
+
+Before enabling events, create these GitHub environments and restrict
+deployment branches to the default branch only. Do not allow matching tags.
+Environment names in YAML do not configure protection rules. Remove
+duplicates from repository and organization secrets after migration.
+Protect changes to workflows with independent approval.
+
+| Environment     | Credentials                                                             |
+| --------------- | ----------------------------------------------------------------------- |
+| hexybot-prepare | Read-only organization policy token when configured                     |
+| hexybot-reason  | Selected provider keys only                                             |
+| hexybot-publish | Same policy token and optional App private key                          |
+| hexybot-triage  | Separate model key and optional App key only if issue triage is enabled |
+
+See [organization policy](authority.md) for variable names, bot identity
+and grants. Keep triage disabled if combined access is inappropriate.
+Other workflow templates need their own credential restrictions.
 
 ### Repository enrollment
 
