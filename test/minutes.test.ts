@@ -16,12 +16,6 @@ test("rejects missing, negative or nonfinite times", () => {
   }
 });
 test("prints JSON minutes", () => {
-  const out = execFileSync(process.execPath, [
-    "scripts/minutes.ts",
-    "--json",
-    "8",
-    "41",
-    "6",
-  ]);
-  assert.equal(out.toString(), "{\"minutes\":3}\n");
+  const out = execFileSync(process.execPath, ["scripts/minutes.ts", "--json", "8", "41", "6"]);
+  assert.equal(out.toString(), '{"minutes":3}\n');
 });
