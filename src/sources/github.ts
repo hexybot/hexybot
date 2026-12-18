@@ -10,8 +10,9 @@ export function github(c: Repository, token: string, request: typeof fetch) {
   async function get(path: string) {
     const page = await api.json(root + path);
     if (!page.next) return page.data;
-    const field =
-      path.startsWith("/actions/runs?") || path.includes("/runs?")
+    const field = path.startsWith("/actions/workflows?")
+      ? "workflows"
+      : path.startsWith("/actions/runs?") || path.includes("/runs?")
         ? "workflow_runs"
         : path.includes("/check-runs?")
           ? "check_runs"

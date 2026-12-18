@@ -36,3 +36,22 @@ export function inspectWorkflow(text: string) {
     return null;
   }
 }
+
+import { object, requireValue as ok, positiveId } from "../github/rest.ts";
+export async function workflowIds(get: (path: string) => Promise<unknown>, head: string) {
+  ok(/^[0-9a-f]{40}$/.test(head));
+  const files = await get(`/contents/.github/workflows?ref=${head}`);
+  const workflows = object(await get("/actions/workflows?per_page=100")).workflows;
+  ok(Array.isArray(files) && files.length < 1000 && Array.isArray(workflows));
+  const result = new Map<string, number>();
+  for (const row of workflows.map(object)) {
+    if (row.state !== "active") continue;
+    ok(positiveId(row.id) && typeof row.path === "string");
+    const matches = files.filter((f) => f.type === "file" && f.path === row.path);
+    if (matches.length !== 1) continue;
+    const key = JSON.stringify([row.path, matches[0].sha]);
+    ok(!result.has(key));
+    result.set(key, row.id);
+  }
+  return (path: string, sha: string) => result.get(JSON.stringify([path, sha]));
+}

@@ -27,6 +27,10 @@ inputs and possible sensitive settings. Dynamic labels require review.
 A null workflow entry means inspection failed. Verify displayed job names,
 permissions, workflow IDs and exact test commands before configuring suites.
 Keep inventories private. Discovery never grants execution authority.
+To look up active workflow IDs, insert `--github owner/repository 12345`
+before the build paths and supply `HEXYBOT_SOURCE_READ`. The numeric ID
+must match the repository. Only paths whose committed workflow file matches
+the default branch blob receive an ID. Other project files may differ.
 
 Copy [the example](../examples/sources.json) outside the repository. Set the
 exact repository name and numeric ID. Remove unused sources. Supply
