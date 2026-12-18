@@ -26,6 +26,10 @@ import {
 export type Stage =
   "reviewing" | "baseline" | "generating" | "verifying" | "revising" | "publishing";
 export type Options = {
+  verifyCandidate?: (
+    original: ReadonlyMap<string, File>,
+    candidate: ReadonlyMap<string, File>,
+  ) => void;
   recordCommit?: (sha: string) => void;
   reviewers?: Engine[];
   progress?: (stage: Stage) => void;
@@ -611,6 +615,7 @@ export async function runDraft(
   if (existing) await readFiles(api, attempt.candidate);
   for (let n = 0; ; n++) {
     changes(baseline, attempt.candidate, allowed, token, options.createPaths, options.deletePaths);
+    options.verifyCandidate?.(baseline, attempt.candidate);
     const concerns: string[] = [];
     let failed = false;
     try {

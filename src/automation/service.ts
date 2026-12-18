@@ -22,6 +22,7 @@ import { track } from "./linked.ts";
 import { isTask, type Task } from "./models.ts";
 import { deliver } from "./notifications.ts";
 import type { Job, Queue } from "./queue.ts";
+import { securityEngine, upgrade, verifyAlert } from "./security-updates.ts";
 
 type Deps = {
   token: (scope: "read" | "comment" | "draft" | "ci" | "dependencies") => Promise<string>;
@@ -99,6 +100,21 @@ export function receive(q: Queue, event: string, body: Buffer, signature: string
     typeof c.body !== "string"
   )
     return;
+  const rule = q.p.securityUpdate;
+  if (
+    rule &&
+    !issue.pull_request &&
+    repo.private === true &&
+    c.body.trim() === `@hexybot security-update ${rule.alert} ${rule.base}`
+  ) {
+    const actor = { id: user.id, comment: c.id, hash: digest(c.body) };
+    return q.enqueue(
+      "security-update",
+      { ...input, actor, base: rule.base },
+      digest(rule),
+      user.id,
+    );
+  }
   const question = /^@hexybot (ask|plan) (.{1,600})$/.exec(c.body.trim());
   if (question && q.p.contextPaths?.length) {
     ok(!riskyText.test(c.body) && !unsafeChar.test(c.body));
@@ -291,6 +307,52 @@ async function execute(q: Queue, job: Job, deps: Deps) {
     if (input.actor) await authorize(input.actor, next.issue);
     guard();
   };
+  if (job.kind === "security-update") {
+    const rule = p.securityUpdate;
+    const key = deps.env?.HEXYBOT_DEPENDABOT_READ;
+    ok(rule && key && privateRepo && rule.base === base && input.actor && p.mode === "approval");
+    const alerts = new Rest(key, request);
+    const authorizeUpdate = async () => {
+      await recheck();
+      verifyAlert(rule, (await alerts.json(`${root}/dependabot/alerts/${rule.alert}`)).data);
+      const current = await read("");
+      ok(current.private === true && current.id === p.repoId);
+      guard();
+    };
+    await authorizeUpdate();
+    const result = await (deps.publish ?? draft)({
+      repo: p.repo,
+      base,
+      taskId: job.id,
+      goal: "Apply the approved direct dependency version update.",
+      paths: ["package.json"],
+      image: p.image,
+      check: p.check,
+      token: await deps.token("draft"),
+      engine: securityEngine(rule),
+      request,
+      signal: AbortSignal.timeout(480000),
+      authorize: authorizeUpdate,
+      verifyCandidate: (original, candidate) => {
+        for (const lock of [
+          "package-lock.json",
+          "npm-shrinkwrap.json",
+          "pnpm-lock.yaml",
+          "yarn.lock",
+          "bun.lock",
+          "bun.lockb",
+        ])
+          ok(!original.has(lock));
+        const initial = original.get("package.json"),
+          next = candidate.get("package.json");
+        ok(
+          initial && next?.bytes.equals(Buffer.from(upgrade(rule, initial.bytes.toString("utf8")))),
+        );
+      },
+    });
+    q.finish(job, "done", { number, ...result });
+    return;
+  }
   if (job.kind === "decision") {
     const { ref, verb, actor, answer } = input;
     ok(typeof ref === "string" && actor);

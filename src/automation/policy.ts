@@ -6,6 +6,7 @@ import { knowledgeConfig } from "./knowledge.ts";
 import { plan } from "./linked.ts";
 import { type GatewayProfile, gatewayModels, isTask, type Task } from "./models.ts";
 import { destinations } from "./notifications.ts";
+import { securityRule } from "./security-updates.ts";
 
 function texts(input: unknown): string[] {
   ok(
@@ -48,6 +49,7 @@ export function policy(input: unknown) {
     "revisions",
     "explore",
     "buildRepair",
+    "securityUpdate",
     "knowledge",
     "contextPaths",
     "check",
@@ -192,7 +194,17 @@ export function policy(input: unknown) {
   const routes = object(c.routes === undefined ? {} : c.routes);
   ok(Object.keys(routes).every((name) => ["triage", "draft"].includes(name) || isTask(name)));
   ok(c.notifications === undefined || notify === "none");
+  if (c.securityUpdate !== undefined)
+    ok(
+      mode === "approval" &&
+        paths.includes("package.json") &&
+        !publicIntake &&
+        !c.draftWorkers &&
+        !c.draftReviewers &&
+        !c.linked,
+    );
   const result = {
+    ...(c.securityUpdate !== undefined ? { securityUpdate: securityRule(c.securityUpdate) } : {}),
     ...(c.notifications !== undefined ? { notifications: destinations(c.notifications) } : {}),
     ...(c.linked !== undefined ? { linked: plan(c.linked, repoId) } : {}),
     ...(c.diagnostics !== undefined ? { diagnostics: diagnosticProfiles(c.diagnostics) } : {}),

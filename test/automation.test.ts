@@ -76,11 +76,23 @@ function setup(
   team = false,
   routed = false,
   context = false,
+  security = false,
 ) {
   const p = policy({
     ...config,
     mode,
-    publicIntake: true,
+    publicIntake: !security,
+    ...(security
+      ? {
+          securityUpdate: {
+            alert: 42,
+            base: "a".repeat(40),
+            name: "fixture",
+            from: "1.0.0",
+            to: "1.0.1",
+          },
+        }
+      : {}),
     ...(context ? { contextPaths: ["src/math.js"] } : {}),
     codeOwners,
     maxCalls: team ? 5 : 3,
@@ -93,7 +105,7 @@ function setup(
           },
         }
       : {}),
-    paths: ["src/math.js"],
+    paths: security ? ["package.json"] : ["src/math.js"],
     image: `node@sha256:${"a".repeat(64)}`,
     check: ["node", "--test"],
     notify: "webhook",
@@ -115,7 +127,7 @@ function setup(
     labels: [{ name: "small" }],
     user,
   };
-  const repository = { id: 7, full_name: "org/repo", default_branch: "main" };
+  const repository = { private: security, id: 7, full_name: "org/repo", default_branch: "main" };
   const comment = {
     id: 123,
     user,
@@ -144,6 +156,7 @@ function setup(
     permission: "admin",
     answer: "accept",
     changed: false,
+    alertOpen: true,
     prHead: "a".repeat(40),
     fork: false,
     notifyOk: true,
@@ -176,6 +189,19 @@ function setup(
       },
       "/commits/main": { sha: (calls.changed ? "b" : "a").repeat(40) },
       "/issues/5": issue,
+      "/dependabot/alerts/42": {
+        number: 42,
+        state: calls.alertOpen ? "open" : "fixed",
+        dependency: {
+          relationship: "direct",
+          manifest_path: "package.json",
+          package: { ecosystem: "npm", name: "fixture" },
+        },
+        security_vulnerability: {
+          package: { ecosystem: "npm", name: "fixture" },
+          first_patched_version: { identifier: "1.0.1" },
+        },
+      },
       "/pulls/5": {
         number: 5,
         state: "open",
@@ -196,6 +222,7 @@ function setup(
     work(q, {
       request,
       appId: 11,
+      env: { HEXYBOT_DEPENDABOT_READ: "synthetic" },
       token: async () => "synthetic",
       engine: async (_s, data) => {
         if (context) {
@@ -822,4 +849,28 @@ test("operator controls require scoped authorization and redirection revokes the
   assert.equal(next?.kind, "triage");
   assert.equal(next?.payload.instruction, "Also add edge tests");
   assert.throws(() => operator(q, secret, auth, form));
+});
+
+test("private owner-approved security jobs recheck alerts and bypass inference and notifications", async (t) => {
+  for (const open of [true, false]) {
+    const { q, send, drain, comment, calls } = setup(
+      t,
+      "approval",
+      false,
+      false,
+      false,
+      false,
+      true,
+    );
+    comment.body = `@hexybot security-update 42 ${"a".repeat(40)}`;
+    const id = send(true);
+    assert.ok(id);
+    calls.alertOpen = open;
+    await drain();
+    assert.equal(q.get(id)?.status, open ? "done" : "failed");
+    assert.equal(calls.drafts, open ? 1 : 0);
+    assert.equal(q.cost(), 0);
+    assert.deepEqual(calls.notices, []);
+    assert.deepEqual(calls.messages, []);
+  }
 });

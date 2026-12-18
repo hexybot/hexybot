@@ -389,3 +389,34 @@ includes up to eight matches. It excludes commit bodies. The cache holds up
 to 256 blob entries per tenant, keyed by policy and blob. Purging the tenant
 deletes these terms. Protect the database as private metadata. This search
 uses a fixed vocabulary and can miss unfamiliar concepts.
+
+### Private dependency updates
+
+In a private repository with approval mode, public intake off and
+`package.json` in `paths`, an operator can preapprove one direct npm
+update. Use a separate `HEXYBOT_DEPENDABOT_READ` credential with read
+access to Dependabot alerts for this repository. Configure the policy with
+the exact alert, default branch SHA, package and stable versions.
+
+```json
+{
+  "securityUpdate": {
+    "alert": 42,
+    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "name": "example",
+    "from": "1.0.0",
+    "to": "1.0.1"
+  }
+}
+```
+
+An owner posts `@hexybot security-update 42 <full-base-sha>` on an open
+private issue. HexyBot checks the current owner, repository visibility,
+base and open alert before writes. Only the first patched version reported
+by GitHub is accepted. It changes a single exact version in the root
+manifest, using no model, and runs the fixed baseline and candidate checks.
+Root lockfiles, ranges, linked gates and draft teams are unsupported. The
+job posts no issue reply or external status. A successful draft is visible
+to repository readers and may trigger normal GitHub notifications. Review
+the draft and check the alert again after merging. This mechanism is
+unsuitable for embargoed issues requiring narrower access.
