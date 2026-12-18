@@ -25,7 +25,7 @@ export type Options = {
   base: string;
   taskId: string;
   issueNumber?: number;
-  parent?: { branch: string; pr: number };
+  parent?: { branch: string; pr: number; takeover?: () => Promise<void> };
   regression?: string[];
   goal: string;
   paths: string[];
@@ -353,6 +353,14 @@ export async function runDraft(
   verify: Verify,
 ): Promise<{ url: string; tree: string }> {
   const options = { ...input, paths: [...input.paths], check: [...input.check] };
+  const takeover = options.parent?.takeover;
+  if (takeover) {
+    options.authorize = async () => {
+      await input.authorize();
+      await takeover();
+    };
+    await options.authorize();
+  }
   const allowed = approvedPaths(options);
   const { repo, base, taskId, image, check, token, signal, authorize } = options;
   const api = github(options);
@@ -368,7 +376,9 @@ export async function runDraft(
   requireValue(typeof primary === "string");
   if (options.parent)
     requireValue(
-      /^hexybot\/draft-[a-f0-9]{32}$/.test(options.parent.branch) &&
+      (/^hexybot\/draft-[a-f0-9]{32}$/.test(options.parent.branch) ||
+        (options.parent.takeover !== undefined &&
+          /^[\w.-]+(?:\/[\w.-]+)*$/.test(options.parent.branch))) &&
         options.parent.branch !== primary &&
         Number.isSafeInteger(options.parent.pr) &&
         options.parent.pr > 0,

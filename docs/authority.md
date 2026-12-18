@@ -28,7 +28,7 @@ authority to take over, merge, deploy, dismiss reviews or resolve discussions.
 An absent entry with a configured token stops the request. Without a token
 the only available scope is own work. Set `HEXYBOT_DISABLE` to a JSON array
 such as `["merge","deploy"]` to remove permissions locally. Supported flags
-are own, review, takeover, merge and deploy. Merge requires takeover. Deploy
+are own, review, takeover, repair, merge and deploy. Merge requires takeover. Deploy
 requires both. Use repository-scoped, protected credentials. Repository
 administrators who can replace a privileged workflow or its secrets remain
 part of the trust boundary.
@@ -43,3 +43,66 @@ The PR head and merge ref never select policy. Proposed control files are
 excluded from review model input, including renames. Review them manually.
 The follow-up reader has no write permission and its result cannot authorize
 a merge. Protect all workflows and environment secrets separately.
+
+## CODEOWNER takeover
+
+Install the separate [takeover workflow](../examples/takeover.yml) and
+[follow-up reader](scenarios.md#follow-another-reviewer). Restrict the
+`hexybot-takeover` environment to the protected default branch. Never grant
+branch protection bypass. Require independent approvals, conversation
+resolution, up-to-date checks and review of workflow and policy changes
+in GitHub. Use trusted CI producers. An App ID alone cannot distinguish two
+GitHub Actions workflows with the same job name.
+
+Add the PR number to the repository's `HEXYBOT_FOLLOW.tracked` array. Require
+at least one independent owner approval and one check. Grant `takeover` in
+the organization's policy for that repository. Add `repair`, `merge` and
+`deploy` individually only when intended. The repository's `HEXYBOT_TAKEOVER`
+variable should start with observation only.
+
+```json
+{ "repoId": 42, "repair": false, "merge": false }
+```
+
+A human with current write access must own every changed path under the
+default branch's `.github/CODEOWNERS`, including both names of a rename.
+The supported subset is direct user handles with a global star, absolute
+file paths or absolute directory prefixes ending in a slash. Team rules
+and unsupported patterns stop takeover. The PR must be open, same-repository
+and target the default branch. Changes to GitHub control files, recognized
+agent instructions, protected paths and ambiguous pages block automation.
+
+Post `@hexybot takeover HEAD_SHA BASE_SHA` as a new comment, replacing both
+values with the full commit IDs. Check both SHAs before consenting. Each
+command authorizes the enabled operations for that revision for up to 48
+hours. Delete the request or reply `@hexybot cancel` as the requester to
+stop future attempts. Cancel running jobs for immediate intervention. A
+moved base or head requires a new command. Only one active request is
+supported in the first and only page of up to 100 issue comments.
+
+The job exits when waiting. A successful follow-up run associated with
+exactly one tracked PR can wake it. It independently reloads the request,
+current authorization and GitHub evidence. A missed event requires a
+fresh request after cancelling the old one. No review is dismissed, edited
+or marked resolved by takeover.
+
+- Repair requires the repository switch and an approval-mode draft policy
+  permitting the requester and only paths already in the PR. It opens a
+  separate verified draft targeting the PR branch. It never pushes to the
+  contributor's branch. Apply the repair and request takeover again for the
+  new head. A failing offline baseline still blocks publication.
+- Merge requires both switches, a protected branch, clean mergeability,
+  required green checks, independent approval and no pending reviewers,
+  teams or formal changes requested. It uses a SHA-bound squash merge.
+  Unknown results require inspection before a retry.
+- Deployment also requires a trusted `release` object with `enabled`, fixed
+  workflow ID, path and required checks as in [governance](governance.md).
+  It uses the returned merge commit and rechecks the default tip. If the
+  merge commit has no green checks yet, dispatch stops. Use protected
+  manual release after CI. A dispatch receipt does not prove deployment.
+  Disable Actions write permission if deployment is unused.
+
+GitHub checks and writes are separate calls. Branch protections and
+environment rules must enforce the same requirements independently.
+A review approval, label, model answer or successful workflow alone never
+authorizes takeover.

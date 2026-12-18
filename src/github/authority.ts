@@ -4,7 +4,7 @@ import { verifyCodeOwner } from "./codeowners.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "./rest.ts";
 
 export type Scope = { repo: string; repoId: number; ownerId: number; bot?: number };
-const capabilities = ["review", "takeover", "merge", "deploy", "own"];
+const capabilities = ["review", "takeover", "repair", "merge", "deploy", "own"];
 const sha = /^[a-f0-9]{40}$/;
 function reader(repo: string, token: string, request: typeof fetch) {
   const api = new Rest(token, request);
@@ -82,6 +82,7 @@ export async function authority(
     own: grant.own !== false && !disabled.includes("own"),
     review: allow("review"),
     takeover,
+    repair: takeover && allow("repair"),
     merge,
     deploy: merge && allow("deploy"),
   };
@@ -146,6 +147,8 @@ export async function authorizeTakeover(
       pull.state === "open" &&
       object(source.repo).id === repoId &&
       object(base.repo).id === repoId &&
+      typeof source.ref === "string" &&
+      source.ref !== branch &&
       base.ref === branch &&
       base.sha === tip &&
       typeof head === "string" &&
@@ -174,7 +177,14 @@ export async function authorizeTakeover(
   }
   verifyCodeOwner(await get(`/contents/.github/CODEOWNERS?ref=${tip}`), paths, login);
   const fresh = object(await get(`/pulls/${pr}`));
-  ok(fresh.state === "open" && object(fresh.head).sha === head && object(fresh.base).sha === tip);
+  ok(
+    fresh.number === pr &&
+      fresh.state === "open" &&
+      object(fresh.head).sha === head &&
+      object(fresh.head).ref === source.ref &&
+      object(fresh.base).ref === branch &&
+      object(fresh.base).sha === tip,
+  );
   return {
     access,
     head,
@@ -183,6 +193,6 @@ export async function authorizeTakeover(
     ref: source.ref,
     actor: actor.id,
     paths,
-    key: digest([access, scope, pr, comment, actor.id, head, tip, paths]),
+    key: digest([access, scope, pr, comment, actor.id, source.ref, head, branch, tip, paths]),
   };
 }

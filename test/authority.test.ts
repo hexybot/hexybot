@@ -122,3 +122,135 @@ test("only a current direct code owner of every original and changed path can ta
     else assert.equal((await run()).head, sha);
   }
 });
+
+test("takeover waits without writing and only merges a green protected approved head", async () => {
+  const { takeover } = await import("../src/takeover.ts");
+  for (const mode of [
+    "wait",
+    "readonly",
+    "merge",
+    "unprotected",
+    "pending",
+    "revoked",
+    "blocked",
+    "repair",
+  ]) {
+    const f = fixture();
+    f.state.policy.merge = mode !== "readonly";
+    Object.assign(f.state.policy, { repair: mode === "repair" });
+    let written = 0,
+      repairs = 0;
+    const request: typeof fetch = async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      if (init?.method === "PUT") {
+        assert.equal(path, "/repos/org/project/pulls/9/merge");
+        assert.deepEqual(JSON.parse(String(init.body)), { sha, merge_method: "squash" });
+        written++;
+        return Response.json({ merged: true, sha: "d".repeat(40) });
+      }
+      if (path.endsWith("/branches/main"))
+        return Response.json({ protected: mode !== "unprotected" });
+      if (path.endsWith("/pulls/9"))
+        return Response.json({
+          ...pull,
+          draft: false,
+          mergeable: true,
+          mergeable_state: "clean",
+          requested_reviewers: mode === "pending" ? [person] : [],
+          requested_teams: [],
+        });
+      if (path.endsWith("/reviews"))
+        return Response.json(
+          mode === "wait"
+            ? []
+            : [
+                { commit_id: sha, user: { type: "User", id: 33 }, state: "APPROVED" },
+                ...(mode === "blocked"
+                  ? [{ commit_id: sha, user: { type: "User", id: 44 }, state: "CHANGES_REQUESTED" }]
+                  : []),
+              ],
+        );
+      if (path.endsWith("/comments")) return Response.json([]);
+      if (path.endsWith("/check-runs"))
+        return Response.json({
+          total_count: 1,
+          check_runs: [
+            {
+              app: { id: 17 },
+              name: "CI",
+              head_sha: sha,
+              status: "completed",
+              conclusion: mode === "repair" ? "failure" : "success",
+            },
+          ],
+        });
+      return f.read(url, init);
+    };
+    const run = () =>
+      takeover({
+        scope,
+        pr: 9,
+        comment: 55,
+        readToken: "read",
+        orgToken: "org",
+        disabled: [],
+        request,
+        rules: { owners: [33], approvals: 1, reviewers: [], checks: [{ app: 17, name: "CI" }] },
+        merge: true,
+        write: async () => {
+          if (mode === "revoked") f.state.role = "read";
+          return "write";
+        },
+        repair: async (_task, authorize) => {
+          await authorize();
+          repairs++;
+          return "draft";
+        },
+      });
+    if (["pending", "revoked", "blocked", "unprotected"].includes(mode))
+      await assert.rejects(run());
+    else
+      assert.equal(
+        (await run()).step,
+        mode === "wait"
+          ? "wait-owners"
+          : mode === "readonly"
+            ? "ready-for-human"
+            : mode === "repair"
+              ? "repair-draft"
+              : "merged",
+      );
+    assert.equal(written, mode === "merge" ? 1 : 0);
+    assert.equal(repairs, mode === "repair" ? 1 : 0);
+  }
+});
+
+test("takeover continuation accepts a single recent unchanged command and honors cancellation", async () => {
+  const { pendingTakeover } = await import("../src/takeover.ts");
+  const now = Date.now();
+  const created_at = new Date(now - 1000).toISOString();
+  const row = {
+    id: 55,
+    body: `@hexybot takeover ${sha} ${base}`,
+    user: person,
+    created_at,
+    updated_at: created_at,
+  };
+  assert.equal(pendingTakeover([row], sha, base, now), 55);
+  for (const rows of [
+    [{ ...row, user: { type: "Bot" } }],
+    [{ ...row, updated_at: "changed" }],
+    [row, { ...row, body: "@hexybot cancel" }],
+    [row, row],
+  ])
+    assert.equal(pendingTakeover(rows, sha, base, now), undefined);
+  assert.equal(pendingTakeover([row], sha, base, now + 49 * 3600000), undefined);
+});
+
+test("takeover alone never grants repair, merge or deployment", async () => {
+  const f = fixture();
+  const access = await authority(scope, "org", [], f.read);
+  assert.equal(access.repair, false);
+  assert.equal(access.merge, false);
+  assert.equal(access.deploy, false);
+});

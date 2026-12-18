@@ -385,7 +385,7 @@ var maxTree = 8 * 1024 * 1024;
 var decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 // src/github/authority.ts
-var capabilities = ["review", "takeover", "merge", "deploy", "own"];
+var capabilities = ["review", "takeover", "repair", "merge", "deploy", "own"];
 var sha = /^[a-f0-9]{40}$/;
 function reader(repo, token, request) {
   const api = new Rest(token, request);
@@ -441,6 +441,7 @@ async function authority(scope, token, disabled, request = fetch) {
     own: grant.own !== false && !disabled.includes("own"),
     review: allow("review"),
     takeover,
+    repair: takeover && allow("repair"),
     merge,
     deploy: merge && allow("deploy")
   };

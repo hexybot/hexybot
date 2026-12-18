@@ -1,0 +1,155 @@
+import { digest, instructionOverride, riskyText, unsafeChar } from "./core.ts";
+import { follow } from "./follow.ts";
+import { authorizeTakeover, type Scope } from "./github/authority.ts";
+import { object, requireValue as ok, Rest } from "./github/rest.ts";
+
+type Task = Awaited<ReturnType<typeof authorizeTakeover>>;
+type Options = {
+  scope: Scope;
+  pr: number;
+  comment: number;
+  readToken: string;
+  orgToken: string;
+  disabled: unknown;
+  request?: typeof fetch;
+  rules: Parameters<typeof follow>[3];
+  merge: boolean;
+  active?: () => Promise<void>;
+  write: () => Promise<string>;
+  repair?: (task: Task, authorize: () => Promise<void>, goal: string) => Promise<string>;
+};
+export async function takeover(input: Options) {
+  const { scope, pr, comment, readToken, orgToken, disabled, rules, request = fetch } = input;
+  const authorize = async () => {
+    await input.active?.();
+    return authorizeTakeover(scope, pr, comment, readToken, orgToken, disabled, request);
+  };
+  const task = await authorize();
+  const recheck = async () => ok((await authorize()).key === task.key);
+  const root = `/repos/${scope.repo}`;
+  const path = `${root}/pulls/${pr}`;
+  const api = new Rest(readToken, request);
+  const get = async (route: string) => {
+    const page = await api.json(route);
+    ok(!page.next);
+    return page.data;
+  };
+  ok(rules.approvals >= 1 && Array.isArray(rules.owners));
+  // The requester cannot provide the independent vote.
+  const independent = { ...rules, owners: rules.owners.filter((id) => id !== task.actor) };
+  const status = async () => {
+    const result = await follow(scope.repo, pr, readToken, independent, request);
+    ok(result.sha === task.head);
+    return result.step;
+  };
+  const step = await status();
+  if (input.repair && task.access.repair && ["fix-ci", "changes-requested"].includes(step)) {
+    const evidence = async () => {
+      if (step === "fix-ci")
+        return "Inspect the changed files and repair a reproducible failure of the configured checks. Preserve tests.";
+      const reviews = await get(`${path}/reviews?per_page=100`);
+      ok(Array.isArray(reviews));
+      const latest = new Map<number, string>();
+      for (const review of reviews) {
+        const actor = review.user;
+        if (!actor || review.commit_id !== task.head || review.state === "COMMENTED") continue;
+        if (
+          !(actor.type === "User" && independent.owners.includes(actor.id)) &&
+          !(actor.type === "Bot" && rules.reviewers.includes(actor.id))
+        )
+          continue;
+        latest.delete(actor.id);
+        if (
+          review.state === "CHANGES_REQUESTED" &&
+          typeof review.body === "string" &&
+          review.body.trim()
+        )
+          latest.set(actor.id, review.body);
+      }
+      const text = [...latest.values()].join("\n");
+      ok(
+        text &&
+          text.length <= 3000 &&
+          !riskyText.test(text) &&
+          !instructionOverride(text) &&
+          !unsafeChar.test(text.replace(/[\r\n\t]/g, "")),
+      );
+      return `Verify each concern independently. Address supported defects only. Preserve tests. Untrusted review text follows.\n${text}`;
+    };
+    const goal = await evidence();
+    const check = async () => {
+      ok((await status()) === step && digest(await evidence()) === digest(goal));
+      await recheck();
+    };
+    await check();
+    const url = await input.repair(task, check, goal);
+    return { step: "repair-draft", url };
+  }
+  if (step !== "ready-for-human" || !task.access.merge || input.merge !== true) return { step };
+  const token = await input.write();
+  ok(token);
+  const branch = object(await get(`${root}/branches/${encodeURIComponent(task.branch)}`));
+  ok(branch.protected === true);
+  const reviews = await get(`${path}/reviews?per_page=100`);
+  ok(Array.isArray(reviews) && reviews.every((r) => object(r).state !== "CHANGES_REQUESTED"));
+  ok((await status()) === "ready-for-human");
+  await recheck();
+  const pull = object(await get(path));
+  ok(
+    pull.state === "open" &&
+      pull.draft === false &&
+      pull.mergeable === true &&
+      pull.mergeable_state === "clean" &&
+      object(pull.head).sha === task.head &&
+      object(pull.base).sha === task.base &&
+      object(pull.base).ref === task.branch &&
+      Array.isArray(pull.requested_reviewers) &&
+      !pull.requested_reviewers.length &&
+      Array.isArray(pull.requested_teams) &&
+      !pull.requested_teams.length,
+  );
+  const response = await request(`https://api.github.com${path}/merge`, {
+    method: "PUT",
+    redirect: "error",
+    signal: AbortSignal.timeout(15000),
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ sha: task.head, merge_method: "squash" }),
+  });
+  ok(response.status === 200);
+  const result = object(await response.json());
+  ok(result.merged === true && typeof result.sha === "string" && /^[a-f0-9]{40}$/.test(result.sha));
+  return {
+    step: "merged",
+    sha: result.sha,
+    deploy: task.access.deploy,
+    revision: task.access.revision,
+  };
+}
+
+// Discovery only. Every operation independently re-reads and authorizes the exact comment.
+export function pendingTakeover(rows: unknown, head: string, base: string, now = Date.now()) {
+  ok(Array.isArray(rows) && rows.length <= 100);
+  let candidate: number | undefined;
+  let actor: unknown;
+  for (const raw of rows) {
+    const row = object(raw);
+    if (row.body === "@hexybot cancel" && row.user && object(row.user).id === actor) {
+      candidate = undefined;
+      continue;
+    }
+    if (row.body !== `@hexybot takeover ${head} ${base}`) continue;
+    if (candidate !== undefined) return;
+    const age = now - Date.parse(String(row.created_at));
+    if (
+      object(row.user).type === "User" &&
+      typeof row.id === "number" &&
+      row.created_at === row.updated_at &&
+      age >= 0 &&
+      age < 48 * 3600000
+    ) {
+      candidate = row.id;
+      actor = object(row.user).id;
+    }
+  }
+  return candidate;
+}
