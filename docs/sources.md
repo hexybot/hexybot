@@ -251,7 +251,9 @@ or signing workflow. The worker pins the returned run ID and checks the
 default-branch revision. A lost response blocks retries pending investigation.
 Each required dispatched job must include a successful step named exactly
 `HexyBot verified <candidate_sha> attempt <run_attempt>` on that attempt.
-See [the example](../examples/candidate.yml). Protect workflow edits and
+The [candidate workflow](../examples/candidate.yml) runs only for repositories
+enrolled in the `HEXYBOT_REPOSITORIES` JSON array of numeric
+`owner_id/repository_id` strings. Protect workflow edits and
 review the actual test command. A step name alone cannot prove test quality.
 
 Tracker verification requires continued eligibility. Maintenance verification

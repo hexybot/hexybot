@@ -9,6 +9,10 @@ permissions:
   contents: read
 jobs:
   check:
+    if: >-
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id))
     runs-on: ubuntu-latest
     env:
       CANDIDATE: ${{ inputs.candidate_sha }}
