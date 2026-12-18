@@ -46,7 +46,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: a26cec9e2c809eaa03c27223b2ac8930acb65ed7
+          ref: 7ef8f4214658448d42e2c0a4a91bc0dc2f647671
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
