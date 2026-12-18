@@ -1,0 +1,205 @@
+import type { RawFile } from "./core.ts";
+import { object, positiveId, Rest, requireValue, sameName } from "./github/rest.ts";
+
+export type Context = { repo: string; actor: string; triggeringActor: string; event: unknown };
+export type Authorization = { number: number; head: string; base: string; commentId: number };
+
+const maxFiles = 100;
+const pageSize = 100;
+const maxCommentPages = 10;
+
+function repositoryPath(repo: string): string {
+  requireValue(/^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(repo));
+  const name = repo.split("/")[1];
+  requireValue(name !== "." && name !== "..");
+  return `/repos/${repo}`;
+}
+
+function human(user: Record<string, unknown>, login: string): boolean {
+  return user.type === "User" && sameName(user.login, login) && positiveId(user.id);
+}
+
+function sameAuthorization(first: Authorization, second: Authorization): boolean {
+  return (
+    first.number === second.number &&
+    first.commentId === second.commentId &&
+    first.head === second.head &&
+    first.base === second.base
+  );
+}
+
+function sha(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
+}
+
+function count(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function rawFile(value: unknown): RawFile {
+  const file = object(value);
+  requireValue(
+    typeof file.filename === "string" &&
+      file.filename.length > 0 &&
+      (file.previous_filename === undefined || typeof file.previous_filename === "string") &&
+      (file.patch === undefined || typeof file.patch === "string") &&
+      count(file.additions) &&
+      count(file.deletions),
+  );
+  return {
+    path: file.filename,
+    additions: file.additions,
+    deletions: file.deletions,
+    ...(file.previous_filename !== undefined && { previousPath: file.previous_filename }),
+    ...(file.patch !== undefined && { patch: file.patch }),
+  };
+}
+
+export class GitHub {
+  private readonly rest: Rest;
+
+  constructor(token: string, request: typeof fetch = fetch) {
+    this.rest = new Rest(token, request);
+  }
+
+  async authorize(ctx: Context): Promise<Authorization> {
+    try {
+      const path = repositoryPath(ctx.repo);
+      const event = object(ctx.event);
+      const repo = object(event.repository);
+      const issue = object(event.issue);
+      const comment = object(event.comment);
+      const author = object(comment.user);
+      const sender = object(event.sender);
+      requireValue(
+        event.action === "created" &&
+          sameName(repo.full_name, ctx.repo) &&
+          positiveId(repo.id) &&
+          positiveId(issue.number) &&
+          object(issue.pull_request) &&
+          positiveId(comment.id) &&
+          (comment.body === "/hexybot review" || comment.body === "@hexybot review") &&
+          human(author, ctx.actor) &&
+          human(sender, ctx.actor) &&
+          author.id === sender.id &&
+          typeof comment.created_at === "string" &&
+          comment.created_at.length > 0 &&
+          comment.created_at === comment.updated_at,
+      );
+
+      for (const actor of new Set([ctx.actor.toLowerCase(), ctx.triggeringActor.toLowerCase()])) {
+        requireValue(/^[a-z0-9-]+$/.test(actor));
+        const { data } = await this.rest.json(`${path}/collaborators/${actor}/permission`);
+        const permission = object(data);
+        const user = object(permission.user);
+        requireValue(
+          human(user, actor) &&
+            (actor !== ctx.actor.toLowerCase() || user.id === author.id) &&
+            (permission.permission === "admin" || permission.permission === "write"),
+        );
+      }
+
+      const { data } = await this.rest.json(`${path}/issues/comments/${comment.id}`);
+      const current = object(data);
+      const currentAuthor = object(current.user);
+      requireValue(
+        current.id === comment.id &&
+          current.body === comment.body &&
+          current.created_at === comment.created_at &&
+          current.updated_at === comment.created_at &&
+          human(currentAuthor, ctx.actor) &&
+          currentAuthor.id === author.id &&
+          sameName(current.issue_url, `https://api.github.com${path}/issues/${issue.number}`),
+      );
+      const pull = await this.pull(ctx, issue.number);
+      return { number: issue.number, commentId: comment.id, head: pull.head, base: pull.base };
+    } catch {
+      throw new Error("GitHub review request is not authorized.");
+    }
+  }
+
+  private async pull(ctx: Context, number: number) {
+    requireValue(positiveId(number));
+    const { data } = await this.rest.json(`${repositoryPath(ctx.repo)}/pulls/${number}`);
+    const pull = object(data);
+    const head = object(pull.head);
+    const base = object(pull.base);
+    const headRepo = object(head.repo);
+    const baseRepo = object(base.repo);
+    const repoId = object(object(ctx.event).repository).id;
+    requireValue(
+      positiveId(repoId) &&
+        pull.number === number &&
+        pull.state === "open" &&
+        headRepo.id === repoId &&
+        baseRepo.id === repoId &&
+        sameName(headRepo.full_name, ctx.repo) &&
+        sameName(baseRepo.full_name, ctx.repo) &&
+        typeof baseRepo.default_branch === "string" &&
+        baseRepo.default_branch.length > 0 &&
+        base.ref === baseRepo.default_branch &&
+        sha(head.sha) &&
+        sha(base.sha) &&
+        count(pull.changed_files),
+    );
+    return { head: head.sha, base: base.sha, count: pull.changed_files };
+  }
+
+  async files(ctx: Context, auth: Authorization): Promise<RawFile[]> {
+    const before = await this.pull(ctx, auth.number);
+    requireValue(
+      before.head === auth.head && before.base === auth.base && before.count <= maxFiles,
+    );
+    const path = `${repositoryPath(ctx.repo)}/pulls/${auth.number}/files?per_page=${maxFiles}&page=1`;
+    const { data, next } = await this.rest.json(path);
+    requireValue(Array.isArray(data) && !next && data.length === before.count);
+    const files = data.map(rawFile);
+    requireValue(new Set(files.map((file) => file.path)).size === files.length);
+    const after = await this.pull(ctx, auth.number);
+    requireValue(
+      after.head === auth.head && after.base === auth.base && after.count === before.count,
+    );
+    return files;
+  }
+
+  private async alreadyPublished(path: string, marker: string): Promise<boolean> {
+    for (let page = 1; page <= maxCommentPages; page++) {
+      const { data, next } = await this.rest.json(`${path}?per_page=${pageSize}&page=${page}`);
+      requireValue(Array.isArray(data) && data.length <= pageSize);
+      for (const value of data) {
+        const comment = object(value);
+        if (!comment.user) continue;
+        const user = object(comment.user);
+        if (
+          user.login === "github-actions[bot]" &&
+          user.type === "Bot" &&
+          typeof comment.body === "string" &&
+          comment.body.endsWith(`\n\n${marker}`)
+        ) {
+          return true;
+        }
+      }
+      if (!next && data.length < pageSize) return false;
+      requireValue(data.length === pageSize);
+    }
+    throw new Error("GitHub comment listing exceeded its limit.");
+  }
+
+  async publish(ctx: Context, auth: Authorization, body: string): Promise<void> {
+    requireValue(sameAuthorization(await this.authorize(ctx), auth));
+    const path = `${repositoryPath(ctx.repo)}/issues/${auth.number}/comments`;
+    const marker = `<!-- hexybot-review:${auth.commentId}:${auth.head}:${auth.base} -->`;
+    if (await this.alreadyPublished(path, marker)) return;
+    requireValue(sameAuthorization(await this.authorize(ctx), auth));
+    const markedBody = `${body}\n\n${marker}`;
+    requireValue(Buffer.byteLength(markedBody, "utf8") <= 65_536);
+    try {
+      const { data } = await this.rest.json(path, { body: markedBody });
+      requireValue(positiveId(object(data).id));
+    } catch {
+      if (!(await this.alreadyPublished(path, marker))) {
+        throw new Error("GitHub review publication could not be confirmed.");
+      }
+    }
+  }
+}

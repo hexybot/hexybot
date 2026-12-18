@@ -2,23 +2,27 @@
   "name": "hexybot",
   "version": "0.0.0",
   "private": true,
-  "description": "Development tools for HexyBot",
+  "description": "Advisory review of staged changes and GitHub pull requests",
   "type": "module",
   "engines": {
     "node": ">=24 <25"
   },
   "scripts": {
-    "check": "npm run lint && npm run typecheck && npm test && npm run docs",
+    "check": "biome check . && tsc --noEmit && node --test test/*.test.ts && markdownlint-cli2 && node scripts/check-docs.ts && node scripts/build.ts && node scripts/test-dist.ts",
     "lint": "biome check .",
     "format": "biome check --write .",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
     "docs": "markdownlint-cli2 && node scripts/check-docs.ts",
-    "minutes": "node scripts/minutes.ts"
+    "minutes": "node scripts/minutes.ts",
+    "build": "node scripts/build.ts",
+    "test:dist": "node scripts/test-dist.ts",
+    "hexybot": "node src/cli.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
     "@types/node": "24.19.5",
+    "esbuild": "0.28.2",
     "markdownlint-cli2": "0.25.0",
     "typescript": "7.1.2",
     "yaml": "2.9.1"
@@ -26,6 +30,17 @@
   "overrides": {
     "micromark-extension-math": {
       "katex": "0.19.1"
+    }
+  },
+  "dependencies": {
+    "@earendil-works/pi-ai": "1.10.0"
+  },
+  "bin": {
+    "hexybot": "dist/cli.js"
+  },
+  "pnpm": {
+    "overrides": {
+      "micromark-extension-math>katex": "0.19.1"
     }
   }
 }

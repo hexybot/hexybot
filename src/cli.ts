@@ -1,0 +1,143 @@
+#!/usr/bin/env node
+import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { snapshot } from "./core.ts";
+import { renderComment } from "./findings.ts";
+import { stagedFiles } from "./local/staged.ts";
+import { chat, defaults, review, route } from "./review.ts";
+
+const help = `HexyBot · advisory review
+  hexybot review --staged --dry-run [--json]
+  hexybot review --staged --provider codex|command-code|openai [--model ID] [--json]
+  hexybot login codex | logout codex
+  hexybot doctor
+  hexybot init --github [--dry-run]
+Dry runs stay offline. Live reviews send selected patches to the named provider.`;
+function invalid() {
+  console.error(help);
+  return 2;
+}
+function options() {
+  try {
+    return parseArgs({
+      allowPositionals: true,
+      options: {
+        staged: { type: "boolean" },
+        "dry-run": { type: "boolean" },
+        json: { type: "boolean" },
+        provider: { type: "string" },
+        model: { type: "string" },
+        github: { type: "boolean" },
+        help: { type: "boolean", short: "h" },
+      },
+    });
+  } catch {
+    return undefined;
+  }
+}
+async function main() {
+  const parsed = options();
+  if (!parsed) return invalid();
+  const { values: v, positionals: args } = parsed;
+  const [command] = args;
+  if (v.help || !command) {
+    console.log(help);
+    return 0;
+  }
+  const only = (...keys: string[]) => Object.keys(v).every((k) => keys.includes(k));
+  if (command === "login" || command === "logout") {
+    if (args.length !== 2 || args[1] !== "codex" || !only()) return invalid();
+    try {
+      await (await import("./codex.ts")).account(command);
+    } catch {
+      console.error(
+        "Codex account operation failed. Use a local POSIX terminal, a private ~/.hexybot directory and device login.",
+      );
+      return 1;
+    }
+    console.log(command === "login" ? "Codex account connected." : "Local Codex login removed.");
+    return 0;
+  }
+  if (args.length !== 1) return invalid();
+  if (command === "doctor" && only()) {
+    console.log(
+      `Node ${process.versions.node}\nCodex login file ${(await import("./codex.ts")).loggedIn() ? "present" : "absent"}\nCommand Code key ${process.env.CMD_API_KEY ? "set" : "unset"}\nOpenAI key ${process.env.OPENAI_API_KEY ? "set" : "unset"}`,
+    );
+    return 0;
+  }
+  if (command === "init" && v.github && only("github", "dry-run")) {
+    const workflow = readFileSync(new URL("../examples/review.yml", import.meta.url), "utf8");
+    if (v["dry-run"]) {
+      console.log(workflow);
+      return 0;
+    }
+    for (const path of [".github", ".github/workflows"]) {
+      const dir = resolve(path);
+      if (!lstatSync(dir, { throwIfNoEntry: false })) mkdirSync(dir);
+      if (!lstatSync(dir).isDirectory()) throw new Error();
+    }
+    writeFileSync(".github/workflows/hexybot.yml", workflow, { flag: "wx" });
+    console.log(
+      "Created .github/workflows/hexybot.yml. Review it and configure HEXYBOT_MODEL_KEY before enabling.",
+    );
+    return 0;
+  }
+  if (command !== "review" || !v.staged || v.github) return invalid();
+  const dry = v["dry-run"];
+  const provider = v.provider;
+  if (!provider && (!dry || v.model)) return invalid();
+  if (provider && !Object.hasOwn(defaults, provider)) return invalid();
+  if (v.model !== undefined && !/^[\w][\w./:-]{0,127}$/.test(v.model)) return invalid();
+  const model = v.model ?? (provider ? defaults[provider as keyof typeof defaults] : undefined);
+  const input = snapshot(stagedFiles(process.cwd()));
+  if (dry) {
+    if (v.json)
+      console.log(
+        JSON.stringify({
+          dryRun: true,
+          provider: provider ?? null,
+          model: model ?? null,
+          snapshot: input,
+        }),
+      );
+    else {
+      console.log(
+        `HexyBot · offline preview · ${input.bytes} bytes · ${provider ? `${provider}/${model}` : "no destination selected"}`,
+      );
+      for (const f of input.files)
+        console.log(`\n${f.path} · ${f.lines.length} added lines\n${f.patch.replaceAll("\r", "")}`);
+      for (const s of input.skipped) console.log(`Skipped ${s.path} (${s.reason})`);
+      if (!input.files.length) console.log("No eligible staged changes.");
+    }
+    return 0;
+  }
+  if (!input.files.length) {
+    console.error("No eligible changes. Use --dry-run to inspect exclusions.");
+    return 1;
+  }
+  const engine =
+    provider === "codex"
+      ? (await import("./codex.ts")).codex(model ?? defaults.codex)
+      : chat(
+          route(provider ?? "", model),
+          (provider === "command-code" ? process.env.CMD_API_KEY : process.env.OPENAI_API_KEY) ??
+            "",
+        );
+  const findings = await review(input, engine);
+  console.log(
+    v.json
+      ? JSON.stringify({ provider, model, findings, digest: input.digest, skipped: input.skipped })
+      : renderComment(input, findings),
+  );
+  return 0;
+}
+
+try {
+  process.exitCode = await main();
+} catch {
+  console.error(
+    "HexyBot stopped. Check the Git index, destination files, provider login, model and response format. No review result was accepted.",
+  );
+  process.exitCode = 1;
+}

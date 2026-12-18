@@ -1,0 +1,71 @@
+const origin = "https://api.github.com";
+const maxBytes = 16 * 1024 * 1024;
+
+export function requireValue(condition: unknown): asserts condition {
+  if (!condition) throw new Error("GitHub response or request was rejected.");
+}
+
+export function object(value: unknown): Record<string, unknown> {
+  requireValue(value && typeof value === "object" && !Array.isArray(value));
+  return value as Record<string, unknown>;
+}
+
+export function positiveId(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+export function sameName(value: unknown, name: string): boolean {
+  return typeof value === "string" && value.toLowerCase() === name.toLowerCase();
+}
+
+export function hasNext(link: string | null): boolean {
+  return /;\s*rel\s*=\s*"next"/i.test(link ?? "");
+}
+
+export class Rest {
+  private readonly token: string;
+  private readonly request: typeof fetch;
+
+  constructor(token: string, request: typeof fetch) {
+    this.token = token;
+    this.request = request;
+  }
+
+  async json(path: string, body?: { body: string }): Promise<{ data: unknown; next: boolean }> {
+    try {
+      const response = await this.request(origin + path, {
+        method: body ? "POST" : "GET",
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: `Bearer ${this.token}`,
+          "X-GitHub-Api-Version": "2022-11-28",
+          ...(body && { "Content-Type": "application/json" }),
+        },
+        body: body && JSON.stringify(body),
+      });
+      requireValue(response.status === (body ? 201 : 200) && response.body);
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder("utf-8", { fatal: true });
+      const parts: string[] = [];
+      let size = 0;
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          size += value.byteLength;
+          requireValue(size <= maxBytes);
+          parts.push(decoder.decode(value, { stream: true }));
+        }
+        parts.push(decoder.decode());
+      } finally {
+        void reader.cancel().catch(() => {});
+        reader.releaseLock();
+      }
+      return { data: JSON.parse(parts.join("")), next: hasNext(response.headers.get("link")) };
+    } catch {
+      throw new Error("GitHub API request failed.");
+    }
+  }
+}

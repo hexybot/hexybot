@@ -1,0 +1,35 @@
+name: HexyBot
+description: Request an advisory review of changed lines without checking out pull request code.
+branding:
+  icon: message-circle
+  color: yellow
+inputs:
+  phase:
+    description: Run exactly one of prepare, reason or publish
+    required: true
+  provider:
+    description: API provider (command-code or openai)
+    default: command-code
+  model:
+    description: Model identifier for the selected provider
+    default: ""
+  github-token:
+    description: Read token for prepare or issue comment token for publish
+    required: false
+  model-key:
+    description: API key for the reason job only
+    required: false
+  packet:
+    description: Output of the trusted prepare job
+    required: false
+  report:
+    description: Output of the reason job
+    required: false
+outputs:
+  packet:
+    description: Bounded diff for the reason phase
+  report:
+    description: Findings for independent validation
+runs:
+  using: node24
+  main: dist/action/index.js

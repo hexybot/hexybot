@@ -1,0 +1,251 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { GitHub } from "../src/github.ts";
+
+const repo = "example/project";
+const head = "a".repeat(40);
+const base = "b".repeat(40);
+const user = { login: "maintainer", type: "User", id: 8 };
+const stamp = "2026-01-01T00:00:00Z";
+const command = {
+  id: 23,
+  user,
+  body: "/hexybot review",
+  created_at: stamp,
+  updated_at: stamp,
+  issue_url: `https://api.github.com/repos/${repo}/issues/7`,
+};
+const ctx = {
+  repo,
+  actor: user.login,
+  triggeringActor: user.login,
+  event: {
+    action: "created",
+    repository: { full_name: repo, id: 12 },
+    issue: { number: 7, pull_request: {} },
+    comment: command,
+    sender: user,
+  },
+};
+const branch = { repo: { full_name: repo, id: 12, default_branch: "main" } };
+const pull = {
+  number: 7,
+  state: "open",
+  head: { ...branch, ref: "feature", sha: head },
+  base: { ...branch, ref: "main", sha: base },
+  changed_files: 1,
+};
+const auth = { number: 7, commentId: 23, head, base };
+
+function fixture() {
+  let posts = 0;
+  const state = {
+    pull,
+    edit: command,
+    permission: "write",
+    files: [{ filename: "a.ts", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+test" }],
+    comments: [] as unknown[],
+    afterFiles: () => {},
+  };
+  const client = new GitHub("synthetic", async (input, init) => {
+    const url = new URL(String(input));
+    assert.equal(url.origin, "https://api.github.com");
+    assert.equal(init?.redirect, "error");
+    const path = url.pathname.replace(`/repos/${repo}`, "");
+    switch (path) {
+      case "/collaborators/maintainer/permission":
+        return Response.json({ permission: state.permission, user });
+      case "/issues/comments/23":
+        return Response.json(state.edit);
+      case "/pulls/7":
+        return Response.json(state.pull);
+      case "/pulls/7/files":
+        state.afterFiles();
+        return Response.json(state.files);
+      case "/issues/7/comments":
+        if (init?.method === "POST") {
+          posts++;
+          const { body } = JSON.parse(String(init.body));
+          state.comments.push({
+            body,
+            user: { login: "github-actions[bot]", type: "Bot", id: 41898282 },
+          });
+          throw new Error("synthetic connection loss after commit");
+        }
+        return Response.json(state.comments);
+      default:
+        throw new Error("unexpected mocked request");
+    }
+  });
+  return { state, client, posts: () => posts };
+}
+
+test("authorizes the exact created comment and snapshots the complete pinned PR", async () => {
+  const { client } = fixture();
+  assert.deepEqual(await client.authorize(ctx), auth);
+  assert.deepEqual(await client.files(ctx, auth), [
+    { path: "a.ts", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+test" },
+  ]);
+});
+
+test("rejects unauthorized reruns, edited comments and fork heads", async () => {
+  const { client, state } = fixture();
+  await assert.rejects(client.authorize({ ...ctx, triggeringActor: "outsider" }));
+  state.edit = { ...command, updated_at: "2026-01-02T00:00:00Z" };
+  await assert.rejects(client.authorize(ctx));
+  state.edit = command;
+  state.pull = { ...pull, head: { ...pull.head, repo: { ...branch.repo, id: 999 } } };
+  await assert.rejects(client.authorize(ctx));
+});
+
+test("rejects incomplete file data and a head that drifts during listing", async () => {
+  const { client, state } = fixture();
+  const files = state.files;
+  state.files = [];
+  await assert.rejects(client.files(ctx, auth));
+  state.files = files;
+  state.afterFiles = () => {
+    state.pull = { ...pull, head: { ...pull.head, sha: "c".repeat(40) } };
+  };
+  await assert.rejects(client.files(ctx, auth));
+});
+
+test("reconciles a lost POST response and deduplicates a replay", async () => {
+  const { client, posts, state } = fixture();
+  await client.publish(ctx, auth, "Review");
+  await client.publish(ctx, auth, "Review");
+  assert.equal(posts(), 1);
+  state.permission = "read";
+  await assert.rejects(client.publish(ctx, auth, "Review"));
+});
+
+test("rejects nonexact commands and events for a different repository", async () => {
+  const { client } = fixture();
+  for (const body of ["/hexybot review ", "> /hexybot review", "/hexybot review extra"]) {
+    await assert.rejects(
+      client.authorize({
+        ...ctx,
+        event: { ...ctx.event, comment: { ...command, body } },
+      }),
+    );
+  }
+  await assert.rejects(
+    client.authorize({
+      ...ctx,
+      event: { ...ctx.event, repository: { full_name: "other/project", id: 12 } },
+    }),
+  );
+});
+
+test("a copied marker from a human does not suppress publishing", async () => {
+  const { client, posts, state } = fixture();
+  state.comments.push({
+    user,
+    body: `Review\n\n<!-- hexybot-review:23:${head}:${base} -->`,
+  });
+  await client.publish(ctx, auth, "Review");
+  assert.equal(posts(), 1);
+});
+
+if (process.env.TEST_DIST)
+  test("bundled Action reviews a synthetic PR with separate tokens", async () => {
+    const { mkdtempSync, writeFileSync, readFileSync, rmSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const dir = mkdtempSync(join(tmpdir(), "hex-dist-"));
+    const event = join(dir, "event.json");
+    const output = join(dir, "output");
+    writeFileSync(event, JSON.stringify(ctx.event));
+    const original = globalThis.fetch;
+    const originalEnv = process.env;
+    const posted: string[] = [];
+    let billed = 0;
+    const errors: string[] = [];
+    try {
+      const run = async (step: string, input: Record<string, string>) => {
+        process.env = {
+          GITHUB_EVENT_NAME: "issue_comment",
+          GITHUB_REPOSITORY: repo,
+          GITHUB_RUN_ID: "6",
+          GITHUB_RUN_ATTEMPT: "1",
+          GITHUB_ACTOR: ctx.actor,
+          GITHUB_TRIGGERING_ACTOR: ctx.actor,
+          GITHUB_EVENT_PATH: event,
+          GITHUB_OUTPUT: output,
+          INPUT_PHASE: step,
+          INPUT_PROVIDER: "command-code",
+          ...input,
+        };
+        writeFileSync(output, "");
+        const entry = new URL("../dist/action/index.js", import.meta.url);
+        entry.searchParams.set("phase", step);
+        await import(entry.href);
+        assert.deepEqual(errors, []);
+        assert.ok(!process.exitCode);
+        return readFileSync(output, "utf8").trim().split("=").slice(1).join("=");
+      };
+      globalThis.fetch = async (url, init) => {
+        const authHeader = new Headers(init?.headers).get("authorization");
+        const stage = process.env.INPUT_PHASE;
+        const target = new URL(String(url));
+        if (
+          stage === "reason" &&
+          target.hostname === "api.commandcode.ai" &&
+          authHeader === "Bearer model"
+        ) {
+          billed++;
+          return Response.json({
+            choices: [
+              {
+                finish_reason: "stop",
+                message: {
+                  content: JSON.stringify({
+                    findings: [
+                      {
+                        path: "a.ts",
+                        line: 1,
+                        severity: "high",
+                        title: "Test regression",
+                        evidence: "The flag is unset",
+                        suggestion: "Set it first",
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          });
+        }
+        if (
+          target.hostname === "api.github.com" &&
+          authHeader === `Bearer ${stage}` &&
+          stage !== "reason"
+        ) {
+          if (target.pathname.endsWith("/permission"))
+            return Response.json({ user, permission: "write" });
+          if (target.pathname.endsWith("/issues/comments/23")) return Response.json(command);
+          if (target.pathname.endsWith("/pulls/7")) return Response.json(pull);
+          if (target.pathname.endsWith("/files")) return Response.json(fixture().state.files);
+          if (target.pathname.endsWith("/comments")) {
+            if (init?.method === "GET") return Response.json([]);
+            if (stage === "publish") {
+              posted.push(JSON.parse(String(init?.body)).body);
+              return Response.json({ id: 4 }, { status: 201 });
+            }
+          }
+        }
+        errors.push("unexpected request");
+        throw Error();
+      };
+      const packet = await run("prepare", { "INPUT_GITHUB-TOKEN": "prepare" });
+      const report = await run("reason", { "INPUT_MODEL-KEY": "model", INPUT_PACKET: packet });
+      await run("publish", { "INPUT_GITHUB-TOKEN": "publish", INPUT_REPORT: report });
+      assert.equal(billed, 1);
+      assert.equal(posted.length, 1);
+      assert.match(posted[0] ?? "", /Test regression/);
+    } finally {
+      process.env = originalEnv;
+      globalThis.fetch = original;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
