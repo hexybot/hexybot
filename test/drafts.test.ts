@@ -299,6 +299,31 @@ test("validates a draft with real offline Docker checks and a simulated publishe
   const { verify } = await import("../src/drafts/sandbox.ts");
   const f = fixture();
   f.options.image = image;
+  if (process.env.HEXYBOT_LIVE_TEAM === "true") {
+    const { setup, teamEngine } = await import("../src/teams.ts");
+    const { chat } = await import("../src/review.ts");
+    const plan = setup({
+      HEXYBOT_REVIEW_PROFILES: JSON.stringify({
+        edge: {
+          provider: "command-code",
+          model: "deepseek/deepseek-v4-flash",
+          secret: "HEXYBOT_MODEL_KEY",
+        },
+      }),
+      HEXYBOT_ORCHESTRATION: JSON.stringify({
+        teams: { team: { lead: "default", workers: ["edge"] } },
+        routes: { draft: "team" },
+      }),
+    }).draft;
+    assert.ok(plan);
+    f.options.goal =
+      "Change source.txt to the single word after followed by exactly one newline. Preserve the original blob SHA in before.";
+    f.options.engine = teamEngine(
+      plan.members,
+      (m) => chat(m, process.env.HEXYBOT_MODEL_KEY ?? ""),
+      "draft",
+    );
+  }
   f.options.regression = [
     "node",
     "-e",

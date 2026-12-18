@@ -2,13 +2,18 @@ name: HexyBot draft sandbox smoke
 
 on:
   workflow_dispatch:
+    inputs:
+      live_team:
+        description: Generate the synthetic edit with three paid Command Code calls
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   smoke:
-    if: github.ref_name == github.event.repository.default_branch
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.run_attempt == '1'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     env:
@@ -22,3 +27,6 @@ jobs:
           node-version-file: .node-version
       - run: docker pull "$HEXYBOT_SANDBOX_SMOKE_IMAGE"
       - run: node --test test/drafts.test.ts
+        env:
+          HEXYBOT_LIVE_TEAM: ${{ inputs.live_team }}
+          HEXYBOT_MODEL_KEY: ${{ inputs.live_team && secrets.HEXYBOT_MODEL_KEY || '' }}

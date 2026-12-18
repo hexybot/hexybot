@@ -58,7 +58,66 @@ The comment shows up to ten findings. Invalid or oversized reports stop the
 run. Silence from a reviewer does not count as approval. The council cannot
 merge or publish a patch.
 
-## Implementation workers under consideration
+## Named teams and task routing
+
+Use a team when one lead should weigh specialist advice and produce the
+final answer. A [PandaCode-style lead and worker setup](https://github.com/aicodeking/pandacode/blob/main/docs/architect-workers.md)
+inspired this design. HexyBot runs a single round. The lead assigns one
+question to each of one or two specialists, then receives their bounded
+notes. Specialists see the original input and their own assignment. Only
+the lead produces the final findings or patch. Workers cannot run commands
+or publish. Checks, permissions and publication stay with HexyBot.
+
+| Request                   | Recommended use                                       | Maximum calls |
+| ------------------------- | ----------------------------------------------------- | ------------: |
+| `@hexybot review default` | Quick review from the base profile                    |             1 |
+| `@hexybot review council` | Independent opinions on a risky change                |           2–3 |
+| `@hexybot review team`    | One lead reconciles specialist advice                 |           3–4 |
+| `@hexybot handle`         | Follow the PR handle route after deterministic checks |           0–4 |
+| Approved draft            | One author, or a configured team                      |      1 or 3–4 |
+
+### Set up an installation
+
+Copy [the settings example](../examples/orchestration.json) and change the
+provider, profiles and routes. Run the offline check from the built repo.
+
+```sh
+node dist/cli.js orchestration examples/orchestration.json
+```
+
+The output shows model destinations and maximum calls. Copy each value under
+`variables` into the corresponding GitHub Actions variable. JSON values are
+strings, so use their decoded contents. Store credentials separately as
+Actions secrets. For example, to see one raw value use
+`node dist/cli.js orchestration examples/orchestration.json | jq -r .variables.HEXYBOT_ORCHESTRATION`.
+The checker verifies structure and profile references. It cannot verify
+provider access, quota or secret availability.
+
+The example reuses one Command Code model under two names. To mix providers,
+change the edge profile to another provider, model and matching secret.
+Authorize every participant to receive the full input. Lead and worker
+profiles may use different providers. Only choose providers allowed to
+exchange notes. Names must be unique within each team.
+
+Omit `routes` to keep ordinary requests on one profile. Use `review` for
+unqualified PR reviews and `handle` for PR handling. Explicit review names
+override those defaults. Issue triage stays separate. A team named `backend`
+can be requested with `@hexybot review backend`. Team names share a namespace
+with profiles. Remove the draft route to retain the existing draft policy.
+
+### Team drafts
+
+For the hosted draft and issue intake workflows, set `routes.draft` to a team
+name and raise the draft policy's `maxCalls` to at least the team's call count.
+This checks the per-run ceiling. It does not meter spending across hosted runs.
+The team takes precedence over the draft model. Changing the team changes the
+approval digest. The examples use `HEXYBOT_DRAFT_MODEL_KEY` for the default draft credential. HexyBot’s own installation maps it to the existing review key.
+For a named profile referencing `HEXYBOT_MODEL_KEY_DEEP`, create a dedicated
+`HEXYBOT_DRAFT_MODEL_KEY_DEEP` secret. FAST and SECONDARY follow the same
+pattern. The team draft step can access all three configured draft credentials.
+Only provision the ones needed. No worker can expand the approved file list.
+
+## Future implementation workers
 
 For implementation, assign one worker to each independent change and use separate worktrees. Keep publication with the parent worker. Reserve budget before dispatch. Persist child task IDs, input revisions, dispositions and validated artifacts so a resumed parent can reuse completed work. For a harness that supports session resume, store its session reference scoped to the task and execution environment. If the harness cannot resume that session, restart the current step from its latest usable checkpoint.
 

@@ -20,6 +20,14 @@ HexyBot reviews staged changes and GitHub pull requests. Preview exactly which l
 
 **Review preview** · [Local setup](docs/review.md) · [Install on GitHub](docs/review.md#install-in-a-github-repository) · [Workflow file](examples/review.yml)
 
+## Choose how HexyBot works
+
+Use one model for routine changes. Ask `@hexybot review council` for independent
+opinions, or `@hexybot review team` for a lead to assign questions to specialists
+and return one review. Named teams can also propose a patch for an approved
+issue. [Configure models and routing](docs/orchestration.md#named-teams-and-task-routing)
+before using these optional commands.
+
 ## Try a local review
 
 With Node 24, Git and Bun, build once. [pnpm and npm work too](docs/review.md#build-once).
