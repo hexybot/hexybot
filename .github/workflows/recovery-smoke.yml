@@ -19,12 +19,10 @@ jobs:
         env:
           STAGE: "1"
           HEXYBOT_CHECKPOINT_KEY: ${{ secrets.HEXYBOT_CHECKPOINT_KEY }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          name: hexybot-state-1
+          key: hexybot-state-v1-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/hexybot-next.bin
-          retention-days: 1
-          if-no-files-found: error
   resume:
     needs: save
     if: >-
@@ -32,7 +30,6 @@ jobs:
       (needs.save.result == 'success' || github.run_attempt == '2')
     permissions:
       contents: read
-      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -42,12 +39,15 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version-file: .node-version
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          name: hexybot-state-1
-          path: ${{ runner.temp }}/hexybot-previous
-          github-token: ${{ github.token }}
-          run-id: ${{ github.run_id }}
+          key: hexybot-state-v1-${{ github.repository_id }}-${{ github.run_id }}-1
+          path: ${{ runner.temp }}/hexybot-next.bin
+          fail-on-cache-miss: true
+      - name: Isolate restored ciphertext
+        run: |
+          mkdir "$RUNNER_TEMP/hexybot-previous"
+          mv "$RUNNER_TEMP/hexybot-next.bin" "$RUNNER_TEMP/hexybot-previous/"
       - run: node scripts/recovery-smoke.ts
         env:
           STAGE: "2"

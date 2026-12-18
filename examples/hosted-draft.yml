@@ -13,7 +13,6 @@ on:
         required: false
 
 permissions:
-  actions: read
   contents: read
   issues: read
 
@@ -37,13 +36,17 @@ jobs:
           node-version-file: .node-version
       - run: npm ci --ignore-scripts --no-audit --no-fund
         if: inputs.approval != ''
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: github.run_attempt != '1' && inputs.approval != ''
         with:
-          name: hexybot-state-${{ github.run_attempt == '2' && '1' || '2' }}
-          path: ${{ runner.temp }}/hexybot-previous
-          github-token: ${{ github.token }}
-          run-id: ${{ github.run_id }}
+          key: hexybot-state-v1-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt == '2' && '1' || '2' }}
+          path: ${{ runner.temp }}/hexybot-next.bin
+          fail-on-cache-miss: true
+      - name: Isolate restored ciphertext
+        if: github.run_attempt != '1' && inputs.approval != ''
+        run: |
+          mkdir "$RUNNER_TEMP/hexybot-previous"
+          mv "$RUNNER_TEMP/hexybot-next.bin" "$RUNNER_TEMP/hexybot-previous/"
       - run: node scripts/hosted-draft.ts
         id: execute
         env:
@@ -66,10 +69,8 @@ jobs:
           HEXYBOT_DRAFT_MODEL_KEY_SECONDARY: ${{ inputs.approval != '' && vars.HEXYBOT_ORCHESTRATION != '' && fromJSON(vars.HEXYBOT_ORCHESTRATION).routes.draft && secrets.HEXYBOT_DRAFT_MODEL_KEY_SECONDARY || '' }}
           HEXYBOT_DRAFT_MODEL_KEY: ${{ inputs.approval != '' && secrets.HEXYBOT_DRAFT_MODEL_KEY || '' }}
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: failure() && steps.execute.outcome == 'failure' && github.run_attempt != '3'
         with:
-          name: hexybot-state-${{ github.run_attempt }}
+          key: hexybot-state-v1-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/hexybot-next.bin
-          if-no-files-found: ignore
-          retention-days: 3

@@ -171,25 +171,25 @@ inside the destination repository.
 openssl rand -hex 32 | gh secret set HEXYBOT_CHECKPOINT_KEY
 ```
 
-On failure, the manual draft and approved issue-comment workflows upload an
-encrypted recovery file if execution reached the approved task. It can contain
+On failure, the manual draft and approved issue-comment workflows save an
+encrypted Actions cache entry if execution reached the approved task. It can contain
 specialist assignments, validated notes and the validated patch. The file is
-bound to the repository ID, workflow run, approval digest and attempt. Treat the
-artifact as sensitive even when encrypted. The examples request three days of
-retention. Rotating the key invalidates saved files.
+bound to the repository ID, workflow run, approval digest and attempt. Treat cache contents as sensitive. Readers of the repository may be
+able to download ciphertext. Use a different key for each repository. GitHub
+may evict cache entries. Rotating the key invalidates saved files.
 
 - **Resume** by choosing Re-run failed jobs as the original actor. Up to two
-  retries are supported. A missing, altered or stale artifact stops the run.
+  retries are supported. A missing, altered or stale cache entry stops the run.
   The current issue, authority and base are checked again. A saved patch
   still needs to pass verification.
 - **Start over** by requesting a new preview and dispatching a new approved
   run or posting a new approval. The new run has a distinct ID and never
-  reads the previous run's artifact. Delete the old artifact in Actions to
-  remove it immediately. Existing published branches are reconciled and
+  reads the previous run's cache. Under Actions → Caches delete only entries
+  matching `hexybot-state-v1-REPOSITORY_ID-RUN_ID-` to clear that run. Existing published branches are reconciled and
   never overwritten by this operation.
 
 Without the secret use a new run. Cancelled runners, timeouts and failures
-before authorization may leave no artifact. Automatic bug intake, review
-comments and review follow-ups do not restore draft artifacts. A provider
+before authorization may leave no entry. Automatic bug intake, review
+comments and review follow-ups do not restore draft checkpoints. A provider
 interrupted mid-response repeats that call. This does not save chain of
 thought or resume a provider's private session.
