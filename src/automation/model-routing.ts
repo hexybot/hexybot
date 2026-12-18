@@ -110,7 +110,7 @@ function quality(q: Queue, job: Job, model: string) {
 
 function variants(p: GatewayProfile): GatewayProfile[][] {
   if (p.provider === "acp") return [[p]];
-  if (p.provider === "codex") return p.credentials.map((name) => [{ ...p, credentials: [name] }]);
+  if (p.credentials) return p.credentials.map((name) => [{ ...p, credentials: [name] }]);
   return (p.secrets ?? [p.secret]).map((secret) =>
     [p.model, ...(p.backupModel ? [p.backupModel] : [])].map((model) => ({
       ...p,
@@ -123,7 +123,7 @@ function variants(p: GatewayProfile): GatewayProfile[][] {
 }
 function identity(v: GatewayProfile) {
   const model = `${v.provider}/${v.model}`;
-  const key = v.provider === "codex" ? v.credentials[0] : v.secret;
+  const key = v.credentials ? v.credentials[0] : v.secret;
   return { model, slot: digest([model, key]) };
 }
 type Build = (p: GatewayProfile, observe: (h: Headers) => void, record: Usage) => Engine;

@@ -175,7 +175,17 @@
     "provider": {
       "anyOf": [
         {
-          "enum": ["command-code", "openai", "codex", "acp"]
+          "enum": [
+            "command-code",
+            "openai",
+            "codex",
+            "oauth/github-copilot",
+            "oauth/kimi-coding",
+            "oauth/meta",
+            "oauth/openai",
+            "oauth/xai",
+            "acp"
+          ]
         },
         {
           "type": "string",
@@ -437,14 +447,35 @@
         "if": { "required": ["backupModel"] },
         "then": {
           "maxProperties": 4,
-          "properties": { "provider": { "not": { "enum": ["codex", "acp"] } } }
+          "properties": {
+            "provider": {
+              "not": {
+                "enum": [
+                  "codex",
+                  "oauth/github-copilot",
+                  "oauth/kimi-coding",
+                  "oauth/meta",
+                  "oauth/openai",
+                  "oauth/xai",
+                  "acp"
+                ]
+              }
+            }
+          }
         },
         "else": { "maxProperties": 3 },
         "oneOf": [
           {
             "properties": {
               "provider": {
-                "const": "codex"
+                "enum": [
+                  "codex",
+                  "oauth/github-copilot",
+                  "oauth/kimi-coding",
+                  "oauth/meta",
+                  "oauth/openai",
+                  "oauth/xai"
+                ]
               }
             },
             "required": ["credentials"]
@@ -461,7 +492,15 @@
             "properties": {
               "provider": {
                 "not": {
-                  "enum": ["codex", "acp"]
+                  "enum": [
+                    "codex",
+                    "oauth/github-copilot",
+                    "oauth/kimi-coding",
+                    "oauth/meta",
+                    "oauth/openai",
+                    "oauth/xai",
+                    "acp"
+                  ]
                 }
               }
             },
@@ -526,12 +565,32 @@
   },
   "allOf": [
     {
+      "if": { "required": ["provider"], "properties": { "provider": { "pattern": "^oauth/" } } },
+      "then": { "required": ["model"] }
+    },
+    {
       "if": { "properties": { "mode": { "const": "approval" } } },
       "else": { "properties": { "paths": { "maxItems": 8 } } }
     },
     {
       "if": { "required": ["backupModel"] },
-      "then": { "properties": { "provider": { "not": { "enum": ["codex", "acp"] } } } }
+      "then": {
+        "properties": {
+          "provider": {
+            "not": {
+              "enum": [
+                "codex",
+                "oauth/github-copilot",
+                "oauth/kimi-coding",
+                "oauth/meta",
+                "oauth/openai",
+                "oauth/xai",
+                "acp"
+              ]
+            }
+          }
+        }
+      }
     },
     {
       "if": {
@@ -575,7 +634,14 @@
         "required": ["provider"],
         "properties": {
           "provider": {
-            "const": "codex"
+            "enum": [
+              "codex",
+              "oauth/github-copilot",
+              "oauth/kimi-coding",
+              "oauth/meta",
+              "oauth/openai",
+              "oauth/xai"
+            ]
           }
         }
       },

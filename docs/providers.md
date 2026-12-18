@@ -38,13 +38,15 @@ The gateway uses `triage` for recommendations and `draft` for the implementation
 | Codex OAuth                     | `codex`                         | Enroll named accounts below |
 | Antigravity Gemini or Muse Code | `acp`                           | Pin an isolated agent below |
 
+For GitHub Copilot, Kimi Coding, Meta Muse, ChatGPT and Grok, use the [subscription provider IDs and sign-in steps](codex.md#connect-other-subscriptions). The private operator panel supports connection tests and disconnect for each subscription account.
+
 Use the endpoint region and key issued for your plan. Check that your account permits the intended client and automation. For Pi routes supply an exact model ID from `node dist/cli.js models pi/opencode-go`, substituting the provider you want. The installed catalog and synthetic HTTP tests establish routing. Live plan access, quota formats and model availability still need verification.
 
 ## Ordered credentials
 
 For API profiles use `"secret": "HEXYBOT_MODEL_KEY_FAST"` or an ordered `secrets` array of environment variable names. The top-level provider also accepts `secrets`. Inject the values through a secret manager. The unsuffixed `HEXYBOT_MODEL_KEY` selects the default key in the table. Never reuse a key across providers.
 
-For Codex use an ordered `credentials` array at the top level or inside a profile. Both arrays accept one or more unique entries. Each request starts at the first entry without a recent exhaustion signal. HexyBot sends the same input to the next authorized account only after HTTP 402 or a recognized quota error in a 400, 403 or 429 response. This includes structured Codex usage limits and selected [GLM](https://docs.z.ai/api-reference/api-code) and [MiniMax](https://platform.minimax.io/docs/api-reference/errorcode) balance and plan codes. Unknown errors, ordinary throttling, authentication failures, timeouts and invalid model output never advance the list. Each extra gateway attempt rechecks authorization and consumes another call from `maxCalls`. The original deadline still applies. Exhaustion stops the request after one pass.
+For Codex and other OAuth subscriptions use an ordered `credentials` array at the top level or inside a profile. Both arrays accept one or more unique entries. Each request starts at the first entry without a recent exhaustion signal. HexyBot sends the same input to the next authorized account only after HTTP 402 or a recognized quota error in a 400, 403 or 429 response. This includes structured Codex usage limits and selected [GLM](https://docs.z.ai/api-reference/api-code) and [MiniMax](https://platform.minimax.io/docs/api-reference/errorcode) balance and plan codes. Unknown errors, ordinary throttling, authentication failures, timeouts and invalid model output never advance the list. Each extra gateway attempt rechecks authorization and consumes another call from `maxCalls`. The original deadline still applies. Exhaustion stops the request after one pass.
 
 ## Recover from errors
 
@@ -52,7 +54,7 @@ The gateway can retry a job after HTTP 408, ordinary 429 throttling, 500, 502, 5
 
 ### Rate limits and backup models
 
-Set `"backupModel": "your-approved-model-id"` beside `model` at the top level or in a named gateway API profile. Choose a different model that accepts the same input and output format on the same provider and key. Check its price and access first. Codex and ACP profiles do not accept this option.
+Set `"backupModel": "your-approved-model-id"` beside `model` at the top level or in a named gateway API profile. Choose a different model that accepts the same input and output format on the same provider and key. Check its price and access first. Subscription and ACP profiles do not accept this option.
 
 On successful API calls the gateway reads paired `x-ratelimit-remaining-requests` and `x-ratelimit-reset-requests` headers, and their `tokens` equivalents. With one request or at most 1,024 tokens left it prefers a healthier model for the next call. If both are low it prefers the primary. Zero blocks that model until reset. If both are blocked, or the only model is blocked, the queue waits for the earliest reset. Reset durations such as `1m30s` must be positive and at most 24 hours. Missing or invalid pairs give no guidance.
 

@@ -1,6 +1,7 @@
 import { object, requireValue as ok } from "../github/rest.ts";
 import type { Profile } from "../profiles.ts";
 import { defaults, route } from "../review.ts";
+import { isSubscription, type Subscription } from "./subscriptions.ts";
 
 export function credentialNames(value: unknown): string[] {
   ok(
@@ -19,7 +20,7 @@ export function isTask(value: unknown): value is Task {
 export type GatewayProfile =
   | (Profile & { backupModel?: string; credentials?: never; secrets?: string[] })
   | {
-      provider: "codex";
+      provider: Subscription;
       model: string;
       profile: string;
       credentials: string[];
@@ -80,7 +81,8 @@ export function gatewayModels(
       return config;
     }
     ok(data.agent === undefined);
-    if (provider === "codex") {
+    if (isSubscription(provider)) {
+      ok(backupModel === undefined && (provider === "codex" || model !== undefined));
       ok(data.secrets === undefined);
       ok(/^[\w~][\w./:~-]{0,127}$/.test(model ?? defaults.codex));
       const config = {

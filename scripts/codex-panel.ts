@@ -3,8 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { codexEntry, codexPanel } from "../src/automation/codex-panel.ts";
-import { defaults } from "../src/review.ts";
+import { codexPanel, localSubscriptions } from "../src/automation/codex-panel.ts";
 
 if (process.env.CI || process.env.GITHUB_ACTIONS || !process.getuid)
   throw Error("Local POSIX host required.");
@@ -13,11 +12,11 @@ const dir = mkdtempSync(join(tmpdir(), "hexy-panel-"));
 const file = join(dir, "operator.txt");
 process.on("exit", () => rmSync(dir, { force: true, recursive: true }));
 let tests = 0;
-const entry = codexEntry("local", defaults.codex, undefined, () => {
+const entries = localSubscriptions(() => {
   if (tests >= 3) throw Error("Test limit reached.");
   tests++;
 });
-const panel = codexPanel(password, [entry], () => true, true);
+const panel = codexPanel(password, entries, () => true, true);
 const server = createServer({ requestTimeout: 15000 }, panel.handle);
 server.listen(0, "127.0.0.1", () => {
   const address = server.address();

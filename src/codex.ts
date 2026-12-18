@@ -11,23 +11,28 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type Credential, createModels, InMemoryCredentialStore } from "@earendil-works/pi-ai";
-import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
+import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { credentialNames } from "./automation/models.ts";
+import { type Subscription, subscriptions } from "./automation/subscriptions.ts";
 import { ordered, withQuota } from "./credentials.ts";
 import type { Engine } from "./review.ts";
 import { checkTransientStatus } from "./transient.ts";
 
-const provider = "openai-codex";
+const catalog = builtinModels();
+export function subscriptionModels(kind: Subscription) {
+  return catalog.getModels(subscriptions[kind].id).map((m) => m.id);
+}
 const directory = join(homedir(), ".hexybot");
 type Login = Extract<Credential, { type: "oauth" }> & { reauth?: boolean };
-export function vault(tenant: string, name: string, secret: string) {
+export function vault(tenant: string, name: string, secret: string, kind: Subscription = "codex") {
   credentialNames([name]);
   if (!/^(local|[0-9]+\/[0-9]+)$/.test(tenant) || secret.length < 32)
     throw Error("Missing Codex encryption key or scope.");
-  const id = `codex-${tenant.replace("/", "-")}-${name}`;
+  const id = `${kind.replace("/", "-")}-${tenant.replace("/", "-")}-${name}`;
   const key = Buffer.from(hkdfSync("sha256", secret, "hexybot-codex-v1", id, 32));
   return {
     id,
+    kind,
     encrypt(value: Login) {
       const iv = randomBytes(12);
       const cipher = createCipheriv("aes-256-gcm", key, iv);
@@ -46,6 +51,15 @@ export function vault(tenant: string, name: string, secret: string) {
         Buffer.concat([cipher.update(bytes.subarray(12, -16)), cipher.final()]).toString(),
       );
     },
+  };
+}
+export function localLogin(kind: Subscription) {
+  if (kind === "codex") return undefined;
+  return {
+    kind,
+    id: kind.replace("/", "-"),
+    encrypt: (value: Login) => JSON.stringify(value),
+    decrypt: (raw: string): Login => JSON.parse(raw),
   };
 }
 type Vault = ReturnType<typeof vault>;
@@ -132,13 +146,19 @@ async function withAccount<T>(
   }
 }
 
-function modelsFor(store: InMemoryCredentialStore) {
+function modelsFor(store: InMemoryCredentialStore, provider: string) {
   const models = createModels({ credentials: store });
-  models.setProvider(openaiCodexProvider());
+  const config = catalog.getProvider(provider);
+  if (!config?.auth.oauth?.isSubscription) throw Error("Unknown subscription.");
+  models.setProvider({ ...config, auth: { oauth: config.auth.oauth } });
   return models;
 }
 export const loggedIn = () => existsSync(join(directory, "codex.json"));
-export async function account(action: "login" | "logout" | "status", scope?: Vault) {
+export async function account(
+  action: "login" | "logout" | "status",
+  scope?: Vault,
+  current = () => true,
+) {
   if (action === "login" && (!process.stdin.isTTY || !process.stderr.isTTY))
     throw new Error("Interactive login required.");
   if (action === "login")
@@ -149,6 +169,7 @@ export async function account(action: "login" | "logout" | "status", scope?: Vau
       AbortSignal.timeout(600000),
     );
   return withAccount(scope, async (read, save) => {
+    if (!current()) throw Error("Stale request.");
     if (action === "logout") return save();
     return read().reauth ? "reauthentication required" : "connected";
   });
@@ -156,29 +177,48 @@ export async function account(action: "login" | "logout" | "status", scope?: Vau
 
 export async function deviceLogin(
   scope: Vault | undefined,
-  show: (code: string) => void,
+  show: (code: string, url: string) => void,
   signal: AbortSignal,
   current = () => true,
+  manual?: (signal: AbortSignal) => Promise<string>,
 ) {
   return withAccount(
     scope,
     async (_, save) => {
       const store = new InMemoryCredentialStore();
-      await modelsFor(store).login(provider, "oauth", {
+      const { id: provider, hosts } = subscriptions[scope?.kind ?? "codex"];
+      await modelsFor(store, provider).login(provider, "oauth", {
         signal,
         async prompt(p) {
           if (p.type === "select" && p.options.some((o) => o.id === "device_code"))
             return "device_code";
+          if (provider === "github-copilot" && p.type === "text") return "";
+          if (provider === "openai" && p.type === "manual_code" && manual)
+            return manual(p.signal ?? signal);
           throw new Error("Unexpected prompt.");
         },
         notify(event) {
-          if (event.type === "device_code") {
+          if (event.type !== "device_code" && event.type !== "auth_url") return;
+          const url = new URL(event.type === "device_code" ? event.verificationUri : event.url);
+          if (
+            url.protocol !== "https:" ||
+            !hosts.includes(url.host) ||
+            url.username ||
+            url.password
+          )
+            throw Error("Invalid sign-in origin.");
+          if (event.type === "auth_url") {
+            if (provider !== "openai" || url.pathname !== "/api/accounts/authorize")
+              throw Error("Unexpected browser login.");
+            show("", url.href);
+          } else {
             if (
-              event.verificationUri !== "https://auth.openai.com/codex/device" ||
-              !/^[A-Z0-9-]{4,32}$/.test(event.userCode)
+              (provider === "openai-codex" &&
+                url.href !== "https://auth.openai.com/codex/device") ||
+              !/^[a-zA-Z0-9-]{4,32}$/.test(event.userCode)
             )
               throw Error("Invalid sign-in prompt.");
-            show(event.userCode);
+            show(event.userCode, url.href);
           }
         },
       });
@@ -198,9 +238,13 @@ export function codex(
   observe?: (headers: Headers) => void,
   report?: (input: number, output: number) => void,
 ): Engine {
-  const models = modelsFor(new InMemoryCredentialStore());
+  const kind = scopes[0]?.kind ?? "codex";
+  if (!scopes.length || scopes.some((s) => (s?.kind ?? "codex") !== kind))
+    throw Error("Mixed subscriptions.");
+  const provider = subscriptions[kind].id;
+  const models = modelsFor(new InMemoryCredentialStore(), provider);
   const model = models.getModel(provider, modelId);
-  if (!model) throw Error("Unknown Codex model.");
+  if (!model) throw Error(`Unknown ${subscriptions[kind].title} model.`);
   return ordered(
     scopes.map((scope) =>
       withQuota(
@@ -212,7 +256,7 @@ export function codex(
               let login = read();
               if (login.reauth) throw Error("Reauthentication required.");
               if (login.expires <= Date.now() + 60000) {
-                const oauth = openaiCodexProvider().auth.oauth;
+                const oauth = models.getProvider(provider)?.auth.oauth;
                 if (!oauth) throw Error("OAuth unavailable.");
                 try {
                   login = await oauth.refresh(login, signal);
@@ -225,7 +269,7 @@ export function codex(
                   const status = Number(match?.[1] ?? 0);
                   checkTransientStatus(status);
                   if ([400, 401, 403].includes(status)) save({ ...login, reauth: true });
-                  throw Error("Codex refresh failed.");
+                  throw Error(`${subscriptions[kind].title} refresh failed.`);
                 }
                 save(login);
                 signal.throwIfAborted();
@@ -233,7 +277,7 @@ export function codex(
               const store = new InMemoryCredentialStore();
               await store.modify(provider, async () => login);
               let status = 0;
-              const response = await modelsFor(store).completeSimple(
+              const response = await modelsFor(store, provider).completeSimple(
                 model,
                 {
                   systemPrompt: system,
@@ -259,7 +303,8 @@ export function codex(
                 save({ ...updated, reauth: status === 401 });
               signal.throwIfAborted();
               checkTransientStatus(status);
-              if (response.stopReason !== "stop") throw Error("Incomplete Codex response.");
+              if (response.stopReason !== "stop")
+                throw Error(`Incomplete ${subscriptions[kind].title} response.`);
               const u = response.usage;
               report?.(u.input + u.cacheRead + u.cacheWrite, u.output);
               return response.content
@@ -269,7 +314,7 @@ export function codex(
             signal,
           ),
         fetch,
-        "codex",
+        kind,
         observe,
       ),
     ),

@@ -6,12 +6,44 @@ Run the [built CLI](review.md#build-once) on the machine that will use the accou
 
 For a local trial on a Mac or Linux host with Node 24 and [frozen dependencies](review.md#build-once), run `node scripts/codex-panel.ts` from the trusted checkout. Open the printed loopback URL in a browser on that machine. Use username `operator` and copy the password from the printed private file. The standalone panel closes after 30 minutes or Ctrl+C and removes the password file on normal exit. It allows up to three live tests per launch. It works without a GitHub App and uses the same unnamed local login as the CLI. The login persists after the panel closes.
 
-For a private gateway, first configure the [named accounts](providers.md#enroll-codex-on-a-private-gateway) and their encryption secret. Enable [operator controls](gateway.md#monitor-the-queue) with a distinct dashboard password and `HEXYBOT_DASHBOARD_ADMIN=true`. Open **Manage Codex accounts** on the operator page at `http://127.0.0.1:8484/operator`. For remote access use an SSH tunnel with the same port on both ends. The gateway offers only names from configured routes and team profiles. If several profiles use a name, check the displayed test model before testing.
+For a private gateway, first configure the [named accounts](providers.md#enroll-codex-on-a-private-gateway) and their encryption secret. Enable [operator controls](gateway.md#monitor-the-queue) with a distinct dashboard password and `HEXYBOT_DASHBOARD_ADMIN=true`. Open **Manage model connections** on the operator page at `http://127.0.0.1:8484/operator`. For remote access use an SSH tunnel with the same port on both ends. The gateway offers only names from configured routes and team profiles. If several profiles use a name, check the displayed test model before testing.
 
-1. Choose **Connect Codex** or **Reconnect Codex**. Open **OpenAI device sign-in** and enter the displayed code. Complete approval within ten minutes. Keep the original page open. Only the requesting browser session sees the code. **Cancel** stops waiting and preserves the previous login.
+1. Choose **Connect Codex** or **Reconnect Codex**. Open **Open Codex sign-in** and enter the displayed code. Complete approval within ten minutes. Keep the original page open. Only the requesting browser session sees the code. **Cancel** stops waiting and preserves the previous login.
 2. Wait for **Sign-in complete**. The page refreshes while a request is pending. If the code expires, start a new request. Refresh the page before submitting a stale form.
 3. Select **Test connection · 1 call** to send a fixed synthetic prompt using only that account. A pass confirms the selected model returned the expected text. This consumes quota. The gateway requires an enabled, unpaused queue and charges a daily call reservation even if the test fails. No repository files or GitHub writes are involved.
-4. To remove a login, use the CLI procedure below. Never publish the operator routes through the webhook proxy.
+4. To remove a login, expand **Disconnect** and select **Remove saved login**. This affects every listed profile using that account. Revoke access separately at the provider. Never publish the operator routes through the webhook proxy.
+
+## Connect other subscriptions
+
+The local panel offers six sign-in options. Its non-Codex logins are for local connection tests only and live in private plaintext files named `~/.hexybot/oauth-<provider>.json`. The gateway uses separate encrypted credentials for each provider, installation and name. Configure the same dedicated `HEXYBOT_CODEX_SECRET` for all subscription profiles in one installation. The Codex terminal commands apply only to Codex.
+
+| Gateway provider       | Approval                                                                                                                                                                                                    |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `codex`                | Use the OpenAI device page as described above.                                                                                                                                                              |
+| `oauth/github-copilot` | Sign in to GitHub.com. Pi may enable additional Copilot models during enrollment.                                                                                                                           |
+| `oauth/kimi-coding`    | Approve the device with your Kimi Coding account.                                                                                                                                                           |
+| `oauth/meta`           | Approve Meta access for Pi to obtain a Muse API key. Muse ACP has separate authentication.                                                                                                                  |
+| `oauth/xai`            | Approve the device with your xAI account for Grok.                                                                                                                                                          |
+| `oauth/openai`         | Open ChatGPT sign-in and refresh the panel after approval. If the loopback redirect fails, paste the complete redirect URL into the private panel and choose **Finish sign-in**. Treat the URL as a secret. |
+
+For example, merge these fields into a gateway policy to use Codex by default and Kimi for dependency tasks. Each profile shows its credential order. An exhausted account can advance to the next one. Authentication failures require operator attention. Select a test model after signing in. Local options come from the installed catalog and gateway options come from your routes. A successful test leaves routing unchanged.
+
+```json
+{
+  "provider": "codex",
+  "credentials": ["work"],
+  "profiles": {
+    "maintenance": {
+      "provider": "oauth/kimi-coding",
+      "model": "kimi-for-coding",
+      "credentials": ["work", "reserve"]
+    }
+  },
+  "routes": { "dependencies": "maintenance" }
+}
+```
+
+Use accounts authorized for the data and workload. The **API keys and coding plans** section links to setup for Command Code, GLM, OpenCode Go, DeepSeek, MiniMax, OpenAI and Claude. Keep keys in the secret manager. [Anthropic restricts third-party subscription login](https://code.claude.com/docs/en/legal-and-compliance). Under **Agent sign-in**, follow the links for Gemini via Antigravity and Muse ACP and authenticate the agent on the gateway host. See [provider configuration](providers.md) for routing.
 
 ## Choose the login scope
 
@@ -71,17 +103,6 @@ Expect a successful JSON response with provider `codex`. A useful finding identi
 - **Reauthentication required.** Repeat the original login command for that exact scope and check status before retrying. For temporary outages, throttling and quota exhaustion see [error recovery](providers.md#recover-from-errors). A rejected login does not advance to another account.
 - **Disconnect.** Remove the account from active routes, restart the affected gateway and let active calls finish. Replace `login` with `logout` in the original command, preserving the name and policy path. This deletes HexyBot's local record. Revoke access with the provider separately if the account or credentials were compromised.
 
-## Private dashboard recommendations
+## Other dashboard integrations
 
-Codex sign-in and testing are available as described above. The following additions are proposed.
-
-| Integration    | Suggested controls and official destinations                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Codex          | Add disconnect with a warning about affected routes. Keep revocation at the provider separate.                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| API providers  | Open [Command Code Studio](https://commandcode.ai/docs/studio), [Z.AI keys](https://z.ai/manage-apikey/apikey-list), [OpenCode Console](https://opencode.ai/console), [DeepSeek setup](https://api-docs.deepseek.com/), [MiniMax keys](https://platform.minimax.io/user-center/basic-information/interface-key) or [OpenAI keys](https://platform.openai.com/api-keys) and [usage](https://platform.openai.com/usage). Match the account's region. Show key presence and test results. Keep secret values in the secret manager. |
-| ACP agents     | Link to [Antigravity](https://antigravity.google/docs/cli/acp/) and [Muse](https://meta-models.github.io/muse-code-sdk/next/guides/editors-acp/) setup. Check launcher digest, protocol handshake and selected model separately from authenticated inference.                                                                                                                                                                                                                                                                    |
-| GitHub App     | Link to [installation settings](https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps) for repository access and permissions. Show webhook health separately from model authentication.                                                                                                                                                                                                                                                                                                |
-| Issue trackers | For configured [Linear, Trello and It's a Plan connections](connectors.md), link to the appropriate workspace settings and verify read access to the selected team, board or project. Keep publishing permission separate.                                                                                                                                                                                                                                                                                                       |
-| Notifications  | For [Slack, Mattermost and webhook delivery](gateway.md#operate-and-recover), show the last delivery status and configuration instructions. Treat webhook URLs as secrets. Require confirmation before sending a test message.                                                                                                                                                                                                                                                                                                   |
-
-Restrict these controls to authenticated administrators on loopback or an SSH tunnel. Require same-origin requests with short-lived authorization for changes. Display the scoped account name, active routes, order and last sanitized failure. Label billable tests explicitly and use synthetic input. Never put device codes in URLs, activity history or GitHub comments.
+GitHub App installation management, tracker authorization and notification delivery tests remain separate from model sign-in. See [gateway operations](gateway.md#operate-and-recover) and [connectors](connectors.md).

@@ -115,32 +115,50 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
       active.add(worker);
     }
   }
-  const accounts = new Map<string, string>();
+  const accounts = new Map<string, ReturnType<typeof codexEntry>>();
   if (admin && password && env.HEXYBOT_CODEX_SECRET) {
     ok(password !== env.HEXYBOT_CODEX_SECRET);
     for (const profile of [
       ...Object.values(p.routes),
+      ...Object.values(p.routing?.fallbacks ?? {}).flat(),
       ...(p.draftWorkers ?? []),
       ...(p.draftReviewers ?? []),
     ]) {
-      if (profile?.provider !== "codex") continue;
-      for (const name of profile.credentials)
-        if (!accounts.has(name)) accounts.set(name, profile.model);
+      if (!profile?.credentials) continue;
+      for (const [index, name] of profile.credentials.entries()) {
+        const key = `${profile.provider.replace("oauth/", "")}:${name}`;
+        const label =
+          profile.profile +
+          " · " +
+          name +
+          " · " +
+          (index + 1) +
+          " of " +
+          profile.credentials.length;
+        const entry = accounts.get(key);
+        if (entry) {
+          if (!entry.models?.includes(profile.model)) entry.models?.push(profile.model);
+          if (!entry.label?.split(" / ").includes(label)) entry.label += ` / ${label}`;
+        } else
+          accounts.set(
+            key,
+            codexEntry(
+              key,
+              profile.model,
+              vault(p.tenant, name, env.HEXYBOT_CODEX_SECRET, profile.provider),
+              () => {
+                ok(current());
+                q.reservePanelTest();
+              },
+              [profile.model],
+              label,
+            ),
+          );
+      }
     }
   }
   const panel =
-    password && accounts.size
-      ? codexPanel(
-          password,
-          Array.from(accounts, ([name, model]) =>
-            codexEntry(name, model, vault(p.tenant, name, env.HEXYBOT_CODEX_SECRET ?? ""), () => {
-              ok(current());
-              q.reservePanelTest();
-            }),
-          ),
-          current,
-        )
-      : undefined;
+    admin && password ? codexPanel(password, [...accounts.values()], current) : undefined;
   const server = createServer(
     { requestTimeout: 15000, headersTimeout: 10000 },
     async (req, res) => {
@@ -273,12 +291,12 @@ export function gatewayEngine(
   record?: Usage,
   observe?: (headers: Headers) => void,
 ) {
-  if (profile.provider === "codex") {
+  if (profile.credentials) {
     const secret = env.HEXYBOT_CODEX_SECRET;
     ok(secret && secret !== env.HEXYBOT_STATE_SECRET && secret !== env.HEXYBOT_WEBHOOK_SECRET);
     return codex(
       profile.model,
-      profile.credentials.map((name) => vault(tenant, name, secret)),
+      profile.credentials.map((name) => vault(tenant, name, secret, profile.provider)),
       observe,
       (input, output) => record?.(profile, input, output),
     );

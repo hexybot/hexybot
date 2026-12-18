@@ -7,7 +7,9 @@ export function tokenRates(json?: string) {
   for (const [name, value] of Object.entries(object(JSON.parse(json ?? "{}")))) {
     const { input, output } = object(value);
     ok(
-      /^(openai|command-code|pi\/[a-z-]+|codex)\/[\w~][\w./:~-]{0,127}$/.test(name) &&
+      /^(openai|command-code|pi\/[a-z-]+|codex|oauth\/[a-z-]+)\/[\w~][\w./:~-]{0,127}$/.test(
+        name,
+      ) &&
         typeof input === "number" &&
         typeof output === "number" &&
         [input, output].every((n) => Number.isFinite(n) && n >= 0 && n <= 10000),

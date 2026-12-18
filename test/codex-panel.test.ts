@@ -8,6 +8,7 @@ test("Codex panel scopes sign-in to an authenticated browser and gates synthetic
   const authorization = `Basic ${Buffer.from(`operator:${password}`).toString("base64")}`;
   let connected = false,
     tests = 0;
+  let received = false;
   let finish!: () => void;
   const panel = codexPanel(
     password,
@@ -26,9 +27,26 @@ test("Codex panel scopes sign-in to an authenticated browser and gates synthetic
           });
           connected = true;
         },
+        async disconnect() {
+          connected = false;
+        },
         async test() {
           tests++;
         },
+      },
+      {
+        name: "browser",
+        kind: "oauth/openai",
+        model: "mock",
+        async status() {
+          return "missing";
+        },
+        async connect(show, signal, manualCurrent, manual) {
+          show("", "https://auth.openai.com/api/accounts/authorize?state=sample");
+          received = (await manual(signal)) === "synthetic-return" && manualCurrent();
+        },
+        async test() {},
+        async disconnect() {},
       },
     ],
     () => true,
@@ -51,11 +69,16 @@ test("Codex panel scopes sign-in to an authenticated browser and gates synthetic
   const token = html.match(/name="token" value="([a-f0-9]+)"/)?.[1];
   assert.ok(token);
   const get = async () => (await fetch(url, { headers: { authorization, cookie } })).text();
-  const post = (action: string, from = origin, name = "work") =>
+  const post = (
+    action: string,
+    from = origin,
+    name = "work",
+    fields: Record<string, string> = {},
+  ) =>
     fetch(url, {
       method: "POST",
       headers: { authorization, origin: from, cookie },
-      body: new URLSearchParams({ action, token, name }),
+      body: new URLSearchParams({ action, token, name, ...fields }),
       redirect: "manual",
     });
   assert.equal((await post("connect", "https://example.invalid")).status, 403);
@@ -70,8 +93,85 @@ test("Codex panel scopes sign-in to an authenticated browser and gates synthetic
   finish();
   await new Promise((resolve) => setImmediate(resolve));
   assert.doesNotMatch(await get(), /AAAA-BBBBB/);
+  assert.equal((await post("connect", origin, "browser")).status, 303);
+  assert.match(await get(), /Finish sign-in/);
+  assert.doesNotMatch(
+    await (await fetch(url, { headers: { authorization } })).text(),
+    /state=sample/,
+  );
+  assert.equal(
+    (await post("callback", origin, "browser", { callback: "synthetic-return" })).status,
+    303,
+  );
+  assert.equal(received, true);
+  assert.doesNotMatch(await get(), /synthetic-return|state=sample/);
+  assert.equal(
+    (await post("callback", origin, "browser", { callback: "synthetic-return" })).status,
+    403,
+  );
+  assert.equal((await post("test", origin, "work", { model: "unapproved" })).status, 403);
   assert.equal(tests, 0);
   assert.equal((await post("test")).status, 303);
   assert.match(await get(), /Test passed/);
   assert.equal(tests, 1);
+  assert.equal((await post("disconnect")).status, 303);
+  assert.equal(connected, false);
+  assert.equal((await post("test")).status, 403);
+});
+
+test("subscription profiles bind ordered logins to the provider and installation", async () => {
+  const { gatewayModels } = await import("../src/automation/models.ts");
+  const { vault } = await import("../src/codex.ts");
+  const { localSubscriptions } = await import("../src/automation/codex-panel.ts");
+  const entries = localSubscriptions(() => {});
+  assert.deepEqual(
+    entries.map((x) => x.name),
+    ["codex", "github-copilot", "kimi-coding", "meta", "openai", "xai"],
+  );
+  for (const entry of entries) {
+    const id = entry.name === "codex" ? "codex" : `oauth/${entry.name}`;
+    const { base } = gatewayModels(id, entry.model, { credentials: ["first", "second"] });
+    assert.ok("credentials" in base);
+    assert.deepEqual(base.credentials, ["first", "second"]);
+    assert.ok(entry.models?.includes(entry.model));
+  }
+  for (const id of ["oauth/unknown", "oauth/anthropic", "oauth/openai-codex"])
+    assert.throws(() => gatewayModels(id, "model", { credentials: ["first"] }));
+  const secret = "a".repeat(36);
+  const a = vault("1/2", "first", secret, "oauth/meta");
+  const b = vault("1/2", "first", secret, "oauth/xai");
+  assert.throws(() =>
+    b.decrypt(a.encrypt({ type: "oauth", access: "mock", refresh: "fake", expires: 1 })),
+  );
+});
+
+test("device flows use trusted provider origins, abort without saving and isolate local logins", async (t) => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { execFileSync } = await import("node:child_process");
+  const home = mkdtempSync(join(tmpdir(), "hexy-synthetic-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  execFileSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+ import assert from "node:assert/strict";
+ import {deviceLogin,localLogin} from "./src/codex.ts";
+ import {readdirSync} from "node:fs";
+ for(const [kind,host] of [["oauth/kimi-coding","auth.kimi.com"],["oauth/github-copilot","github.com"],["oauth/meta","auth.meta.com"],["oauth/xai","auth.x.ai"],["oauth/xai","example.invalid"]]){
+ const uri="https://"+host+"/login/device";
+ globalThis.fetch=async()=>Response.json({device_code:"fake",user_code:"AAAA-BBBB",verification_uri:uri,verification_uri_complete:uri,interval:2,expires_in:600});
+ const ctrl=new AbortController();
+ let shown=false;
+ await assert.rejects(deviceLogin(localLogin(kind),(code,url)=>{shown=code==="AAAA-BBBB"&&url===uri;ctrl.abort()},AbortSignal.any([ctrl.signal,AbortSignal.timeout(2000)])));
+ assert.equal(shown,host!=="example.invalid",kind);
+ }
+ assert.deepEqual(readdirSync(process.env.HOME+"/.hexybot"),[]);
+ `,
+    ],
+    { env: { HOME: home, PATH: process.env.PATH }, timeout: 15000 },
+  );
 });
