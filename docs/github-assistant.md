@@ -38,14 +38,14 @@ The following features have synthetic coverage. Publish the source and
 rebuilt Action before installing the pinned templates. Start in a disposable
 repository. Existing installations keep their current behavior until upgraded.
 
-| Milestone | Available for a pilot                                                                                                                                                     | Limits                                                                                                                   |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| M5        | [Automatic PR review](review.md#automatic-reviews), incremental selection, suggestions and thread tracking                                                                | Reworded or outdated findings receive hints. Only exact current matches are deduplicated.                                |
-| M6        | [Explore and repair](drafts.md#explore-and-repair-before-publication), edit approved files, run checks and get independent reviews                                        | At most four lookups, 20 approved targets and two revisions. The verifier command is fixed.                              |
-| M7        | [Branch sync, reviewer requests and feedback](authority.md#maintaining-an-authorized-pr), replacement drafts and [private updates](gateway.md#private-dependency-updates) | Owner authorization required. Private updates cover direct exact npm versions without root lockfiles.                    |
-| M8        | [PR conversations](gateway.md#pull-request-questions), task redirection and [gateway agent recovery](gateway.md#resume-an-interrupted-gateway-agent)                      | Same-repository PRs, three previous exchanges per owner and head. ACP recovery requires compatible agents.               |
-| M9        | [Local concept search, commit history and dependency context](gateway.md#searching-code-and-history)                                                                      | Bounded local vocabulary and similarity index. External code comes from pinned public references.                        |
-| M10       | [Operator controls](gateway.md#operator-controls-and-estimates), concurrent jobs and [token costs](gateway.md#reported-usage-and-cost)                                    | Loopback dashboard. Estimates depend on provider usage and configured rates. Production isolation needs live validation. |
+| Milestone | Available for a pilot                                                                                                                                                     | Limits                                                                                                                        |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| M5        | [Automatic PR review](review.md#automatic-reviews), incremental selection, suggestions and thread tracking                                                                | Reworded or outdated findings receive hints. Only exact current matches are deduplicated.                                     |
+| M6        | [Explore and repair](drafts.md#explore-and-repair-before-publication), edit approved files, run checks and get independent reviews                                        | At most four lookups, 20 approved targets and two revisions. Policy selects checks.                                           |
+| M7        | [Branch sync, reviewer requests and feedback](authority.md#maintaining-an-authorized-pr), replacement drafts and [private updates](gateway.md#private-dependency-updates) | Owner authorization required. Private fixes cover exact npm and pip pins and approved source lines.                           |
+| M8        | [PR conversations](gateway.md#pull-request-questions), task redirection and [gateway agent recovery](gateway.md#resume-an-interrupted-gateway-agent)                      | Same-repository PRs, three previous exchanges per owner and head. ACP recovery requires compatible agents.                    |
+| M9        | [Local concept search, commit history and dependency context](gateway.md#searching-code-and-history)                                                                      | Bounded local vocabulary and similarity index. Pinned references may be public or explicitly shared within one private owner. |
+| M10       | [Operator controls](gateway.md#operator-controls-and-estimates), concurrent jobs and [token costs](gateway.md#reported-usage-and-cost)                                    | Loopback dashboard. Estimates depend on provider usage and configured rates. Production isolation needs live validation.      |
 
 ## Installation settings
 
@@ -73,7 +73,7 @@ Keep Node typings aligned to the deployed runtime. For this repository, Dependab
 ## Additional scenarios to design and test
 
 - Validate the conflict and failed-check workflows in a private repository. Exercise missing owner responses and recovery after an interrupted update.
-- Extend private dependency updates to lockfiles and other ecosystems. Evaluate secret alert handling separately. Keep sensitive details private and leave unsupported alert sources in report-only mode.
+- Extend private dependency updates to complex lockfiles and additional ecosystems. Evaluate secret alert handling separately. Keep sensitive details private and leave unsupported alert sources in report-only mode.
 - Port a bounded upstream change into a diverged fork, preserving the local architecture and attribution.
 - Route tracker tickets and production alerts through a tenant-specific allowlist. Escalate requests that require a product decision or privileged operation.
 - Dispatch an existing deployment workflow only when explicitly enabled for the repository. Reuse its environment approvals and record the deployed revision.
@@ -82,6 +82,8 @@ Keep Node typings aligned to the deployed runtime. For this repository, Dependab
 ### Follow-up readiness
 
 The follow-up report waits for known mergeability before reporting readiness.
-Current-head comment reviews and inline comments from configured owners or
-review bots require inspection, even after approval. This conservative reminder
-does not infer thread resolution or authorize a write. Recheck after a new head.
+Current-head feedback from configured reviewers requires inspection.
+HexyBot can clear resolved inline comments and their empty summary reviews
+when GitHub returns complete thread data matching the PR head, base and
+comment IDs. Missing data keeps the reminder. Written review summaries
+and change requests remain independent. This report never authorizes a write.

@@ -781,3 +781,17 @@ test("sparse publication rechecks the entire tree on replay without materializin
   assert.deepEqual(f.checked, ["before\n", "after\n", "before\n", "after\n"]);
   assert.equal(f.writes.length, 5);
 });
+
+test("additional suites run on both trees and block publication on failure", async () => {
+  const { options, writes } = fixture();
+  const commands: string[] = [];
+  await assert.rejects(
+    runDraft({ ...options, additionalChecks: [["extra"]] }, async (root, _image, check) => {
+      commands.push(check.join(" "));
+      if (root.endsWith("candidate") && check[0] === "extra") throw Error("suite rejected");
+    }),
+    /suite rejected/,
+  );
+  assert.deepEqual(commands, [options.check.join(" "), "extra", options.check.join(" "), "extra"]);
+  assert.deepEqual(writes, []);
+});

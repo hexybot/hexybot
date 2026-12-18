@@ -20,6 +20,7 @@ import type { Engine } from "../review.ts";
 import { teamEngine } from "../teams.ts";
 import { checkTransientStatus, TransientRequestError } from "../transient.ts";
 import { Deferred } from "./capacity.ts";
+import { checkScan, codeEngine, fixLine } from "./code-fix.ts";
 import { contextFor } from "./context.ts";
 import { issueVersion as version } from "./dispatch.ts";
 import { indexFor, knowledge } from "./knowledge.ts";
@@ -27,7 +28,7 @@ import { plans, track } from "./linked.ts";
 import { isTask, type Task } from "./models.ts";
 import { deliver } from "./notifications.ts";
 import type { Job, Queue } from "./queue.ts";
-import { securityEngine, upgrade, verifyAlert } from "./security-updates.ts";
+import { replacement, securityEngine, securityPaths, verifyAlert } from "./security-updates.ts";
 
 type Deps = {
   token: (scope: "read" | "comment" | "draft" | "ci" | "dependencies") => Promise<string>;
@@ -104,12 +105,13 @@ export function receive(q: Queue, event: string, body: Buffer, signature: string
     typeof c.body !== "string"
   )
     return;
-  const rule = q.p.securityUpdate;
+  const rule = q.p.securityUpdate ?? q.p.codeFix;
   if (
     rule &&
     !issue.pull_request &&
     repo.private === true &&
-    c.body.trim() === `@hexybot security-update ${rule.alert} ${rule.base}`
+    c.body.trim() ===
+      `@hexybot ${q.p.codeFix ? "code-fix" : "security-update"} ${rule.alert} ${rule.base}`
   ) {
     const actor = { id: user.id, comment: c.id, hash: digest(c.body) };
     return q.enqueue(
@@ -131,6 +133,35 @@ export function receive(q: Queue, event: string, body: Buffer, signature: string
     );
   }
   if (issue.pull_request) return;
+  const planRef = /^@hexybot implement-plan ([a-f0-9]{32}\.[a-f0-9]{32})$/.exec(c.body.trim())?.[1];
+  if (planRef && q.p.mode === "approval") {
+    const plan = q.get(q.verify(planRef));
+    ok(plan?.kind === "question" && plan.status === "done" && plan.revision === q.p.revision);
+    const item = plan.payload;
+    ok(
+      item.verb === "plan" &&
+        !item.pull &&
+        item.number === number &&
+        item.version === input.version &&
+        object(item.actor).id === user.id &&
+        typeof item.message === "string" &&
+        typeof item.question === "string" &&
+        typeof item.base === "string",
+    );
+    const actor = { id: user.id, comment: c.id, hash: digest(c.body) };
+    return q.enqueue(
+      "triage",
+      {
+        ...input,
+        actor,
+        base: item.base,
+        routeTask: "implement",
+        instruction: `${item.question} — Suggested plan for review: ${item.message}`,
+      },
+      digest([input, plan.id]),
+      user.id,
+    );
+  }
   const assignment = /^@hexybot (implement|fix) (.{1,600})$/.exec(c.body.trim());
   if (assignment) {
     const instruction = assignment[2];
@@ -226,6 +257,13 @@ async function execute(q: Queue, job: Job, deps: Deps) {
         branch !== "." &&
         branch !== "..",
     );
+    for (const ref of p.knowledge?.references ?? [])
+      if (ref.ownerId)
+        ok(
+          repo.private === true &&
+            repo.visibility === "private" &&
+            object(repo.owner).id === ref.ownerId,
+        );
     const issue = await read(issuePath);
     ok(
       issue.number === number &&
@@ -332,14 +370,20 @@ async function execute(q: Queue, job: Job, deps: Deps) {
     guard();
   };
   if (job.kind === "security-update") {
-    const rule = p.securityUpdate;
-    const key = deps.env?.HEXYBOT_DEPENDABOT_READ;
+    const rule = p.securityUpdate ?? p.codeFix;
+    const key = p.codeFix ? deps.env?.HEXYBOT_SCANNING_READ : deps.env?.HEXYBOT_DEPENDABOT_READ;
     ok(rule && key && privateRepo && rule.base === base && input.actor && p.mode === "approval");
     const alerts = new Rest(key, request);
     const authorizeUpdate = async () => {
       await recheck();
-      verifyAlert(rule, (await alerts.json(`${root}/dependabot/alerts/${rule.alert}`)).data);
       const current = await read("");
+      if ("path" in rule)
+        checkScan(
+          rule,
+          (await alerts.json(`${root}/code-scanning/alerts/${rule.alert}`)).data,
+          current.default_branch,
+        );
+      else verifyAlert(rule, (await alerts.json(`${root}/dependabot/alerts/${rule.alert}`)).data);
       ok(current.private === true && current.id === p.repoId);
       guard();
     };
@@ -349,31 +393,52 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       base,
       taskId: job.id,
       issueNumber: number,
-      goal: "Apply the approved direct dependency version update.",
-      paths: ["package.json"],
+      goal:
+        "path" in rule
+          ? "Apply the approved source correction."
+          : "Apply the approved direct dependency version update.",
+      paths: "path" in rule ? [rule.path] : securityPaths(rule),
+      additionalChecks: p.workflow?.checks,
       image: p.image,
       check: p.check,
       token: await deps.token("draft"),
-      engine: securityEngine(rule),
+      engine: "path" in rule ? codeEngine(rule) : securityEngine(rule),
       request,
       signal: AbortSignal.timeout(480000),
       authorize: authorizeUpdate,
       recordCommit: ownership?.receipt,
       verifyCandidate: (original, candidate) => {
-        for (const lock of [
-          "package-lock.json",
-          "npm-shrinkwrap.json",
-          "pnpm-lock.yaml",
-          "yarn.lock",
-          "bun.lock",
-          "bun.lockb",
-        ])
+        if ("path" in rule) {
+          const initial = original.get(rule.path);
+          ok(
+            initial &&
+              candidate
+                .get(rule.path)
+                ?.bytes.equals(Buffer.from(fixLine(rule, initial.bytes.toString("utf8")))),
+          );
+          return;
+        }
+        for (const lock of rule.ecosystem
+          ? ["poetry.lock", "Pipfile.lock", "uv.lock", "pdm.lock", "pylock.toml"]
+          : [
+              ...(rule.integrity ? [] : ["package-lock.json"]),
+              "npm-shrinkwrap.json",
+              "pnpm-lock.yaml",
+              "yarn.lock",
+              "bun.lock",
+              "bun.lockb",
+            ])
           ok(!original.has(lock));
-        const initial = original.get("package.json"),
-          next = candidate.get("package.json");
-        ok(
-          initial && next?.bytes.equals(Buffer.from(upgrade(rule, initial.bytes.toString("utf8")))),
-        );
+        for (const path of securityPaths(rule)) {
+          const initial = original.get(path),
+            next = candidate.get(path);
+          ok(
+            initial &&
+              next?.bytes.equals(
+                Buffer.from(replacement(rule, path, initial.bytes.toString("utf8"))),
+              ),
+          );
+        }
       },
     });
     q.finish(job, "done", { number, ...result });
@@ -489,7 +554,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
     const files = await repositoryContext(
       read,
       head,
-      p.contextPaths,
+      [...new Set([...(p.workflow?.documents ?? []), ...p.contextPaths])],
       [goal, ...history.map((h) => h.question)].join(" "),
       p.knowledge ? indexFor(q) : undefined,
     );
@@ -504,7 +569,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
     );
     ok(files.length || supplemental?.references.some((r) => r.files.length));
     const data = checkCredentials(
-      JSON.stringify({ history, goal, files, supplemental }),
+      JSON.stringify({ history, goal, files, supplemental, guidance: p.workflow?.guidance }),
       readToken,
     );
     ok(Buffer.byteLength(data) <= 96000);
@@ -536,20 +601,37 @@ async function execute(q: Queue, job: Job, deps: Deps) {
         !/[<>@&[\]`\\]|https?:|www\./i.test(message),
     );
     await recheck();
-    q.finish(job, "done", { ...common, base: head, question: input.question, message }, [
-      {
-        kind: "comment",
-        payload: {
-          ...common,
-          message: `**HexyBot · ${input.verb}** · \`${head.slice(0, 12)}\`\n\n${escapeMessage(message)}`,
+    const offer =
+      input.verb === "plan" && !pulls && p.mode === "approval"
+        ? `\n\nRequest a proposal with \`@hexybot implement-plan ${q.sign(job.id)}\`. A separate approval is required.`
+        : "";
+    q.finish(
+      job,
+      "done",
+      { ...common, base: head, verb: input.verb, question: input.question, message },
+      [
+        {
+          kind: "comment",
+          payload: {
+            ...common,
+            message: `**HexyBot · ${input.verb}** · \`${head.slice(0, 12)}\`\n\n${escapeMessage(message)}${offer}`,
+          },
         },
-      },
-    ]);
+      ],
+    );
     return;
   }
   if (job.kind === "draft") {
     ok(input.actor && p.mode !== "triage");
     if (p.draftReviewers) ok(deps.reviewers?.length === p.draftReviewers.length);
+    let supplemental: string | undefined;
+    if (p.knowledge?.drafts) {
+      await recheck();
+      supplemental = checkCredentials(
+        JSON.stringify(await knowledge(q, readToken, request, base, p.paths, goal, deps.env ?? {})),
+        readToken,
+      );
+    }
     const lead = metered(deps.draftEngine ?? deps.engine);
     const team = p.draftWorkers
       ? teamEngine(
@@ -573,11 +655,16 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       issueNumber: number,
       image: p.image,
       check: p.check,
+      additionalChecks: p.workflow?.checks,
+      guidance: p.workflow?.guidance,
+      supplemental,
       repairBaseline: p.repairBaseline,
       explore: p.explore,
       buildRepair: p.buildRepair,
       revisions: p.revisions,
-      contextPaths: p.contextPaths,
+      contextPaths: p.workflow?.documents.length
+        ? [...new Set([...p.workflow.documents, ...(p.contextPaths ?? [])])]
+        : p.contextPaths,
       createPaths: p.createPaths,
       deletePaths: p.deletePaths,
       token: await deps.token("draft"),

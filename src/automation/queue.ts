@@ -111,9 +111,16 @@ export class Queue {
     this.tx(() => {
       this.guard(job);
       ok(job.kind === "draft");
+      const prior = this.get(job.id)?.payload.timeline;
+      const timeline = [
+        ...(Array.isArray(prior) ? prior.slice(-31) : []),
+        { stage, attempt: job.attempt, at: Date.now() },
+      ];
       this.db
-        .prepare("UPDATE work SET payload=json_set(payload,'$.stage',?) WHERE tenant=? AND id=?")
-        .run(stage, this.p.tenant, job.id);
+        .prepare(
+          "UPDATE work SET payload=json_set(payload,'$.stage',?,'$.timeline',json(?)) WHERE tenant=? AND id=?",
+        )
+        .run(stage, JSON.stringify(timeline), this.p.tenant, job.id);
     });
   }
   history(number: number, owner: number, base: string, version: string) {
@@ -369,6 +376,10 @@ export class Queue {
   ) {
     this.tx(() => {
       this.guard(job);
+      if (job.kind === "draft") {
+        const timeline = this.get(job.id)?.payload.timeline;
+        if (Array.isArray(timeline)) payload = { ...payload, timeline };
+      }
       ok(Buffer.byteLength(JSON.stringify(payload)) <= 65536);
       this.db
         .prepare("UPDATE work SET status=?,payload=?,until=0,lease='' WHERE tenant=? AND id=?")

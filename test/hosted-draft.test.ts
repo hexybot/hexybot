@@ -12,6 +12,7 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
     vote: "@hexybot approve",
     second: false,
     goal: "",
+    suites: undefined as string[][] | undefined,
     permission: "write",
     body: "Fix minimum",
     base,
@@ -124,12 +125,13 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
       engine: async () => assert.fail("mock publisher decides when to call engine"),
       publish: async (opts) => {
         state.goal = opts.goal;
+        state.suites = opts.additionalChecks;
         state.beforeWrite();
         await opts.authorize();
         return { url: "https://github.com/example/repo/pull/9", tree: "c".repeat(40) };
       },
     });
-  return { state, run };
+  return { state, run, policy };
 }
 test("preview cannot mint a write token and stale approvals stop before any writes", async () => {
   const { state, run } = fixture();
@@ -416,4 +418,17 @@ test("a takeover during a hosted draft interrupts the publication check", async 
   };
   await assert.rejects(run(approval), /ownership/);
   assert.equal(state.writes, 1);
+});
+
+test("hosted dispatch binds extra suites to the approval and passes them to verification", async () => {
+  const { run, state, policy } = fixture();
+  const preview = await run();
+  const checks = [["node", "test/api.js"]];
+  Object.assign(policy, {
+    workflows: [{ paths: ["src/"], guidance: "Preserve compatibility.", checks }],
+  });
+  await assert.rejects(run(preview.approval));
+  const next = await run();
+  await run(next.approval);
+  assert.deepEqual(state.suites, checks);
 });

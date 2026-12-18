@@ -491,7 +491,7 @@ public dependencies in owner questions and plans, add this optional policy.
 ```
 
 Configure a separate read credential `HEXYBOT_READ_22` for the example.
-At most two public repositories, four scopes each and two matching files
+At most two repositories, four scopes each and two matching files
 per reference are included. For up to three selected local paths, the
 gateway searches the ten most recent commit subjects at the pinned SHA and
 includes up to eight matches. It excludes commit bodies. The cache holds up
@@ -501,6 +501,16 @@ uses a fixed vocabulary and can miss unfamiliar concepts. When the index
 is enabled, the search also compares up to three direct matches with other
 approved files by cosine similarity. A related file must share at least
 two uncommon terms. Direct matches rank first.
+
+For private sources, add the numeric repository owner ID as `ownerId` on
+the reference. Both repositories must be private and belong to that owner.
+Disable automatic mode, public intake and incoming dispatch. Supply a
+dedicated source read token named
+`HEXYBOT_PRIVATE_READ_<installation>_<destinationRepoId>_<sourceRepoId>`.
+This grants permission to share selected files with the model and the
+destination audience. Use it only when everyone with destination access
+may read the selected source material. The gateway checks both repositories
+and never falls back to a public reference token.
 
 ### Private dependency updates
 
@@ -527,7 +537,17 @@ private issue. HexyBot checks the current owner, repository visibility,
 base and open alert before writes. Only the first patched version reported
 by GitHub is accepted. It changes a single exact version in the root
 manifest, using no model, and runs the fixed baseline and candidate checks.
-Root lockfiles, ranges, linked gates and draft teams are unsupported. The
+For an npm v3 lock with only the root and a simple registry leaf, also
+approve `package-lock.json` and set `securityUpdate.integrity` to the
+independently verified SHA-512 integrity of the patched tarball. Confirm
+the new package has the same leaf metadata and no new dependencies.
+The bot does not fetch registry metadata. Other npm lock layouts fail closed.
+
+For Python set `securityUpdate.ecosystem` to `pip` and approve
+`requirements.txt` instead. Use a normalized package name and a root file
+of exact three-part pins, comments and blank lines. Includes, markers and
+duplicate target pins are rejected. Ranges, linked gates and draft teams
+are unsupported. The
 job posts no issue reply or external status. A successful draft is visible
 to repository readers and may trigger normal GitHub notifications. Review
 the draft and check the alert again after merging. This mechanism is
@@ -559,3 +579,72 @@ provider billing adjustments are outside these calculations.
 See [schedules and spending](providers.md#schedules-and-spending) for optional limits.
 Redaction removes completed job accounting after at least 32 days to preserve
 monthly totals. Purging a stopped tenant removes all its usage and quota data.
+
+### From a plan to a verified draft
+
+In approval mode the owner who requested an issue plan can use the signed
+`@hexybot implement-plan <reference>` command in the reply. This starts
+triage for the original question and proposed plan. The signature binds the
+installation and policy. A different issue, owner, issue version or base
+invalidates the handoff. Review the new proposal before approving a draft.
+PR plans remain advisory. The authenticated operator dashboard retains the
+last 32 draft stages with UTC times and attempt numbers for each recent job.
+
+### Path-specific instructions and checks
+
+An installation can attach instructions, Markdown references and additional
+offline checks to approved target paths. This example assumes `docs/` is
+already in `contextPaths` and a target in `src/` is in `paths`.
+
+```json
+{
+  "workflows": [
+    {
+      "paths": ["src/"],
+      "guidance": "Keep the public API compatible.",
+      "documents": ["docs/api.md"],
+      "checks": [["node", "--test", "test/api.test.js"]]
+    }
+  ]
+}
+```
+
+The gateway and hosted draft runner match all configured targets before generation. A trailing
+slash selects a directory. Other paths match exactly. Up to eight profiles
+may contribute up to four reference files and three extra commands in total.
+The commands run after the primary check on both trees in isolated containers.
+A failed extra check blocks publication. Instructions and files are untrusted
+context for drafts and questions. They cannot grant write access or change
+commands. To include history and shared references in drafts too, set
+`knowledge.drafts` to true. Existing model input limits still apply. Hosted dispatch rejects gateway-only
+security rules and draft knowledge retrieval.
+
+### Private source corrections
+
+As an alternative to a dependency update, configure one `codeFix` in
+approval mode on a private repository. Disable public intake, linked
+dispatch and teams. Add the exact path to `paths` and give the gateway a
+separate read-only `HEXYBOT_SCANNING_READ` credential for code scanning.
+
+```json
+{
+  "codeFix": {
+    "alert": 42,
+    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "tool": "Example",
+    "rule": "safe-mode",
+    "path": "src/main.ts",
+    "line": 2,
+    "from": "const safe = false;",
+    "to": "const safe = true;"
+  }
+}
+```
+
+An owner posts `@hexybot code-fix 42 <full-base-sha>` on a private issue.
+The gateway rechecks the open alert, tool, rule, latest open instance,
+default branch, commit, path and line. It applies the exact preapproved
+line replacement locally without inference and checks the resulting bytes
+again before publication. Keep the policy private. Run the scanner again
+on the draft to establish whether the alert is fixed. HexyBot never closes
+or dismisses the alert.

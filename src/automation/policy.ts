@@ -2,13 +2,15 @@ import { digest, riskyText, unsafeChar } from "../core.ts";
 import { object, requireValue as ok, positiveId } from "../github/rest.ts";
 import { select } from "../profiles.ts";
 import { routingPolicy } from "./capacity.ts";
+import { codeFix } from "./code-fix.ts";
 import { profiles as diagnosticProfiles } from "./context.ts";
 import { incoming } from "./dispatch.ts";
 import { knowledgeConfig } from "./knowledge.ts";
 import { linkedConfig } from "./linked.ts";
 import { type GatewayProfile, gatewayModels, isTask, type Task } from "./models.ts";
 import { destinations } from "./notifications.ts";
-import { securityRule } from "./security-updates.ts";
+import { securityPaths, securityRule } from "./security-updates.ts";
+import { workflowFor } from "./workflows.ts";
 
 function texts(input: unknown): string[] {
   ok(
@@ -54,8 +56,10 @@ export function policy(input: unknown) {
     "explore",
     "buildRepair",
     "securityUpdate",
+    "codeFix",
     "knowledge",
     "contextPaths",
+    "workflows",
     "check",
     "image",
     "githubIssues",
@@ -199,10 +203,16 @@ export function policy(input: unknown) {
   const routes = object(c.routes === undefined ? {} : c.routes);
   ok(Object.keys(routes).every((name) => ["triage", "draft"].includes(name) || isTask(name)));
   ok(c.notifications === undefined || notify === "none");
-  if (c.securityUpdate !== undefined)
+  const knowledge = c.knowledge === undefined ? undefined : knowledgeConfig(c.knowledge);
+  if (knowledge?.references.some((r) => r.ownerId))
+    ok(!publicIntake && mode !== "automatic" && !c.acceptDispatch);
+  const fix = c.codeFix === undefined ? undefined : codeFix(c.codeFix);
+  if (fix) ok(c.securityUpdate === undefined && paths.includes(fix.path));
+  if (c.securityUpdate !== undefined || fix)
     ok(
       mode === "approval" &&
-        paths.includes("package.json") &&
+        (fix ||
+          securityPaths(securityRule(c.securityUpdate)).every((path) => paths.includes(path))) &&
         !publicIntake &&
         !c.draftWorkers &&
         !c.draftReviewers &&
@@ -210,6 +220,7 @@ export function policy(input: unknown) {
         !c.acceptDispatch,
     );
   const result = {
+    ...(fix ? { codeFix: fix } : {}),
     ...(c.securityUpdate !== undefined ? { securityUpdate: securityRule(c.securityUpdate) } : {}),
     ...(c.notifications !== undefined ? { notifications: destinations(c.notifications) } : {}),
     ...(c.linked !== undefined ? { linked: linkedConfig(c.linked, repoId) } : {}),
@@ -226,7 +237,7 @@ export function policy(input: unknown) {
     route: base,
     ...(c.routing === undefined ? {} : { routing: routingPolicy(c.routing, profiles) }),
     paths,
-    ...(c.knowledge !== undefined ? { knowledge: knowledgeConfig(c.knowledge) } : {}),
+    ...(knowledge ? { knowledge } : {}),
     ...(contextPaths.length ? { contextPaths } : {}),
     ...(explore ? { explore } : {}),
     ...(buildRepair ? { buildRepair } : {}),
@@ -234,6 +245,9 @@ export function policy(input: unknown) {
     ...(deletePaths.length ? { deletePaths } : {}),
     ...(createPaths.length ? { createPaths } : {}),
     ...(repairBaseline ? { repairBaseline } : {}),
+    ...(c.workflows !== undefined
+      ? { workflow: workflowFor(c.workflows, paths, contextPaths) }
+      : {}),
     check,
     image,
     ...(githubIssues ? {} : { githubIssues: false }),

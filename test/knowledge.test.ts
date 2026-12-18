@@ -103,3 +103,53 @@ test("knowledge finds a related implementation from shared concepts without a qu
     ["src/f0.ts", "src/f1.ts"],
   );
 });
+test("draft retrieval is an explicit knowledge opt-in", async () => {
+  const { knowledgeConfig } = await import("../src/automation/knowledge.ts");
+  assert.equal(knowledgeConfig({ drafts: true, history: true }).drafts, true);
+  assert.throws(() => knowledgeConfig({ drafts: "always" }));
+});
+
+test("private references require a per-destination grant and matching private owners", async (t) => {
+  const { knowledge } = await import("../src/automation/knowledge.ts");
+  const ref = { repo: "org/library", repoId: 2, sha, paths: ["src/"], ownerId: 9 };
+  const p = policy({ ...config, knowledge: { references: [ref] } });
+  const dir = mkdtempSync(join(tmpdir(), "private-ref-"));
+  const q = new Queue(join(dir, "test.db"), p, "s".repeat(40));
+  t.after(() => {
+    q.close();
+    rmSync(dir, { force: true, recursive: true });
+  });
+  let owner = 9,
+    visible = false;
+  const request: typeof fetch = async (url) => {
+    const path = new URL(String(url)).pathname;
+    if (path.endsWith("/source"))
+      return Response.json({
+        id: 1,
+        full_name: "org/source",
+        private: !visible,
+        visibility: visible ? "public" : "private",
+        owner: { id: owner },
+      });
+    if (path.endsWith("/library"))
+      return Response.json({
+        id: 2,
+        full_name: "org/library",
+        private: true,
+        visibility: "private",
+        owner: { id: 9 },
+      });
+    if (path.endsWith(`/trees/${sha}`)) return Response.json({ truncated: false, tree: [] });
+    throw Error(path);
+  };
+  const run = (env: NodeJS.ProcessEnv) =>
+    knowledge(q, "read-token", request, sha, [], "login", env);
+  const env = { HEXYBOT_PRIVATE_READ_4_1_2: "scope-token" };
+  await assert.rejects(run({ HEXYBOT_READ_2: "general-token" }));
+  assert.equal((await run(env))?.references[0]?.repo, ref.repo);
+  owner = 8;
+  await assert.rejects(run(env));
+  owner = 9;
+  visible = true;
+  await assert.rejects(run(env));
+});

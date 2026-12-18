@@ -39,6 +39,10 @@ export async function hostedDraft(input: Request) {
   const external = typeof input.issue === "object" ? input.issue : undefined;
   const label = typeof input.issue === "number" ? input.issue : input.issue.label;
   const config = policy(input.policy);
+  ok(!config.knowledge?.drafts && !config.codeFix && !config.securityUpdate);
+  const contextPaths = config.workflow?.documents.length
+    ? [...new Set([...config.workflow.documents, ...(config.contextPaths ?? [])])]
+    : config.contextPaths;
   ok(!config.deletePaths || (!input.repair && !input.decision));
   ok(
     !config.draftReviewers &&
@@ -228,7 +232,7 @@ export async function hostedDraft(input: Request) {
     issue: label,
     paths: config.paths,
     ...(config.deletePaths ? { deletePaths: config.deletePaths } : {}),
-    ...(config.contextPaths ? { contextPaths: config.contextPaths } : {}),
+    ...(contextPaths ? { contextPaths } : {}),
     provider: input.team?.members[0]?.provider ?? config.routes.draft.provider,
     model: input.team?.members[0]?.model ?? config.routes.draft.model,
   };
@@ -277,7 +281,9 @@ export async function hostedDraft(input: Request) {
     explore: config.explore,
     buildRepair: config.buildRepair,
     revisions: config.revisions,
-    contextPaths: config.contextPaths,
+    contextPaths,
+    guidance: config.workflow?.guidance,
+    additionalChecks: config.workflow?.checks,
     createPaths: config.createPaths,
     deletePaths: config.deletePaths,
     regression: input.repair?.rule.probe,

@@ -5,19 +5,22 @@ import { checkCredentials } from "../drafts/workflow.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "../github/rest.ts";
 import type { Queue } from "./queue.ts";
 export function knowledgeConfig(value: unknown) {
-  const { history = false, references = [] } = object(value);
+  const { history = false, references = [], drafts = false } = object(value);
   ok(
-    Object.keys(object(value)).every((k) => ["history", "references"].includes(k)) &&
+    Object.keys(object(value)).every((k) => ["history", "references", "drafts"].includes(k)) &&
+      typeof drafts === "boolean" &&
       typeof history === "boolean" &&
       Array.isArray(references) &&
       references.length <= 2,
   );
   return {
     history,
+    ...(drafts ? { drafts: true } : {}),
     references: references.map((raw) => {
-      const { repo, repoId, sha, paths } = object(raw);
+      const { repo, repoId, sha, paths, ownerId } = object(raw);
       ok(
-        Object.keys(raw).length === 4 &&
+        Object.keys(raw).length === (ownerId === undefined ? 4 : 5) &&
+          (ownerId === undefined || positiveId(ownerId)) &&
           typeof repo === "string" &&
           /^[a-z0-9-]+\/[a-z0-9_-][a-z0-9._-]*$/i.test(repo) &&
           positiveId(repoId) &&
@@ -37,7 +40,7 @@ export function knowledgeConfig(value: unknown) {
                 .some((x) => !x || x.startsWith(".")),
           ),
       );
-      return { repo, repoId, sha, paths: paths as string[] };
+      return { repo, repoId, sha, ...(ownerId ? { ownerId } : {}), paths: paths as string[] };
     }),
   };
 }
@@ -103,17 +106,29 @@ export async function knowledge(
   }
   const references = [];
   for (const ref of config.references) {
-    const key = env[`HEXYBOT_READ_${ref.repoId}`];
+    const key = ref.ownerId
+      ? env[`HEXYBOT_PRIVATE_READ_${q.p.installation}_${q.p.repoId}_${ref.repoId}`]
+      : env[`HEXYBOT_READ_${ref.repoId}`];
     ok(key);
     const api = new Rest(key, request);
     const read = async (path: string) => object((await api.json(`/repos/${ref.repo}${path}`)).data);
     const repo = await read("");
-    ok(
-      repo.id === ref.repoId &&
-        sameName(repo.full_name, ref.repo) &&
-        repo.private === false &&
-        repo.visibility === "public",
-    );
+    ok(repo.id === ref.repoId && sameName(repo.full_name, ref.repo));
+    if (ref.ownerId) {
+      ok(
+        repo.private === true &&
+          repo.visibility === "private" &&
+          object(repo.owner).id === ref.ownerId,
+      );
+      const target = object((await new Rest(token, request).json(`/repos/${q.p.repo}`)).data);
+      ok(
+        target.id === q.p.repoId &&
+          sameName(target.full_name, q.p.repo) &&
+          target.private === true &&
+          target.visibility === "private" &&
+          object(target.owner).id === ref.ownerId,
+      );
+    } else ok(repo.private === false && repo.visibility === "public");
     const files = await repositoryContext(read, ref.sha, ref.paths, query, indexFor(q));
     checkCredentials(JSON.stringify(files), key);
     references.push({ repo: ref.repo, sha: ref.sha, files: files.slice(0, 2) });

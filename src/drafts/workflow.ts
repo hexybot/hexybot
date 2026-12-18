@@ -51,6 +51,9 @@ export type Options = {
   repairBaseline?: boolean;
   image: string;
   check: string[];
+  additionalChecks?: string[][];
+  guidance?: string[];
+  supplemental?: string;
   token: string;
   gitWriteToken?: string;
   engine: Engine;
@@ -268,6 +271,10 @@ async function generate(
   const data = JSON.stringify({
     goal: checkCredentials(options.goal, options.token),
     files,
+    guidance: options.guidance,
+    supplemental: options.supplemental
+      ? JSON.parse(checkCredentials(options.supplemental, options.token))
+      : undefined,
     context,
     deletePaths: options.deletePaths,
   });
@@ -281,6 +288,7 @@ async function generate(
     data,
     options.image,
     options.check,
+    ...(options.additionalChecks ?? []),
   ]);
   const cached = rejected === undefined ? options.checkpoint?.restore(key) : undefined;
   const payload =
@@ -511,7 +519,12 @@ export async function runDraft(
   input: Options,
   verify: Verify,
 ): Promise<{ url: string; tree: string }> {
-  const options = { ...input, paths: [...input.paths], check: [...input.check] };
+  const options = {
+    ...input,
+    paths: [...input.paths],
+    check: [...input.check],
+    additionalChecks: input.additionalChecks?.map((c) => [...c]) ?? [],
+  };
   const takeover = options.parent?.takeover;
   if (takeover) {
     options.authorize = async () => {
@@ -521,6 +534,17 @@ export async function runDraft(
     await options.authorize();
   }
   const allowed = approvedPaths(options);
+  requireValue(
+    options.additionalChecks.length <= 3 &&
+      options.additionalChecks.every(
+        (c) =>
+          c.length &&
+          c.length <= 32 &&
+          c.every(
+            (a) => typeof a === "string" && a.length && a.length <= 1024 && !a.includes("\0"),
+          ),
+      ),
+  );
   const { repo, base, taskId, image, check, token, signal, authorize } = options;
   const api = github(options);
   const branch = `hexybot/draft-${taskId}`;
@@ -620,6 +644,11 @@ export async function runDraft(
         }
         requireValue(failed);
       } else await verify(path, image, check, signal);
+      for (const suite of options.additionalChecks) {
+        await authorize();
+        signal.throwIfAborted();
+        await verify(path, image, suite, signal);
+      }
       if (name === "candidate" && options.regression) {
         await authorize();
         signal.throwIfAborted();

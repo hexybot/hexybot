@@ -77,22 +77,36 @@ function setup(
   routed = false,
   context = false,
   security = false,
+  scanner = false,
 ) {
   const p = policy({
     ...config,
     mode,
     publicIntake: !security,
-    ...(security
+    ...(scanner
       ? {
-          securityUpdate: {
+          codeFix: {
             alert: 42,
             base: "a".repeat(40),
-            name: "fixture",
-            from: "1.0.0",
-            to: "1.0.1",
+            tool: "Example",
+            rule: "safe-mode",
+            path: "src/math.js",
+            line: 1,
+            from: "const safe = false;",
+            to: "const safe = true;",
           },
         }
-      : {}),
+      : security
+        ? {
+            securityUpdate: {
+              alert: 42,
+              base: "a".repeat(40),
+              name: "fixture",
+              from: "1.0.0",
+              to: "1.0.1",
+            },
+          }
+        : {}),
     ...(context ? { contextPaths: ["src/math.js"] } : {}),
     codeOwners,
     maxCalls: team ? 5 : 3,
@@ -105,7 +119,7 @@ function setup(
           },
         }
       : {}),
-    paths: security ? ["package.json"] : ["src/math.js"],
+    paths: security && !scanner ? ["package.json"] : ["src/math.js"],
     image: `node@sha256:${"a".repeat(64)}`,
     check: ["node", "--test"],
     notify: "webhook",
@@ -209,6 +223,18 @@ function setup(
       },
       "/commits/main": { sha: (calls.changed ? "b" : "a").repeat(40) },
       "/issues/5": issue,
+      "/code-scanning/alerts/42": {
+        number: 42,
+        state: calls.alertOpen ? "open" : "fixed",
+        tool: { name: "Example" },
+        rule: { id: "safe-mode" },
+        most_recent_instance: {
+          state: "open",
+          commit_sha: "a".repeat(40),
+          ref: "refs/heads/main",
+          location: { path: "src/math.js", start_line: 1 },
+        },
+      },
       "/dependabot/alerts/42": {
         number: 42,
         state: calls.alertOpen ? "open" : "fixed",
@@ -242,11 +268,16 @@ function setup(
     work(q, {
       request,
       appId: 11,
-      env: { HEXYBOT_DEPENDABOT_READ: "synthetic" },
+      env: { HEXYBOT_SCANNING_READ: "mock-reader", HEXYBOT_DEPENDABOT_READ: "synthetic" },
       token: async () => "synthetic",
       engine: async (system, data) => {
-        assert.match(system, context ? /Answer directly/ : /one focused question/);
-        if (context) {
+        assert.match(
+          system,
+          context && !system.includes("recommendation")
+            ? /Answer directly/
+            : /one focused question/,
+        );
+        if (context && !system.includes("recommendation")) {
           calls.goal = data;
           return JSON.stringify({ message: calls.message });
         }
@@ -952,4 +983,70 @@ test("automatic drafts wait for the correction window without spending a draft a
   assert.equal(draft.attempt, 0);
   assert.equal(Number(draft.until) - Number(draft.created), 900000);
   assert.equal(calls.drafts, 0);
+});
+test("a signed issue plan becomes a new proposal and still needs approval", async (t) => {
+  const { q, send, comment, drain, calls } = setup(t, "approval", false, false, false, true);
+  comment.body = "@hexybot plan Handle missing inputs";
+  const id = send(true);
+  assert.ok(id);
+  await drain();
+  comment.id++;
+  comment.body = `@hexybot implement-plan ${q.sign(id)}`;
+  assert.ok(calls.messages[0]?.includes(comment.body));
+  const request = send(true);
+  assert.ok(request);
+  await drain();
+  assert.equal(q.get(request)?.status, "waiting");
+  assert.equal(calls.drafts, 0);
+  assert.match(String(q.get(request)?.payload.instruction), /Add a missing value test/);
+  comment.id++;
+  comment.body = `@hexybot approve ${q.sign(request)}`;
+  send(true);
+  await drain();
+  assert.equal(calls.drafts, 1);
+  assert.match(calls.goal, /Handle missing inputs/);
+});
+test("operator history retains only stage metadata after a draft finishes", async (t) => {
+  const { q } = setup(t);
+  q.enqueue("draft", { number: 10 }, "trace");
+  const job = q.claim();
+  assert.ok(job);
+  q.progress(job, "baseline");
+  q.progress(job, "generating");
+  q.finish(job, "done", { number: 10, message: "private fixture" });
+  const { dashboard } = await import("../src/automation/dashboard.ts");
+  const secret = "z".repeat(36);
+  const html = dashboard(
+    q,
+    secret,
+    `Basic ${Buffer.from(`operator:${secret}`).toString("base64")}`,
+  );
+  assert.ok(html);
+  assert.match(html, /baseline.*generating/);
+  assert.doesNotMatch(html, /private fixture/);
+});
+
+test("a private scanner correction rechecks live evidence and uses no model", async (t) => {
+  for (const open of [true, false]) {
+    const { q, send, comment, calls, drain } = setup(
+      t,
+      "approval",
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+    );
+    comment.body = `@hexybot code-fix 42 ${"a".repeat(40)}`;
+    calls.alertOpen = open;
+    const id = send(true);
+    assert.ok(id);
+    await drain();
+    assert.equal(q.get(id)?.status, open ? "done" : "failed");
+    assert.equal(calls.drafts, open ? 1 : 0);
+    assert.equal(q.cost(), 0);
+    assert.deepEqual(calls.messages, []);
+    assert.deepEqual(calls.notices, []);
+  }
 });
