@@ -66,3 +66,25 @@ test("follow-up distinguishes reviewer, manager and approval decisions", () => {
   ];
   for (const [expected, pr, p] of cases) assert.equal(nextStep(pr, p), expected);
 });
+
+test("unknown mergeability and current owner feedback prevent premature readiness", () => {
+  assert.equal(nextStep({ ...approved, conflict: null }, external), "wait-mergeability");
+  assert.equal(
+    nextStep({ ...approved, comments: [{ user, commit_id: sha }] }, external),
+    "inspect-feedback",
+  );
+  assert.equal(
+    nextStep(
+      { ...approved, reviews: [...approved.reviews, { ...review, state: "COMMENTED" }] },
+      external,
+    ),
+    "inspect-feedback",
+  );
+  assert.equal(
+    nextStep(
+      { ...approved, comments: [{ user: { type: "User", id: 999 }, commit_id: sha }] },
+      external,
+    ),
+    "ready-for-human",
+  );
+});

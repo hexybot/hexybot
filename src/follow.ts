@@ -6,7 +6,7 @@ type Pull = {
   author: number;
   state: string;
   draft: boolean;
-  conflict: boolean;
+  conflict: boolean | null;
   reviews: Signal[];
   comments: Signal[];
   checks: Signal[];
@@ -60,7 +60,7 @@ export function nextStep(pr: Pull, rules: Rules) {
     if (!bot && !(u.type === "User" && owners.includes(u.id))) continue;
     const votes = bot ? external : people;
     if (r.state === "COMMENTED") {
-      if (bot) feedback = true;
+      feedback = true;
       continue;
     }
     votes.delete(u.id);
@@ -74,12 +74,18 @@ export function nextStep(pr: Pull, rules: Rules) {
     pr.comments.some((c) => {
       if (c.commit_id !== pr.sha || !c.user) return false;
       const u = object(c.user);
-      return u.type === "Bot" && positiveId(u.id) && reviewers.includes(u.id);
+      return (
+        positiveId(u.id) &&
+        u.id !== pr.author &&
+        ((u.type === "Bot" && reviewers.includes(u.id)) ||
+          (u.type === "User" && owners.includes(u.id)))
+      );
     })
   )
     return "inspect-feedback";
   if (reviewers.some((id) => !external.has(id))) return "wait-review";
   if (people.size < approvals) return "wait-owners";
+  if (pr.conflict === null) return "wait-mergeability";
   return pr.draft ? "draft-ready" : "ready-for-human";
 }
 
@@ -132,7 +138,7 @@ export async function follow(
         author,
         draft: current.draft,
         state: current.state,
-        conflict: current.mergeable === false,
+        conflict: typeof current.mergeable === "boolean" ? !current.mergeable : null,
         reviews: reviews.map(object),
         comments: comments.map(object),
         checks: checks.map(object),

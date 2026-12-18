@@ -44,3 +44,10 @@ Keep Node typings aligned to the deployed runtime. For this repository, Dependab
 - Route tracker tickets and production alerts through a tenant-specific allowlist. Escalate requests that require a product decision or privileged operation.
 - Dispatch an existing deployment workflow only when explicitly enabled for the repository. Reuse its environment approvals and record the deployed revision.
 - Let independent reviewers evaluate the same evidence with a fixed task and call budget. Show disagreements and retain resumable checkpoints where the harness supports them.
+
+### Follow-up readiness
+
+The follow-up report waits for known mergeability before reporting readiness.
+Current-head comment reviews and inline comments from configured owners or
+review bots require inspection, even after approval. This conservative reminder
+does not infer thread resolution or authorize a write. Recheck after a new head.
