@@ -1,12 +1,64 @@
+# Dependencies and local package caches
 node_modules/
+.npm/
+.pnpm-store/
+.cache/
+
+# The standalone GitHub Action ships with the source.
 /dist/*
 !/dist/action/
-coverage/
 *.tsbuildinfo
+
+# Test results, diagnostics and local reports
+coverage/
+.nyc_output/
+test-results/
+playwright-report/
+*.sarif
 *.log
-.DS_Store
+*.cpuprofile
+*.heapsnapshot
+report.[0-9]*.json
+
+# Local credentials and deployment state
 .env
 .env.*
 !.env.example
+!.env.*.example
+!.env.sample
+!.env.template
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.wrangler/
+.netrc
+credentials.json
+secrets.json
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Keep shared .hexybot configuration visible to Git.
 .hexybot/local/
+.hexybot/acp/
+.hexybot/codex.json
+.hexybot/oauth-*.json
+.hexybot/*-local-*.json
+.hexybot/*.lock/
+hexybot-next.bin
 *.sqlite*
+*.db
+*.db-*
+
+# Per-user tooling and editor files
+.serena/
+.claude/settings.local.json
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
