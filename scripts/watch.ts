@@ -12,4 +12,11 @@ ok(
     Array.isArray(p.paths) &&
     p.paths.every((path) => typeof path === "string"),
 );
-await watch({ repo: GITHUB_REPOSITORY, repoId: Number(GITHUB_REPOSITORY_ID) }, p.paths, GH_TOKEN);
+await watch(
+  { repo: GITHUB_REPOSITORY, repoId: Number(GITHUB_REPOSITORY_ID) },
+  p.paths,
+  GH_TOKEN,
+  fetch,
+  Date.now(),
+  process.env.HEXYBOT_WATCH_ISSUE ? Number(process.env.HEXYBOT_WATCH_ISSUE) : undefined,
+);
