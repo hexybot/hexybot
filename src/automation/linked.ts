@@ -3,6 +3,7 @@ import { follow } from "../follow.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "../github/rest.ts";
 import { dispatch, issueVersion } from "./dispatch.ts";
 import { designNode } from "./figma.ts";
+import { type Limits, limits } from "./limits.ts";
 import type { Queue } from "./queue.ts";
 
 const name = (v: unknown): v is string =>
@@ -10,20 +11,48 @@ const name = (v: unknown): v is string =>
 function ids(input: unknown): string[] {
   ok(
     Array.isArray(input) &&
-      input.length <= 16 &&
+      input.length <= 256 &&
       input.every(name) &&
       new Set(input).size === input.length,
   );
   return input;
 }
-export function linkedConfig(input: unknown, rootId: number) {
-  if (!Array.isArray(input)) return plan(input, rootId);
-  ok(input.length && input.length <= 12);
-  const plans = input.map((v) => plan(v, rootId));
+export function trackingConfig(input: unknown, rootId: number) {
+  const values = limits(input);
+  const templates = object(input ?? {}).templates ?? [];
+  ok(Array.isArray(templates) && templates.length <= 32);
+  const labels = new Set<string>();
+  return {
+    ...values,
+    templates: templates.map((raw) => {
+      const { label, steps, gates } = object(raw);
+      ok(
+        typeof label === "string" &&
+          label.length > 0 &&
+          label.length <= 80 &&
+          !labels.has(label) &&
+          Object.keys(raw).length === 3,
+      );
+      labels.add(label);
+      const sample = plan({ issue: Number.MAX_SAFE_INTEGER, steps, gates }, rootId, values);
+      ok(sample.steps.every((s) => !s.peer && !("create" in s)));
+      return { label, steps, gates };
+    }),
+  };
+}
+export function linkedConfig(input: unknown, rootId: number, capacity: Limits = limits()) {
+  if (!Array.isArray(input)) return plan(input, rootId, capacity);
+  ok(input.length && input.length <= capacity.maxPlans);
+  const plans = input.map((v) => plan(v, rootId, capacity));
   ok(
     new Set(plans.map((v) => v.issue)).size === plans.length &&
-      plans.reduce((sum, p) => sum + p.steps.length, 0) <= 48,
+      plans.reduce((sum, p) => sum + p.steps.length, 0) <= capacity.maxSteps,
   );
+  validateGraph(plans, rootId);
+  return plans;
+}
+type Plan = ReturnType<typeof plan>;
+function validateGraph(plans: Plan[], rootId: number) {
   // The steps are topologically sorted. Walk backwards to include indirect gates.
   const dependencies = new Map<number, number[]>();
   for (const root of plans) {
@@ -45,16 +74,39 @@ export function linkedConfig(input: unknown, rootId: number) {
     dependencies.delete(issue);
   }
   for (const root of plans) visit(root.issue);
-  return plans;
 }
-export function plans(q: Queue) {
+export function plans(q: Queue, dueOnly = false) {
   const value = q.p.linked;
-  return Array.isArray(value) ? value : value ? [value] : [];
+  return [...(Array.isArray(value) ? value : value ? [value] : []), ...q.storedPlans(dueOnly)];
 }
-export function plan(input: unknown, rootId: number) {
+export function addPlan(q: Queue, input: unknown) {
+  ok(!q.p.securityUpdate && !q.p.codeFix);
+  const entry = plan(input, q.p.repoId, q.p.tracking);
+  return q.storePlan(entry, () => {
+    const all = plans(q);
+    const existing = all.find((p) => p.issue === entry.issue);
+    if (existing) {
+      ok(digest(existing) === digest(entry));
+      return false;
+    }
+    const active = all.filter((p) => !q.snapshot(p.issue).archived);
+    ok(
+      active.length < q.p.tracking.maxPlans &&
+        active.reduce((n, p) => n + p.steps.length, entry.steps.length) <= q.p.tracking.maxSteps,
+    );
+    validateGraph([...all, entry], q.p.repoId);
+    return true;
+  });
+}
+export function plan(input: unknown, rootId: number, capacity: Limits = limits()) {
   ok(Object.keys(object(input)).every((k) => ["issue", "steps", "gates"].includes(k)));
   const { issue, steps, gates } = object(input);
-  ok(positiveId(issue) && Array.isArray(steps) && steps.length && steps.length <= 16);
+  ok(
+    positiveId(issue) &&
+      Array.isArray(steps) &&
+      steps.length &&
+      steps.length <= Math.min(capacity.stepsPerPlan, capacity.maxSteps),
+  );
   const targets = new Set([`${rootId}/${issue}`]);
   const nodes = steps.map((raw) => {
     const {
@@ -263,16 +315,125 @@ export async function pilot(q: Queue, env: NodeJS.ProcessEnv, request: typeof fe
   ok(checked.length || figma);
   return { checked, figma };
 }
-export async function refreshPlans(
+// A signed webhook is a scheduling hint only. Observe the actual state via GitHub.
+export function hint(q: Queue, event: string, data: Record<string, unknown>) {
+  if (
+    q.stopped() ||
+    ![
+      "issues",
+      "pull_request",
+      "pull_request_review",
+      "pull_request_review_comment",
+      "pull_request_review_thread",
+      "check_run",
+      "check_suite",
+      "status",
+      "push",
+    ].includes(event)
+  )
+    return false;
+  const repo = object(data.repository);
+  const item = object(data.issue ?? data.pull_request ?? data.check_run ?? data.check_suite ?? {});
+  const number = item.number;
+  const sha = item.head_sha ?? data.sha ?? data.after;
+  const local =
+    object(data.installation ?? {}).id === q.p.installation &&
+    repo.id === q.p.repoId &&
+    sameName(repo.full_name, q.p.repo);
+  if (
+    local &&
+    event === "issues" &&
+    data.action === "opened" &&
+    item.state === "open" &&
+    positiveId(number) &&
+    q.p.tracking.templates.length
+  ) {
+    const user = object(item.user),
+      sender = object(data.sender);
+    if (
+      user.type === "User" &&
+      positiveId(user.id) &&
+      sender.id === user.id &&
+      sender.type === "User" &&
+      q.p.owners.includes(user.id)
+    ) {
+      const labels = Array.isArray(item.labels) ? item.labels.map((l) => object(l).name) : [];
+      const matches = q.p.tracking.templates.filter((t) => labels.includes(t.label));
+      ok(matches.length <= 1);
+      const template = matches[0];
+      if (template) addPlan(q, { issue: number, steps: template.steps, gates: template.gates });
+    }
+  }
+  let matched = false;
+  for (const plan of plans(q)) {
+    const relevant = plan.steps.filter(
+      (step) =>
+        step.repoId === repo.id &&
+        (repo.full_name === undefined || sameName(repo.full_name, step.repo)),
+    );
+    let hit = local && event === "issues" && plan.issue === number;
+    if (!hit && relevant.length) {
+      const state = q.snapshot(plan.issue);
+      if (state.archived && event !== "issues" && event !== "pull_request") continue;
+      const previous = state.report?.steps;
+      hit = relevant.some((step) => {
+        const observed = previous?.find((s: { id: string }) => s.id === step.id);
+        if (positiveId(number))
+          return (
+            ("pr" in step ? step.pr : "ticket" in step ? step.ticket : observed?.number) === number
+          );
+        if (!("pr" in step)) return false;
+        if (event === "push")
+          return data.ref === `refs/heads/${step.branch}` || observed?.sha === sha;
+        return typeof sha === "string" && observed?.sha === sha;
+      });
+    }
+    if (hit) {
+      q.wake(plan.issue);
+      matched = true;
+    }
+  }
+  return matched;
+}
+
+type Observations = Map<string, ReturnType<typeof observe>>;
+function budgeted(q: Queue, request: typeof fetch): typeof fetch {
+  return (url, init) => {
+    if (new URL(String(url)).origin === "https://api.github.com") q.trackingRead();
+    return request(url, init);
+  };
+}
+export async function duePlans(
   q: Queue,
   env: NodeJS.ProcessEnv,
   request: typeof fetch = fetch,
   current: () => boolean = () => true,
 ) {
+  return refreshPlans(q, env, request, current, true);
+}
+export async function refreshPlans(
+  q: Queue,
+  env: NodeJS.ProcessEnv,
+  request: typeof fetch = fetch,
+  current: () => boolean = () => true,
+  dueOnly = false,
+  send = true,
+) {
   const reports = [];
-  for (const plan of plans(q)) {
+  const cache: Observations = new Map();
+  const candidates = plans(q, dueOnly)
+    .map((plan) => ({ plan, state: q.snapshot(plan.issue) }))
+    .filter(({ state }) => !dueOnly || (!state.archived && state.nextAt <= Date.now()))
+    .sort((a, b) => a.state.nextAt - b.state.nextAt);
+  for (const { plan, state } of candidates) {
     ok(current() && !q.stopped());
-    reports.push(await track(q, env, request, plan.issue, current));
+    reports.push(
+      await track(q, env, request, plan.issue, send ? current : undefined, {
+        cache,
+        plan,
+        previous: state,
+      }),
+    );
   }
   return reports;
 }
@@ -282,17 +443,29 @@ export async function track(
   request: typeof fetch = fetch,
   root?: number,
   send?: () => boolean,
+  batch?: { cache: Observations; plan: Plan; previous: ReturnType<Queue["snapshot"]> },
 ) {
-  const plan = plans(q).find((p) => p.issue === (root ?? q.singleRoot()));
+  request = budgeted(q, request);
+  const cache = batch?.cache ?? new Map<string, ReturnType<typeof observe>>();
+  const plan = batch?.plan ?? plans(q).find((p) => p.issue === (root ?? q.singleRoot()));
   ok(plan && !q.stopped());
-  const previous = q.snapshot(plan.issue);
+  const previous = batch?.previous ?? q.snapshot(plan.issue);
+  const fresh = () => {
+    const latest = q.snapshot(plan.issue);
+    return latest.generation === previous.generation && latest.sequence === previous.sequence;
+  };
   const done = new Set<string>();
   const steps = [];
   for (const node of plan.steps) {
     const blockedBy = node.needs.filter((k) => !done.has(k));
-    const info = await observe(q, node, plan.issue, env, request).catch(() => ({
-      action: "unavailable",
-    }));
+    const { id, needs, ...target } = node;
+    const key = "create" in node ? identity(q, node, plan.issue) : digest(target);
+    let observation = cache.get(key);
+    if (!observation) {
+      observation = observe(q, node, plan.issue, env, request);
+      cache.set(key, observation);
+    }
+    const info = await observation.catch(() => ({ action: "unavailable" }));
     if (!blockedBy.length && ["merged", "completed"].includes(info.action)) done.add(node.id);
     let delivery: string | undefined;
     if (node.peer && !blockedBy.length && "version" in info && info.version && info.number) {
@@ -309,7 +482,7 @@ export async function track(
             info.version,
             env,
             request,
-            send,
+            () => send() && fresh(),
           );
           delivery = "accepted";
         } catch {
@@ -347,6 +520,7 @@ export async function track(
     gatesPassed: plan.gates.every((k) => done.has(k)),
   };
   ok(!send || send());
+  if (!fresh()) return { ...report, gatesPassed: false, status: "superseded" };
   q.recordSnapshot(previous, report);
   return report;
 }
@@ -412,5 +586,6 @@ export async function prerequisite(
   const created = object(await response.json()).number;
   ok(positiveId(created));
   q.saveIssue(key, created);
+  q.wake(plan.issue);
   return { number: created };
 }

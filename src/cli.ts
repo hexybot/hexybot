@@ -27,7 +27,7 @@ const help = `HexyBot · advisory review
   hexybot connect ticket|webhook|mcp CONFIG.json INPUT.json
   hexybot gateway POLICY.json STATE.sqlite
   hexybot gateway POLICY_DIRECTORY DATA_DIRECTORY
-  hexybot admin pilot|track|linked|prerequisite|deliveries|health|redact|config|status|cost|pending|cancel|retry|restart|pause|resume|export|rollback|delete POLICY.json STATE.sqlite [ID]
+  hexybot admin add-plan|plans|pilot|track|linked|prerequisite|deliveries|health|redact|config|status|cost|pending|cancel|retry|restart|pause|resume|export|rollback|delete POLICY.json STATE.sqlite [ID]
   hexybot orchestration SETTINGS.json [--github]
   hexybot models pi/PROVIDER
   hexybot preflight

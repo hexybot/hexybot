@@ -3,8 +3,8 @@ import { digest } from "../core.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "../github/rest.ts";
 import type { Queue } from "./queue.ts";
 
-export function incoming(value: unknown) {
-  ok(Array.isArray(value) && value.length <= 32);
+export function incoming(value: unknown, maximum = 32) {
+  ok(Array.isArray(value) && value.length <= maximum);
   return value.map((raw) => {
     const { installation, repoId, root, issue, bot, content } = object(raw);
     ok(
@@ -75,6 +75,7 @@ export async function dispatch(
   });
   const signature = sign(env, `${p.installation}_${p.repoId}`, target, body);
   ok(current() && !q.stopped());
+  if (!probe) q.writeAttempt();
   const response = await request(url, {
     method: "POST",
     body,
