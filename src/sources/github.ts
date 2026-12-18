@@ -1,6 +1,6 @@
 import { digest } from "../core.ts";
 import { object, requireValue as ok, positiveId, Rest } from "../github/rest.ts";
-import { stale, type Task } from "./select.ts";
+import { type CiRule, stale, type Task } from "./select.ts";
 
 export type Repository = { repo: string; repoId: number };
 export function github(c: Repository, token: string, request: typeof fetch) {
@@ -59,10 +59,15 @@ export function github(c: Repository, token: string, request: typeof fetch) {
     ok(Array.isArray(rows));
     return rows.map(object);
   }
-  async function ci(hours: number, now: number) {
+  async function ci(hours: number, now: number, rules?: CiRule[]) {
     ok(Number.isInteger(hours) && hours >= 1 && hours <= 720);
     const { branch, head } = await identity();
-    const query = new URLSearchParams({ branch, head_sha: head, event: "push", per_page: "100" });
+    const query = new URLSearchParams({
+      branch,
+      head_sha: head,
+      ...(rules ? {} : { event: "push" }),
+      per_page: "100",
+    });
     const rows = object(await get(`/actions/runs?${query}`)).workflow_runs;
     ok(Array.isArray(rows));
     const failures = stale(
@@ -72,30 +77,30 @@ export function github(c: Repository, token: string, request: typeof fetch) {
       head,
       now,
       hours,
+      rules,
     );
     if (!failures.length) return [];
     const open = await pulls();
-    return failures
-      .filter(
-        () =>
-          !open.some(
-            (p) =>
-              object(p.base).ref === branch &&
-              p.head &&
-              object(p.head).sha === head &&
-              Date.parse(String(p.updated_at)) > now - 7200000,
-          ),
+    if (
+      open.some(
+        (p) =>
+          object(p.base).ref === branch &&
+          p.head &&
+          object(p.head).sha === head &&
+          Date.parse(String(p.updated_at)) > now - 7200000,
       )
-      .map(
-        (r): Task => ({
-          source: "ci",
-          id: String(r.workflow_id),
-          revision: digest([r.id, r.run_attempt, r.updated_at, head]),
-          priority: 2,
-          action: "repair",
-          goal: `Reproduce and fix failed workflow ${r.workflow_id} on this revision. Preserve all checks, tests and security controls.`,
-        }),
-      );
+    )
+      return [];
+    return failures.map(
+      (r): Task => ({
+        source: "ci",
+        id: String(r.workflow_id),
+        revision: digest([r.id, r.run_attempt, r.updated_at, head]),
+        priority: 2,
+        action: "repair",
+        goal: `Reproduce and fix failed workflow ${r.workflow_id} on this revision. Preserve all checks, tests and security controls.`,
+      }),
+    );
   }
   async function updates(now: number, owners?: number[], hours = 12) {
     if (owners)

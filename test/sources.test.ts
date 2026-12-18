@@ -1003,3 +1003,38 @@ test("QA state handoff checks Linear team and in-progress status, and Plan proje
   await plan.handoff("5", async () => {});
   assert.throws(() => tracker("qa", { ...config, qaState: "done" }, env, fetch));
 });
+
+test("scheduled and manual CI require an explicit workflow binding and yield to later attempts", async () => {
+  const now = Date.now();
+  const run = {
+    id: 1,
+    workflow_id: 27,
+    head_repository: { id: 1 },
+    head_branch: "main",
+    head_sha: head,
+    run_number: 9,
+    run_attempt: 1,
+    event: "schedule",
+    status: "completed",
+    conclusion: "failure",
+    updated_at: new Date(now - 43200000).toISOString(),
+  };
+  const runs = [run, { ...run, id: 3, workflow_id: 28, event: "workflow_dispatch" }];
+  const api = github(
+    repo,
+    "read",
+    fake(item, true, (url) => (url.includes("actions/runs") ? { workflow_runs: runs } : [])),
+  );
+  assert.deepEqual(await api.ci(12, now), []);
+  const policy = [{ workflow: 27, events: ["schedule", "workflow_dispatch"] as const }];
+  assert.deepEqual(
+    (await api.ci(12, now, policy)).map((t) => t.id),
+    ["27"],
+  );
+  runs.push({ ...run, id: 2, run_number: 10, event: "workflow_dispatch", conclusion: "success" });
+  assert.deepEqual(await api.ci(12, now, policy), []);
+  runs.pop();
+  runs.push({ ...run, run_attempt: 2, conclusion: "success" });
+  assert.deepEqual(await api.ci(12, now, policy), []);
+  await assert.rejects(api.ci(12, now, []));
+});

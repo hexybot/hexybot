@@ -8,7 +8,7 @@ import { requireValue as ok } from "../github/rest.ts";
 import { chat, type Engine, route } from "../review.ts";
 import { github, type Repository } from "./github.ts";
 import { type Coordination, type Decision, guard, revokeMissing, setup } from "./ownership.ts";
-import type { Task } from "./select.ts";
+import type { CiRule, Task } from "./select.ts";
 import { type Tracker, tracker } from "./trackers.ts";
 import { type Suite, verifyPull } from "./verification.ts";
 
@@ -28,6 +28,7 @@ export type Policy = Repository & {
   trackers?: Record<string, Tracker>;
   maintenance?: ("secrets" | "scanning" | "dependencies" | "ci" | "updates")[];
   hours?: number;
+  ciWorkflows?: CiRule[];
   pullOwners?: number[];
   drafts?: Record<string, Scope>;
   provider?: string;
@@ -139,7 +140,7 @@ export async function reconcile(
     feeds.set(name, {
       list: () =>
         name === "ci"
-          ? api.ci(c.hours ?? 12, now())
+          ? api.ci(c.hours ?? 12, now(), c.ciWorkflows)
           : name === "updates"
             ? api.updates(now())
             : api.alerts(name),

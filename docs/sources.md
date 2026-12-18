@@ -203,7 +203,12 @@ finish. Inspect the existing branch and PR before recovery.
 - `ci` waits 12 hours by default after a failed default-branch push on the
   current head. A newer run supersedes the failure. Recent PR activity on the same head and base delays
   repair for two hours. This is an activity heuristic. Set `hours` to adjust
-  the failure age. Optional `pullOwners` lists trusted numeric PR author IDs
+  the failure age. To limit CI intake to specific test workflows, set
+  `"ciWorkflows": [{"workflow": 123, "events": ["push", "schedule"]}]`.
+  This replaces the default push selection. Add `workflow_dispatch` only
+  for trusted manual test suites. Never include deployment, release or
+  candidate-dispatch workflows. A later selected run or rerun supersedes
+  the older failure on the same head. Optional `pullOwners` lists trusted numeric PR author IDs
   for same-repo non-draft PR checks. Use the `pullCi` draft scope for those.
 - `updates` checks Dependabot and Renovate PRs. A failing mergeable update
   can receive a separate repair PR targeting the update branch. CI and
