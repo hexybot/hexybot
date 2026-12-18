@@ -19,6 +19,8 @@ export function routes(
   available: (p: Profile) => boolean = () => true,
 ) {
   const config = object(raw);
+  const { jev = false, codexModel } = config;
+  ok(typeof jev === "boolean");
   const { provider, model, profiles, planner, single, speed, maxCalls, scenarios } = config;
   ok(
     Object.keys(config).every((k) =>
@@ -27,6 +29,8 @@ export function routes(
         "model",
         "profiles",
         "planner",
+        "jev",
+        "codexModel",
         "single",
         "speed",
         "maxCalls",
@@ -43,6 +47,15 @@ export function routes(
       maxCalls <= 5,
   );
   const pool = catalog(route(provider, model), profiles);
+  if (codexModel !== undefined) {
+    ok(typeof codexModel === "string" && codexModel.length && !pool.has("codex"));
+    pool.set("codex", {
+      ...route("openai", codexModel),
+      profile: "codex",
+      subscription: "codex",
+      secret: "",
+    });
+  }
   if (mode === "single" || mode === "speed") {
     const name = mode === "single" ? single : speed;
     ok(typeof name === "string");
@@ -83,11 +96,11 @@ export function routes(
     ok(kind === "solo" ? members.length === 1 : members.length >= 2 && members.length <= 3);
     const selected = members.map((n) => select(pool, n));
     const calls = members.length + (kind === "team" ? 1 : 0);
-    if (calls + 1 <= cap && selected.every(available))
+    if (calls + 1 + Number(jev) <= cap && selected.every(available))
       plans.push({ name, mode: kind, members: selected, calls, purpose });
   }
   ok(plans.length);
-  return { planner: lead, plans };
+  return { planner: lead, plans, jev };
 }
 export async function dispatch(
   raw: unknown,
@@ -118,7 +131,7 @@ export async function dispatch(
     kind,
     planner: menu.planner,
     members: members.map(describe),
-    calls: calls + Number(!!options.planner),
+    calls: calls + Number(!!options.planner) + Number(!!options.jev),
   };
   const [first] = members;
   ok(first);

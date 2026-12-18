@@ -1,7 +1,7 @@
 import { object, requireValue as ok } from "./github/rest.ts";
 import { type Route, route } from "./review.ts";
 
-export type Profile = Route & { profile: string; secret: string };
+export type Profile = Route & { subscription?: "codex"; profile: string; secret: string };
 export function catalog(base: Route, entries: unknown = {}) {
   const profiles = new Map<string, Profile>();
   const providers = new Map<string, string>();

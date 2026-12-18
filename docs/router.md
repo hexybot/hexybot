@@ -2,6 +2,14 @@
 
 Try multiple providers on staged changes, GitHub pull requests or a local advisory task. Existing routes stay unchanged until configured. A planner can select one operator-defined scenario. It cannot create profiles, execute tools, authorize work or publish results.
 
+## Private subscriptions and Jev
+
+Set `codexModel` to an installed Codex model ID in a trusted local router file to add the reserved profile `codex`. Use it as planner, direct model or scenario member with your [local login](codex.md). The CLI checks login status before offering it. Hosted profiles do not accept subscription credentials.
+
+Set `jev` to `true` in a local router file or an individual hosted router and supply `TYPESAFE_API_KEY` to opt into classification. This reserves one call within the adaptive budget even if classification is skipped. Preview and reported call counts include that reservation. Direct modes skip classification. Jev receives filtered review files without caller history, or the advisory title, body and candidates. The planner gets the original input plus validated choices at confidence 0.7 or higher. Missing keys, rejected input, malformed answers and timeouts after three seconds leave planning unchanged. HexyBot emits a sanitized warning on standard error or a GitHub Actions warning annotation. HTTP 402 and recognized quota codes report exhaustion separately from rate limiting. There is no retry or additional provider. The next task tries Jev again. Jev cannot select a scenario.
+
+In this repository, `HEXYBOT_REVIEW_REPOSITORIES` accepts the same owner/repository ID pairs as `HEXYBOT_REPOSITORIES` for reviews only. Set `HEXYBOT_REVIEW_ROUTING` to a JSON object with `provider`, `model`, `profiles` and `orchestration` to override shared settings in the review workflow. For a public organization policy, set `HEXYBOT_PUBLIC_POLICY` to `true` to read it with the job token when no dedicated policy secret exists. Keep the council in `HEXYBOT_COUNCIL`. Supply Jev only to the reason step. Automatic reviews also require `HEXYBOT_AUTO_REVIEW` set to `ready` or `all`.
+
 ## Choose a mode
 
 Copy the [example router](../examples/router.json) to a trusted location outside the checkout before using real credentials. Review every destination. An untrusted configuration could send data or a provider key to the wrong service. Remove any profiles and scenarios you do not authorize for this repository. Use separate configurations and keys for different tenants and audiences.
@@ -69,7 +77,7 @@ Use the following tasks with either `shadow` or `route`.
 - `feedback` suggests learning topics without recording outcomes.
 - `release` assesses user impact and ranks related documentation.
 
-These are manual, text-only evaluations. No automatic ingestion, image analysis, background monitoring, cross-repository matching or changes to published results are enabled. Shadow output never feeds the planner or approval path. Keep private data out of live trials until retention and destination requirements have been checked.
+These are manual, text-only evaluations. No automatic ingestion, image analysis, background monitoring, cross-repository matching or changes to published results are enabled. The standalone shadow command never feeds the planner or approval path. Keep private data out of live trials until retention and destination requirements have been checked.
 
 ## Compare on synthetic cases
 
