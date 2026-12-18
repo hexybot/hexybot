@@ -204,7 +204,14 @@ outside the checkout. Each array element has exactly six fields.
 
 ```json
 [
-  {"ownerId":12,"repoId":42,"pr":7,"at":1795996800000,"topic":"retries","outcome":"confirmed"}
+  {
+    "ownerId": 12,
+    "repoId": 42,
+    "pr": 7,
+    "at": 1795996800000,
+    "topic": "retries",
+    "outcome": "confirmed"
+  }
 ]
 ```
 
