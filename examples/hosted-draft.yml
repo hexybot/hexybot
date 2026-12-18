@@ -3,9 +3,14 @@ name: HexyBot verified draft
 on:
   workflow_dispatch:
     inputs:
+      source:
+        description: Ticket source (external trackers require a private repository)
+        type: choice
+        default: github
+        options: [github, linear, itsaplan, trello]
       issue:
-        description: Open GitHub issue number
-        type: number
+        description: GitHub issue number or full external ticket ID
+        type: string
         required: true
       approval:
         description: Leave blank for a read-only preview. Enter its digest to approve.
@@ -17,7 +22,7 @@ permissions:
   issues: read
 
 concurrency:
-  group: hexybot-draft-${{ github.repository_id }}-${{ inputs.issue }}
+  group: hexybot-draft-${{ github.repository_id }}-${{ inputs.source != 'github' && inputs.source && format('{0}-', inputs.source) || '' }}${{ inputs.issue }}
   cancel-in-progress: false
 
 jobs:
@@ -29,7 +34,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: fdb5db801a4e290dfb099a94329580c13f1f66fb
+          ref: 38f38b9b6c7b352e713a300d026199cac5a46a94
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -52,6 +57,12 @@ jobs:
         env:
           HEXYBOT_CHECKPOINT_KEY: ${{ inputs.approval != '' && secrets.HEXYBOT_CHECKPOINT_KEY || '' }}
           GH_TOKEN: ${{ github.token }}
+          HEXYBOT_SOURCE: ${{ inputs.source }}
+          HEXYBOT_TRACKERS: ${{ vars.HEXYBOT_TRACKERS }}
+          HEXYBOT_LINEAR_READ: ${{ inputs.source == 'linear' && secrets.HEXYBOT_LINEAR_READ || '' }}
+          HEXYBOT_PLAN_READ: ${{ inputs.source == 'itsaplan' && secrets.HEXYBOT_PLAN_READ || '' }}
+          HEXYBOT_TRELLO_READ: ${{ inputs.source == 'trello' && secrets.HEXYBOT_TRELLO_READ || '' }}
+          HEXYBOT_TRELLO_KEY: ${{ inputs.source == 'trello' && secrets.HEXYBOT_TRELLO_KEY || '' }}
           HEXYBOT_ISSUE: ${{ inputs.issue }}
           HEXYBOT_APPROVAL: ${{ inputs.approval }}
           HEXYBOT_APPROVALS: ${{ vars.HEXYBOT_APPROVALS }}
