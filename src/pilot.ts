@@ -8,6 +8,7 @@ export async function pilot(
   request: typeof fetch,
   record: (receipt: unknown) => void,
   verify?: (number: number) => Promise<void>,
+  recovery?: unknown,
 ) {
   const { repo, repoId, actor, kind, branch, head } = object(config);
   ok(
@@ -54,8 +55,22 @@ export async function pilot(
     const open = await get("/issues?state=open&per_page=100");
     return Array.isArray(open) && open.length === 0;
   };
-  ok(await empty());
-  const run = randomUUID();
+  const previous = recovery === undefined ? undefined : object(recovery);
+  if (previous)
+    ok(
+      previous.stage === "created" &&
+        previous.repoId === repoId &&
+        previous.actor === actor &&
+        previous.kind === kind &&
+        (!pr || previous.head === head) &&
+        (!previous.base || previous.base === base),
+    );
+  else ok(await empty());
+  const run = previous ? previous.run : randomUUID();
+  ok(
+    typeof run === "string" &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(run),
+  );
   const title = `[Synthetic HexyBot E2E] ${run}`;
   const body = `Disposable API verification only. Run ${run}. Do not merge.`;
   const route = pr ? "/pulls" : "/issues";
@@ -70,13 +85,15 @@ export async function pilot(
     ok(response.status === (method === "POST" ? 201 : 200));
     return object(await response.json());
   };
-  const start = { repoId, actor, run, kind, ...(pr ? { head } : {}) };
-  record({ ...start, stage: "starting" });
-  const created = await write(route, "POST", {
-    title,
-    body,
-    ...(pr ? { draft: true, base, head: branch } : {}),
-  });
+  const start = { repoId, actor, run, kind, base, ...(pr ? { head } : {}) };
+  if (!previous) record({ ...start, stage: "starting" });
+  const created =
+    previous ??
+    (await write(route, "POST", {
+      title,
+      body,
+      ...(pr ? { draft: true, base, head: branch } : {}),
+    }));
   const { id, number } = created;
   ok(positiveId(id) && positiveId(number));
   const path = `${route}/${number}`;
@@ -86,6 +103,7 @@ export async function pilot(
     number,
     url: `https://github.com/${repo}${pr ? "/pull/" : "/issues/"}${number}`,
   };
+  if (previous) ok(previous.url === receipt.url);
   const inspect = async () => {
     const item = object(await get(path));
     ok(
@@ -98,7 +116,9 @@ export async function pilot(
     if (pr) {
       const source = object(item.head);
       ok(
-        source.sha === head &&
+        object(item.base).ref === base &&
+          object(object(item.base).repo).id === repoId &&
+          source.sha === head &&
           source.ref === branch &&
           object(source.repo).id === repoId &&
           item.merged === false &&
@@ -110,10 +130,12 @@ export async function pilot(
   let verified = false;
   let clean = false;
   try {
-    record({ ...receipt, stage: "created" });
-    ok((await inspect()).state === "open");
-    await verify?.(number);
-    verified = true;
+    if (!previous) {
+      record({ ...receipt, stage: "created" });
+      ok((await inspect()).state === "open");
+      await verify?.(number);
+      verified = true;
+    }
   } catch {
     verified = false;
   } finally {
@@ -134,7 +156,13 @@ export async function pilot(
         // Never retry an ambiguous write. Re-read the exact artifact first.
         await write(path, "PATCH", { state: "closed" }).catch(() => undefined);
       }
-      clean = (await inspect()).state === "closed" && (await empty());
+      for (const delay of [0, 300, 900, 1800]) {
+        if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+        if ((await inspect()).state === "closed" && (await empty())) {
+          clean = true;
+          break;
+        }
+      }
     } catch {
       clean = false;
     }

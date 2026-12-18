@@ -60,6 +60,21 @@ node "$HEXYBOT" logout codex
 
 The default is `gpt-6.1-terra`. Override it with `--model` using an ID in the installed Pi catalog available to your account. The CLI keeps a separate refreshable login in `~/.hexybot/codex.json`, a plaintext file with mode `0600` in a private directory. It does not reuse another tool's login. Logout deletes that file. To revoke an exposed credential, also revoke access with the provider. A crashed process may leave `~/.hexybot/codex.lock`. Remove the empty lock directory only after confirming no other review or login is active.
 
+#### Unattended staged reviews on a private host
+
+Use a persistent, single-owner macOS or Linux host. Only enrollment needs a terminal.
+
+1. SSH into the host with a terminal as the account that will run reviews. Set `HEXYBOT` as in [Build once](#build-once) and run `node "$HEXYBOT" login codex`. Complete the device prompt in your own browser on another machine. Keep the code out of logs. Leave the session logged in.
+2. Configure the scheduler with the same user, a writable persistent home, Node 24 and the absolute CLI path. Run the following from the repository with changes already staged.
+
+   ```sh
+   node "$HEXYBOT" review --staged --provider codex --json </dev/null
+   ```
+
+3. Serialize reviews per account. Pi can refresh an expired access token and HexyBot saves the updated credential. If authorization is revoked or refresh fails, stop the job and repeat enrollment. `doctor` checks file presence only. Live refresh verification remains open.
+
+Keep the home directory outside checkouts and inaccessible to untrusted jobs. This login covers local staged reviews only. HexyBot rejects it when `CI` or `GITHUB_ACTIONS` is set, including on self-hosted Actions runners. For hosted automation use an installation-specific [OpenAI API key](#command-code-or-openai-api) following [OpenAI’s automation guidance](https://developers.openai.com/codex/auth/).
+
 ### Command Code or OpenAI API
 
 Inject the key through your shell's secret manager. Keep it out of arguments and the target repository. Use one of these routes.
@@ -188,3 +203,10 @@ closure and an empty open inventory. Inspect the receipt and live state after
 any incomplete run, including process termination or a lost creation response.
 Never close work based on a title alone. GitHub reads and writes are separate
 operations, so concurrent changes cannot be excluded by the API check alone.
+
+For a stopped process with an intact private creation receipt, run
+`node scripts/pilot.ts /private/scope.json /private/new.jsonl --recover`.
+This rechecks identity and eligibility and only attempts cleanup. It never
+creates work or claims a successful verification. Readback may retry briefly
+while GitHub updates the inventory. A missing creation ID, malformed receipt
+or completed cleanup stops recovery. Keep earlier verification records.

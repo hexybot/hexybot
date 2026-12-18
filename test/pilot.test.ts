@@ -35,6 +35,7 @@ function fixture(kind: "issue" | "pr" = "issue") {
         comments: 0,
         review_comments: 0,
         merged: false,
+        base: { ref: "main", repo: { id: 41 } },
         assignees: [],
         head: { ref: scope.branch, sha: scope.head, repo: { id: 41 } },
       };
@@ -97,3 +98,59 @@ for (const change of [
     assert.equal(result.clean, false);
     assert.equal(f.writes(), 0);
   });
+test("recovery verifies an interrupted receipt without creating or blindly closing work", async () => {
+  const f = fixture();
+  const log: unknown[] = [];
+  await pilot(
+    f.scope,
+    "t",
+    f.request,
+    (r) => log.push(r),
+    async () => {
+      f.change({ comments: 1 });
+    },
+  );
+  f.change({ comments: 0 });
+  assert.equal(f.writes(), 0);
+  const resume = (row: unknown) =>
+    pilot(
+      f.scope,
+      "t",
+      async (url, init) => {
+        assert.notEqual(init?.method, "POST");
+        return f.request(url, init);
+      },
+      () => {},
+      undefined,
+      row,
+    );
+  const created = log[1] as object;
+  await assert.rejects(resume({ ...created, repoId: 2 }));
+  const wrong = await resume({ ...created, id: 900 });
+  assert.equal(wrong.clean, false);
+  assert.equal(f.writes(), 0);
+  const recovered = await resume(created);
+  assert.equal(recovered.clean, true);
+  assert.equal(recovered.verified, false);
+  assert.equal(f.writes(), 1);
+  assert.equal((await resume(created)).clean, true);
+  assert.equal(f.writes(), 1);
+});
+test("a stale inventory read after close retries only reads", async () => {
+  const f = fixture();
+  let stale = true;
+  const result = await pilot(
+    f.scope,
+    "t",
+    async (url, init) => {
+      if (f.writes() && stale && String(url).includes("state=open")) {
+        stale = false;
+        return Response.json([{}]);
+      }
+      return f.request(url, init);
+    },
+    () => {},
+  );
+  assert.ok(result.clean);
+  assert.equal(f.writes(), 1);
+});
