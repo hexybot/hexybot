@@ -1022,6 +1022,49 @@ ${marker}`;
   }
 }
 
+// src/learning.ts
+var lifetime = 90 * 864e5;
+var topics = {
+  retries: "Check for duplicate side effects after retries or interrupted writes.",
+  isolation: "Check that reads and writes stay within the intended tenant.",
+  compatibility: "Check existing callers and supported runtime versions.",
+  concurrency: "Check for stale state and competing updates.",
+  tests: "Look for missed boundary cases that cause observable failures."
+};
+function topic(value) {
+  requireValue(typeof value === "string" && Object.hasOwn(topics, value));
+  return value;
+}
+function guided(engine, input, ownerId, repoId, now = Date.now()) {
+  const profile = object(input);
+  const { rules: rules2 } = profile;
+  requireValue(
+    positiveId(ownerId) && positiveId(repoId) && profile.ownerId === ownerId && profile.repoId === repoId && Array.isArray(rules2) && rules2.length <= Object.keys(topics).length
+  );
+  const hints = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const raw of rules2) {
+    const rule = object(raw);
+    const key = topic(rule.topic);
+    requireValue(
+      !seen.has(key) && typeof rule.confirmed === "boolean" && positiveId(rule.expires) && rule.expires <= now + lifetime
+    );
+    seen.add(key);
+    if (rule.expires > now)
+      hints.push(
+        rule.confirmed ? topics[key] : `For ${key} concerns, double-check the triggering path against existing guards before reporting.`
+      );
+  }
+  if (!hints.length) return engine;
+  return (system2, data, signal) => engine(
+    [system2, ...hints, "Keep reporting all supported regressions regardless of category."].join(
+      " "
+    ),
+    data,
+    signal
+  );
+}
+
 // src/offline.ts
 import { execFileSync as execFileSync2 } from "node:child_process";
 
@@ -1734,11 +1777,18 @@ async function main() {
       data,
       signal
     );
+    const feedback = process.env.HEXYBOT_REVIEW_LEARNING;
+    const apply = (base) => feedback ? guided(
+      base,
+      JSON.parse(feedback),
+      Number(required("GITHUB_REPOSITORY_OWNER_ID")),
+      Number(required("GITHUB_REPOSITORY_ID"))
+    ) : base;
     const report = await phase({
       ...run,
       step,
-      engine,
-      worker: (member) => chat(member, required(member.secret)),
+      engine: apply(engine),
+      worker: (member) => apply(chat(member, required(member.secret))),
       packet: required("INPUT_PACKET")
     });
     appendFileSync(required("GITHUB_OUTPUT"), `report=${report}

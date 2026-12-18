@@ -4,6 +4,7 @@ import { acknowledge } from "./github/reactions.ts";
 import { GitHubStatusError, object } from "./github/rest.ts";
 import { GitHub } from "./github.ts";
 import { hostedTriage } from "./hosted.ts";
+import { guided } from "./learning.ts";
 import { offline } from "./offline.ts";
 import { phase } from "./phases.ts";
 import { reviewName } from "./profiles.ts";
@@ -138,11 +139,21 @@ async function main() {
         data,
         signal,
       );
+    const feedback = process.env.HEXYBOT_REVIEW_LEARNING;
+    const apply = (base: import("./review.ts").Engine) =>
+      feedback
+        ? guided(
+            base,
+            JSON.parse(feedback),
+            Number(required("GITHUB_REPOSITORY_OWNER_ID")),
+            Number(required("GITHUB_REPOSITORY_ID")),
+          )
+        : base;
     const report = await phase({
       ...run,
       step,
-      engine,
-      worker: (member) => chat(member, required(member.secret)),
+      engine: apply(engine),
+      worker: (member) => apply(chat(member, required(member.secret))),
       packet: required("INPUT_PACKET"),
     });
     appendFileSync(required("GITHUB_OUTPUT"), `report=${report}\n`);

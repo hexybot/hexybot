@@ -196,3 +196,32 @@ drop out. An unavailable map, truncated tree, failed GitHub read or oversized
 context falls back to ordinary diff review. The workflow sends selected
 hints to solo, council and team reviews without another inference request.
 Remove the variable to disable the integration.
+
+## Repository learning
+
+A maintainer can compile reviewed outcomes offline. Keep the input private and
+outside the checkout. Each array element has exactly six fields.
+
+```json
+[
+  {"ownerId":12,"repoId":42,"pr":7,"at":1795996800000,"topic":"retries","outcome":"confirmed"}
+]
+```
+
+Use numeric GitHub IDs and UTC epoch milliseconds. Choose retries, isolation,
+compatibility, concurrency or tests. Record confirmed or dismissed once per
+topic per PR. Use explicit human judgments. Omit synthetic work, bot replies,
+silence and ambiguous outcomes. The compiler cannot establish provenance.
+
+Run `node dist/cli.js learn 12 42 /private/feedback.json`. Inspect the result
+and set it as the repository Actions variable `HEXYBOT_REVIEW_LEARNING` with
+a workflow pinned to a build containing this feature. Clear it to disable.
+The compiler accepts up to 5,000 rows within the 1 MiB input limit. A majority
+of at least three distinct recent PRs produces a fixed reminder. The reminder
+expires when the oldest contributing observation reaches 90 days. Recompile
+after corrections or expiry. Remove obsolete private inputs separately.
+
+Hosted review models receive only predefined guidance. Dismissals prompt
+extra verification. No finding is automatically hidden. Owner or repository
+mismatches stop inference. No comments are harvested and no shared memory
+service is required.

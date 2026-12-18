@@ -12,6 +12,7 @@ const help = `HexyBot · advisory review
   hexybot review --staged --provider codex|command-code|openai [--model ID] [--json]
   hexybot login codex | logout codex
   hexybot review --staged --acp PROFILE.json [--session NAME [--restart]] [--json]
+  hexybot learn OWNER_ID REPO_ID FEEDBACK.json
   hexybot analyze --staged [DIAGNOSTICS.json]
   hexybot map SCOPE.json PATHS.json
   hexybot graph SCOPE.json GORTEX.json
@@ -75,9 +76,17 @@ async function main() {
     return 0;
   }
   if (
-    ["analyze", "graph", "callers", "map", "inspect", "connect", "gateway", "admin"].includes(
-      command,
-    )
+    [
+      "learn",
+      "analyze",
+      "graph",
+      "callers",
+      "map",
+      "inspect",
+      "connect",
+      "gateway",
+      "admin",
+    ].includes(command)
   ) {
     if (!only("staged")) return invalid();
     try {

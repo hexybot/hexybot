@@ -66,6 +66,10 @@ export async function command(args: string[], staged: boolean) {
     return analyze(stagedFiles(process.cwd()), a ? load(a) : undefined);
   }
   ok(!staged);
+  if (name === "learn") {
+    ok(args.length === 4);
+    return (await import("./learning.ts")).learn(load(c), Number(a), Number(b));
+  }
   if (name === "graph") {
     ok(args.length === 3);
     return publishGraph(load(a), load(b));
