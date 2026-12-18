@@ -8,6 +8,9 @@ const repo = "owner/repo";
 function fixture() {
   const state = {
     draft: false,
+    mergeable: true as boolean | null,
+    reads: 0,
+    loseMergeability: false,
     path: "docs/test.md",
     author: 29,
     head: sha,
@@ -37,6 +40,7 @@ function fixture() {
           number: 5,
           state: "open",
           draft: state.draft,
+          mergeable: ++state.reads === 4 && state.loseMergeability ? null : state.mergeable,
           user: { id: state.author, type: "User" },
           head: { sha: state.head, repo: { id: 7 } },
           base: { repo: { id: 7 }, sha: state.base, ref: "main" },
@@ -108,6 +112,8 @@ test("reject stale, self-authored, unapproved and unsafe PRs", async () => {
   for (const change of [
     { head: base },
     { draft: true },
+    { mergeable: null },
+    { loseMergeability: true },
     { green: false },
     { author: 11 },
     { author: 44 },

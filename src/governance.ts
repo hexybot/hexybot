@@ -84,6 +84,7 @@ export async function approveReview(
     ok(
       pr.number === c.pr &&
         pr.draft === false &&
+        pr.mergeable === true &&
         pr.state === "open" &&
         author.type === "User" &&
         author.id !== c.bot &&

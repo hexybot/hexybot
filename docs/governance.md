@@ -61,3 +61,6 @@ Each attempt creates a reservation branch named
 against modification and deletion and exclude them from deployment triggers.
 Duplicate claims stop. If a run fails after reservation, inspect target run
 history before manual recovery. Deleting the ref permits another dispatch.
+
+The approval job requires confirmed mergeability, including on its final
+read before approval. Unknown mergeability requires a new check.
