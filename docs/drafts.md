@@ -1,5 +1,39 @@
 # Verified draft pull requests
 
+[Documentation](README.md) · [GitHub Actions setup](#run-a-draft-entirely-on-github-actions) · [Gateway setup](gateway.md#enable-verified-drafts) · [Limits](#patch-and-verification)
+
+A draft starts with a goal, an allowed set of files and a fixed check. By default HexyBot runs the check on the original code before asking a model for a patch. It verifies the proposed tree separately and checks the approval again before publishing. A draft still needs human review.
+
+![The owner approves the scope. The base check must pass before the model proposes a patch. The candidate must pass the same check before the final authorization check and draft PR.](../assets/draft-flow.svg)
+
+## Choose the approval path
+
+| Where work starts                                          | How to approve                                                              | What to inspect first                                          |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| [Manual dispatch](#run-a-draft-entirely-on-github-actions) | Run once with approval blank, then dispatch with the returned digest        | The exact issue, base revision, paths and configured verifier  |
+| [Public issue intake](#public-issue-intake)                | For one owner, post `@hexybot approve` on the issue                         | The current request, draft policy and any standing repair rule |
+| [Self-hosted gateway](gateway.md#ask-about-an-issue)       | Post `@hexybot approve REF` with the signed reference from the latest reply | The proposed scope, revision and outstanding questions         |
+
+These examples assume one approver and approval mode. See [multiple owners](scenarios.md#issue-and-draft-scenarios) for higher thresholds and [approved exceptions](#owner-approved-exceptions) for a known failing baseline. If someone already owns the task, [check the hold](self-hosting.md#how-to-hand-work-back) before retrying.
+
+### Clarify a bug report
+
+In a [gateway conversation](gateway.md#ask-about-an-issue), a contributor can report a symptom before anyone knows how to reproduce it. Here is a synthetic example with a single owner.
+
+> **Contributor** · When I clear the search box, old results come back.
+>
+> **HexyBot** · Does that happen if you wait for the search to finish before clearing it?
+>
+> **Owner** · `@hexybot answer REF Only if I clear it while the request is still running.`
+>
+> **HexyBot** · I’ll ignore late responses after the search box is cleared and add a test that finishes the request after the field is empty.
+>
+> **Owner** · `@hexybot approve REF`
+
+Replace each `REF` with the signed reference from the latest reply. The first reply asks for evidence. The second proposes a change. Check the new scope and verification command before approving it.
+
+## Worker API
+
 `draft(options)` in `src/drafts/index.ts` returns the GitHub pull request URL and
 the verified Git tree SHA. The caller supplies an approved goal and exact file
 allowlist, the repository, the current default-branch commit SHA, a stable hex
@@ -17,16 +51,21 @@ Pull requests write permissions. Keep tokens current across resumed runs.
 ## Patch and verification
 
 The engine receives the approved goal and selected UTF-8 file contents with
-their preimage blob SHAs. Its JSON response can replace existing regular files
-only. The application checks paths, preimages, file modes, encodings and size
+their preimage blob SHAs. By default its JSON response can replace existing regular files only. The application checks paths, preimages, file modes, encodings and size
 limits. It rejects workflow and Git metadata edits, suspected credential paths
 and common credential markers in model inputs and edits. Approvals must exclude
 sensitive data and files that can weaken the fixed check. Pattern matching
 cannot identify every embedded secret.
 
+For existing files the author may return up to 20 ordered find-and-replace
+pairs per file. Every match must be unique in the original blob and separate
+from the other matches. HexyBot verifies the resulting full files against
+the same size limits, preimages and permissions as full replacements.
+The initial goal, target files and selected context together must fit 96 KiB.
+
 The worker reads GitHub trees and verifies blob and tree hashes. It supports up
-to 256 files, 512 tree entries, 2 MiB per blob, 8 MiB for the full tree,
-and eight approved targets up to 32 KiB each. The complete snapshot must fit
+to 2,048 files, 4,096 tree entries, 2 MiB per blob, 32 MiB for the full tree,
+and up to 20 approved targets in approval mode (eight in automatic mode) up to 32 KiB each. The complete snapshot must fit
 these limits. Only direct sibling symlinks to tracked regular files are allowed, and links cannot be edited. Other links, submodules, unsafe paths, case collisions and truncated
 trees are rejected. The verifier sees tracked file bytes directly, without
 checkout filters, Git metadata, or fetched dependencies.
@@ -37,17 +76,31 @@ any dependencies needed by the fixed check. Trusted images must have no
 implicit Docker volumes and must support running as UID and GID 65534. The
 worker runs the same argv against independent read-only baseline and candidate
 mounts, with networking disabled, temporary storage capped, and CPU, memory,
-process and time limits. Both runs must pass. Checks that require modifying the
-checkout, access to credentials or external services, or repair of a failing
-baseline are outside this verifier's contract. Exit status is the verification
+process and time limits. Both runs must pass by default. The baseline runs before patch generation. A failed check or a moved base stops the draft before a model call. Checks that require modifying the
+checkout, access to credentials or external services are outside this verifier's contract. Exit status is the verification
 signal. Dispose of a runner if it loses Docker connectivity during cleanup.
+
+### Owner-approved exceptions
+
+In approval mode, list each proposed new file in both `paths` and
+`createPaths`. The file must be absent and its parent directory must
+exist. New files use a null preimage and mode 100644. Use simple names
+ending in .js, .ts, .py, .md or .txt. Never authorize changes to a verifier,
+its dependencies or files controlling workflow behavior.
+
+For a reproducible failing baseline set `repairBaseline` to true in
+approval mode. Use a pinned verifier whose exit code 42 exclusively
+signals the expected regression. A green baseline or any other failure
+stops inference. The identical check must return zero on the candidate.
+Remove this option after repair. Both options affect the policy revision.
+Budget for one GitHub blob read per unique file and check rate limits.
 
 ## Publication and replay
 
 After verification, GitHub receives only the changed blobs, the resulting tree,
 and a single-parent commit. The published tree SHA must match the locally
-verified one. The worker creates the task branch and opens a draft against the
-default branch. It never updates refs. A retry can reverify an existing task
+verified one. The PR description lists changed paths, tested revisions and verifier results without copying prompts or logs. The worker creates the task branch and opens a draft against the
+default branch. Normal draft creation never advances an existing ref. A retry can reverify an existing task
 branch, finish an interrupted publication, or return the existing pull request,
 including one a maintainer has since closed or promoted. A conflicting branch
 or unrelated pull request fails closed. Use a new task ID for a new decision.
@@ -62,6 +115,10 @@ Run the offline fixtures with `node --test test/drafts.test.ts`. They inject a
 synthetic engine, GitHub API and verifier. The [public pilot](https://github.com/hexybot/hexybot/actions/runs/50295295744) ran Docker and published a draft through the installed App.
 
 ## Run a draft entirely on GitHub Actions
+
+[Check the pinned revision](review.md#check-the-workflow-version), [enroll the repository](review.md#repository-enrollment) and [check its size](#check-repository-size-before-enrollment).
+Set up the [ownership labels and optional follow-up workflow](self-hosting.md)
+before enabling GitHub issue drafts. The workflows in HexyBot's own repository also require `HEXYBOT_GITHUB_ISSUES=true`. Check the conditions in the template you copy.
 
 Copy the [pinned hosted workflow](../examples/hosted-draft.yml) into the target
 repository's `.github/workflows/`. It runs on a GitHub-hosted Linux runner,
@@ -89,8 +146,9 @@ objects. Use a small pilot repository that fits the tree limits above.
 A successful run creates a draft PR. The workflow serializes runs for the
 same issue. The deterministic draft branch allows a retry to recover work after
 branch creation. A failure before branch creation can require another model
-call. Hosted drafts currently require an explicit dispatch by an allowed
-maintainer. A single model makes one generation call by default. A configured team can make additional calls. The gateway provides the shared
+call. The manual workflow requires an explicit dispatch by an allowed
+maintainer. The separate intake workflow accepts an owner comment.
+A single model makes one generation call by default. A configured team can make additional calls. The gateway provides the shared
 daily call ledger and pre-publication checkpoints. Keep redeployment and merge
 automation in your existing workflows.
 
@@ -143,10 +201,98 @@ installation policy in `policy`, the draft bot's numeric user ID in `author`
 and trusted external reviewer bot user IDs in `reviewers`. Supply the PR number,
 exact head SHA and scoped owner goal. Only managed, open, same-repository
 drafts targeting the default branch qualify. A second draft targets the original
-branch. Review and merge that follow-up before its parent. No branch is rewritten.
+branch. Review and merge that follow-up before its parent. The [manual update option](#update-a-managed-draft) can instead add a commit.
 
 Set `HEXYBOT_AUTO_REVIEW_FIXES=true` to accept a formal change request from
 an allowlisted reviewer through the follow-up workflow. Feedback is untrusted.
 A changed head, superseded review, pagination, CODEOWNERS requirement or
-multiple-owner policy blocks this single-round mode. Leave automatic remediation
+multiple-owner policy blocks this mode. Leave automatic remediation
 off for projects requiring human approval of each change.
+
+## Check repository size before enrollment
+
+After [building the CLI](review.md#build-once), run `node "$HEXYBOT" preflight` from the root of the repository you want to enroll. It checks the
+committed HEAD tree against the verifier's metadata rules without contacting
+GitHub or a provider. The JSON report contains counts, limits and rejection
+categories. Exit code 1 indicates a blocked tree or a failed inspection.
+Eligibility covers metadata only. Blob content, targets, permissions, Docker
+and baseline checks still run during a draft. Review-only use is independent.
+
+## Context and revisions
+
+These optional settings have synthetic coverage. Start with a disposable
+repository and a trusted verifier. Each setting affects the policy revision.
+
+- Set `contextPaths` to up to eight exact files or directory prefixes ending
+  in a slash, such as `["src/math.ts", "test/"]`. This adds read-only
+  context without expanding `paths`. Directory search ranks source and test
+  files by path and identifier matches at the pinned revision. The model
+  receives at most eight context files totaling 64,000 bytes. Individual
+  files must fit 32 KiB. Gateway questions inspect up to 64 eligible files
+  totaling 1 MiB and stop if the selection is larger. Hidden paths, known
+  sensitive files and symlinks are excluded. Inspect the scope for secrets
+  before enabling it.
+- In single-model approval mode, set `revisions` to 1 or 2 to allow that
+  many additional attempts per run. Reserve enough calls for the initial
+  patch and revisions. The default is zero. A trusted candidate check
+  reporting regression exit 42 triggers a revision. [Gateway reviewers](gateway.md#review-candidates-before-publication) can also request a revision. The model receives
+  the rejected patch and original inputs. Raw logs stay local. Infrastructure
+  errors and failed authorization stop the run. The final tree must pass.
+- For a gateway proposal or manually dispatched hosted draft, allow removal
+  by listing an existing file in both `paths` and `deletePaths` in approval
+  mode. To rename, grant removal of the old path and creation of the new
+  path separately. Do not enable deletion for public issue intake. Check
+  the allowed removals in the proposal or dispatch summary before approval.
+
+## Update a managed draft
+
+For manual [remediation](../examples/remediation.yml), set `update` to
+`true` alongside `policy` in `HEXYBOT_REMEDIATION` and select the workflow's
+update input. Both switches are required. An authorized owner must specify
+the exact head, managed draft number and goal. The worker verifies the
+candidate before committing regular non-executable file changes through
+GitHub's expected-head mutation. It checks the returned tree against the
+verified tree. Inspect the branch after a lost response or mismatch before
+retrying. Dispatch CI separately if the workflow token suppresses new runs.
+Automatic feedback opens a separate follow-up draft by default.
+
+### Bounded automatic updates
+
+To opt into repeated commits on a managed draft, set both `update` to true
+and `rounds` to an integer from 1 through 3 in `HEXYBOT_REMEDIATION`.
+Grant the App contents write and pull requests read for this mode.
+The current PR commit count, including human changes, must be at most
+`rounds` before each attempt. A PR starting with one commit can receive
+up to that many additional commits while its history stays intact.
+Protect the managed namespace against force pushes. This limit counts
+commits rather than model calls. Budget separately for failed runs.
+
+- For review feedback, also enable `HEXYBOT_AUTO_REVIEW_FIXES` and list
+  trusted reviewer bot IDs. Each round requires a new change request
+  against the current head and a passing baseline.
+- For CI, set `ciWorkflow` to the numeric ID of the trusted Checks workflow
+  and set `repairBaseline` in the draft policy. Match the workflow name in
+  the template if yours differs. The worker rechecks the failed PR run,
+  attempt, repository, branch and revision. Its offline verifier must
+  reproduce the regression with exit 42. A failing Actions run alone
+  cannot authorize a patch.
+
+Remove `rounds` to stop new automatic commits. Cancel in-flight jobs if
+necessary. Review the final diff, CI results and branch protections before
+merging. This mode has synthetic coverage only.
+
+### Explore and repair before publication
+
+Approval policies can set `explore` to 1–4 with `contextPaths`. Before
+returning edits the author may list a prefix, search a literal or read a file
+from the verified, approved read-only context. Lists and searches return at
+most 32 paths. The worker rejects unapproved reads. Exploration cannot change
+the edit grants or run commands. Budget one extra model call per tool result.
+This option excludes draft teams.
+
+With `revisions` set to 1 or 2, `buildRepair: true` also permits revisions
+after candidate checks exit 1 or 2. Only the exit status and up to eight
+recognized exception classes or TS and E error codes with approved paths and line numbers reach
+the author. The worker scans at most 32 KiB of output and discards the raw
+text. Timeouts, Docker errors and unexpected baseline failures stop the run.
+The candidate must still pass every configured check before publication.

@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 290" width="880" height="290" role="img" aria-labelledby="title desc">
+  <title id="title">An offline HexyBot finding on scores.js, line 1</title>
+  <desc id="desc">The numeric-sort rule catches an array of numbers sorted as text. Pass a numeric comparator to keep 2 before 10.</desc>
+  <rect width="880" height="290" rx="18" fill="#070f28"/>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20">
+    <path d="M34 19h14l8 8v17H34z M48 19v9h8" fill="none" stroke="#9fafd2" stroke-linejoin="round" stroke-width="2"/>
+    <text x="72" y="39" fill="#fff9ed" font-weight="bold">scores.js</text>
+    <g fill="#9afac9" font-size="16">
+      <circle cx="688" cy="32" r="5"/>
+      <text x="705" y="38">Offline scan</text>
+    </g>
+    <path d="M0 62h880v55H0z" fill="#103a39"/>
+    <path d="M0 62h5v55H0z" fill="#9afac9"/>
+    <text x="37" y="97" fill="#97bdb6">1</text>
+    <text x="76" y="97" fill="#9afac9">+</text>
+    <text x="110" y="97" fill="#fff9ed"><tspan fill="#c6b6ff">const</tspan> scores = [<tspan fill="#ffda66">2</tspan>, <tspan fill="#ffda66">10</tspan>].<tspan fill="#9afac9">sort</tspan>()</text>
+    <path d="M44 117v34" stroke="#9afac9" stroke-width="2"/>
+    <circle cx="44" cy="175" r="25" fill="#172745"/>
+    <g stroke="#ffce25" stroke-width="3" stroke-linecap="round">
+      <path d="M38 167l-4-6m16 6 4-6"/>
+      <path d="M27 176l8-10h18l8 10-8 11H35z" fill="#ffce25"/>
+    </g>
+    <rect x="32" y="171" width="24" height="11" rx="5.5" fill="#060d24"/>
+    <path d="M40 175v3m8-3v3" stroke="#9afac9" stroke-width="3" stroke-linecap="round"/>
+    <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+      <text x="90" y="165" font-size="24" font-weight="bold" fill="#fff9ed">Numeric array uses lexicographic sorting</text>
+      <rect x="90" y="184" width="92" height="29" rx="14.5" fill="#442f18"/>
+      <text x="136" text-anchor="middle" y="204" font-size="16" font-weight="bold" fill="#ffda66">medium</text>
+      <text x="90" y="254" fill="#dee7fa" font-size="21">Pass a numeric comparator such as <tspan font-family="Menlo, Consolas, monospace" fill="#9afac9">(a, b) =&gt; a - b</tspan>.</text>
+    </g>
+    <text x="196" y="205" fill="#afbedc" font-size="17">numeric-sort</text>
+  </g>
+</svg>

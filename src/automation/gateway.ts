@@ -1,10 +1,25 @@
+import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
+import { codex, vault } from "../codex.ts";
+import { acpEngine } from "../connectors/acp.ts";
+import { claudeCode } from "../connectors/claude-code.ts";
+import type { Recovery } from "../connectors/session.ts";
+import { metered, ordered, withQuota } from "../credentials.ts";
 import { mintAppToken } from "../github/app.ts";
 import { requireValue as ok, positiveId } from "../github/rest.ts";
-import { chat } from "../review.ts";
+import { chat, type Usage } from "../review.ts";
+import { agentRecovery } from "./agent-session.ts";
+import { agentEntry, codexEntry, codexPanel } from "./codex-panel.ts";
+import { dashboard, githubAdmin, operator } from "./dashboard.ts";
+import { acceptDispatch } from "./dispatch.ts";
+import { refreshPlans } from "./linked.ts";
+import { dispatchEngine } from "./model-routing.ts";
+import { type GatewayProfile, tasks } from "./models.ts";
+import { githubLogin } from "./operator-login.ts";
 import type { Policy } from "./policy.ts";
-import type { Queue } from "./queue.ts";
+import type { Job, Queue } from "./queue.ts";
 import { receive, work } from "./service.ts";
+import { accounting } from "./usage.ts";
 
 export async function installationToken(
   p: Policy,
@@ -23,7 +38,11 @@ export async function installationToken(
           ? { contents: "write", pull_requests: "write" }
           : scope === "comment"
             ? { issues: "write" }
-            : { issues: "read", contents: "read" };
+            : {
+                issues: "read",
+                contents: "read",
+                ...(p.mode !== "triage" ? { pull_requests: "read" as const } : {}),
+              };
   return mintAppToken(appId, p.installation, p.repoId, pem, permissions, request);
 }
 
@@ -42,49 +61,196 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
       secret.length >= 32 &&
       secret !== env.HEXYBOT_STATE_SECRET,
   );
-  const makeEngine = (profile: typeof p.routes.triage) => {
-    const key =
-      profile.secret === "HEXYBOT_MODEL_KEY"
-        ? profile.provider === "command-code"
-          ? env.CMD_API_KEY
-          : profile.provider === "openai"
-            ? env.OPENAI_API_KEY
-            : env.HEXYBOT_PI_API_KEY
-        : env[profile.secret];
-    return chat(profile, key ?? "");
+  const origin = env.HEXYBOT_DASHBOARD_ORIGIN;
+  const client = env.HEXYBOT_GITHUB_CLIENT_ID;
+  const clientSecret = env.HEXYBOT_GITHUB_CLIENT_SECRET;
+  if (origin || client || clientSecret)
+    ok(
+      origin &&
+        client &&
+        clientSecret &&
+        !env.HEXYBOT_DASHBOARD_PASSWORD &&
+        ![secret, env.HEXYBOT_STATE_SECRET, env.HEXYBOT_CODEX_SECRET].includes(clientSecret),
+    );
+  const login =
+    origin && client && clientSecret ? githubLogin(p, origin, client, clientSecret) : undefined;
+  const bind = env.HEXYBOT_CONTAINER === "true" ? "0.0.0.0" : "127.0.0.1";
+  ok(bind === "127.0.0.1" || !env.HEXYBOT_DASHBOARD_PASSWORD);
+  const password = login ? randomBytes(32).toString("hex") : env.HEXYBOT_DASHBOARD_PASSWORD;
+  if (password)
+    ok(password.length >= 32 && password !== secret && password !== env.HEXYBOT_STATE_SECRET);
+  const admin = env.HEXYBOT_DASHBOARD_ADMIN === "true";
+  const price = Number(env.HEXYBOT_CALL_MICRO_USD ?? 0);
+  ok(Number.isSafeInteger(price) && price >= 0 && price <= 100000000 && (!admin || password));
+  const record = accounting(q, env.HEXYBOT_TOKEN_RATES);
+  const dependencies = (job?: Job) => {
+    const makeEngine = (profile: GatewayProfile) =>
+      job
+        ? managedEngine(q, job, profile, env)
+        : gatewayEngine(profile, p.tenant, env, undefined, record);
+    const taskEngines = Object.fromEntries(
+      tasks.flatMap((task) => {
+        const profile = p.routes[task];
+        return profile ? [[task, makeEngine(profile)]] : [];
+      }),
+    );
+    const engine = makeEngine(p.routes.triage);
+    const draftEngine = p.mode === "triage" ? undefined : makeEngine(p.routes.draft);
+    return {
+      appId,
+      current,
+      env,
+      notification: env.HEXYBOT_NOTIFY_URL,
+      engine,
+      taskEngines,
+      draftEngine,
+      reviewers: p.draftReviewers?.map(makeEngine),
+      workerEngines: p.draftWorkers?.map(makeEngine),
+      token: (scope: "read" | "comment" | "draft" | "ci" | "dependencies") =>
+        installationToken(p, scope, appId, pem),
+    };
   };
-  const engine = makeEngine(p.routes.triage);
-  const draftEngine = p.mode === "triage" ? undefined : makeEngine(p.routes.draft);
-  const deps = {
-    appId,
-    current,
-    notification: env.HEXYBOT_NOTIFY_URL,
-    engine,
-    draftEngine,
-    workerEngines: p.draftWorkers?.map(makeEngine),
-    token: (scope: "read" | "comment" | "draft" | "ci" | "dependencies") =>
-      installationToken(p, scope, appId, pem),
-  };
-  let active: Promise<void> | undefined,
-    stopping = false;
+  const initial = dependencies();
+  const deps = dependencies;
+  const workers = Number(env.HEXYBOT_WORKERS ?? 1);
+  ok(Number.isSafeInteger(workers) && workers >= 1 && workers <= 4);
+  const active = new Set<Promise<void>>();
+  let stopping = false;
   function drain() {
-    if (active || stopping) return;
-    active = (async () => {
-      while (!stopping && current() && (await work(q, deps))) {
-        /* drain durable work in order */
-      }
-    })()
-      .catch(() => {
-        console.error("HexyBot worker stopped. Check policy and state access.");
-      })
-      .finally(() => {
-        active = undefined;
-      });
+    if (stopping) return;
+    while (active.size < workers) {
+      const worker = (async () => {
+        while (!stopping && current() && (await work(q, deps))) {
+          /* drain durable work in order */
+        }
+      })()
+        .catch(() => {
+          console.error("HexyBot worker stopped. Check policy and state access.");
+        })
+        .finally(() => {
+          active.delete(worker);
+        });
+      active.add(worker);
+    }
   }
+  const accounts = new Map<string, ReturnType<typeof codexEntry>>();
+  if (admin && password) {
+    ok(password !== env.HEXYBOT_CODEX_SECRET);
+    for (const profile of [
+      ...Object.values(p.routes),
+      ...Object.values(p.routing?.fallbacks ?? {}).flat(),
+      ...(p.draftWorkers ?? []),
+      ...(p.draftReviewers ?? []),
+    ]) {
+      if (profile && "agent" in profile) {
+        const id = "agent:" + profile.profile;
+        accounts.set(
+          id,
+          agentEntry(
+            id,
+            profile.provider,
+            profile.model,
+            () => {
+              ok(current());
+              q.reservePanelTest();
+            },
+            gatewayEngine(profile, p.tenant, env),
+          ),
+        );
+        continue;
+      }
+      if (!profile?.credentials || !env.HEXYBOT_CODEX_SECRET) continue;
+      for (const [index, name] of profile.credentials.entries()) {
+        const key = `${profile.provider.replace("oauth/", "")}:${name}`;
+        const label =
+          profile.profile +
+          " · " +
+          name +
+          " · " +
+          (index + 1) +
+          " of " +
+          profile.credentials.length;
+        const entry = accounts.get(key);
+        if (entry) {
+          if (!entry.models?.includes(profile.model)) entry.models?.push(profile.model);
+          if (!entry.label?.split(" / ").includes(label)) entry.label += ` / ${label}`;
+        } else
+          accounts.set(
+            key,
+            codexEntry(
+              key,
+              profile.model,
+              vault(p.tenant, name, env.HEXYBOT_CODEX_SECRET, profile.provider),
+              () => {
+                ok(current());
+                q.reservePanelTest();
+              },
+              [profile.model],
+              label,
+              env,
+            ),
+          );
+      }
+    }
+  }
+  const panel =
+    admin && password ? codexPanel(password, [...accounts.values()], current) : undefined;
   const server = createServer(
     { requestTimeout: 15000, headersTimeout: 10000 },
     async (req, res) => {
-      if (req.method !== "POST" || req.url !== "/github") {
+      const protectedPath = req.url?.startsWith("/operator");
+      const session = login && protectedPath ? await login.authorize(req, res) : undefined;
+      if (login && protectedPath && !session) return;
+      const authorization = session ? githubAdmin : req.headers.authorization;
+      if (panel && req.url === "/operator/codex") return panel.handle(req, res, session);
+      if (password && admin && req.method === "POST" && req.url === "/operator") {
+        try {
+          const host = origin ? new URL(origin).host : `127.0.0.1:${port}`;
+          ok(
+            req.headers.host === host &&
+              req.headers.origin === (origin ?? `http://${host}`) &&
+              req.headers["content-type"] === "application/x-www-form-urlencoded",
+          );
+          const parts: Buffer[] = [];
+          let length = 0;
+          for await (const part of req) {
+            length += part.length;
+            ok(length <= 8192);
+            parts.push(part);
+          }
+          ok(current());
+          operator(
+            q,
+            session?.id ?? password,
+            authorization,
+            new URLSearchParams(Buffer.concat(parts).toString()),
+          );
+          res.writeHead(303, { Location: "/operator", "Cache-Control": "no-store" }).end();
+        } catch {
+          res.writeHead(403).end();
+        }
+        return;
+      }
+      if (password && req.method === "GET" && req.url === "/operator" && current()) {
+        const html = dashboard(q, session?.id ?? password, authorization, {
+          admin,
+          price,
+          codex: !!panel,
+        });
+        res.setHeader("Cache-Control", "no-store");
+        if (!html) res.writeHead(401, { "WWW-Authenticate": 'Basic realm="HexyBot"' }).end();
+        else
+          res
+            .writeHead(200, {
+              "Content-Type": "text/html; charset=utf-8",
+              "Content-Security-Policy":
+                "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            })
+            .end(html);
+        return;
+      }
+      const peer = req.url === "/dispatch" && p.acceptDispatch?.length;
+      if (req.method !== "POST" || (!peer && req.url !== "/github")) {
         res.writeHead(404).end();
         return;
       }
@@ -93,17 +259,28 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
         let length = 0;
         for await (const chunk of req) {
           length += chunk.length;
-          ok(length <= 1048576);
+          ok(length <= (peer ? 2048 : 1048576));
           parts.push(chunk);
         }
         ok(current());
-        receive(
-          q,
-          String(req.headers["x-github-event"]),
-          Buffer.concat(parts),
-          String(req.headers["x-hub-signature-256"]),
-          secret,
-        );
+        if (peer)
+          await acceptDispatch(
+            q,
+            Buffer.concat(parts).toString(),
+            String(req.headers["x-hexybot-signature"]),
+            env,
+            () => initial.token("read"),
+            fetch,
+            current,
+          );
+        else
+          receive(
+            q,
+            String(req.headers["x-github-event"]),
+            Buffer.concat(parts),
+            String(req.headers["x-hub-signature-256"]),
+            secret,
+          );
         res.writeHead(202).end();
         drain();
       } catch {
@@ -113,19 +290,101 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
   );
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(port, "127.0.0.1", resolve);
+    server.listen(port, bind, resolve);
   });
-  console.log(`HexyBot listening on 127.0.0.1:${port}/github`);
+  console.log(`HexyBot listening on ${bind}:${port}/github`);
+  let tracking: Promise<void> | undefined;
+  const refresh = () => {
+    if (!p.linked || tracking || stopping || !current() || q.stopped()) return;
+    tracking = refreshPlans(q, env, fetch, () => !stopping && current())
+      .then(() => {})
+      .catch(() => {
+        console.error("Linked work refresh failed.");
+      })
+      .finally(() => {
+        tracking = undefined;
+      });
+  };
+  const poll = setInterval(refresh, 300000);
+  void refresh();
   const tick = setInterval(drain, 5000);
   drain();
   await new Promise<void>((resolve) => {
     const halt = () => {
       stopping = true;
       clearInterval(tick);
+      clearInterval(poll);
+      panel?.close();
       server.close(() => resolve());
     };
     process.once("SIGINT", halt);
     process.once("SIGTERM", halt);
   });
-  await active;
+  await Promise.all([...active, tracking]);
+}
+
+export function gatewayEngine(
+  profile: GatewayProfile,
+  tenant: string,
+  env: NodeJS.ProcessEnv,
+  recovery?: Recovery,
+  record?: Usage,
+  observe?: (headers: Headers) => void,
+) {
+  if (profile.credentials) {
+    const secret = env.HEXYBOT_CODEX_SECRET;
+    ok(secret && secret !== env.HEXYBOT_STATE_SECRET && secret !== env.HEXYBOT_WEBHOOK_SECRET);
+    return codex(
+      profile.model,
+      profile.credentials.map((name) => vault(tenant, name, secret, profile.provider)),
+      observe,
+      (input, output) => record?.(profile, input, output),
+      env,
+    );
+  }
+  if (profile.provider === "claude-code")
+    return claudeCode(profile.agent, profile.model, profile.profile, env);
+  if ("agent" in profile)
+    return acpEngine(
+      { ...profile.agent, args: ["acp"], model: profile.model, proxyProfile: profile.profile },
+      env,
+      recovery,
+    );
+  const engines = (profile.secrets ?? [profile.secret]).map((name) => {
+    const key =
+      name === "HEXYBOT_MODEL_KEY"
+        ? profile.provider === "command-code"
+          ? env.CMD_API_KEY
+          : profile.provider === "openai"
+            ? env.OPENAI_API_KEY
+            : env.HEXYBOT_PI_API_KEY
+        : env[name];
+    ok(key?.trim() && key);
+    if (observe)
+      return withQuota(
+        (request) => chat(profile, key, request, record, env),
+        fetch,
+        profile.provider,
+        observe,
+      );
+    return metered(profile, (model, request) =>
+      chat({ ...profile, model }, key, request, record, env),
+    );
+  });
+  return ordered(engines);
+}
+
+export function managedEngine(q: Queue, job: Job, profile: GatewayProfile, env: NodeJS.ProcessEnv) {
+  return dispatchEngine(q, job, profile, env, (candidate, observe, record) =>
+    gatewayEngine(
+      candidate,
+      q.p.tenant,
+      env,
+      env.HEXYBOT_ACP_RESUME === "true" && candidate.provider === "acp"
+        ? agentRecovery(q, job, candidate.profile)
+        : undefined,
+      record,
+      observe,
+    ),
+  );
 }

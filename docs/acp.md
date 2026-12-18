@@ -13,9 +13,12 @@ node dist/cli.js review --staged --acp /path/to/trusted.json
 Keep the executable, its dependencies and the profile under operator control.
 The digest checks the executable before each launch. Keep the installation
 read-only to the workload so it cannot change between verification and launch.
-The subprocess starts in a temporary empty directory. It receives only the
-environment variables explicitly named in `envAllowlist`, which defaults to
-empty. Use a dedicated agent identity if authentication is required.
+The subprocess starts in a temporary empty directory. The environment is empty
+by default. Use `envAllowlist` for individual host variables. Set
+`"proxyProfile": "fast"` in the local ACP configuration to map the
+[proxy variables](providers.md#per-provider-proxies) for `HEXYBOT_ACP_FAST_`
+to their standard names. Those values override matching allowlisted names.
+Use a dedicated agent identity if authentication is required.
 
 The client uses [ACP v1 initialization](https://agentclientprotocol.com/protocol/v1/initialization)
 and opens a fresh session with no MCP servers. It sends the review instructions

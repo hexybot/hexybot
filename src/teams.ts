@@ -1,6 +1,7 @@
-import { digest, riskyText, unsafeChar } from "./core.ts";
+import { digest, riskyText, unsafeChar, unsafeGuidance } from "./core.ts";
 import { council } from "./council.ts";
 import { object, requireValue as ok } from "./github/rest.ts";
+import type { Adaptive } from "./planner.ts";
 import { catalog, type Profile, select } from "./profiles.ts";
 import { type Engine, route } from "./review.ts";
 
@@ -10,6 +11,7 @@ export type Plan = {
   mode: "solo" | "council" | "team";
   members: Profile[];
   calls: number;
+  purpose?: string;
 };
 export function setup(env: Record<string, string | undefined>) {
   const profiles = catalog(
@@ -17,7 +19,7 @@ export function setup(env: Record<string, string | undefined>) {
     JSON.parse(env.HEXYBOT_REVIEW_PROFILES || "{}"),
   );
   const settings = object(JSON.parse(env.HEXYBOT_ORCHESTRATION || "{}"));
-  ok(Object.keys(settings).every((k) => ["routes", "teams"].includes(k)));
+  ok(Object.keys(settings).every((k) => ["routes", "teams", "routers"].includes(k)));
   const routes = object(settings.routes ?? {});
   ok(Object.keys(routes).every((k) => ["review", "handle", "draft"].includes(k)));
   const teams = new Map<string, Plan>();
@@ -44,9 +46,71 @@ export function setup(env: Record<string, string | undefined>) {
     const members = [lead, ...workers].map((n) => select(profiles, n));
     teams.set(name, { name, mode: "team", members, calls: members.length + 1 });
   }
-  function resolve(job: Job, explicit?: string): Plan {
+  type Routed = {
+    name: string;
+    mode: "adaptive";
+    members: Profile[];
+    calls: number;
+    router: Adaptive;
+  };
+  const routers = new Map<string, Routed>();
+  const definitions = Object.entries(object(settings.routers ?? {}));
+  ok(definitions.length <= 8);
+  for (const [name, raw] of definitions) {
+    const spec = object(raw);
+    const { mode, planner, choices, maxCalls } = spec;
+    ok(
+      /^[a-z][a-z0-9-]{0,30}$/.test(name) &&
+        name !== "council" &&
+        !teams.has(name) &&
+        !profiles.has(name) &&
+        Object.keys(spec).length === 4 &&
+        (mode === "balanced" || mode === "quality") &&
+        typeof planner === "string" &&
+        typeof maxCalls === "number" &&
+        Number.isInteger(maxCalls) &&
+        maxCalls >= 2 &&
+        maxCalls <= 5 &&
+        Array.isArray(choices) &&
+        choices.length &&
+        choices.length <= 16 &&
+        new Set(choices).size === choices.length,
+    );
+    const lead = select(profiles, planner);
+    const cap = Math.min(maxCalls, mode === "balanced" ? 4 : 5);
+    const plans = choices
+      .map((choice): Plan => {
+        ok(typeof choice === "string");
+        return (
+          teams.get(choice) ?? {
+            name: choice,
+            mode: "solo",
+            members: [select(profiles, choice)],
+            calls: 1,
+          }
+        );
+      })
+      .filter((p) => p.calls + 1 <= cap);
+    ok(plans.length);
+    const members = [...new Set([lead, ...plans.flatMap((p) => p.members)])];
+    routers.set(name, {
+      name,
+      mode: "adaptive",
+      members,
+      calls: 1 + Math.max(...plans.map((p) => p.calls)),
+      router: { mode, planner: lead, plans },
+    });
+  }
+  function resolve(job: "draft", explicit?: string): Plan;
+  function resolve(job: "handle" | "review", explicit?: string): Plan | Routed;
+  function resolve(job: Job, explicit?: string): Plan | Routed {
     const name = explicit ?? routes[job] ?? "default";
     ok(typeof name === "string");
+    const adaptive = routers.get(name);
+    if (adaptive) {
+      ok(job !== "draft");
+      return adaptive;
+    }
     const group = teams.get(name);
     if (group) {
       ok(job !== "draft" || group.mode === "team");
@@ -55,10 +119,12 @@ export function setup(env: Record<string, string | undefined>) {
     ok(job !== "draft" || routes.draft === undefined);
     return { name, mode: "solo", members: [select(profiles, name)], calls: 1 };
   }
-  for (const name of ["review", "handle", "draft"] as const) resolve(name);
+  resolve("review");
+  resolve("handle");
+  const draft = routes.draft === undefined ? undefined : resolve("draft");
   return {
     resolve,
-    draft: routes.draft === undefined ? undefined : resolve("draft"),
+    draft,
     teams: [...teams.values()],
   };
 }
@@ -68,7 +134,8 @@ function note(s: unknown) {
       s.trim() &&
       s.length <= 1200 &&
       !unsafeChar.test(s) &&
-      !riskyText.test(s),
+      !riskyText.test(s) &&
+      !unsafeGuidance(s),
   );
   return s;
 }
@@ -82,10 +149,10 @@ export type TeamSteps = {
   read: (slot: number, key: string) => string | undefined;
   save: (slot: number, key: string, value: string) => void;
 };
-export function teamEngine(
-  members: Profile[],
-  factory: (member: Profile) => Engine,
-  job: "review" | "draft" = "review",
+export function teamEngine<T>(
+  members: T[],
+  factory: (member: T) => Engine,
+  job: "review" | "draft" | "advice" = "review",
   steps?: TeamSteps,
 ): Engine {
   ok(members.length >= 2 && members.length <= 3);
@@ -96,9 +163,11 @@ export function teamEngine(
   return async (system, data, signal) => {
     signal.throwIfAborted();
     const task =
-      job === "draft"
-        ? "Suggest a minimal implementation and tests for the supplied goal."
-        : "Review the supplied diff for concrete regressions.";
+      job === "advice"
+        ? "Analyze the supplied task and suggest evidence-based guidance."
+        : job === "draft"
+          ? "Suggest a minimal implementation and tests for the supplied goal."
+          : "Review the supplied diff for concrete regressions.";
     const planPrompt = `${guard} ${task} Plan exactly ${workers.length} distinct specialist assignments. Return only JSON {"assignments":["one assignment per worker"]}.`;
     const workerPrompt = `${guard} ${task} Evaluate the assigned aspect and return only JSON {"note":"evidence and recommendation"}.`;
     const key = digest(["team-v1", members, job, system, data, planPrompt, workerPrompt]);

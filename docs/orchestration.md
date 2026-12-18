@@ -14,7 +14,7 @@ The default review uses the repository’s `HEXYBOT_PROVIDER` and `HEXYBOT_MODEL
 }
 ```
 
-Create each named secret in Actions. The supplied workflow explicitly allows the default key and suffixes `_DEEP`, `_FAST` and `_SECONDARY`. For another name extend both static selectors in the reason job. Unknown names receive no credential. A maintainer can post `/hexybot review deep` to request that profile on an eligible PR. HexyBot checks authorization before handing off to the job that receives the selected key. An unknown profile fails before inference. The default remains a single model call.
+Create each named review secret in the protected [`hexybot-reason` environment](review.md#protect-review-credentials). The supplied workflow explicitly allows the default key and suffixes `_DEEP`, `_FAST` and `_SECONDARY`. For another name extend both static selectors in the reason job. Unknown names receive no credential. A maintainer can post `/hexybot review deep` to request that profile on an eligible PR. HexyBot checks authorization before handing off to the job that receives the selected key. An unknown profile fails before inference. The default remains a single model call.
 
 For the [GitHub App](gateway.md), put the same named entries under `profiles` in the policy. Set `"routes": {"triage": "default", "draft": "deep"}` to choose a profile for each stage. Inject named keys as environment variables with their configured names. Default App profiles still read `CMD_API_KEY` or `OPENAI_API_KEY`. Profile changes that affect active routes change the policy revision.
 
@@ -161,7 +161,7 @@ review profiles use their named Actions secrets. Hosted drafts use the separate
 `HEXYBOT_DRAFT_MODEL_KEY`. Each call uses the selected key and static chat model.
 This API-key path covers Anthropic, Google, OpenRouter, DeepSeek, Z.AI and the
 other integrations listed in the [installation schema](../schema/installation.json).
-Codex device login remains a separate local option. Providers that need ambient
+See [gateway providers](providers.md) for Codex device login, ordered API keys and ACP routing. Providers that need ambient
 cloud credentials, local accounts or runtime model discovery require a separate
 integration. Exact available models come from the pinned SDK catalog.
 
@@ -215,3 +215,82 @@ before authorization may leave no entry. Automatic bug intake, review
 comments and review follow-ups do not restore draft checkpoints. A provider
 interrupted mid-response repeats that call. This does not save chain of
 thought or resume a provider's private session.
+
+## Linked work across repositories
+
+**Partially implemented.** See the [gateway guide](gateway.md#track-linked-issues-and-stacked-prs) for current tracking, gate and issue creation commands. The coordinator below would keep one issue open while
+several repositories, issues and PRs move independently. Start with tracking
+existing work. Enable issue creation and draft dispatch separately.
+
+### Example from API to React
+
+A React ticket asks for a new delivery estimate. The API lacks the field.
+
+1. Look for an existing API prerequisite in the allowed project. Show the
+   owner a candidate match or a proposed issue with acceptance criteria,
+   target repository and proposed relationship. A maintainer can also
+   attach an existing human-owned PR and choose tracking only.
+2. Once authorized, create the API issue if needed and record that it blocks
+   the React ticket. Publish reciprocal links only where both audiences may
+   see them. Keep restricted relationships in the private coordinator.
+   If linking fails after creation, reconcile the recorded issue before
+   retrying. Pause if the outcome of creation is uncertain.
+3. Draft the additive API change and its contract test first. The React
+   work can prepare fixtures in parallel if authorized. Require the merged
+   API contract before starting dependent implementation by default.
+   If rollout order matters, require a trusted deployment receipt for the
+   target environment before releasing the UI.
+4. Within React, stack a UI PR on a client-types PR. Across repositories,
+   exchange a versioned contract with a verified digest. Each repository
+   uses its own branches, credentials, approvals and checks.
+5. Follow all three PRs through review, CI, new commits and merge. After
+   the types PR merges, retarget the UI PR under repository policy and
+   verify against the actual merged base, including after a squash.
+   Run the agreed API and UI acceptance case before reporting completion.
+   Leave issue closure to the owner unless separately authorized.
+
+An example progress update for an authorized private audience follows.
+
+> API merged. Client types passed CI and await review. UI is blocked on
+> client types. Next action is a review from the React owner.
+
+### Scheduling and recovery
+
+- Keep a private plan per tenant with a root ticket, revision and explicit
+  repository allowlist. Each step records its installation, repository ID,
+  ticket revision, base, PRs, current heads, owner and required evidence.
+  Recheck access in every repository. A shared organization or ticket link
+  confers no access. Never pass another repository's checkout to a worker.
+- Distinguish informational links from blocking dependencies. Require all
+  incoming gates before dispatch. Allow independent branches to proceed
+  within shared budgets. Reject cycles, duplicate steps and plans over
+  configured limits for depth, issues, PRs or cost before writing.
+- If a new prerequisite emerges mid-task, pause affected work, show the
+  revised plan and obtain approval for expanded scope. Reuse a shared
+  prerequisite across consumers. Cancelling one consumer must leave the
+  others and any published work intact.
+- Persist each intent before an external write. Use a stable key per plan,
+  step and effect. Reconcile webhooks against live state on receipt and
+  after downtime. Ignore stale check results. Invalidate dependent evidence
+  on force-push, base change, contract change or revert. Recheck approvals
+  and permissions before resuming. A closed unmerged PR or inaccessible
+  prerequisite blocks dependent work pending an owner decision.
+- Report partial completion explicitly. A failed release after an API merge
+  needs a recovery decision. Never roll back another repository implicitly.
+  Reopen the plan for review if previously accepted evidence is withdrawn.
+
+### Other cases to exercise
+
+- **Shared SDK upgrade** — One library release unblocks web and mobile
+  independently. A failed mobile build keeps the parent open.
+- **Breaking schema migration** — Expand the schema, migrate readers and
+  writers, verify adoption, then remove the old field in a separate change.
+- **Design-only change** — Resolve the approved Figma node, verify the
+  rendered states and request design feedback without enabling cloud tools.
+- **Incident investigation** — Correlate a Worker deployment with a bounded
+  diagnostic summary. Stop at a private report unless a fix is authorized.
+- **Duplicate reports and backports** — Link several reports to one fix,
+  track required release branches separately and suppress duplicate drafts.
+
+See [tool selection and feedback](integrations.md#task-context-selection)
+for how the coordinator would request context and report progress.

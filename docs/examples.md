@@ -1,6 +1,6 @@
 # Automation cookbook
 
-These are proposed HexyBot workflows. The blocks describe the intended installer inputs and are not runnable GitHub Actions YAML. The [runner guide](runners.md) covers the development workflow that works today.
+These examples illustrate proposed workflows. The JSON describes a future installer. For current templates and their setup instructions, use the [GitHub workflow directory](README.md#set-up-github). For the self-hosted App, start with the [gateway policy](gateway.md#connect-a-repository).
 
 ## 1. A bug report becomes a tested draft while the maintainer is away
 

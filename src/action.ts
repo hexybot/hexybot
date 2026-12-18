@@ -1,9 +1,12 @@
 import { appendFileSync, readFileSync } from "node:fs";
+import { digest } from "./core.ts";
 import { mintAppToken, revokeAppToken } from "./github/app.ts";
+import { authority, canReview } from "./github/authority.ts";
 import { acknowledge } from "./github/reactions.ts";
 import { GitHubStatusError, object } from "./github/rest.ts";
 import { GitHub } from "./github.ts";
 import { hostedTriage } from "./hosted.ts";
+import { guided } from "./learning.ts";
 import { offline } from "./offline.ts";
 import { phase } from "./phases.ts";
 import { reviewName } from "./profiles.ts";
@@ -46,7 +49,15 @@ async function main() {
     console.log(summary);
     return;
   }
-  if (required("GITHUB_EVENT_NAME") !== "issue_comment" || required("GITHUB_RUN_ATTEMPT") !== "1")
+  const automatic = required("GITHUB_EVENT_NAME") === "pull_request_target";
+  if (
+    (automatic
+      ? step === "triage" ||
+        !["all", "ready"].includes(process.env.HEXYBOT_AUTO_REVIEW ?? "") ||
+        (event.action === "synchronize" && process.env.HEXYBOT_AUTO_REVIEW !== "all")
+      : required("GITHUB_EVENT_NAME") !== "issue_comment") ||
+    required("GITHUB_RUN_ATTEMPT") !== "1"
+  )
     throw new Error();
   if (step === "triage") {
     let appToken: string | undefined;
@@ -96,7 +107,7 @@ async function main() {
     }
     return;
   }
-  const body = object(event.comment).body;
+  const body = automatic ? "@hexybot review" : object(event.comment).body;
   const profile = reviewName(body);
   const plan = setup({
     ...process.env,
@@ -115,9 +126,34 @@ async function main() {
   if (inlineBotId !== undefined && (!Number.isSafeInteger(inlineBotId) || inlineBotId <= 0))
     throw new Error();
   const ctx = {
+    access: async (pull: Record<string, unknown>) => {
+      const repoId = Number(required("GITHUB_REPOSITORY_ID"));
+      const ownerId = Number(required("GITHUB_REPOSITORY_OWNER_ID"));
+      if (
+        event.repository.id !== repoId ||
+        event.repository.owner.id !== ownerId ||
+        object(pull.base).sha !== required("GITHUB_SHA") ||
+        required("GITHUB_REF") !== `refs/heads/${event.repository.default_branch}` ||
+        required("GITHUB_WORKFLOW_SHA") !== required("GITHUB_SHA")
+      )
+        throw Error("Stale review workflow.");
+      const access = await authority(
+        {
+          repo: required("GITHUB_REPOSITORY"),
+          repoId,
+          ownerId,
+          bot: Number(process.env.HEXYBOT_BOT_ID || 0),
+        },
+        process.env.HEXYBOT_ORG_READ_TOKEN ?? "",
+        JSON.parse(process.env.HEXYBOT_DISABLE || "[]"),
+      );
+      if (!canReview(pull, access)) throw Error("Outside configured review scope.");
+      return digest(access);
+    },
     inlineBotId,
     profile,
-    handle: object(event.comment).body === "@hexybot handle",
+    automatic,
+    handle: body === "@hexybot handle",
     repo: required("GITHUB_REPOSITORY"),
     actor: required("GITHUB_ACTOR"),
     triggeringActor: required("GITHUB_TRIGGERING_ACTOR"),
@@ -127,7 +163,8 @@ async function main() {
   const run = {
     ctx,
     config,
-    members,
+    members: plan.mode === "adaptive" ? undefined : members,
+    router: plan.mode === "adaptive" ? plan.router : undefined,
     team: plan.mode === "team" ? plan.name : undefined,
     id: required("GITHUB_RUN_ID"),
   };
@@ -138,11 +175,22 @@ async function main() {
         data,
         signal,
       );
+    const feedback = process.env.HEXYBOT_REVIEW_LEARNING;
+    const apply = (base: import("./review.ts").Engine) =>
+      feedback
+        ? guided(
+            base,
+            JSON.parse(feedback),
+            Number(required("GITHUB_REPOSITORY_OWNER_ID")),
+            Number(required("GITHUB_REPOSITORY_ID")),
+          )
+        : base;
     const report = await phase({
       ...run,
       step,
-      engine,
-      worker: (member) => chat(member, required(member.secret)),
+      engine: apply(engine),
+      available: (member) => !!process.env[member.secret]?.trim(),
+      worker: (member) => apply(chat(member, required(member.secret))),
       packet: required("INPUT_PACKET"),
     });
     appendFileSync(required("GITHUB_OUTPUT"), `report=${report}\n`);

@@ -9,11 +9,28 @@ const number = Number(
     event.pull_request?.number ??
     event.workflow_run?.pull_requests?.[0]?.number,
 );
+const rules = JSON.parse(env.HEXYBOT_FOLLOW ?? "");
+const automatic = ["pull_request_review", "pull_request_review_comment", "workflow_run"].includes(
+  env.GITHUB_EVENT_NAME ?? "",
+);
+const scope = automatic
+  ? {
+      repoId: Number(env.GITHUB_REPOSITORY_ID),
+      branch: event.repository.default_branch,
+      sha: event.pull_request?.head.sha ?? event.workflow_run?.pull_requests?.[0]?.head.sha,
+      author: rules.author,
+      tracked: rules.tracked,
+    }
+  : undefined;
+if (scope && rules.repoId !== scope.repoId)
+  throw Error("Follow policy is for a different repository.");
 const result = await follow(
   env.GITHUB_REPOSITORY ?? "",
   number,
   env.GH_TOKEN ?? "",
-  JSON.parse(env.HEXYBOT_FOLLOW ?? ""),
+  rules,
+  fetch,
+  scope,
 );
 appendFileSync(
   env.GITHUB_STEP_SUMMARY ?? "",

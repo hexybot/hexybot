@@ -1,0 +1,3 @@
+* text=auto eol=lf
+*.png binary
+/dist/action/** linguist-generated=true

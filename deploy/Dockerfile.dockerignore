@@ -1,0 +1,11 @@
+**
+!src/
+!src/relay.ts
+!src/transient.ts
+!src/connectors/
+!src/connectors/http.ts
+!src/github/
+!src/github/app.ts
+!src/github/rest.ts
+!scripts/
+!scripts/relay.ts

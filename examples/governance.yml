@@ -19,7 +19,11 @@ permissions: {}
 concurrency: governance-${{ inputs.operation }}-${{ inputs.sha }}
 jobs:
   review:
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && vars.HEXYBOT_GOVERNANCE != '' && inputs.operation == 'review'
+    if: >-
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && vars.HEXYBOT_GOVERNANCE != '' && inputs.operation == 'review'
     environment: hexybot-review
     runs-on: ubuntu-latest
     timeout-minutes: 4
@@ -31,7 +35,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: 9f528db9a3aaab1e4064d2fa4bf827831107367b
+          ref: 7ef8f4214658448d42e2c0a4a91bc0dc2f647671
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -43,7 +47,11 @@ jobs:
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
   release:
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && vars.HEXYBOT_GOVERNANCE != '' && inputs.operation == 'release'
+    if: >-
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && vars.HEXYBOT_GOVERNANCE != '' && inputs.operation == 'release'
     environment: hexybot-release
     runs-on: ubuntu-latest
     timeout-minutes: 4
@@ -55,7 +63,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: 9f528db9a3aaab1e4064d2fa4bf827831107367b
+          ref: 7ef8f4214658448d42e2c0a4a91bc0dc2f647671
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:

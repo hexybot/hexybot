@@ -1,7 +1,16 @@
 import { digest, riskyText, unsafeChar } from "../core.ts";
 import { object, requireValue as ok, positiveId } from "../github/rest.ts";
-import { catalog, select } from "../profiles.ts";
-import { route } from "../review.ts";
+import { select } from "../profiles.ts";
+import { routingPolicy } from "./capacity.ts";
+import { codeFix } from "./code-fix.ts";
+import { profiles as diagnosticProfiles } from "./context.ts";
+import { incoming } from "./dispatch.ts";
+import { knowledgeConfig } from "./knowledge.ts";
+import { linkedConfig } from "./linked.ts";
+import { type GatewayProfile, gatewayModels, isTask, type Task } from "./models.ts";
+import { destinations } from "./notifications.ts";
+import { securityPaths, securityRule } from "./security-updates.ts";
+import { workflowFor } from "./workflows.ts";
 
 function texts(input: unknown): string[] {
   ok(
@@ -29,16 +38,38 @@ export function policy(input: unknown) {
     "maxCalls",
     "enabled",
     "profiles",
+    "routing",
     "draftWorkers",
+    "draftReviewers",
     "routes",
     "provider",
+    "credentials",
+    "secrets",
+    "backupModel",
+    "agent",
     "model",
     "paths",
+    "createPaths",
+    "deletePaths",
+    "repairBaseline",
+    "revisions",
+    "explore",
+    "buildRepair",
+    "securityUpdate",
+    "codeFix",
+    "knowledge",
+    "contextPaths",
+    "workflows",
     "check",
     "image",
+    "githubIssues",
     "publicIntake",
     "autoLabel",
     "notify",
+    "linked",
+    "acceptDispatch",
+    "notifications",
+    "diagnostics",
     "maxAttempts",
     "perReporter",
     "codeOwners",
@@ -55,6 +86,7 @@ export function policy(input: unknown) {
     enabled,
     provider = "command-code",
     model,
+    githubIssues = true,
     publicIntake = false,
     notify = "none",
     autoLabel = "",
@@ -81,6 +113,7 @@ export function policy(input: unknown) {
   );
   ok(
     typeof enabled === "boolean" &&
+      typeof githubIssues === "boolean" &&
       typeof publicIntake === "boolean" &&
       typeof codeOwners === "boolean",
   );
@@ -89,13 +122,64 @@ export function policy(input: unknown) {
   const paths = texts(c.paths ?? []),
     check = texts(c.check ?? []);
   ok(
-    paths.length <= 8 &&
+    paths.length <= (mode === "approval" ? 20 : 8) &&
       new Set(paths).size === paths.length &&
       paths.every(
         (p) => /^[\w-][\w./-]*$/.test(p) && !p.split("/").some((s) => !s || s.startsWith(".")),
       ),
   );
   ok(typeof image === "string" && typeof autoLabel === "string");
+  const contextPaths = texts(c.contextPaths ?? []);
+  ok(
+    contextPaths.length <= 8 &&
+      new Set(contextPaths).size === contextPaths.length &&
+      contextPaths.every(
+        (path) =>
+          /^[\w-][\w./-]*$/.test(path) &&
+          !path
+            .replace(/\/$/, "")
+            .split("/")
+            .some((part) => !part || part.startsWith(".")),
+      ),
+  );
+  const revisions = c.revisions ?? 0;
+  ok(
+    typeof revisions === "number" &&
+      Number.isSafeInteger(revisions) &&
+      revisions >= 0 &&
+      revisions <= 2 &&
+      (!revisions || (mode === "approval" && !c.draftWorkers && maxCalls > revisions)),
+  );
+  const explore = c.explore ?? 0,
+    buildRepair = c.buildRepair ?? false;
+  ok(
+    typeof explore === "number" &&
+      Number.isSafeInteger(explore) &&
+      explore >= 0 &&
+      explore <= 4 &&
+      (!explore ||
+        (mode === "approval" &&
+          contextPaths.length &&
+          !c.draftWorkers &&
+          maxCalls >= 1 + explore + revisions)),
+  );
+  ok(typeof buildRepair === "boolean" && (!buildRepair || revisions > 0));
+  const createPaths = texts(c.createPaths ?? []);
+  const deletePaths = texts(c.deletePaths ?? []);
+  ok(
+    !deletePaths.length ||
+      (mode === "approval" &&
+        new Set(deletePaths).size === deletePaths.length &&
+        deletePaths.every((path) => paths.includes(path) && !createPaths.includes(path))),
+  );
+  const repairBaseline = c.repairBaseline ?? false;
+  ok(
+    typeof repairBaseline === "boolean" &&
+      (!repairBaseline || mode === "approval") &&
+      (!createPaths.length || mode === "approval") &&
+      new Set(createPaths).size === createPaths.length &&
+      createPaths.every((p) => paths.includes(p)),
+  );
   if (codeOwners) ok(paths.length);
   if (mode !== "triage")
     ok(paths.length && check.length && /^[a-z0-9][\w./:-]*@sha256:[a-f0-9]{64}$/.test(image));
@@ -115,11 +199,33 @@ export function policy(input: unknown) {
     );
     upstream = { repo: u.repo, base: u.base, head: u.head };
   }
-  const base = route(provider, model);
-  const profiles = catalog(base, c.profiles);
+  const { base, profiles } = gatewayModels(provider, model, c);
   const routes = object(c.routes === undefined ? {} : c.routes);
-  ok(Object.keys(routes).every((name) => ["triage", "draft"].includes(name)));
+  ok(Object.keys(routes).every((name) => ["triage", "draft"].includes(name) || isTask(name)));
+  ok(c.notifications === undefined || notify === "none");
+  const knowledge = c.knowledge === undefined ? undefined : knowledgeConfig(c.knowledge);
+  if (knowledge?.references.some((r) => r.ownerId))
+    ok(!publicIntake && mode !== "automatic" && !c.acceptDispatch);
+  const fix = c.codeFix === undefined ? undefined : codeFix(c.codeFix);
+  if (fix) ok(c.securityUpdate === undefined && paths.includes(fix.path));
+  if (c.securityUpdate !== undefined || fix)
+    ok(
+      mode === "approval" &&
+        (fix ||
+          securityPaths(securityRule(c.securityUpdate)).every((path) => paths.includes(path))) &&
+        !publicIntake &&
+        !c.draftWorkers &&
+        !c.draftReviewers &&
+        !c.linked &&
+        !c.acceptDispatch,
+    );
   const result = {
+    ...(fix ? { codeFix: fix } : {}),
+    ...(c.securityUpdate !== undefined ? { securityUpdate: securityRule(c.securityUpdate) } : {}),
+    ...(c.notifications !== undefined ? { notifications: destinations(c.notifications) } : {}),
+    ...(c.linked !== undefined ? { linked: linkedConfig(c.linked, repoId) } : {}),
+    ...(c.acceptDispatch !== undefined ? { acceptDispatch: incoming(c.acceptDispatch) } : {}),
+    ...(c.diagnostics !== undefined ? { diagnostics: diagnosticProfiles(c.diagnostics) } : {}),
     upstream,
     repo,
     repoId,
@@ -129,9 +235,22 @@ export function policy(input: unknown) {
     maxCalls,
     enabled,
     route: base,
+    ...(c.routing === undefined ? {} : { routing: routingPolicy(c.routing, profiles) }),
     paths,
+    ...(knowledge ? { knowledge } : {}),
+    ...(contextPaths.length ? { contextPaths } : {}),
+    ...(explore ? { explore } : {}),
+    ...(buildRepair ? { buildRepair } : {}),
+    ...(revisions ? { revisions } : {}),
+    ...(deletePaths.length ? { deletePaths } : {}),
+    ...(createPaths.length ? { createPaths } : {}),
+    ...(repairBaseline ? { repairBaseline } : {}),
+    ...(c.workflows !== undefined
+      ? { workflow: workflowFor(c.workflows, paths, contextPaths) }
+      : {}),
     check,
     image,
+    ...(githubIssues ? {} : { githubIssues: false }),
     publicIntake,
     autoLabel,
     notify,
@@ -139,7 +258,11 @@ export function policy(input: unknown) {
     perReporter,
     codeOwners,
   };
+  const overrides: Partial<Record<Task, GatewayProfile>> = {};
+  for (const [task, name] of Object.entries(routes))
+    if (isTask(task)) overrides[task] = select(profiles, name);
   const selected = {
+    ...overrides,
     triage: select(profiles, routes.triage),
     draft: select(profiles, routes.draft),
   };
@@ -154,16 +277,32 @@ export function policy(input: unknown) {
         new Set([...names, selected.draft.profile]).size === names.length + 1,
     );
   const draftWorkers = names?.map((name: unknown) => select(profiles, name));
+  const reviewers = c.draftReviewers;
+  if (reviewers !== undefined)
+    ok(
+      mode === "approval" &&
+        !draftWorkers &&
+        Array.isArray(reviewers) &&
+        [2, 3].includes(reviewers.length) &&
+        new Set([...reviewers, selected.draft.profile]).size === reviewers.length + 1 &&
+        maxCalls >= explore + (1 + revisions) * (1 + reviewers.length),
+    );
+  const draftReviewers = reviewers?.map((name: unknown) => select(profiles, name));
   const revision = digest(
-    draftWorkers
-      ? { ...result, routes: selected, draftWorkers }
-      : selected.triage.profile === "default" && selected.draft.profile === "default"
-        ? result
-        : { ...result, routes: selected },
+    draftReviewers
+      ? { ...result, routes: selected, draftReviewers }
+      : draftWorkers
+        ? { ...result, routes: selected, draftWorkers }
+        : !Object.keys(overrides).length &&
+            selected.triage.profile === "default" &&
+            selected.draft.profile === "default"
+          ? result
+          : { ...result, routes: selected },
   );
   return {
     ...result,
     draftWorkers,
+    draftReviewers,
     routes: selected,
     tenant: `${installation}/${repoId}`,
     revision,

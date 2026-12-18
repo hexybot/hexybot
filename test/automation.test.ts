@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { policy } from "../src/automation/policy.ts";
 import { Queue } from "../src/automation/queue.ts";
+import { gitHash } from "../src/drafts/tree.ts";
 
 const config = {
   repo: "org/repo",
@@ -73,13 +74,43 @@ function setup(
   mode = "approval",
   codeOwners = false,
   team = false,
+  routed = false,
+  context = false,
+  security = false,
+  scanner = false,
 ) {
   const p = policy({
     ...config,
     mode,
-    publicIntake: true,
+    publicIntake: !security,
+    ...(scanner
+      ? {
+          codeFix: {
+            alert: 42,
+            base: "a".repeat(40),
+            tool: "Example",
+            rule: "safe-mode",
+            path: "src/math.js",
+            line: 1,
+            from: "const safe = false;",
+            to: "const safe = true;",
+          },
+        }
+      : security
+        ? {
+            securityUpdate: {
+              alert: 42,
+              base: "a".repeat(40),
+              name: "fixture",
+              from: "1.0.0",
+              to: "1.0.1",
+            },
+          }
+        : {}),
+    ...(context ? { contextPaths: ["src/math.js"] } : {}),
     codeOwners,
     maxCalls: team ? 5 : 3,
+    ...(routed ? { routes: { fix: "default" } } : {}),
     ...(team
       ? {
           draftWorkers: ["edge"],
@@ -88,7 +119,7 @@ function setup(
           },
         }
       : {}),
-    paths: ["src/math.js"],
+    paths: security && !scanner ? ["package.json"] : ["src/math.js"],
     image: `node@sha256:${"a".repeat(64)}`,
     check: ["node", "--test"],
     notify: "webhook",
@@ -102,6 +133,7 @@ function setup(
   });
   const user = { id: 14, login: "maintainer", type: "User" };
   const issue = {
+    assignees: [] as { id: number }[],
     id: 99,
     number: 5,
     title: "Handle missing value",
@@ -110,7 +142,7 @@ function setup(
     labels: [{ name: "small" }],
     user,
   };
-  const repository = { id: 7, full_name: "org/repo", default_branch: "main" };
+  const repository = { private: security, id: 7, full_name: "org/repo", default_branch: "main" };
   const comment = {
     id: 123,
     user,
@@ -139,12 +171,34 @@ function setup(
     permission: "admin",
     answer: "accept",
     changed: false,
+    alertOpen: true,
+    prHead: "a".repeat(40),
+    fork: false,
     notifyOk: true,
     owners: "* @maintainer",
     message: "Add a missing value test.",
   };
   const request: typeof fetch = async (url, init) => {
     const path = String(url).replace("https://api.github.com/repos/org/repo", "");
+    if (path === "/issues/5/events?per_page=100") return Response.json([]);
+    if (path === "https://api.github.com/graphql")
+      return Response.json({
+        data: {
+          repository: {
+            databaseId: 7,
+            issue: {
+              number: 5,
+              closedByPullRequestsReferences: { pageInfo: { hasNextPage: false }, nodes: [] },
+            },
+          },
+        },
+      });
+    if (path === "/branches?per_page=100" || path === "/pulls?state=open&per_page=100")
+      return Response.json([]);
+    if (path === "/issues/5/labels") {
+      issue.labels.push({ name: "hexybot:watch" });
+      return Response.json(issue.labels);
+    }
     if (path === "https://notify.example/") {
       calls.notices.push(String(init?.body));
       return new Response("ok", { status: calls.notifyOk ? 200 : 400 });
@@ -153,8 +207,15 @@ function setup(
       calls.messages.push(JSON.parse(String(init.body)).body);
       return Response.json({ id: 7 }, { status: 201 });
     }
+    const bytes = Buffer.from("function add(a,b){return a+b}");
+    const sha = gitHash("blob", bytes);
     const routes: Record<string, unknown> = {
       "": repository,
+      [`/git/trees/${(calls.changed ? "b" : "a").repeat(40)}?recursive=1`]: {
+        truncated: false,
+        tree: [{ path: "src/math.js", type: "blob", sha, mode: "100644", size: bytes.length }],
+      },
+      [`/git/blobs/${sha}`]: { sha, encoding: "base64", content: bytes.toString("base64") },
       [`/contents/.github/CODEOWNERS?ref=${"a".repeat(40)}`]: {
         type: "file",
         encoding: "base64",
@@ -162,6 +223,37 @@ function setup(
       },
       "/commits/main": { sha: (calls.changed ? "b" : "a").repeat(40) },
       "/issues/5": issue,
+      "/code-scanning/alerts/42": {
+        number: 42,
+        state: calls.alertOpen ? "open" : "fixed",
+        tool: { name: "Example" },
+        rule: { id: "safe-mode" },
+        most_recent_instance: {
+          state: "open",
+          commit_sha: "a".repeat(40),
+          ref: "refs/heads/main",
+          location: { path: "src/math.js", start_line: 1 },
+        },
+      },
+      "/dependabot/alerts/42": {
+        number: 42,
+        state: calls.alertOpen ? "open" : "fixed",
+        dependency: {
+          relationship: "direct",
+          manifest_path: "package.json",
+          package: { ecosystem: "npm", name: "fixture" },
+        },
+        security_vulnerability: {
+          package: { ecosystem: "npm", name: "fixture" },
+          first_patched_version: { identifier: "1.0.1" },
+        },
+      },
+      "/pulls/5": {
+        number: 5,
+        state: "open",
+        head: { repo: { id: calls.fork ? 88 : 7 }, sha: calls.prHead },
+        base: { repo: { id: 7 }, ref: "main", sha: "a".repeat(40) },
+      },
       "/actions/runs?per_page=100": {
         workflow_runs: [{ id: 555, name: "Build", conclusion: "failure" }],
       },
@@ -176,8 +268,39 @@ function setup(
     work(q, {
       request,
       appId: 11,
+      env: { HEXYBOT_SCANNING_READ: "mock-reader", HEXYBOT_DEPENDABOT_READ: "synthetic" },
       token: async () => "synthetic",
-      engine: async () => JSON.stringify({ recommendation: calls.answer, message: calls.message }),
+      engine: async (system, data) => {
+        assert.match(
+          system,
+          context && !system.includes("recommendation")
+            ? /Answer directly/
+            : /one focused question/,
+        );
+        if (context && !system.includes("recommendation")) {
+          calls.goal = data;
+          return JSON.stringify({ message: calls.message });
+        }
+        return JSON.stringify({ recommendation: calls.answer, message: calls.message });
+      },
+      ...(routed
+        ? {
+            taskEngines: {
+              fix: async (
+                _system: string,
+                _data: string,
+                _signal: AbortSignal,
+                reserve?: () => Promise<void>,
+              ) => {
+                await reserve?.();
+                return JSON.stringify({
+                  recommendation: "accept",
+                  message: "Selected fix profile",
+                });
+              },
+            },
+          }
+        : {}),
       notification: "https://notify.example/",
       ...(team
         ? {
@@ -195,7 +318,15 @@ function setup(
       },
     });
   const drain = async () => {
-    for (let n = 0; n < 12; n++) if (!(await run())) return;
+    for (let n = 0; n < 12; n++) {
+      if (!(await run())) return;
+      // Advance an automatic draft through the initial grace interval.
+      q.db
+        .prepare(
+          "UPDATE work SET created=created-900000 WHERE kind='draft' AND status='queued' AND until=0",
+        )
+        .run();
+    }
     assert.fail("queue never emptied");
   };
   return { q, send, calls, issue, comment, drain, run };
@@ -451,7 +582,9 @@ test("transient failure uses delayed retry, respects attempt limit and preserves
   const job = q.claim();
   assert.ok(job);
   q.save(job, "hash", "candidate");
-  q.transient(job);
+  const reset = Date.now() + 120000;
+  q.transient(job, reset);
+  assert.equal(q.db.prepare("SELECT until FROM work WHERE id=?").get(id)?.until, reset);
   assert.equal(q.claim(), undefined);
   assert.equal(q.get(id)?.status, "queued");
   q.db.prepare("UPDATE work SET until=0 WHERE id=?").run(id);
@@ -542,4 +675,378 @@ test("gateway team dispatch accounts for planner, worker and final lead separate
   assert.equal(calls.drafts, 1);
   assert.equal(q.cost(), 4);
   assert.equal(q.db.prepare("SELECT count(*) n FROM team_steps").get()?.n, 0);
+});
+test("tenant health and retention preserve replay guards and unrelated payloads", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hexy-retention-"));
+  const open = (repoId: number) =>
+    new Queue(join(dir, "state.sqlite"), policy({ ...config, repoId }), "x".repeat(40));
+  const q = open(7),
+    other = open(8);
+  try {
+    const complete = (queue: Queue) => {
+      const id = queue.enqueue("triage", {}, "test");
+      const job = queue.claim();
+      assert.ok(job);
+      queue.finish(job, "done", { private: "example" });
+      return id;
+    };
+    const id = complete(q),
+      alt = complete(other);
+    assert.equal(q.redact(30), 0);
+    q.db.exec("UPDATE completed SET finished=1");
+    const live = q.enqueue("triage", { private: "live" }, "active");
+    const job = q.claim();
+    assert.ok(job);
+    q.finish(job, "failed", { private: "live" });
+    assert.equal(q.health().failed, 1);
+    assert.equal(other.health().failed, 0);
+    assert.equal(q.redact(30), 1);
+    assert.deepEqual(q.get(id)?.payload, {});
+    assert.equal(q.get(live)?.payload.private, "live");
+    assert.equal(other.get(alt)?.payload.private, "example");
+    assert.equal(q.enqueue("triage", {}, "test"), id);
+    assert.equal(q.claim(), undefined);
+    assert.throws(() => q.redact(0));
+  } finally {
+    q.close();
+    other.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an authorized fix override reserves budget again on credential fallback", async (t) => {
+  const { q, send, comment, drain, calls } = setup(t, "approval", false, false, true);
+  comment.body = "@hexybot fix";
+  send(true);
+  await drain();
+  assert.match(calls.messages[0] ?? "", /Selected fix profile/);
+  assert.equal(q.cost(), 2);
+});
+
+test("owner questions and plans use pinned context without creating approval or draft", async (t) => {
+  for (const verb of ["ask", "plan"]) {
+    const { q, send, comment, drain, calls } = setup(t, "automatic", false, false, false, true);
+    comment.body = `@hexybot ${verb} How does addition work?`;
+    assert.ok(send(true));
+    await drain();
+    assert.match(calls.goal, /function add/);
+    assert.match(calls.messages[0] ?? "", /Add a missing value test/);
+    assert.equal(calls.drafts, 0);
+    assert.equal(q.list("waiting").length, 0);
+  }
+});
+
+test("operator dashboard exposes only tenant job metadata after authentication", async (t) => {
+  const { dashboard } = await import("../src/automation/dashboard.ts");
+  const { q } = setup(t);
+  q.enqueue("triage", { message: "private fixture" }, "unique");
+  const secret = "z".repeat(36);
+  assert.equal(dashboard(q, secret, "Basic wrong"), undefined);
+  const html = dashboard(
+    q,
+    secret,
+    `Basic ${Buffer.from(`operator:${secret}`).toString("base64")}`,
+  );
+  assert.ok(html);
+  assert.match(html, /triage/);
+  assert.doesNotMatch(html, /private fixture|zzzz/);
+});
+
+test("conversation follows the same owner and revision until the base changes", async (t) => {
+  const { send, comment, drain, calls } = setup(t, "approval", false, false, false, true);
+  comment.body = "@hexybot ask Explain addition";
+  send(true);
+  await drain();
+  comment.id++;
+  comment.body = "@hexybot ask Which inputs?";
+  send(true);
+  await drain();
+  assert.match(calls.goal, /Explain addition/);
+  calls.changed = true;
+  comment.id++;
+  comment.body = "@hexybot ask And now?";
+  send(true);
+  await drain();
+  assert.doesNotMatch(calls.goal, /Explain addition/);
+});
+
+test("a free-form implementation request preserves the specific goal through approval", async (t) => {
+  const { q, send, comment, drain, calls } = setup(t);
+  comment.body = "@hexybot implement Add a case for null input";
+  const id = send(true);
+  assert.ok(id);
+  await drain();
+  assert.equal(q.get(id)?.status, "waiting");
+  assert.match(calls.messages[0] ?? "", /null input/);
+  comment.id++;
+  comment.body = `@hexybot approve ${q.sign(id)}`;
+  send(true);
+  await drain();
+  assert.equal(calls.drafts, 1);
+  assert.match(calls.goal, /Add a case for null input/);
+});
+
+test("concurrent workers can claim independent issues while preserving per-issue order", (t) => {
+  const { q } = setup(t);
+  const first = q.enqueue("question", { number: 2 }, "a");
+  const second = q.enqueue("question", { number: 2 }, "b");
+  const other = q.enqueue("question", { number: 3 }, "c");
+  const active = q.claim();
+  assert.ok(active && active.id === first);
+  assert.equal(q.claim()?.id, other);
+  assert.equal(q.claim(), undefined);
+  q.finish(active, "done", {});
+  assert.equal(q.claim()?.id, second);
+});
+
+test("context, deletion, and retry policies reject ambiguous grants", () => {
+  const p = {
+    ...config,
+    mode: "approval",
+    paths: ["src/a.ts"],
+    check: ["test"],
+    image: `node@sha256:${"a".repeat(64)}`,
+    maxCalls: 4,
+  };
+  for (const extra of [
+    { contextPaths: ["../"] },
+    { contextPaths: ["src/../"] },
+    { deletePaths: ["other.ts"] },
+    { deletePaths: p.paths, createPaths: p.paths },
+    { revisions: 3 },
+    { mode: "triage", revisions: 1 },
+  ])
+    assert.throws(() => policy({ ...p, ...extra }));
+  const scoped = policy({ ...p, contextPaths: ["src/"], revisions: 2, deletePaths: p.paths });
+  assert.notEqual(scoped.revision, policy(p).revision);
+});
+
+test("progress is visible only while the worker owns its lease", async (t) => {
+  const { q } = setup(t);
+  const id = q.enqueue("draft", { number: 5, goal: "hidden" }, "key");
+  const job = q.claim();
+  assert.ok(job);
+  q.progress(job, "verifying");
+  const { dashboard } = await import("../src/automation/dashboard.ts");
+  const password = "z".repeat(35);
+  const page = dashboard(
+    q,
+    password,
+    `Basic ${Buffer.from(`operator:${password}`).toString("base64")}`,
+  );
+  assert.match(page ?? "", /verifying/);
+  assert.doesNotMatch(page ?? "", /hidden/);
+  q.cancel(id);
+  assert.throws(() => q.progress(job, "publishing"));
+});
+
+test("gateway draft reviewer budgets cover every round and exclude the author", () => {
+  const profile = { provider: "command-code", model: "mock", secret: "HEXYBOT_MODEL_KEY" };
+  const input = {
+    ...config,
+    mode: "approval",
+    maxCalls: 6,
+    revisions: 1,
+    profiles: { first: profile, second: profile },
+    draftReviewers: ["first", "second"],
+    paths: ["src/math.js"],
+    check: ["test"],
+    image: `node@sha256:${"b".repeat(64)}`,
+  };
+  assert.equal(policy(input).draftReviewers?.length, 2);
+  assert.throws(() => policy({ ...input, maxCalls: 5 }));
+  assert.throws(() => policy({ ...input, draftReviewers: ["first", "default"] }));
+  assert.throws(() => policy({ ...input, draftReviewers: ["first", "first"] }));
+});
+
+test("PR questions use same-repo head and stale replies are withheld", async (t) => {
+  for (const mode of ["ok", "stale", "fork"]) {
+    const { send, comment, issue, calls, run, drain } = setup(
+      t,
+      "approval",
+      false,
+      false,
+      false,
+      true,
+    );
+    Object.assign(issue, { pull_request: {} });
+    calls.fork = mode === "fork";
+    comment.body = "@hexybot implement change";
+    assert.equal(send(true), undefined);
+    comment.body = "@hexybot ask What does this change?";
+    assert.ok(send(true));
+    await run();
+    if (mode === "stale") calls.prHead = "d".repeat(40);
+    await drain();
+    assert.equal(calls.messages.length, mode === "ok" ? 1 : 0);
+    if (mode === "fork") assert.equal(calls.goal, "");
+  }
+});
+
+test("operator controls require scoped authorization and redirection revokes the draft lease", async (t) => {
+  const { q } = setup(t);
+  const { operator, dashboard } = await import("../src/automation/dashboard.ts");
+  const secret = "x".repeat(40),
+    auth = `Basic ${Buffer.from(`operator:${secret}`).toString("base64")}`;
+  const id = q.enqueue("draft", { number: 5, version: "v", actor: { id: 14 } }, "d");
+  const job = q.claim();
+  assert.ok(job);
+  q.reserve(job);
+  const html = dashboard(q, secret, auth, { admin: true, price: 12500 });
+  assert.ok(html);
+  assert.match(html, /0.0125/);
+  const token = html.match(/name="token" value="([a-f0-9]+)"/)?.[1];
+  assert.ok(token);
+  const form = new URLSearchParams({
+    token,
+    action: "redirect",
+    id,
+    instruction: "Also add edge tests",
+  });
+  assert.throws(() => operator(q, secret, "", form));
+  assert.throws(() => operator(q, "y".repeat(40), auth, form));
+  operator(q, secret, auth, form);
+  assert.throws(() => q.guard(job));
+  const next = q.claim();
+  assert.equal(next?.kind, "triage");
+  assert.equal(next?.payload.instruction, "Also add edge tests");
+  assert.throws(() => operator(q, secret, auth, form));
+});
+
+test("private owner-approved security jobs recheck alerts and bypass inference and notifications", async (t) => {
+  for (const open of [true, false]) {
+    const { q, send, drain, comment, calls } = setup(
+      t,
+      "approval",
+      false,
+      false,
+      false,
+      false,
+      true,
+    );
+    comment.body = `@hexybot security-update 42 ${"a".repeat(40)}`;
+    const id = send(true);
+    assert.ok(id);
+    calls.alertOpen = open;
+    await drain();
+    assert.equal(q.get(id)?.status, open ? "done" : "failed");
+    assert.equal(calls.drafts, open ? 1 : 0);
+    assert.equal(q.cost(), 0);
+    assert.deepEqual(calls.notices, []);
+    assert.deepEqual(calls.messages, []);
+  }
+});
+
+test("hosted agent sessions resume only a matching leased prompt and clear on success", async (t) => {
+  const { q } = setup(t);
+  const { agentRecovery } = await import("../src/automation/agent-session.ts");
+  const id = q.enqueue("question", { number: 5 }, "session");
+  const job = q.claim();
+  assert.ok(job);
+  const recover = agentRecovery(q, job, "default");
+  const binding = "a".repeat(64);
+  await assert.rejects(
+    recover(binding, async (s) => {
+      assert.equal(s.id, undefined);
+      s.save("opaque-one");
+      throw Error("interrupted");
+    }),
+  );
+  assert.equal(await recover("b".repeat(64), async (s) => s.id ?? "fresh"), "fresh");
+  q.finish(job, "failed", job.payload);
+  await assert.rejects(recover(binding, async () => "stale"));
+  q.retry(id);
+  const retry = q.claim();
+  assert.ok(retry);
+  const resume = agentRecovery(q, retry, "default");
+  assert.equal(await resume(binding, async (s) => s.id ?? "lost"), "opaque-one");
+  assert.equal(await resume(binding, async (s) => s.id ?? "fresh"), "fresh");
+});
+
+test("gateway defers assigned issues without draft spend or retry attempts", async (t) => {
+  const { send, issue, q, calls, drain } = setup(t, "automatic");
+  issue.assignees.push({ id: 19 });
+  send();
+  await drain();
+  assert.equal(calls.drafts, 0);
+  assert.equal(q.cost(), 1);
+  assert.equal(q.list("queued").find((j) => j.kind === "draft")?.attempt, 0);
+  assert.ok(issue.labels.some((l) => l.name === "hexybot:watch"));
+});
+
+test("automatic drafts wait for the correction window without spending a draft attempt", async (t) => {
+  const { send, run, q, calls } = setup(t, "automatic");
+  send();
+  for (let n = 0; n < 10 && (await run()); n++) {}
+  const draft = q.list("queued").find((j) => j.kind === "draft");
+  assert.ok(draft);
+  assert.equal(draft.attempt, 0);
+  assert.equal(Number(draft.until) - Number(draft.created), 900000);
+  assert.equal(calls.drafts, 0);
+});
+test("a signed issue plan becomes a new proposal and still needs approval", async (t) => {
+  const { q, send, comment, drain, calls } = setup(t, "approval", false, false, false, true);
+  comment.body = "@hexybot plan Handle missing inputs";
+  const id = send(true);
+  assert.ok(id);
+  await drain();
+  comment.id++;
+  comment.body = `@hexybot implement-plan ${q.sign(id)}`;
+  assert.ok(calls.messages[0]?.includes(comment.body));
+  const request = send(true);
+  assert.ok(request);
+  await drain();
+  assert.equal(q.get(request)?.status, "waiting");
+  assert.equal(calls.drafts, 0);
+  assert.match(String(q.get(request)?.payload.instruction), /Add a missing value test/);
+  comment.id++;
+  comment.body = `@hexybot approve ${q.sign(request)}`;
+  send(true);
+  await drain();
+  assert.equal(calls.drafts, 1);
+  assert.match(calls.goal, /Handle missing inputs/);
+});
+test("operator history retains only stage metadata after a draft finishes", async (t) => {
+  const { q } = setup(t);
+  q.enqueue("draft", { number: 10 }, "trace");
+  const job = q.claim();
+  assert.ok(job);
+  q.progress(job, "baseline");
+  q.progress(job, "generating");
+  q.finish(job, "done", { number: 10, message: "private fixture" });
+  const { dashboard } = await import("../src/automation/dashboard.ts");
+  const secret = "z".repeat(36);
+  const html = dashboard(
+    q,
+    secret,
+    `Basic ${Buffer.from(`operator:${secret}`).toString("base64")}`,
+  );
+  assert.ok(html);
+  assert.match(html, /baseline.*generating/);
+  assert.doesNotMatch(html, /private fixture/);
+});
+
+test("a private scanner correction rechecks live evidence and uses no model", async (t) => {
+  for (const open of [true, false]) {
+    const { q, send, comment, calls, drain } = setup(
+      t,
+      "approval",
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+    );
+    comment.body = `@hexybot code-fix 42 ${"a".repeat(40)}`;
+    calls.alertOpen = open;
+    const id = send(true);
+    assert.ok(id);
+    await drain();
+    assert.equal(q.get(id)?.status, open ? "done" : "failed");
+    assert.equal(calls.drafts, open ? 1 : 0);
+    assert.equal(q.cost(), 0);
+    assert.deepEqual(calls.messages, []);
+    assert.deepEqual(calls.notices, []);
+  }
 });

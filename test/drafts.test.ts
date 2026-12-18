@@ -26,7 +26,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { RegressionObserved, type Verify } from "../src/drafts/sandbox.ts";
 import { gitHash } from "../src/drafts/tree.ts";
-import { type Options, runDraft } from "../src/drafts/workflow.ts";
+import { type Options, runDraft, targetPasses } from "../src/drafts/workflow.ts";
 
 const base = "a".repeat(40);
 const head = "b".repeat(40);
@@ -34,19 +34,23 @@ const branch = "hexybot/draft-123abc";
 const marker = "HexyBot draft 123abc";
 const path = "source.txt";
 
-function snapshot(text: string) {
+function snapshot(text: string, sparse = false) {
   const bytes = Buffer.from(text);
   const blob = gitHash("blob", bytes);
   const tree = gitHash(
     "tree",
-    Buffer.concat([Buffer.from("100644 source.txt\0"), Buffer.from(blob, "hex")]),
+    Buffer.concat([
+      ...(sparse ? [Buffer.from("100644 credentials.ts\0"), Buffer.alloc(20, 17)] : []),
+      Buffer.from("100644 source.txt\0"),
+      Buffer.from(blob, "hex"),
+    ]),
   );
   return { bytes, blob, tree };
 }
 
-function fixture() {
-  const original = snapshot("before\n");
-  const changed = snapshot("after\n");
+function fixture(sparse = false) {
+  const original = snapshot("before\n", sparse);
+  const changed = snapshot("after\n", sparse);
   const writes: string[] = [];
   const checked: string[] = [];
   let branchExists = false;
@@ -116,11 +120,12 @@ function fixture() {
           case "/pulls":
             assert.deepEqual(body, {
               title: marker,
-              body: marker,
+              body: `${marker}\n\nVerified tree \`${changed.tree}\` against \`${base}\`.\n\n- Updated \`source.txt\`\n\n${options.repairBaseline ? "Baseline reproduced the approved regression." : "Baseline passed."} Candidate passed the configured check.${options.regression ? " Regression probe passed." : ""}\n\nReview the diff and required CI before merging.`,
               head: branch,
               base: "main",
               draft: true,
             });
+            pull.body = body.body;
             pullExists = true;
             return json(pull, 201);
           default:
@@ -156,6 +161,17 @@ function fixture() {
                 sha: state.tree,
                 truncated: false,
                 tree: [
+                  ...(sparse
+                    ? [
+                        {
+                          path: "credentials.ts",
+                          mode: "100644",
+                          type: "blob",
+                          sha: "1".repeat(40),
+                          size: 9000000,
+                        },
+                      ]
+                    : []),
                   { path, mode: treeMode, type: "blob", sha: state.blob, size: state.bytes.length },
                 ],
               });
@@ -203,6 +219,13 @@ test("publishes the verified tree once and replays the existing draft", async ()
   assert.deepEqual(await runDraft(options, verify), expected);
   assert.deepEqual(checked, ["before\n", "after\n", "before\n", "after\n"]);
   assert.deepEqual(writes, ["/git/blobs", "/git/trees", "/git/commits", "/git/refs", "/pulls"]);
+});
+
+test("drafts cannot edit agent instructions", async () => {
+  const { options, verify } = fixture();
+  for (const path of ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "docs/QWEN.md"]) {
+    await assert.rejects(runDraft({ ...options, paths: [path] }, verify), /protected path/);
+  }
 });
 
 test("stale preimage, symlink and failed verification cause no writes", async () => {
@@ -278,7 +301,7 @@ test("retry reuses a validated patch after interrupted verification and verifies
   };
   await assert.rejects(
     runDraft(f.options, async () => {
-      throw new Error("interrupted");
+      if (saved) throw new Error("interrupted");
     }),
     /interrupted/,
   );
@@ -420,4 +443,379 @@ test("only a confirmed red to green regression authorizes a patch", async () => 
   });
   assert.equal(calls, 2);
   assert.equal(f.writes.at(-1), "/pulls");
+});
+
+test("a failing or superseded baseline consumes no model call", async () => {
+  for (const stale of [false, true]) {
+    const f = fixture();
+    let calls = 0;
+    const engine = f.options.engine;
+    f.options.engine = async (...args) => {
+      calls++;
+      return engine(...args);
+    };
+    await assert.rejects(
+      runDraft(f.options, async () => {
+        if (stale) f.advanceBase();
+        else throw Error("broken baseline");
+      }),
+    );
+    assert.equal(calls, 0);
+    assert.deepEqual(f.writes, []);
+  }
+});
+
+test("only the exact trusted baseline failure permits repair and candidate must pass", async () => {
+  for (const mode of ["repair", "infra", "red", "unexpectedGreen"]) {
+    const f = fixture();
+    f.options.repairBaseline = true;
+    const run = () =>
+      runDraft(f.options, async (...args) => {
+        await f.verify(...args);
+        if (mode === "infra") throw Error("network");
+        if (mode === "red" || (mode === "repair" && f.checked.length === 1))
+          throw new RegressionObserved();
+      });
+    if (mode === "repair") assert.equal((await run()).tree, f.changed.tree);
+    else {
+      await assert.rejects(run());
+      assert.deepEqual(f.writes, []);
+    }
+  }
+});
+test("explicitly approved new file has null preimage and regular mode", async () => {
+  const f = fixture();
+  f.options.createPaths = ["extra.ts"];
+  f.options.paths = ["extra.ts"];
+  f.options.engine = async (_, data) => {
+    assert.deepEqual(JSON.parse(data).files, [{ path: "extra.ts", before: null, content: "" }]);
+    return JSON.stringify({
+      edits: [{ path: "extra.ts", before: null, content: "export const x=1" }],
+    });
+  };
+  let checked = false;
+  await assert.rejects(
+    runDraft(f.options, async (root, ...args) => {
+      await f.verify(root, ...args);
+      if (f.checked.length === 2) {
+        assert.equal(await readFile(join(root, "extra.ts"), "utf8"), "export const x=1");
+        checked = true;
+        throw Error("stop before publish");
+      }
+    }),
+  );
+  assert.ok(checked);
+  assert.deepEqual(f.writes, []);
+});
+test("full tree verification supports over 256 files", async () => {
+  const { treeHash, loadTree } = await import("../src/drafts/tree.ts");
+  const files = Array.from({ length: 600 }, (_, i) => ({
+    path: `a${i}.ts`,
+    mode: "100644",
+    sha: gitHash("blob", Buffer.alloc(0)),
+    bytes: Buffer.alloc(0),
+    type: "blob",
+    size: 0,
+  }));
+  const sha = treeHash(files);
+  assert.equal(
+    (await loadTree(async () => ({ tree: files, truncated: false, sha }), sha)).size,
+    600,
+  );
+});
+
+test("candidate regression retries from original inputs with the rejected patch", async () => {
+  const f = fixture();
+  f.options.revisions = 1;
+  const engine = f.options.engine;
+  let calls = 0;
+  f.options.engine = async (...args) => {
+    if (calls++) assert.equal(JSON.parse(args[1]).rejected.edits[0].content, "after\n");
+    return engine(...args);
+  };
+  let runs = 0;
+  await runDraft(f.options, async (...args) => {
+    await f.verify(...args);
+    if (++runs === 2) throw new RegressionObserved();
+  });
+  assert.equal(calls, 2);
+  assert.equal(runs, 3);
+});
+
+test("a managed update sends only verified changes and requires the original head", async () => {
+  const f = fixture();
+  const branch = `hexybot/draft-${"d".repeat(32)}`;
+  f.options.parent = { branch, pr: 2, update: true };
+  const original = f.options.request;
+  assert.ok(original);
+  let updated = false;
+  f.options.request = async (url, init) => {
+    if (String(url).endsWith(`/git/ref/heads/${branch}`))
+      return Response.json({
+        ref: `refs/heads/${branch}`,
+        object: { type: "commit", sha: f.options.base },
+      });
+    if (String(url) === "https://api.github.com/graphql") {
+      assert.deepEqual(f.checked, ["before\n", "after\n"]);
+      const { input } = JSON.parse(String(init?.body)).variables;
+      assert.equal(input.expectedHeadOid, f.options.base);
+      assert.equal(input.branch.branchName, branch);
+      assert.equal(
+        input.fileChanges.additions[0].contents,
+        Buffer.from("after\n").toString("base64"),
+      );
+      updated = true;
+      return Response.json({
+        data: { createCommitOnBranch: { commit: { tree: { oid: f.changed.tree } } } },
+      });
+    }
+    return original(url, init);
+  };
+  assert.equal((await runDraft(f.options, f.verify)).url, "https://github.com/owner/repo/pull/2");
+  assert.ok(updated);
+  assert.deepEqual(f.writes, []);
+});
+
+test("context search follows identifiers inside approved directories and excludes sensitive paths", async () => {
+  const { selectContext } = await import("../src/drafts/context.ts");
+  const files = new Map(
+    [
+      "src/math.ts",
+      "src/math.test.ts",
+      "other/math.ts",
+      "src/secrets.ts",
+      "src/other.ts",
+      "src/link.ts",
+    ].map((path) => [
+      path,
+      {
+        path,
+        sha: "a".repeat(40),
+        mode: path === "src/link.ts" ? "120000" : "100644",
+        bytes: Buffer.from(path === "src/other.ts" ? "export const unrelated=4" : "addValues(a,b)"),
+      },
+    ]),
+  );
+  const found = selectContext(files, ["src/"], new Set(), "fix addValues");
+  assert.deepEqual(found.map((file) => file.path).sort(), ["src/math.test.ts", "src/math.ts"]);
+});
+
+test("a verified rename needs separate removal and creation grants", async () => {
+  for (const grant of [false, true]) {
+    const f = fixture();
+    f.options.paths = [path, "renamed.txt"];
+    f.options.createPaths = ["renamed.txt"];
+    if (grant) f.options.deletePaths = [path];
+    f.options.engine = async (_, data) => {
+      const old = JSON.parse(data).files[0];
+      return JSON.stringify({
+        edits: [
+          { ...old, content: null },
+          { path: "renamed.txt", before: null, content: old.content },
+        ],
+      });
+    };
+    let passes = 0;
+    await assert.rejects(
+      runDraft(f.options, async (root) => {
+        if (++passes === 1) return;
+        await assert.rejects(readFile(join(root, path)), { code: "ENOENT" });
+        assert.equal(await readFile(join(root, "renamed.txt"), "utf8"), "before\n");
+        passes++;
+        throw Error("stop before publish");
+      }),
+    );
+    assert.equal(passes, grant ? 3 : 1);
+    assert.deepEqual(f.writes, []);
+  }
+});
+
+test("revision budget never retries infrastructure failures or publishes a red tree", async () => {
+  for (const regression of [true, false]) {
+    const f = fixture();
+    f.options.revisions = 2;
+    let runs = 0;
+    await assert.rejects(
+      runDraft(f.options, async () => {
+        if (++runs > 1)
+          throw regression ? new RegressionObserved() : new Error("sandbox unavailable");
+      }),
+    );
+    assert.equal(runs, regression ? 4 : 2);
+    assert.deepEqual(f.writes, []);
+  }
+});
+
+test("independent candidate reviewers can request a bounded revision followed by fresh checks", async () => {
+  const f = fixture();
+  f.options.revisions = 1;
+  let reviews = 0;
+  f.options.reviewers = [
+    async () => JSON.stringify({ concern: reviews++ ? "" : "Missing boundary case" }),
+    async () => JSON.stringify({ concern: "" }),
+  ];
+  const engine = f.options.engine;
+  let revisions = 0;
+  f.options.engine = async (...args) => {
+    if (JSON.parse(args[1]).rejected) {
+      assert.match(args[1], /Missing boundary case/);
+      revisions++;
+    }
+    return engine(...args);
+  };
+  await runDraft(f.options, f.verify);
+  assert.equal(reviews, 2);
+  assert.equal(revisions, 1);
+  assert.equal(f.checked.length, 3);
+});
+
+test("target probes verify the pinned baseline without publication", async () => {
+  const { options, verify, checked, writes } = fixture();
+  assert.equal(await targetPasses(options, options.check, verify), true);
+  assert.equal(
+    await targetPasses(options, options.check, async () => {
+      throw new RegressionObserved();
+    }),
+    false,
+  );
+  await assert.rejects(
+    targetPasses(options, options.check, async () => {
+      throw new Error("offline");
+    }),
+  );
+  assert.deepEqual(checked, ["before\n"]);
+  assert.deepEqual(writes, []);
+});
+
+test("approved exploration can search, inspect and retry failed builds with bounded evidence", async () => {
+  const f = fixture();
+  f.options.explore = 2;
+  f.options.contextPaths = ["src/"];
+  f.options.revisions = 1;
+  f.options.buildRepair = true;
+  const engine = f.options.engine;
+  let turns = 0,
+    runs = 0;
+  f.options.engine = async (...args) => {
+    const data = JSON.parse(args[1]);
+    if (++turns === 1) return JSON.stringify({ search: "widget" });
+    if (turns === 2) {
+      assert.deepEqual(data.observations[0].paths, []);
+      return JSON.stringify({ list: "src/" });
+    }
+    if (turns === 3) assert.equal(data.observations.length, 2);
+    if (turns === 4) assert.deepEqual(data.concerns, ["Build exited 2. TS2322 at source.txt:7"]);
+    return engine(...args);
+  };
+  const { BuildFailure } = await import("../src/drafts/sandbox.ts");
+  await runDraft(f.options, async (...args) => {
+    await f.verify(...args);
+    if (++runs === 2)
+      throw new BuildFailure(
+        2,
+        "source.txt(7,2): error TS2322: private output\nsecret.ts(2,1): error TS2304: hidden",
+      );
+  });
+  assert.equal(turns, 4);
+  assert.equal(runs, 3);
+});
+test("tool requests cannot read outside approved context", async () => {
+  const f = fixture();
+  f.options.explore = 1;
+  f.options.contextPaths = ["src/"];
+  f.options.engine = async () => JSON.stringify({ read: "secrets.txt" });
+  await assert.rejects(runDraft(f.options, f.verify));
+});
+
+test("verified edits can replace a unique snippet without rewriting the entire file", async () => {
+  for (const find of ["before", "absent", ""]) {
+    const f = fixture();
+    const original = f.options.engine;
+    f.options.engine = async (...args) => {
+      const { edits } = JSON.parse(await original(...args));
+      const { path, before } = edits[0];
+      return JSON.stringify({ edits: [{ path, before, hunks: [{ find, replace: "after" }] }] });
+    };
+    if (find === "before") assert.equal((await runDraft(f.options, f.verify)).tree, f.changed.tree);
+    else {
+      await assert.rejects(runDraft(f.options, f.verify));
+      assert.equal(f.writes.length, 0);
+    }
+  }
+});
+
+test("offline Docker repairs a failing candidate without sharing raw test output", {
+  skip: !process.env.HEXYBOT_SANDBOX_SMOKE_IMAGE,
+}, async () => {
+  const f = fixture(),
+    image = process.env.HEXYBOT_SANDBOX_SMOKE_IMAGE;
+  assert.ok(image);
+  const { verify } = await import("../src/drafts/sandbox.ts");
+  const engine = f.options.engine;
+  f.options.image = image;
+  f.options.buildRepair = true;
+  f.options.revisions = 1;
+  f.options.check = [
+    "node",
+    "-e",
+    `if(require("node:fs").readFileSync("source.txt","utf8").trim()==="broken"){console.error("AssertionError: private diagnostic");process.exit(1)}`,
+  ];
+  let calls = 0;
+  f.options.engine = async (...args) => {
+    assert.equal(f.writes.length, 0);
+    const result = await engine(...args);
+    if (++calls === 1) return result.replace("after", "broken");
+    assert.deepEqual(JSON.parse(args[1]).concerns, ["Build exited 1. AssertionError"]);
+    assert.doesNotMatch(args[1], /private diagnostic/);
+    return result;
+  };
+  const result = await runDraft(f.options, verify);
+  assert.equal(result.tree, f.changed.tree);
+  assert.equal(calls, 2);
+});
+
+test("sparse publication rechecks the entire tree on replay without materializing excluded files", async () => {
+  const f = fixture(true);
+  f.options.buildPaths = [path];
+  const verify: Verify = async (...args) => {
+    await assert.rejects(readFile(join(args[0], "credentials.ts")), { code: "ENOENT" });
+    await f.verify(...args);
+  };
+  const result = await runDraft(f.options, verify);
+  assert.equal(result.tree, f.changed.tree);
+  f.options.engine = async () => assert.fail("unexpected model call on replay");
+  assert.deepEqual(await runDraft(f.options, verify), result);
+  assert.deepEqual(f.checked, ["before\n", "after\n", "before\n", "after\n"]);
+  assert.equal(f.writes.length, 5);
+});
+
+test("additional suites run on both trees and block publication on failure", async () => {
+  const { options, writes } = fixture();
+  const commands: string[] = [];
+  await assert.rejects(
+    runDraft({ ...options, additionalChecks: [["extra"]] }, async (root, _image, check) => {
+      commands.push(check.join(" "));
+      if (root.endsWith("candidate") && check[0] === "extra") throw Error("suite rejected");
+    }),
+    /suite rejected/,
+  );
+  assert.deepEqual(commands, [options.check.join(" "), "extra", options.check.join(" "), "extra"]);
+  assert.deepEqual(writes, []);
+});
+
+test("staging a verified campaign member performs no write and publishes only on release", async () => {
+  const { prepareDraft } = await import("../src/drafts/workflow.ts");
+  const f = fixture();
+  const staged = await prepareDraft({ ...f.options, batches: [[path]] }, f.verify);
+  assert.deepEqual(f.writes, []);
+  assert.equal(staged.files.get(path)?.bytes.toString(), "after\n");
+  await staged.publish();
+  assert.equal(f.writes.at(-1), "/pulls");
+});
+test("approved batches cover every editable file once", async () => {
+  for (const batches of [[], [[]], [[path], [path]], [["other.js"]]]) {
+    const f = fixture();
+    await assert.rejects(runDraft({ ...f.options, batches }, f.verify));
+    assert.deepEqual(f.writes, []);
+  }
 });

@@ -1,0 +1,31 @@
+{
+  "repo": "octo-org/example",
+  "repoId": 701,
+  "trackers": {
+    "engineering": {
+      "kind": "linear",
+      "tenant": "organization-id",
+      "scope": "private-team-id",
+      "project": "project-id",
+      "state": "ready-state-id",
+      "label": "hexybot-label-id",
+      "ignore": "ignore-label-id",
+      "tokenEnv": "HEXYBOT_LINEAR_READ"
+    },
+    "internal": {
+      "kind": "itsaplan",
+      "endpoint": "https://plan.example.test/api",
+      "tenant": "APP",
+      "project": "71",
+      "state": "4",
+      "label": "15",
+      "ignore": "16",
+      "tokenEnv": "HEXYBOT_PLAN_READ"
+    }
+  },
+  "maintenance": ["secrets", "dependencies", "scanning", "updates", "ci"],
+  "hours": 12,
+  "maxAttempts": 3,
+  "dailyLimit": 6,
+  "drafts": {}
+}

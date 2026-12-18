@@ -4,6 +4,69 @@
   "type": "object",
   "additionalProperties": false,
   "$defs": {
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["issue", "steps", "gates"],
+      "properties": {
+        "issue": { "$ref": "#/$defs/id" },
+        "gates": { "$ref": "#/$defs/needs" },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "repo", "repoId", "needs"],
+            "oneOf": [
+              { "required": ["pr", "checks", "branch"] },
+              { "required": ["issue"] },
+              { "required": ["create"] }
+            ],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,39}$" },
+              "repo": { "$ref": "#/$defs/repo" },
+              "repoId": { "$ref": "#/$defs/id" },
+              "needs": { "$ref": "#/$defs/needs" },
+              "issue": { "$ref": "#/$defs/id" },
+              "dispatch": { "$ref": "#/$defs/id" },
+              "pr": { "$ref": "#/$defs/id" },
+              "branch": { "type": "string" },
+              "checks": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 20,
+                "items": {
+                  "type": "object",
+                  "required": ["name", "app"],
+                  "properties": { "name": { "type": "string" }, "app": { "$ref": "#/$defs/id" } }
+                }
+              },
+              "approvals": { "type": "integer", "minimum": 0 },
+              "owners": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+              "reviewers": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+              "create": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["title", "body"],
+                "properties": {
+                  "title": { "type": "string", "maxLength": 150 },
+                  "body": { "type": "string", "maxLength": 3000 },
+                  "backlink": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "needs": {
+      "type": "array",
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,39}$" }
+    },
     "id": {
       "type": "integer",
       "minimum": 1,
@@ -16,6 +79,39 @@
     "commit": {
       "type": "string",
       "pattern": "^[0-9a-f]{40}$"
+    },
+    "credentials": {
+      "type": "array",
+      "uniqueItems": true,
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,30}$"
+      }
+    },
+    "secrets": {
+      "type": "array",
+      "uniqueItems": true,
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "pattern": "^HEXYBOT_MODEL_KEY(?:_[A-Z][A-Z0-9_]{0,39})?$"
+      }
+    },
+    "agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["executable", "sha256"],
+      "properties": {
+        "executable": {
+          "type": "string",
+          "pattern": "^/"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
     }
   },
   "required": ["repo", "repoId", "installation", "owners", "mode", "enabled", "maxCalls"],
@@ -42,6 +138,10 @@
     },
     "enabled": {
       "type": "boolean"
+    },
+    "githubIssues": {
+      "type": "boolean",
+      "default": true
     },
     "publicIntake": {
       "type": "boolean",
@@ -74,10 +174,23 @@
     },
     "provider": {
       "anyOf": [
-        { "enum": ["command-code", "openai"] },
+        {
+          "enum": [
+            "command-code",
+            "openai",
+            "codex",
+            "oauth/github-copilot",
+            "oauth/kimi-coding",
+            "oauth/meta",
+            "oauth/openai",
+            "oauth/xai",
+            "acp",
+            "claude-code"
+          ]
+        },
         {
           "type": "string",
-          "pattern": "^pi/(anthropic|cerebras|deepseek|fireworks|google|groq|mistral|minimax|moonshotai|openrouter|together|xai|zai|zai-coding-cn)$"
+          "pattern": "^pi/(anthropic|cerebras|deepseek|fireworks|google|groq|mistral|minimax|minimax-cn|opencode-go|moonshotai|openrouter|together|xai|zai|zai-coding-cn)$"
         }
       ],
       "default": "command-code"
@@ -86,6 +199,76 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9_~][A-Za-z0-9_./:~-]{0,127}$"
     },
+    "backupModel": { "$ref": "#/properties/model" },
+    "linked": {
+      "oneOf": [
+        { "$ref": "#/$defs/plan" },
+        { "type": "array", "minItems": 1, "maxItems": 12, "items": { "$ref": "#/$defs/plan" } }
+      ]
+    },
+    "acceptDispatch": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["installation", "repoId", "root"],
+        "oneOf": [{ "required": ["issue"] }, { "required": ["bot", "content"] }],
+        "properties": {
+          "installation": { "$ref": "#/$defs/id" },
+          "repoId": { "$ref": "#/$defs/id" },
+          "root": { "$ref": "#/$defs/id" },
+          "issue": { "$ref": "#/$defs/id" },
+          "bot": { "$ref": "#/$defs/id" },
+          "content": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+        }
+      }
+    },
+    "diagnostics": {
+      "type": "array",
+      "maxItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["service", "required"],
+        "properties": {
+          "service": { "enum": ["figma", "cloudflare"] },
+          "file": { "type": "string" },
+          "node": { "type": "string", "pattern": "^[0-9]+:[0-9]+$" },
+          "prefix": { "type": "string" },
+          "tool": { "type": "string" },
+          "endpoint": { "type": "string", "pattern": "^https://" },
+          "required": { "type": "boolean" }
+        },
+        "oneOf": [
+          { "properties": { "service": { "const": "figma" } }, "required": ["file", "node"] },
+          {
+            "properties": { "service": { "const": "figma" } },
+            "required": ["file", "endpoint", "tool"]
+          },
+          {
+            "properties": { "service": { "const": "cloudflare" } },
+            "required": ["prefix", "endpoint", "tool"]
+          }
+        ]
+      }
+    },
+    "notifications": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "events", "id"],
+        "properties": {
+          "type": { "enum": ["slack", "webhook", "itsaplan"] },
+          "id": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,31}$" },
+          "issue": { "$ref": "#/$defs/id" },
+          "ticket": { "type": "string" },
+          "events": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+        }
+      }
+    },
     "notify": {
       "enum": ["none", "slack", "mattermost", "webhook"],
       "default": "none"
@@ -93,13 +276,119 @@
     "paths": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 8,
+      "maxItems": 20,
       "uniqueItems": true,
       "items": {
         "type": "string",
         "maxLength": 239,
         "pattern": "^[a-zA-Z0-9_-][a-zA-Z0-9_./-]*$"
       }
+    },
+    "explore": { "type": "integer", "minimum": 0, "maximum": 4 },
+    "revisions": { "type": "integer", "minimum": 0, "maximum": 2 },
+    "buildRepair": { "type": "boolean", "default": false },
+    "contextPaths": { "$ref": "#/properties/paths", "maxItems": 8 },
+    "deletePaths": { "$ref": "#/properties/paths" },
+    "draftReviewers": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 3,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,30}$" }
+    },
+    "workflows": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["paths"],
+        "properties": {
+          "paths": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 12,
+            "items": { "type": "string" }
+          },
+          "guidance": { "type": "string", "maxLength": 600 },
+          "documents": {
+            "type": "array",
+            "maxItems": 4,
+            "items": { "type": "string", "pattern": "[.]md$" }
+          },
+          "checks": {
+            "type": "array",
+            "maxItems": 3,
+            "items": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 32,
+              "items": { "type": "string", "minLength": 1, "maxLength": 1024 }
+            }
+          }
+        }
+      }
+    },
+    "codeFix": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["alert", "base", "tool", "rule", "path", "line", "from", "to"],
+      "properties": {
+        "alert": { "$ref": "#/$defs/id" },
+        "base": { "$ref": "#/$defs/commit" },
+        "line": { "$ref": "#/$defs/id" },
+        "tool": { "type": "string" },
+        "rule": { "type": "string" },
+        "path": { "type": "string" },
+        "from": { "type": "string" },
+        "to": { "type": "string" }
+      }
+    },
+    "securityUpdate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["alert", "base", "name", "from", "to"],
+      "properties": {
+        "ecosystem": { "const": "pip" },
+        "integrity": { "type": "string", "pattern": "^sha512-[A-Za-z0-9+/]{85}[AQgw]==$" },
+        "alert": { "$ref": "#/$defs/id" },
+        "base": { "$ref": "#/$defs/commit" },
+        "name": { "type": "string", "pattern": "^(?:@[a-z0-9-]+/)?[a-z0-9][a-z0-9._-]{0,150}$" },
+        "from": { "type": "string", "pattern": "^[0-9]+[.][0-9]+[.][0-9]+$" },
+        "to": { "type": "string", "pattern": "^[0-9]+[.][0-9]+[.][0-9]+$" }
+      }
+    },
+    "knowledge": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "drafts": { "type": "boolean" },
+        "history": { "type": "boolean" },
+        "references": {
+          "type": "array",
+          "maxItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["repo", "repoId", "sha", "paths"],
+            "properties": {
+              "repo": { "$ref": "#/$defs/repo" },
+              "ownerId": { "$ref": "#/$defs/id" },
+              "repoId": { "$ref": "#/$defs/id" },
+              "sha": { "$ref": "#/$defs/commit" },
+              "paths": { "$ref": "#/properties/paths", "maxItems": 4 }
+            }
+          }
+        }
+      }
+    },
+    "repairBaseline": {
+      "type": "boolean",
+      "default": false
+    },
+    "createPaths": {
+      "$ref": "#/properties/paths"
     },
     "check": {
       "type": "array",
@@ -131,6 +420,49 @@
       "required": ["repo", "base", "head"],
       "additionalProperties": false
     },
+    "routing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "windows": {
+          "type": "object",
+          "propertyNames": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,30}$" },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["zone", "start", "end"],
+            "properties": {
+              "zone": { "type": "string", "maxLength": 80 },
+              "start": { "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$" },
+              "end": { "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$" }
+            }
+          }
+        },
+        "fallbacks": {
+          "type": "object",
+          "propertyNames": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,30}$" },
+          "additionalProperties": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,30}$" },
+            "minItems": 1,
+            "maxItems": 3
+          }
+        },
+        "included": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,30}$" }
+        },
+        "reserveRequests": { "type": "integer", "minimum": 0, "maximum": 1000000 },
+        "allowPaidFallback": { "type": "boolean" },
+        "learn": { "type": "boolean" },
+        "checkBalance": { "type": "boolean" },
+        "taskUsd": { "type": "number", "minimum": 0, "maximum": 1000000 },
+        "dailyUsd": { "type": "number", "minimum": 0, "maximum": 1000000 },
+        "monthlyUsd": { "type": "number", "minimum": 0, "maximum": 1000000 }
+      }
+    },
     "profiles": {
       "type": "object",
       "maxProperties": 16,
@@ -142,33 +474,110 @@
       },
       "additionalProperties": {
         "type": "object",
-        "required": ["provider", "model", "secret"],
+        "required": ["provider", "model"],
         "additionalProperties": false,
         "properties": {
           "provider": {
-            "anyOf": [
-              { "enum": ["command-code", "openai"] },
-              {
-                "type": "string",
-                "pattern": "^pi/(anthropic|cerebras|deepseek|fireworks|google|groq|mistral|minimax|moonshotai|openrouter|together|xai|zai|zai-coding-cn)$"
-              }
-            ],
-            "default": "command-code"
+            "$ref": "#/properties/provider"
           },
           "model": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_~][A-Za-z0-9_./:~-]{0,127}$"
+            "$ref": "#/properties/model"
           },
+          "backupModel": { "$ref": "#/properties/model" },
           "secret": {
             "type": "string",
             "pattern": "^HEXYBOT_MODEL_KEY(?:_[A-Z][A-Z0-9_]{0,39})?$"
+          },
+          "credentials": {
+            "$ref": "#/$defs/credentials"
+          },
+          "secrets": {
+            "$ref": "#/$defs/secrets"
+          },
+          "agent": {
+            "$ref": "#/$defs/agent"
           }
-        }
+        },
+        "if": { "required": ["backupModel"] },
+        "then": {
+          "maxProperties": 4,
+          "properties": {
+            "provider": {
+              "not": {
+                "enum": [
+                  "codex",
+                  "oauth/github-copilot",
+                  "oauth/kimi-coding",
+                  "oauth/meta",
+                  "oauth/openai",
+                  "oauth/xai",
+                  "acp",
+                  "claude-code"
+                ]
+              }
+            }
+          }
+        },
+        "else": { "maxProperties": 3 },
+        "oneOf": [
+          {
+            "properties": {
+              "provider": {
+                "enum": [
+                  "codex",
+                  "oauth/github-copilot",
+                  "oauth/kimi-coding",
+                  "oauth/meta",
+                  "oauth/openai",
+                  "oauth/xai"
+                ]
+              }
+            },
+            "required": ["credentials"]
+          },
+          {
+            "properties": {
+              "provider": {
+                "enum": ["acp", "claude-code"]
+              }
+            },
+            "required": ["agent"]
+          },
+          {
+            "properties": {
+              "provider": {
+                "not": {
+                  "enum": [
+                    "codex",
+                    "oauth/github-copilot",
+                    "oauth/kimi-coding",
+                    "oauth/meta",
+                    "oauth/openai",
+                    "oauth/xai",
+                    "acp",
+                    "claude-code"
+                  ]
+                }
+              }
+            },
+            "anyOf": [
+              {
+                "required": ["secret"]
+              },
+              {
+                "required": ["secrets"]
+              }
+            ]
+          }
+        ]
       }
     },
     "draftWorkers": {
       "type": "array",
-      "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,30}$" },
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,30}$"
+      },
       "minItems": 1,
       "maxItems": 2,
       "uniqueItems": true
@@ -182,11 +591,64 @@
         },
         "draft": {
           "type": "string"
+        },
+        "ci": {
+          "type": "string"
+        },
+        "dependencies": {
+          "type": "string"
+        },
+        "upstream-port": {
+          "type": "string"
+        },
+        "fix": {
+          "type": "string"
+        },
+        "implement": {
+          "type": "string"
         }
       }
+    },
+    "credentials": {
+      "$ref": "#/$defs/credentials"
+    },
+    "secrets": {
+      "$ref": "#/$defs/secrets"
+    },
+    "agent": {
+      "$ref": "#/$defs/agent"
     }
   },
   "allOf": [
+    {
+      "if": { "required": ["provider"], "properties": { "provider": { "pattern": "^oauth/" } } },
+      "then": { "required": ["model"] }
+    },
+    {
+      "if": { "properties": { "mode": { "const": "approval" } } },
+      "else": { "properties": { "paths": { "maxItems": 8 } } }
+    },
+    {
+      "if": { "required": ["backupModel"] },
+      "then": {
+        "properties": {
+          "provider": {
+            "not": {
+              "enum": [
+                "codex",
+                "oauth/github-copilot",
+                "oauth/kimi-coding",
+                "oauth/meta",
+                "oauth/openai",
+                "oauth/xai",
+                "acp",
+                "claude-code"
+              ]
+            }
+          }
+        }
+      }
+    },
     {
       "if": {
         "properties": {
@@ -222,6 +684,55 @@
       },
       "then": {
         "required": ["paths"]
+      }
+    },
+    {
+      "if": {
+        "required": ["provider"],
+        "properties": {
+          "provider": {
+            "enum": [
+              "codex",
+              "oauth/github-copilot",
+              "oauth/kimi-coding",
+              "oauth/meta",
+              "oauth/openai",
+              "oauth/xai"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": ["credentials"],
+        "not": {
+          "required": ["secrets"]
+        }
+      },
+      "else": {
+        "not": {
+          "required": ["credentials"]
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["provider"],
+        "properties": {
+          "provider": {
+            "enum": ["acp", "claude-code"]
+          }
+        }
+      },
+      "then": {
+        "required": ["agent"],
+        "not": {
+          "required": ["secrets"]
+        }
+      },
+      "else": {
+        "not": {
+          "required": ["agent"]
+        }
       }
     }
   ]

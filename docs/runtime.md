@@ -1,6 +1,6 @@
 # Runtime, agents and context costs
 
-The [review preview](review.md) implements local Codex device login through Pi and direct API requests for Command Code and OpenAI. The broader adapters below are candidates. Documentation establishes an integration path. Certification requires a pinned version, a real fixture run, cancellation, authentication, quota and isolation tests. No provider has been certified in HexyBot yet.
+The [review preview](review.md) and [gateway](providers.md) support Codex login through Pi, direct API requests and pinned ACP agents. The broader adapters below are candidates. Documentation establishes an integration path. Certification requires a pinned version, a real fixture run, cancellation, authentication, quota and isolation tests. No provider has been certified in HexyBot yet.
 
 ## One task, two ways to execute it
 

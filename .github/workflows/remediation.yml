@@ -25,12 +25,20 @@ permissions:
 jobs:
   fix:
     if: >-
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
       github.ref_name == github.event.repository.default_branch &&
       vars.HEXYBOT_REMEDIATION != '' && github.run_attempt == '1' &&
       (github.event_name == 'workflow_dispatch' ||
        (vars.HEXYBOT_AUTO_REVIEW_FIXES == 'true' &&
         github.event.workflow_run.event == 'pull_request_review' &&
-        github.event.workflow_run.conclusion == 'success'))
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.path == '.github/workflows/follow.yml' &&
+        github.event.workflow_run.head_repository.id == github.repository_id &&
+        github.event.workflow_run.pull_requests[0].number && !github.event.workflow_run.pull_requests[1].number &&
+        startsWith(github.event.workflow_run.pull_requests[0].head.ref, 'hexybot/draft-') &&
+        contains(fromJSON(vars.HEXYBOT_REMEDIATION).reviewers, github.event.workflow_run.actor.id)))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency: hexybot-revise-${{ inputs.pr || github.event.workflow_run.pull_requests[0].number }}
@@ -38,7 +46,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: f2877f73556ddd55db0b2a84a859a775ddc5205f
+          ref: 7ef8f4214658448d42e2c0a4a91bc0dc2f647671
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:

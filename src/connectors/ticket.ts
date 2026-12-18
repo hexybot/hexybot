@@ -15,6 +15,7 @@ export async function ticket(
   let result: { id: unknown; title: unknown; description: unknown };
   switch (config.provider) {
     case "linear": {
+      const projectField = config.project === undefined ? "" : "project { id }";
       const authorization = config.oauth === true ? `Bearer ${token}` : token;
       const body = record(
         await json(
@@ -23,8 +24,8 @@ export async function ticket(
             headers: { authorization, "content-type": "application/json" },
             body: JSON.stringify({
               query: gate
-                ? "query Ticket($id: String!) { organization { id } issue(id: $id) { id identifier title description updatedAt archivedAt trashed team { id visibility } state { id type } } }"
-                : "query Ticket($id: String!) { organization { id } issue(id: $id) { id identifier title description team { id } } }",
+                ? `query Ticket($id: String!) { organization { id } issue(id: $id) { id identifier ${projectField} title description updatedAt archivedAt trashed team { id visibility } state { id type } } }`
+                : `query Ticket($id: String!) { organization { id } issue(id: $id) { id identifier ${projectField} title description team { id } } }`,
               variables: { id: requested },
             }),
           }),
@@ -35,6 +36,7 @@ export async function ticket(
       same(record(data.organization).id, tenant);
       const issue = record(data.issue);
       same(record(issue.team).id, scope);
+      if (config.project !== undefined) same(record(issue.project).id, id(config.project));
       same(issue.id === requested ? issue.id : issue.identifier, requested);
       if (gate) {
         same(record(issue.team).visibility, "private");

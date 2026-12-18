@@ -1,5 +1,5 @@
 import { policy } from "./automation/policy.ts";
-import { digest, riskyText, unsafeChar } from "./core.ts";
+import { digest, instructionOverride, riskyText, unsafeChar } from "./core.ts";
 import type { Options } from "./drafts/workflow.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "./github/rest.ts";
 
@@ -14,12 +14,26 @@ type Input = {
   author: number;
   reviewers: number[];
   goal: string;
+  update?: boolean;
+  rounds?: number;
+  ci?: { run: number; attempt: number; workflow: number };
   readToken: string;
   request?: typeof fetch;
   execute: (
     options: Pick<
       Options,
-      "repo" | "base" | "goal" | "parent" | "taskId" | "paths" | "check" | "image" | "authorize"
+      | "repo"
+      | "base"
+      | "goal"
+      | "parent"
+      | "taskId"
+      | "paths"
+      | "check"
+      | "repairBaseline"
+      | "revisions"
+      | "contextPaths"
+      | "image"
+      | "authorize"
     >,
   ) => Promise<string>;
 };
@@ -27,7 +41,10 @@ export async function remedy(input: Input) {
   const p = policy(input.policy);
   const { repo, repoId, actor, pr, head, reviewers } = input;
   ok(
-    p.enabled &&
+    (!input.update || !!input.goal || (positiveId(input.rounds) && input.rounds <= 3)) &&
+      (!input.ci || (!input.goal && input.update && p.repairBaseline === true)) &&
+      !p.draftReviewers &&
+      p.enabled &&
       p.mode === "approval" &&
       !p.codeOwners &&
       repo === p.repo &&
@@ -71,7 +88,26 @@ export async function remedy(input: Input) {
         branch !== target.ref,
     );
     let goal = input.goal;
-    if (goal) {
+    if (input.update && !goal) {
+      ok(positiveId(pull.commits) && positiveId(input.rounds));
+      if (pull.commits > input.rounds) return;
+    }
+    if (input.ci) {
+      const { run, attempt, workflow } = input.ci;
+      ok(positiveId(run) && positiveId(attempt) && positiveId(workflow));
+      const check = await get(`/actions/runs/${run}`);
+      ok(
+        check.id === run &&
+          check.run_attempt === attempt &&
+          check.workflow_id === workflow &&
+          check.head_sha === head &&
+          check.head_branch === branch &&
+          object(check.head_repository).id === repoId &&
+          check.event === "pull_request",
+      );
+      if (check.status !== "completed" || check.conclusion !== "failure") return;
+      goal = `Repair the regression reproduced by the trusted check for workflow ${workflow}, run ${run}, attempt ${attempt}. Preserve test coverage.`;
+    } else if (goal) {
       ok(/^[a-z0-9-]+$/i.test(actor));
       const access = await get(`/collaborators/${actor}/permission`),
         person = object(access.user);
@@ -107,6 +143,7 @@ export async function remedy(input: Input) {
       goal.trim() &&
         goal.length <= 3900 &&
         !riskyText.test(goal) &&
+        !instructionOverride(goal) &&
         !unsafeChar.test(goal.replace(/[\n\r\t]/g, "")),
     );
     return {
@@ -121,11 +158,14 @@ export async function remedy(input: Input) {
     repo,
     base: head,
     goal: original.goal,
-    parent: { pr, branch: original.branch },
+    parent: { pr, branch: original.branch, ...(input.update ? { update: true } : {}) },
     taskId: original.taskId,
     paths: p.paths,
     image: p.image,
     check: p.check,
+    repairBaseline: input.update && !input.goal ? !!input.ci : p.repairBaseline,
+    revisions: p.revisions,
+    contextPaths: p.contextPaths,
     authorize: async () => ok((await live())?.taskId === original.taskId),
   });
 }

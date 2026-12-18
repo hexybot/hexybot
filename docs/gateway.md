@@ -1,8 +1,14 @@
 # Run the HexyBot GitHub App
 
+For GitHub issue drafts and follow-ups, start with [GitHub Actions](self-hosting.md).
+The optional Cloudflare or Docker relay serves multiple installations. The
+stateful Node service below runs separately for each repository.
+
 Use the [review Action](review.md) for PR reviews alone. Add this optional Node 24 service when you want issue conversations, durable decisions or draft pull requests. One process serves one GitHub installation and repository. Run it on a trusted host with a local disk. No Kubernetes cluster or hosted HexyBot account is required.
 
 This is an experimental implementation tested against synthetic webhooks, GitHub responses and verifier commands. Start with a disposable repository and triage only. The live installation and Docker pilot remain opt-in.
+
+See [provider setup](providers.md) for ordered credentials, Codex device login, ACP agents and task-specific models.
 
 ## Connect a repository
 
@@ -17,6 +23,42 @@ node dist/cli.js gateway /srv/hexy/policy.json /srv/hexy/tasks.sqlite
 ```
 
 The gateway checks the [webhook signature](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries) before parsing. It queues work on disk and responds with HTTP 202. Inspect `admin status` for the outcome. A successful delivery alone does not establish that the job ran. A policy revision change stops processing. Restart after reviewing changes. Jobs and signed decisions remain tied to their original policy.
+
+## One gateway container
+
+For one repository, a single Node container runs the App webhook, durable
+queue, job processing, operator dashboard and model sign-in. You can omit
+the relay. The Cloudflare Worker in [self-hosting](self-hosting.md) handles
+relay traffic only. It cannot run this SQLite and subprocess service.
+Use one private data volume and hostname per repository. The base image
+supports triage. Draft verification still needs a separate isolated Docker
+environment. Keep the host Docker socket out of the gateway. Native agent
+profiles require installing and pinning their clients separately.
+
+Build from a trusted checkout. Make the policy readable by container UID
+1000. Inject the secrets above at runtime. For a multiline App key, pass
+the exported variable directly. Keep the policy mount read-only and keep
+the data volume private across upgrades.
+
+```sh
+docker build -f deploy/gateway.Dockerfile -t hexybot-gateway .
+docker run --name hexybot --restart unless-stopped \
+  -p 127.0.0.1:8484:8484 \
+  -v /srv/hexy/policy.json:/config/installation.json:ro \
+  -v hexybot-data:/data \
+  -e HEXYBOT_APP_ID -e HEXYBOT_PRIVATE_KEY -e HEXYBOT_STATE_SECRET \
+  -e HEXYBOT_WEBHOOK_SECRET -e HEXYBOT_CODEX_SECRET -e CMD_API_KEY \
+  -e HEXYBOT_GITHUB_CLIENT_ID -e HEXYBOT_GITHUB_CLIENT_SECRET \
+  -e HEXYBOT_DASHBOARD_ORIGIN -e HEXYBOT_DASHBOARD_ADMIN \
+  hexybot-gateway
+```
+
+## GitHub sign-in for repository administrators
+
+1. In the same GitHub App, register the [user authorization callback](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/about-the-user-authorization-callback-url) at `https://bot.example.org/operator/callback`. Substitute your dedicated hostname. Set `HEXYBOT_DASHBOARD_ORIGIN=https://bot.example.org` with no trailing slash. Inject the App client ID and a separate client secret as `HEXYBOT_GITHUB_CLIENT_ID` and `HEXYBOT_GITHUB_CLIENT_SECRET`. Leave `HEXYBOT_DASHBOARD_PASSWORD` unset.
+2. Proxy `/operator` and its subpaths over HTTPS preserving Host and Origin. Rate limit login requests. Disable caching and logging of query strings, cookies, request bodies and authorization headers. Keep the backend private. Set `HEXYBOT_DASHBOARD_ADMIN=true` for model enrollment and queue controls.
+3. Visit `/operator` and choose **Sign in with GitHub**. HexyBot uses the [GitHub App user authorization flow](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app) with PKCE. It checks [repositories accessible through that installation](https://docs.github.com/en/rest/apps/installations#list-repositories-accessible-to-the-user-access-token) for the configured ID, name and current admin permission on each request and before saving a login. The installer has no permanent privilege. Repository write access alone is insufficient. The policy owner list still controls issue approvals.
+4. Choose **Manage model connections** to [connect subscriptions](codex.md#connect-other-subscriptions). **Sign out of GitHub session** removes the in-memory dashboard session. Sessions expire after 30 minutes or restart. GitHub errors, missing permissions or a repository beyond the first 1,000 accessible results deny access. Recheck the installation, then sign in again.
 
 ## Ask about an issue
 
@@ -47,7 +89,7 @@ Merge these settings into your policy, substituting your actual image digest, ex
 
 With `codeOwners` enabled, the owner must also own every allowed target under `.github/CODEOWNERS` at the pinned base. The supported subset is `*`, exact paths like `/src/search.js` and rooted directory prefixes like `/src/` with direct `@user` handles. Last match wins. Unsupported patterns, teams, missing files and unmatched paths fail closed. Without this setting, the numeric allowlist and live GitHub permission still apply.
 
-The [draft verifier](drafts.md) checks both the original and changed tree. A failing baseline blocks publication, including when CI already fails on the default branch. The worker handles small repositories with at most 256 files, 8 MiB total, no submodules and only direct sibling links to regular files. Use at most eight existing editable files of 32 KiB each. Exclude tests and configuration that can weaken verification. Keep `hexybot/draft-*` reserved for this App. Drafts never merge automatically.
+The [draft verifier](drafts.md) checks both the original and changed tree. A failing baseline blocks publication unless the [approved repair contract](drafts.md#owner-approved-exceptions) applies. The worker handles small repositories with at most 2,048 files, 32 MiB total, no submodules and only direct sibling links to regular files. Use at most eight approved editable files of 32 KiB each. Exclude tests and configuration that can weaken verification. Keep `hexybot/draft-*` reserved for this App. Drafts never merge automatically.
 
 ## Operate and recover
 
@@ -67,3 +109,579 @@ node dist/cli.js admin cancel /srv/hexy/policy.json /srv/hexy/tasks.sqlite TASK_
 ```
 
 See the [policy schema](../schema/installation.json), [maintenance reports](maintenance.md) and [manual tracker and MCP commands](connectors.md). External tickets and chat messages carry no GitHub approval authority.
+
+## Health and retention
+
+Run `hexybot admin health POLICY.json STATE.sqlite` under your existing
+monitor. Exit 2 signals failed jobs, expired leases, ready jobs overdue
+by 15 minutes, stale policy work or low or blocked capacity. It also
+triggers at 90% of the daily call limit or a positive daily or monthly
+spending limit. Exit 1
+signals a command error. Only tenant-scoped counts and flags are printed.
+
+Run `hexybot admin redact POLICY.json STATE.sqlite 30` to clear completed,
+cancelled and rejected task payloads after 30 days. Choose 1 through 3650
+days. Repeat until the count is zero. Each transaction processes at most
+1000 records. Existing completed rows start their retention period on
+upgrade. Task IDs remain for replay protection. Uncertain publications,
+waiting and failed work need operator review. This logical redaction does
+not securely erase SQLite pages, logs or external backups.
+
+## Questions and implementation requests
+
+Configured owners can comment on an open issue. For example, use
+`@hexybot ask Where does pagination stop?`, then
+`@hexybot plan How would we test the last page?`. Set the installation's
+`contextPaths` to enable these read-only commands. The App posts its response
+on the issue. Use only files appropriate for that audience and provider.
+The queue keeps up to three previous exchanges in the next prompt, scoped
+to the same installation, policy, owner, issue version and base commit.
+Completed payloads stay on disk until the operator redacts them.
+
+Use `@hexybot implement Add an empty-page test` or
+`@hexybot fix Stop after the last page` to request a specific change.
+The proposal repeats the instruction for review. An owner must approve
+the signed proposal before implementation, even in automatic mode.
+Use a single line of up to 600 characters. A question or plan never grants
+edit authority. See [draft controls](drafts.md#context-and-revisions).
+
+## Monitor the queue
+
+For a local process without [GitHub login](#github-sign-in-for-repository-administrators),
+set `HEXYBOT_DASHBOARD_PASSWORD` to a separate random password of at least
+32 characters. Open `http://127.0.0.1:8484/operator` on the gateway host
+with username `operator` and that password. Keep this route on loopback or
+use an SSH tunnel. Expose only the webhook path through the public proxy.
+Unset the password to disable the dashboard.
+
+The default read-only page refreshes every 30 seconds. It shows the latest
+50 jobs, draft stage, queue health and UTC model reservations. See the
+optional [operator controls](#operator-controls-and-estimates) and
+[reported usage](#reported-usage-and-cost) for pricing and administration.
+
+Set `HEXYBOT_WORKERS` from 1 through 4 to process independent issues
+concurrently. The default is 1. Only one job can run on a given issue at
+a time. All workers share the installation's daily call budget. Provision
+Docker capacity before increasing the worker count.
+
+## Review candidates before publication
+
+In approval mode, set `draftReviewers` to two or three distinct named
+profiles other than the draft author. Each profile receives the approved
+inputs and validated patch independently after the candidate passes
+verification. Choose profiles allowed to process all of that data.
+A concern can trigger another attempt within the shared `revisions` limit.
+The new candidate must pass the checks and another review. Unresolved
+concerns or invalid replies stop publication. Human approval and the
+trusted verifier remain required.
+
+Use this option with a single author and no `draftWorkers`. Allow at least
+`(1 + revisions) * (1 + reviewer count)` model calls per draft plus
+triage, retries and credential fallback. Gateway reservations enforce the
+daily cap. Hosted workflows reject this gateway-only setting.
+
+## Track linked issues and stacked PRs
+
+Experimental, with synthetic coverage. Add a `linked` plan or array of plans to the
+trusted installation policy. This example runs in the web repository for
+issue 5. The API PR gates the web draft. Both React PRs are tracked.
+
+```json
+{
+  "linked": {
+    "issue": 5,
+    "gates": ["api"],
+    "steps": [
+      {
+        "id": "api",
+        "repo": "org/api",
+        "repoId": 1,
+        "pr": 11,
+        "branch": "main",
+        "checks": [{ "name": "CI", "app": 7 }],
+        "needs": []
+      },
+      {
+        "id": "types",
+        "repo": "org/web",
+        "repoId": 2,
+        "pr": 12,
+        "branch": "main",
+        "checks": [{ "name": "CI", "app": 7 }],
+        "needs": ["api"]
+      },
+      {
+        "id": "ui",
+        "repo": "org/web",
+        "repoId": 2,
+        "pr": 13,
+        "branch": "main",
+        "checks": [{ "name": "CI", "app": 7 }],
+        "needs": ["types"]
+      }
+    ]
+  }
+}
+```
+
+Use at most 16 unique steps. Enter the final target branch for each PR.
+Optional PR fields `owners`, `approvals` and `reviewers` select human IDs,
+a minimum owner count and bot IDs for review advice. Without these fields,
+only check and mergeability advice applies. The tracker flags a branch
+needing retargeting. It never edits a PR. A merge to the declared branch
+satisfies a PR after its prerequisites. For a ticket use `"issue": 17`
+in place of `pr`, `branch` and `checks`. Only closure as completed counts.
+Permission loss, uncertain reads and unmerged closures leave gates unsatisfied.
+
+Give each repository its own read token in `HEXYBOT_READ_<repoId>` with
+metadata and the required issues, pull requests and checks read permissions.
+Use a separate environment and database per installation. Only include
+repositories authorized for this operator. No model sees the linked records.
+
+```sh
+node dist/cli.js admin track policy.json tasks.sqlite
+node dist/cli.js admin linked policy.json tasks.sqlite
+```
+
+The first command refreshes GitHub state. The second reads the last saved
+snapshot. The gateway refreshes on startup and every five minutes.
+An empty `gates` list leaves the root draft ungated. A queued draft for the root issue waits for
+all named gates, including transitive dependencies. The worker retries after
+five minutes without spending an attempt. It checks gates again during draft
+authorization. A stale approval or a gate lost during verification can stop
+the run. Refresh approvals after changing policy. The gateway leaves merges and parent closure to owners.
+
+### Multiple plans and automatic dispatch
+
+Use up to 12 distinct roots and 48 total steps per policy. Step names are
+local to a root. Gates, snapshots and notification sequences are independent.
+The queue, pause switch and budgets remain shared. Cycles within a plan
+and between local gated roots are rejected. Check dependencies spanning
+multiple installations for cycles before enabling them.
+
+For example, web installation 7, repository 2, can request work from API
+installation 9, repository 1. Root 5 waits for API issue 11. Root 6 only
+tracks issue 12. Neither an issue mention nor an ordinary tracking step
+can trigger a handoff.
+
+```json
+{
+  "linked": [
+    {
+      "issue": 5,
+      "gates": ["api"],
+      "steps": [
+        { "id": "api", "repo": "org/api", "repoId": 1, "issue": 11, "needs": [], "dispatch": 9 }
+      ]
+    },
+    {
+      "issue": 6,
+      "gates": [],
+      "steps": [{ "id": "api", "repo": "org/api", "repoId": 1, "issue": 12, "needs": [] }]
+    }
+  ]
+}
+```
+
+On the API gateway, allow only the expected installation, repository,
+root and local ticket. Keep GitHub issues enabled. This permission is
+independent of public intake.
+
+```json
+{
+  "acceptDispatch": [{ "installation": 7, "repoId": 2, "root": 5, "issue": 11 }]
+}
+```
+
+1. Route HTTPS POST `/dispatch` to the API gateway. Set
+   `HEXYBOT_PEER_9_1=https://api-gateway.example.test/dispatch` on the web
+   gateway. Give it `HEXYBOT_READ_2` and `HEXYBOT_READ_1` for source and
+   target reads. The API gateway uses its own App token.
+2. Provision the same independent random secret of at least 32 characters
+   as `HEXYBOT_DISPATCH_7_2_9_1` on both hosts. Use a different key per
+   direction and pair. Keep clocks synchronized. The receiver checks the
+   HMAC over the body and a 60-second freshness window.
+3. Before starting the source gateway, run the following commands on its
+   host. The pilot checks open dispatch tickets against the receiver and
+   reads any configured native Figma node. It sends signed probes without
+   enqueuing tasks, posting messages or printing content. A failed check
+   exits nonzero. Use a disposable pair for the first real run.
+
+```sh
+node dist/cli.js admin pilot policy.json tasks.sqlite
+node dist/cli.js admin track policy.json tasks.sqlite 5
+node dist/cli.js admin linked policy.json tasks.sqlite 5
+```
+
+Omit the number to inspect every root. Only the running gateway sends
+real requests. It waits for the step's prerequisites, checks the parent
+is open and sends identifiers and a revision digest. The receiver checks
+the current ticket and queues its ordinary triage job once per revision.
+Its own approval mode, permissions and budgets govern drafts. An accepted
+delivery means queued or already seen. It never satisfies the gate.
+A failed send retries on a later poll. Check the step's `delivery` field
+and the receiving queue. Closing the parent stops new sends. Cancel
+already accepted work at the receiver.
+
+For an issue created by an App, specify the exact numeric author ID as
+`bot` on the receiving rule. To authorize creation before a number exists,
+replace `issue` in that rule with `content` from the creation preview and
+require `bot`. This permits any issue with that exact author, title and
+body for the configured sender and root. Prefer a number when known.
+Use `dispatch` on the creation step. The operator still approves creation.
+A bot-authored ticket requires human approval for a draft.
+
+### Create a prerequisite
+
+A new step may use the following shape in place of an existing ticket.
+Add its ID to the relevant `needs` or `gates` list.
+
+```json
+{
+  "id": "backend",
+  "repo": "org/api",
+  "repoId": 1,
+  "needs": [],
+  "create": {
+    "title": "Expose delivery estimate",
+    "body": "Add a nullable estimate with a contract test."
+  }
+}
+```
+
+Review the target and text for the receiving audience. Run the preview with
+both read tokens. Inject a target-only issues write token in
+`HEXYBOT_ISSUES_1` for the second command. Substitute the signed approval
+from the preview. Only a trusted local operator should have this access.
+
+```sh
+node dist/cli.js admin prerequisite policy.json tasks.sqlite backend
+node dist/cli.js admin prerequisite policy.json tasks.sqlite backend:APPROVAL
+```
+
+With several roots use `5/backend` and `5/backend:APPROVAL`. Links stay
+private in SQLite by default. Set `"backlink": true` inside `create` to
+include the parent URL in the new issue body. The preview includes the
+exact text. Both repositories must be public at preview and creation. Repeating an approved
+creation returns the recorded number. Keep step IDs stable and never reuse
+one for different work. An interrupted write leaves a reservation. Inspect
+GitHub, then configure the confirmed issue number explicitly. If no issue
+exists, use a new step ID after verifying the original request failed.
+Deleting state also deletes duplicate protection.
+
+## Route and track feedback
+
+Use `notifications` with up to eight routes and omit the legacy `notify`
+setting. Each route can filter by root GitHub issue number. The It's a Plan
+route requires a fixed issue and ticket pair.
+
+```json
+{
+  "notifications": [
+    {
+      "id": "TEAM",
+      "type": "slack",
+      "events": ["waiting", "failed", "blocked", "changes_requested"]
+    },
+    {
+      "id": "QA",
+      "type": "itsaplan",
+      "issue": 5,
+      "ticket": "QA-17",
+      "events": ["started", "draft", "rejected", "cancelled"]
+    },
+    {
+      "id": "CI",
+      "type": "webhook",
+      "events": ["checks_failed", "checks_passed", "step_merged", "merged"]
+    }
+  ]
+}
+```
+
+- Supply each HTTPS URL through `HEXYBOT_NOTIFY_<ID>`. Slack uses
+  `hooks.slack.com`. Chat receives issue number, opaque task ID, status
+  and optionally a step ID. Choose non-sensitive identifiers.
+- For It's a Plan, provide `HEXYBOT_PLAN_QA` as a bearer token for a trusted
+  comment adapter accepting JSON fields `ticket`, `delivery` and `text`.
+  The adapter must enforce workspace, project, current ticket access and
+  deduplication. No native tracker status changes or inbound approvals.
+- For a CI receiver, set `HEXYBOT_SIGN_CI` to an independent random secret
+  of at least 32 characters. Verify `X-HexyBot-Signature` as `sha256=` plus
+  the hex HMAC-SHA256 of `X-HexyBot-Timestamp` (Unix seconds), a dot and
+  the raw request body. Check freshness and deduplicate by `Idempotency-Key`.
+  JSON includes version 1, id, task, issue and status. Linked transitions
+  include a snapshot sequence and step events can include step, repoId and
+  sha. Treat alerts as advisory. Always recheck before acting.
+
+Other events include `done` for a finished task stage, `pending` for linked
+work in progress and `completed` for an issue-only plan. `merged` means
+all steps in a plan containing PRs are satisfied. Polling can miss intermediate
+changes. Each destination retries independently within `maxAttempts`.
+Run `node dist/cli.js admin deliveries policy.json tasks.sqlite` to inspect
+the latest 500 deliveries. Use `admin retry` with a failed delivery ID while
+attempts remain. A lost acknowledgement can duplicate a message.
+
+## Native Figma authorization
+
+For a fixed design node, use this profile instead of the Figma MCP
+gateway entry. It uses the [Figma REST OAuth flow](https://developers.figma.com/docs/rest-api/oauth-apps/).
+Complete initial consent with a registered OAuth app and file content read
+access. Inject `HEXYBOT_FIGMA_CLIENT_ID`, `HEXYBOT_FIGMA_CLIENT_SECRET` and
+`HEXYBOT_FIGMA_REFRESH_TOKEN` from the installation secret store.
+
+```json
+{
+  "diagnostics": [{ "service": "figma", "file": "ABC", "node": "1:2", "required": true }]
+}
+```
+
+A matching ticket link enables the configured node only. The gateway
+shares one in-memory refresh per policy, renews before expiry and drops
+failed grants. Reconnect after revocation. Only node names, types and
+dimensions for the node and up to eight children enter private context.
+The pilot reads the pinned node directly. It does not grant remote MCP
+client access or test Slack and tracker writes.
+
+## Select private MCP context
+
+For owner-commanded work in a private repository, add fixed read-only
+[diagnostic gateways](connectors.md#mcp-diagnostics) to the policy.
+
+```json
+{
+  "diagnostics": [
+    {
+      "service": "figma",
+      "file": "ABC",
+      "endpoint": "https://design.example.test/mcp",
+      "tool": "read_design",
+      "required": false
+    },
+    {
+      "service": "cloudflare",
+      "prefix": "workers/",
+      "endpoint": "https://workers.example.test/mcp",
+      "tool": "read_health",
+      "required": true
+    }
+  ]
+}
+```
+
+Supply `HEXYBOT_MCP_FIGMA` and `HEXYBOT_MCP_CLOUDFLARE` bearer tokens for
+those gateways. They own upstream authentication, renewal, resource binding
+and redaction. Tools receive empty arguments. Pin the design node or Worker
+in the gateway. A Figma mention requires a matching HTTPS file, design or
+prototype link for a read. Cloudflare matches configured editable paths.
+Optional failures yield an unavailable marker. Required failures stop the
+job. Use stable summaries under 1,600 JSON characters per tool and keep the
+combined goal under 3,900 characters. A changed evidence digest blocks an
+approved draft. Only enable for content safe for the model and repository
+readers. Use an owner command for a fresh preview after evidence changes.
+
+### Pull request questions
+
+Owners can use `@hexybot ask` and `@hexybot plan` in the conversation of
+an open same-repository PR targeting the default branch. Configure
+`contextPaths` and grant Pull requests read access. HexyBot reads those
+files at the PR head and keeps the last three exchanges for that owner,
+PR version and head. It checks both revisions again before posting. Forks,
+inline replies and implementation commands on PRs are excluded.
+
+### Operator controls and estimates
+
+The local dashboard shows daily model reservations for the past week.
+Set `HEXYBOT_CALL_MICRO_USD` to the estimated cost per call in millionths
+of a US dollar. This applies one rate to the displayed history, including
+failed attempts. Check actual billing with your provider.
+
+Set `HEXYBOT_DASHBOARD_ADMIN=true` with GitHub login or a local password to
+enable pause, cancel, retry and redirect controls on the loopback address
+`http://127.0.0.1:8484/operator` (adjust the port as configured). Keep this
+listener private. Requests require same-origin forms and a short-lived token.
+Resume through the existing operator procedure. A redirect cancels a queued
+or running draft before publication and starts fresh triage for the same
+issue with replacement instructions. It requires new approval. A running
+call can finish, but the revoked lease cannot authorize subsequent writes.
+
+### Searching code and history
+
+Context search splits identifiers and recognizes common programming
+synonyms locally. To cache hashed concepts and include history and pinned
+public dependencies in owner questions and plans, add this optional policy.
+
+```json
+{
+  "knowledge": {
+    "history": true,
+    "references": [
+      {
+        "repo": "example/library",
+        "repoId": 22,
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "paths": ["src/"]
+      }
+    ]
+  }
+}
+```
+
+Configure a separate read credential `HEXYBOT_READ_22` for the example.
+At most two repositories, four scopes each and two matching files
+per reference are included. For up to three selected local paths, the
+gateway searches the ten most recent commit subjects at the pinned SHA and
+includes up to eight matches. It excludes commit bodies. The cache holds up
+to 256 blob entries per tenant, keyed by policy and blob. Purging the tenant
+deletes these terms. Protect the database as private metadata. This search
+uses a fixed vocabulary and can miss unfamiliar concepts. When the index
+is enabled, the search also compares up to three direct matches with other
+approved files by cosine similarity. A related file must share at least
+two uncommon terms. Direct matches rank first.
+
+For private sources, add the numeric repository owner ID as `ownerId` on
+the reference. Both repositories must be private and belong to that owner.
+Disable automatic mode, public intake and incoming dispatch. Supply a
+dedicated source read token named
+`HEXYBOT_PRIVATE_READ_<installation>_<destinationRepoId>_<sourceRepoId>`.
+This grants permission to share selected files with the model and the
+destination audience. Use it only when everyone with destination access
+may read the selected source material. The gateway checks both repositories
+and never falls back to a public reference token.
+
+### Private dependency updates
+
+In a private repository with approval mode, public intake off and
+`package.json` in `paths`, an operator can preapprove one direct npm
+update. Use a separate `HEXYBOT_DEPENDABOT_READ` credential with read
+access to Dependabot alerts for this repository. Configure the policy with
+the exact alert, default branch SHA, package and stable versions.
+
+```json
+{
+  "securityUpdate": {
+    "alert": 42,
+    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "name": "example",
+    "from": "1.0.0",
+    "to": "1.0.1"
+  }
+}
+```
+
+An owner posts `@hexybot security-update 42 <full-base-sha>` on an open
+private issue. HexyBot checks the current owner, repository visibility,
+base and open alert before writes. Only the first patched version reported
+by GitHub is accepted. It changes a single exact version in the root
+manifest, using no model, and runs the fixed baseline and candidate checks.
+For an npm v3 lock with only the root and a simple registry leaf, also
+approve `package-lock.json` and set `securityUpdate.integrity` to the
+independently verified SHA-512 integrity of the patched tarball. Confirm
+the new package has the same leaf metadata and no new dependencies.
+The bot does not fetch registry metadata. Other npm lock layouts fail closed.
+
+For Python set `securityUpdate.ecosystem` to `pip` and approve
+`requirements.txt` instead. Use a normalized package name and a root file
+of exact three-part pins, comments and blank lines. Includes, markers and
+duplicate target pins are rejected. Ranges, linked gates and draft teams
+are unsupported. The
+job posts no issue reply or external status. A successful draft is visible
+to repository readers and may trigger normal GitHub notifications. Review
+the draft and check the alert again after merging. This mechanism is
+unsuitable for embargoed issues requiring narrower access.
+
+### Resume an interrupted gateway agent
+
+For a trusted ACP agent with resume or load support, set
+`HEXYBOT_ACP_RESUME=true`. An interrupted request stores its opaque session
+reference in the tenant database. A retry requires the same job, policy,
+profile, executable digest and prompt. Each launch gets a new empty directory.
+The agent must support reopening from that directory. Changed inputs start
+a separate session. Successful calls, cancellation and tenant purge remove
+the relevant references. The external agent controls its own retention.
+Use a separate agent account per tenant. Each retry consumes call budget.
+
+### Reported usage and cost
+
+For OpenAI, Command Code, Codex and Pi responses that include usage, the
+dashboard totals input and output tokens per provider and model for seven
+UTC days. Set `HEXYBOT_TOKEN_RATES` to a JSON map of USD per million input
+and output tokens, for example
+`{"openai/example":{"input":2,"output":8}}` using your contracted rates.
+These illustrative values are not provider prices. A changed rate applies
+to future responses only. Missing rates leave the response unpriced.
+Separate flat call estimates include reservations even without a response.
+Do not add the two estimates. Cache discounts, subscription costs and
+provider billing adjustments are outside these calculations.
+See [schedules and spending](providers.md#schedules-and-spending) for optional limits.
+Redaction removes completed job accounting after at least 32 days to preserve
+monthly totals. Purging a stopped tenant removes all its usage and quota data.
+
+### From a plan to a verified draft
+
+In approval mode the owner who requested an issue plan can use the signed
+`@hexybot implement-plan <reference>` command in the reply. This starts
+triage for the original question and proposed plan. The signature binds the
+installation and policy. A different issue, owner, issue version or base
+invalidates the handoff. Review the new proposal before approving a draft.
+PR plans remain advisory. The authenticated operator dashboard retains the
+last 32 draft stages with UTC times and attempt numbers for each recent job.
+
+### Path-specific instructions and checks
+
+An installation can attach instructions, Markdown references and additional
+offline checks to approved target paths. This example assumes `docs/` is
+already in `contextPaths` and a target in `src/` is in `paths`.
+
+```json
+{
+  "workflows": [
+    {
+      "paths": ["src/"],
+      "guidance": "Keep the public API compatible.",
+      "documents": ["docs/api.md"],
+      "checks": [["node", "--test", "test/api.test.js"]]
+    }
+  ]
+}
+```
+
+The gateway and hosted draft runner match all configured targets before generation. A trailing
+slash selects a directory. Other paths match exactly. Up to eight profiles
+may contribute up to four reference files and three extra commands in total.
+The commands run after the primary check on both trees in isolated containers.
+A failed extra check blocks publication. Instructions and files are untrusted
+context for drafts and questions. They cannot grant write access or change
+commands. To include history and shared references in drafts too, set
+`knowledge.drafts` to true. Existing model input limits still apply. Hosted dispatch rejects gateway-only
+security rules and draft knowledge retrieval.
+
+### Private source corrections
+
+As an alternative to a dependency update, configure one `codeFix` in
+approval mode on a private repository. Disable public intake, linked
+dispatch and teams. Add the exact path to `paths` and give the gateway a
+separate read-only `HEXYBOT_SCANNING_READ` credential for code scanning.
+
+```json
+{
+  "codeFix": {
+    "alert": 42,
+    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "tool": "Example",
+    "rule": "safe-mode",
+    "path": "src/main.ts",
+    "line": 2,
+    "from": "const safe = false;",
+    "to": "const safe = true;"
+  }
+}
+```
+
+An owner posts `@hexybot code-fix 42 <full-base-sha>` on a private issue.
+The gateway rechecks the open alert, tool, rule, latest open instance,
+default branch, commit, path and line. It applies the exact preapproved
+line replacement locally without inference and checks the resulting bytes
+again before publication. Keep the policy private. Run the scanner again
+on the draft to establish whether the alert is fixed. HexyBot never closes
+or dismisses the alert.

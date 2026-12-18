@@ -5,7 +5,7 @@ import { draft } from "../src/drafts/index.ts";
 import { mintAppToken, revokeAppToken } from "../src/github/app.ts";
 import { requireValue as ok } from "../src/github/rest.ts";
 import { remedy } from "../src/remediation.ts";
-import { chat } from "../src/review.ts";
+import { chat, route } from "../src/review.ts";
 
 async function main() {
   const e = process.env,
@@ -19,14 +19,32 @@ async function main() {
       e.GITHUB_RUN_ATTEMPT === "1" &&
       Number(e.HEXYBOT_APPROVALS || 1) === 1,
   );
-  if (!manual)
+  const run = event.workflow_run;
+  const ci = !manual && run?.event === "pull_request";
+  const update = manual
+    ? event.inputs.update === "true" && settings.update === true
+    : settings.update === true && settings.rounds !== undefined;
+  if (!manual) {
     ok(
       e.GITHUB_EVENT_NAME === "workflow_run" &&
-        event.workflow_run.conclusion === "success" &&
-        event.workflow_run.event === "pull_request_review" &&
-        event.workflow_run.path === ".github/workflows/follow.yml" &&
-        event.workflow_run.pull_requests.length === 1,
+        run.head_repository.id === event.repository.id &&
+        run.pull_requests.length === 1,
     );
+    if (ci)
+      ok(
+        update &&
+          run.conclusion === "failure" &&
+          run.workflow_id === settings.ciWorkflow &&
+          run.head_sha === run.pull_requests[0].head.sha,
+      );
+    else
+      ok(
+        run.conclusion === "success" &&
+          run.event === "pull_request_review" &&
+          run.path === ".github/workflows/follow.yml" &&
+          settings.reviewers.includes(run.actor.id),
+      );
+  }
   const pr = manual ? event.inputs : event.workflow_run.pull_requests[0];
   if (manual) ok(typeof pr.goal === "string" && pr.goal.trim());
   const result = await remedy({
@@ -36,6 +54,9 @@ async function main() {
     pr: Number(manual ? pr.pr : pr.number),
     head: manual ? pr.head : pr.head.sha,
     actor: e.GITHUB_ACTOR ?? "",
+    update,
+    rounds: settings.rounds,
+    ci: ci ? { run: run.id, attempt: run.run_attempt, workflow: settings.ciWorkflow } : undefined,
     goal: manual ? pr.goal : "",
     reviewers: settings.reviewers ?? [],
     author: settings.author,
@@ -52,16 +73,21 @@ async function main() {
         p.installation,
         p.repoId,
         e.HEXYBOT_APP_PRIVATE_KEY ?? "",
-        { contents: "read", pull_requests: "write" },
+        update && !manual
+          ? { contents: "write", pull_requests: "read" }
+          : { contents: "read", pull_requests: "write" },
       );
       try {
         return (
           await draft({
             ...options,
             token,
-            gitWriteToken: e.GH_TOKEN,
+            gitWriteToken: update && !manual ? token : e.GH_TOKEN,
             signal: AbortSignal.timeout(480000),
-            engine: chat(p.routes.draft, e.HEXYBOT_DRAFT_MODEL_KEY ?? ""),
+            engine: chat(
+              route(p.routes.draft.provider, p.routes.draft.model),
+              e.HEXYBOT_DRAFT_MODEL_KEY ?? "",
+            ),
           })
         ).url;
       } finally {

@@ -200,3 +200,176 @@ test("caller hints reach the reviewer without adding finding anchors or git data
   });
   assert.equal(fallback, await phase({ ...run, step: "prepare", api }));
 });
+
+import { setup } from "../src/teams.ts";
+
+const adaptiveEnv = {
+  HEXYBOT_REVIEW_PROFILES: JSON.stringify({
+    deep: { provider: "pi/deepseek", model: "deepseek-v4-pro", secret: "HEXYBOT_MODEL_KEY_DEEP" },
+  }),
+  HEXYBOT_COUNCIL: '["default","deep"]',
+};
+function adaptive(maxCalls = 4, choices = ["default", "council", "pair"]) {
+  return setup({
+    ...adaptiveEnv,
+    HEXYBOT_ORCHESTRATION: JSON.stringify({
+      teams: { pair: { lead: "deep", workers: ["default"] } },
+      routers: { smart: { mode: "balanced", planner: "default", maxCalls, choices } },
+      routes: { review: "smart" },
+    }),
+  }).resolve("review");
+}
+test("hosted routing binds the menu, runs only approved reviewers and rechecks publication", async () => {
+  const plan = adaptive();
+  assert.equal(plan.mode, "adaptive");
+  if (plan.mode !== "adaptive") throw Error();
+  const job = { ...run, router: plan.router };
+  const packet = await phase({ ...job, step: "prepare", api });
+  const calls: string[] = [];
+  const engine = async () => {
+    throw Error("no fallback");
+  };
+  const reason = {
+    ...job,
+    step: "reason" as const,
+    packet,
+    engine,
+    worker: (member: { profile: string }) => async (system: string, data: string) => {
+      calls.push(member.profile);
+      if (system.includes("scenario")) {
+        assert.doesNotMatch(data, /HEXYBOT_MODEL_KEY/);
+        return '{"scenario":"council"}';
+      }
+      return '{"findings":[]}';
+    },
+  };
+  const report = await phase(reason);
+  assert.deepEqual(calls, ["default", "default", "deep"]);
+  let published = "";
+  const publish = {
+    ...job,
+    step: "publish" as const,
+    report,
+    api: {
+      ...api,
+      publish: async (_a: unknown, _b: unknown, body: string) => {
+        published = body;
+      },
+    },
+  };
+  const bad = JSON.parse(Buffer.from(report, "base64").toString());
+  bad.scenario = "unknown";
+  await assert.rejects(
+    phase({ ...publish, report: Buffer.from(JSON.stringify(bad)).toString("base64") }),
+  );
+  await assert.rejects(phase({ ...publish, router: undefined }));
+  await assert.rejects(phase({ ...reason, router: undefined }));
+  assert.equal(published, "");
+  await phase(publish);
+  assert.match(published, /Council/);
+  assert.match(published, /balanced/);
+});
+test("hosted routers enforce budgets and cannot recurse or draft", () => {
+  assert.throws(() => adaptive(1));
+  assert.throws(() => adaptive(4, ["smart"]));
+  assert.throws(() => adaptive(4, ["council", "council"]));
+  const direct = adaptive(2);
+  assert.equal(direct.calls, 2);
+  assert.deepEqual(
+    direct.members.map((p) => p.profile),
+    ["default"],
+  );
+  assert.throws(() =>
+    setup({
+      HEXYBOT_ORCHESTRATION: JSON.stringify({
+        routers: {
+          smart: { mode: "quality", planner: "default", choices: ["default"], maxCalls: 3 },
+        },
+        routes: { draft: "smart" },
+      }),
+    }),
+  );
+});
+
+test("hosted planning excludes unavailable routes and skips empty patches", async () => {
+  const plan = adaptive();
+  if (plan.mode !== "adaptive") throw Error();
+  const job = { ...run, router: plan.router };
+  const engine = async () => {
+    throw Error("no fallback");
+  };
+  for (const empty of [true, false]) {
+    const client = { ...api, files: async () => (empty ? [] : raw) };
+    const packet = await phase({ ...job, step: "prepare", api: client });
+    const calls: string[] = [];
+    const report = await phase({
+      ...job,
+      step: "reason",
+      packet,
+      engine,
+      available: (p) => p.profile === "default",
+      worker: (p) => async (system, data) => {
+        calls.push(p.profile);
+        if (system.includes("scenario")) {
+          assert.deepEqual(
+            JSON.parse(data).options.map((v: { scenario: string }) => v.scenario),
+            ["default"],
+          );
+          return '{"scenario":"default"}';
+        }
+        return '{"findings":[]}';
+      },
+    });
+    assert.deepEqual(calls, empty ? [] : ["default", "default"]);
+    await phase({ ...job, step: "publish", api: client, report });
+  }
+});
+test("hosted quality routes retain Flash by default and support a five-call mixed team", async () => {
+  const { readFileSync } = await import("node:fs");
+  const settings = JSON.parse(readFileSync("examples/hosted-router.json", "utf8"));
+  const plans = setup({
+    HEXYBOT_PROVIDER: settings.provider,
+    HEXYBOT_MODEL: settings.model,
+    HEXYBOT_REVIEW_PROFILES: JSON.stringify(settings.profiles),
+    HEXYBOT_ORCHESTRATION: JSON.stringify(settings.orchestration),
+    HEXYBOT_COUNCIL: JSON.stringify(settings.council),
+  });
+  assert.equal(plans.resolve("review").mode, "solo");
+  const plan = plans.resolve("review", "quality");
+  if (plan.mode !== "adaptive") throw Error();
+  assert.equal(plan.calls, 5);
+  const job = { ...run, router: plan.router };
+  const packet = await phase({ ...job, step: "prepare", api });
+  const calls: string[] = [];
+  const report = await phase({
+    ...job,
+    step: "reason",
+    packet,
+    engine: async () => {
+      throw Error();
+    },
+    worker: (p) => async (system) => {
+      calls.push(p.profile);
+      if (system.includes("scenario")) return '{"scenario":"extended"}';
+      if (system.includes('assignments":'))
+        return '{"assignments":["boundary cases","compatibility"]}';
+      if (system.includes('{"note":')) return '{"note":"No issue"}';
+      return '{"findings":[]}';
+    },
+  });
+  assert.deepEqual(calls, ["default", "pro", "default", "luna", "pro"]);
+  let posted = "";
+  await phase({
+    ...job,
+    step: "publish",
+    report,
+    api: {
+      ...api,
+      publish: async (_c, _a, body) => {
+        posted = body;
+      },
+    },
+  });
+  assert.match(posted, /Team extended/);
+  assert.match(posted, /quality → extended/);
+});

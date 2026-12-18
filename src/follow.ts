@@ -6,7 +6,7 @@ type Pull = {
   author: number;
   state: string;
   draft: boolean;
-  conflict: boolean;
+  conflict: boolean | null;
   reviews: Signal[];
   comments: Signal[];
   checks: Signal[];
@@ -60,7 +60,7 @@ export function nextStep(pr: Pull, rules: Rules) {
     if (!bot && !(u.type === "User" && owners.includes(u.id))) continue;
     const votes = bot ? external : people;
     if (r.state === "COMMENTED") {
-      if (bot) feedback = true;
+      feedback = true;
       continue;
     }
     votes.delete(u.id);
@@ -74,13 +74,54 @@ export function nextStep(pr: Pull, rules: Rules) {
     pr.comments.some((c) => {
       if (c.commit_id !== pr.sha || !c.user) return false;
       const u = object(c.user);
-      return u.type === "Bot" && positiveId(u.id) && reviewers.includes(u.id);
+      return (
+        positiveId(u.id) &&
+        u.id !== pr.author &&
+        ((u.type === "Bot" && reviewers.includes(u.id)) ||
+          (u.type === "User" && owners.includes(u.id)))
+      );
     })
   )
     return "inspect-feedback";
   if (reviewers.some((id) => !external.has(id))) return "wait-review";
   if (people.size < approvals) return "wait-owners";
+  if (pr.conflict === null) return "wait-mergeability";
   return pr.draft ? "draft-ready" : "ready-for-human";
+}
+
+type Scope = { repoId: number; branch: string; sha: string; author?: number; tracked?: number[] };
+
+export function isTracked(pr: Signal, scope: Scope) {
+  const { repoId, branch, sha, author, tracked = [] } = scope;
+  const head = object(pr.head),
+    base = object(pr.base),
+    user = object(pr.user);
+  ok(
+    positiveId(repoId) &&
+      branch &&
+      typeof sha === "string" &&
+      /^[a-f0-9]{40}$/.test(sha) &&
+      Array.isArray(tracked) &&
+      tracked.length <= 100 &&
+      tracked.every(positiveId),
+  );
+  if (
+    pr.state !== "open" ||
+    !positiveId(pr.number) ||
+    head.sha !== sha ||
+    object(head.repo).id !== repoId ||
+    object(base.repo).id !== repoId ||
+    base.ref !== branch
+  )
+    return false;
+  return (
+    tracked.includes(pr.number) ||
+    (positiveId(author) &&
+      user.type === "Bot" &&
+      user.id === author &&
+      typeof head.ref === "string" &&
+      /^hexybot\/draft-[a-f0-9]{32}$/.test(head.ref))
+  );
 }
 
 export async function follow(
@@ -89,6 +130,7 @@ export async function follow(
   token: string,
   rules: Rules,
   request: typeof fetch = fetch,
+  scope?: Scope,
 ) {
   ok(/^[-\w]+\/[-\w.]+$/.test(repo) && positiveId(number));
   const api = new Rest(token, request);
@@ -107,6 +149,7 @@ export async function follow(
       positiveId(author) &&
       pull.number === number,
   );
+  if (scope) ok(isTracked(pull, scope));
   const reviews = await get(`${path}/reviews?per_page=100`);
   const comments = await get(`${path}/comments?per_page=100`);
   const page = object(await get(`commits/${sha}/check-runs?per_page=100&filter=latest`));
@@ -117,6 +160,40 @@ export async function follow(
       Array.isArray(checks) &&
       page.total_count === checks.length,
   );
+  let feedback = { reviews: reviews.map(object), comments: comments.map(object) };
+  const base = object(pull.base).sha;
+  if (
+    typeof base === "string" &&
+    feedback.comments.some((c) => c.commit_id === sha && typeof c.node_id === "string")
+  ) {
+    const [owner, name] = repo.split("/");
+    try {
+      const response = object(
+        (
+          await api.json("/graphql", {
+            query: `query($owner:String!,$name:String!,$number:Int!){
+        repository(owner:$owner,name:$name){pullRequest(number:$number){
+          headRefOid baseRefOid reviewThreads(first:100){
+            pageInfo{hasNextPage} nodes{isResolved comments(first:100){pageInfo{hasNextPage} nodes{id}}}
+          }
+        }}
+      }`,
+            variables: { owner, name, number },
+          })
+        ).data,
+      );
+      ok(!response.errors);
+      feedback = openFeedback(
+        feedback.reviews,
+        feedback.comments,
+        object(object(response.data).repository).pullRequest,
+        sha,
+        base,
+      );
+    } catch {
+      // Preserve every REST reminder when thread state cannot be proved.
+    }
+  }
   const current = object(await get(path));
   ok(
     object(current.head).sha === sha &&
@@ -124,6 +201,7 @@ export async function follow(
       typeof current.draft === "boolean" &&
       typeof current.state === "string",
   );
+  if (scope) ok(current.number === number && isTracked(current, scope));
   return {
     sha,
     step: nextStep(
@@ -132,12 +210,61 @@ export async function follow(
         author,
         draft: current.draft,
         state: current.state,
-        conflict: current.mergeable === false,
-        reviews: reviews.map(object),
-        comments: comments.map(object),
+        conflict: typeof current.mergeable === "boolean" ? !current.mergeable : null,
+        ...feedback,
         checks: checks.map(object),
       },
       rules,
+    ),
+  };
+}
+
+export function openFeedback(
+  reviews: Signal[],
+  comments: Signal[],
+  raw: unknown,
+  head: string,
+  base: string,
+) {
+  const pr = object(raw),
+    threads = object(pr.reviewThreads);
+  ok(
+    pr.headRefOid === head &&
+      pr.baseRefOid === base &&
+      object(threads.pageInfo).hasNextPage === false &&
+      Array.isArray(threads.nodes),
+  );
+  const states = new Map<string, boolean>();
+  for (const entry of threads.nodes) {
+    const thread = object(entry),
+      list = object(thread.comments);
+    ok(
+      typeof thread.isResolved === "boolean" &&
+        object(list.pageInfo).hasNextPage === false &&
+        Array.isArray(list.nodes),
+    );
+    for (const item of list.nodes) {
+      const id = object(item).id;
+      ok(typeof id === "string" && id && !states.has(id));
+      states.set(id, thread.isResolved);
+    }
+  }
+  const seen = new Set(comments.map((c) => c.node_id));
+  ok(
+    seen.size === comments.length &&
+      states.size === seen.size &&
+      [...states.keys()].every((id) => seen.has(id)),
+  );
+  const active = comments.filter((c) => !states.get(String(c.node_id)));
+  return {
+    comments: active,
+    reviews: reviews.filter(
+      (r) =>
+        r.state !== "COMMENTED" ||
+        r.body !== "" ||
+        !positiveId(r.id) ||
+        !comments.some((c) => c.pull_request_review_id === r.id) ||
+        active.some((c) => c.pull_request_review_id === r.id),
     ),
   };
 }

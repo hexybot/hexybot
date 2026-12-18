@@ -8,9 +8,11 @@ const owner = { id: 9, login: "maintainer", type: "User" };
 const base = "a".repeat(40);
 function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1) {
   const state = {
+    assigned: false,
     vote: "@hexybot approve",
     second: false,
     goal: "",
+    suites: undefined as string[][] | undefined,
     permission: "write",
     body: "Fix minimum",
     base,
@@ -32,6 +34,21 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
   };
   const request: typeof fetch = async (url) => {
     const path = new URL(String(url)).pathname;
+    if (path.endsWith("/events")) return Response.json([]);
+    if (path === "/graphql")
+      return Response.json({
+        data: {
+          repository: {
+            databaseId: 7,
+            issue: {
+              number: 5,
+              closedByPullRequestsReferences: { pageInfo: { hasNextPage: false }, nodes: [] },
+            },
+          },
+        },
+      });
+    if (path.endsWith("/branches") || path.endsWith("/pulls")) return Response.json([]);
+    if (path.endsWith("/issues/5/labels")) return Response.json([{ name: "hexybot:watch" }]);
     const other = { ...owner, id: 10, login: "another" };
     if (path.endsWith("/another/permission"))
       return Response.json({ permission: "write", user: other });
@@ -60,6 +77,8 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
       return Response.json({ permission: state.permission, user: owner });
     if (path.endsWith("/issues/5"))
       return Response.json({
+        assignees: state.assigned ? [owner] : [],
+        labels: [],
         id: 88,
         number: 5,
         state: "open",
@@ -106,12 +125,13 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
       engine: async () => assert.fail("mock publisher decides when to call engine"),
       publish: async (opts) => {
         state.goal = opts.goal;
+        state.suites = opts.additionalChecks;
         state.beforeWrite();
         await opts.authorize();
         return { url: "https://github.com/example/repo/pull/9", tree: "c".repeat(40) };
       },
     });
-  return { state, run };
+  return { state, run, policy };
 }
 test("preview cannot mint a write token and stale approvals stop before any writes", async () => {
   const { state, run } = fixture();
@@ -381,4 +401,34 @@ test("external draft sources reject public, inactive or unverifiable tickets", a
     { project: "different" },
   ])
     await deny("itsaplan", { ...plan, ...changes });
+});
+
+test("hosted drafts defer before minting a write token when someone takes the issue", async () => {
+  const f = fixture();
+  const preview = await f.run();
+  Object.assign(f.state, { assigned: true });
+  await assert.rejects(f.run(preview.approval), /ownership/);
+  assert.equal(f.state.writes, 0);
+});
+test("a takeover during a hosted draft interrupts the publication check", async () => {
+  const { run, state } = fixture();
+  const { approval } = await run();
+  state.beforeWrite = () => {
+    state.assigned = true;
+  };
+  await assert.rejects(run(approval), /ownership/);
+  assert.equal(state.writes, 1);
+});
+
+test("hosted dispatch binds extra suites to the approval and passes them to verification", async () => {
+  const { run, state, policy } = fixture();
+  const preview = await run();
+  const checks = [["node", "test/api.js"]];
+  Object.assign(policy, {
+    workflows: [{ paths: ["src/"], guidance: "Preserve compatibility.", checks }],
+  });
+  await assert.rejects(run(preview.approval));
+  const next = await run();
+  await run(next.approval);
+  assert.deepEqual(state.suites, checks);
 });

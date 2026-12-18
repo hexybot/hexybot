@@ -8,9 +8,10 @@ import { policy } from "../src/automation/policy.ts";
 import { draftSource } from "../src/connectors/source.ts";
 import { type Recovery, resume } from "../src/drafts/recovery.ts";
 import { mintAppToken, revokeAppToken } from "../src/github/app.ts";
+import { OwnershipHold } from "../src/github/ownership.ts";
 import { acknowledge } from "../src/github/reactions.ts";
 import { hostedDraft } from "../src/hosted-draft.ts";
-import { chat } from "../src/review.ts";
+import { chat, route } from "../src/review.ts";
 import { setup, teamEngine } from "../src/teams.ts";
 
 function required(name: string) {
@@ -135,7 +136,10 @@ async function main() {
               "draft",
               recovery?.steps,
             )(system, data, signal)
-          : chat(p.routes.draft, required("HEXYBOT_DRAFT_MODEL_KEY"))(system, data, signal),
+          : chat(
+              route(p.routes.draft.provider, p.routes.draft.model),
+              required("HEXYBOT_DRAFT_MODEL_KEY"),
+            )(system, data, signal),
       prepareImage: pullImage,
       token: async () => {
         token = await mintAppToken(
@@ -151,7 +155,7 @@ async function main() {
     success = Boolean(result.url);
     appendFileSync(
       required("GITHUB_STEP_SUMMARY"),
-      `## HexyBot draft\n${team ? `Team ${team.name} · ${team.members.map((m) => `${m.profile} (${m.provider}/${m.model})`).join(", ")} · up to ${team.calls} calls` : ""}\n\n${typeof result.issue === "number" ? "Issue #" : ""}${result.issue} · base \`${result.base}\`\n\nProvider \`${result.provider} / ${result.model}\`\n\nEditable files: ${result.paths.map((path) => `\`${path}\``).join(", ")}\n\n${result.url ? `[Verified draft](${result.url})` : quorum > 1 ? `Require ${quorum} distinct owners. Each must comment \`@hexybot approve ${result.approval}\` on this issue.` : `Approval digest \`${result.approval}\`\n\nCopy the digest into a second dispatch after reviewing the issue and policy.`}\n`,
+      `## HexyBot draft\n${team ? `Team ${team.name} · ${team.members.map((m) => `${m.profile} (${m.provider}/${m.model})`).join(", ")} · up to ${team.calls} calls` : ""}\n\n${typeof result.issue === "number" ? "Issue #" : ""}${result.issue} · base \`${result.base}\`\n\nProvider \`${result.provider} / ${result.model}\`\n\nEditable files: ${result.paths.map((path) => `\`${path}\``).join(", ")}\n\nRead-only context: ${result.contextPaths?.join(", ") ?? "none"} · Allowed removals: ${result.deletePaths?.join(", ") ?? "none"}\n\n${result.url ? `[Verified draft](${result.url})` : quorum > 1 ? `Require ${quorum} distinct owners. Each must comment \`@hexybot approve ${result.approval}\` on this issue.` : `Approval digest \`${result.approval}\`\n\nCopy the digest into a second dispatch after reviewing the issue and policy.`}\n`,
     );
   } finally {
     await finish?.(success);
@@ -167,7 +171,13 @@ async function main() {
 }
 
 try {
-  await main();
+  await main().catch((error) => {
+    if (!(error instanceof OwnershipHold)) throw error;
+    appendFileSync(
+      required("GITHUB_STEP_SUMMARY"),
+      "Draft paused for ownership review. Check assignment, linked PRs and HexyBot labels before approving again.\n",
+    );
+  });
 } catch (error) {
   const location =
     error instanceof Error

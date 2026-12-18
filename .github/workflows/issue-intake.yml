@@ -10,6 +10,10 @@ permissions: {}
 jobs:
   tidy:
     if: >-
+      vars.HEXYBOT_GITHUB_ISSUES == 'true' &&
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
       vars.HEXYBOT_INTAKE == 'true' && github.event_name == 'issues' &&
       github.event.issue.user.type == 'User' && github.event.issue.state == 'open' &&
       github.run_attempt == '1'
@@ -25,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: fdb5db801a4e290dfb099a94329580c13f1f66fb
+          ref: c9a56cdcfd487ca046ad5d84e3f7af72537c4c15
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -41,6 +45,10 @@ jobs:
   draft:
     needs: tidy
     if: >-
+      vars.HEXYBOT_GITHUB_ISSUES == 'true' &&
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
       !cancelled() && vars.HEXYBOT_INTAKE == 'true' && vars.HEXYBOT_DRAFT_POLICY != '' &&
       (github.run_attempt == '1' || (github.event_name == 'issue_comment' && github.actor == github.triggering_actor && fromJSON(github.run_attempt) <= 3)) && !github.event.issue.pull_request &&
       github.event.issue.state == 'open' &&
@@ -51,14 +59,15 @@ jobs:
     concurrency: hexybot-draft-${{ github.repository_id }}-${{ github.event_name == 'issues' && 'repair' || github.event.issue.number }}
     permissions:
       contents: write
-      issues: read
+      issues: write
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: fdb5db801a4e290dfb099a94329580c13f1f66fb
+          ref: c9a56cdcfd487ca046ad5d84e3f7af72537c4c15
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:

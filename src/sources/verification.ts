@@ -1,0 +1,175 @@
+import { matchesGlob } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { json, secret, send } from "../connectors/http.ts";
+import { digest } from "../core.ts";
+import { object, requireValue as ok, positiveId } from "../github/rest.ts";
+import type { github, Repository } from "./github.ts";
+
+export type Suite = {
+  workflow: number;
+  paths: string[];
+  jobs: string[];
+  dispatch?: { inputs: Record<string, string> };
+};
+export function choose(suites: Suite[], files: Record<string, unknown>[]) {
+  ok(Array.isArray(suites) && suites.length > 0 && suites.length <= 20 && files.length > 0);
+  ok(new Set(suites.map((s) => s.workflow)).size === suites.length);
+  return suites.filter((s) => {
+    ok(
+      positiveId(s.workflow) &&
+        Array.isArray(s.jobs) &&
+        s.jobs.length &&
+        s.jobs.every((x) => typeof x === "string" && x.trim()) &&
+        Array.isArray(s.paths) &&
+        s.paths.length &&
+        s.paths.every((x) => typeof x === "string" && x.trim()),
+    );
+    return files.some((file) =>
+      [file.filename, file.previous_filename].some(
+        (path) => typeof path === "string" && s.paths.some((pattern) => matchesGlob(path, pattern)),
+      ),
+    );
+  });
+}
+type Context = {
+  db: DatabaseSync;
+  repo: Repository;
+  api: ReturnType<typeof github>;
+  pr: number;
+  tree: string;
+  env: NodeJS.ProcessEnv;
+  request: typeof fetch;
+  authorize: () => Promise<void>;
+};
+export async function verifyPull(suites: Suite[], ctx: Context) {
+  const { db, repo, api, pr, tree, env, request, authorize } = ctx;
+  ok(positiveId(pr) && /^[a-f0-9]{40}$/.test(tree));
+  const path = `/pulls/${pr}`;
+  const initial = object(await api.get(path));
+  if (initial.state === "closed") return initial.merged === true ? "merged" : "closed";
+  async function current(input?: Record<string, unknown>) {
+    const pull = input ?? object(await api.get(path));
+    const head = object(pull.head);
+    ok(
+      pull.state === "open" &&
+        object(head.repo).id === repo.repoId &&
+        typeof head.sha === "string" &&
+        /^[a-f0-9]{40}$/.test(head.sha),
+    );
+    const commit = object(await api.get(`/git/commits/${head.sha}`));
+    ok(object(commit.tree).sha === tree);
+    return { sha: head.sha, base: object(pull.base).sha, count: pull.changed_files };
+  }
+  const snapshot = await current(initial);
+  const files = await api.get(`${path}/files?per_page=100`);
+  ok(Array.isArray(files) && files.length === snapshot.count);
+  const selected = choose(suites, files.map(object));
+  if (!selected.length) return "unmapped";
+  db.exec("CREATE TABLE IF NOT EXISTS suite_runs (key TEXT PRIMARY KEY, run INTEGER, base TEXT)");
+  const states = [];
+  for (const suite of selected) {
+    const prefix = `/actions/workflows/${suite.workflow}`;
+    let run: Record<string, unknown>;
+    if (suite.dispatch) {
+      const key = digest([repo.repoId, pr, snapshot, suite]);
+      const row = db.prepare("SELECT * FROM suite_runs WHERE key=?").get(key);
+      if (!row) {
+        const { branch, head } = await api.identity();
+        const token = secret(env, "HEXYBOT_ACTIONS_WRITE");
+        await authorize();
+        ok(digest(await current()) === digest(snapshot));
+        if (
+          db.prepare("INSERT OR IGNORE INTO suite_runs(key,base) VALUES(?,?)").run(key, head)
+            .changes
+        ) {
+          const response = await send(
+            request,
+            `https://api.github.com/repos/${repo.repo}${prefix}/dispatches`,
+            {
+              method: "POST",
+              headers: {
+                authorization: `Bearer ${token}`,
+                "content-type": "application/json",
+                "X-GitHub-Api-Version": "2026-03-10",
+              },
+              body: JSON.stringify({
+                ref: branch,
+                inputs: { ...suite.dispatch.inputs, candidate_sha: snapshot.sha },
+              }),
+            },
+          );
+          const result = object(await json(response));
+          ok(positiveId(result.workflow_run_id));
+          db.prepare("UPDATE suite_runs SET run=? WHERE key=?").run(result.workflow_run_id, key);
+        }
+        states.push("waiting");
+        continue;
+      }
+      if (!positiveId(row.run)) return "dispatch-uncertain";
+      run = object(await api.get(`/actions/runs/${row.run}`));
+      ok(run.id === row.run && run.event === "workflow_dispatch" && run.head_sha === row.base);
+    } else {
+      const runs = object(
+        await api.get(`${prefix}/runs?event=pull_request&head_sha=${snapshot.sha}&per_page=100`),
+      ).workflow_runs;
+      ok(Array.isArray(runs));
+      const latest = runs
+        .map(object)
+        .filter(
+          (r) =>
+            r.event === "pull_request" &&
+            r.head_sha === snapshot.sha &&
+            Array.isArray(r.pull_requests) &&
+            r.pull_requests.some((p) => p.number === pr && p.base?.sha === snapshot.base),
+        )
+        .sort((a, b) => Number(b.run_number) - Number(a.run_number))[0];
+      if (!latest) {
+        states.push("waiting");
+        continue;
+      }
+      run = latest;
+    }
+    ok(
+      positiveId(run.id) &&
+        run.workflow_id === suite.workflow &&
+        object(run.repository).id === repo.repoId,
+    );
+    if (run.status !== "completed") {
+      states.push("waiting");
+      continue;
+    }
+    if (run.conclusion !== "success") {
+      states.push("failed");
+      continue;
+    }
+    const jobs = object(
+      await api.get(`/actions/runs/${run.id}/jobs?filter=latest&per_page=100`),
+    ).jobs;
+    ok(Array.isArray(jobs));
+    states.push(
+      suite.jobs.every((name) => {
+        const matches = jobs.filter((j) => j.name === name);
+        return (
+          matches.length === 1 &&
+          matches[0].conclusion === "success" &&
+          matches[0].run_id === run.id &&
+          matches[0].head_sha === run.head_sha &&
+          (!suite.dispatch ||
+            (positiveId(run.run_attempt) &&
+              matches[0].run_attempt === run.run_attempt &&
+              Array.isArray(matches[0].steps) &&
+              matches[0].steps.some(
+                (step: unknown) =>
+                  object(step).name ===
+                    `HexyBot verified ${snapshot.sha} attempt ${run.run_attempt}` &&
+                  object(step).conclusion === "success",
+              )))
+        );
+      })
+        ? "passed"
+        : "failed",
+    );
+  }
+  ok(digest(await current()) === digest(snapshot));
+  return states.includes("failed") ? "failed" : states.includes("waiting") ? "waiting" : "passed";
+}

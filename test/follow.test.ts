@@ -66,3 +66,124 @@ test("follow-up distinguishes reviewer, manager and approval decisions", () => {
   ];
   for (const [expected, pr, p] of cases) assert.equal(nextStep(pr, p), expected);
 });
+
+test("unknown mergeability and current owner feedback prevent premature readiness", () => {
+  assert.equal(nextStep({ ...approved, conflict: null }, external), "wait-mergeability");
+  assert.equal(
+    nextStep({ ...approved, comments: [{ user, commit_id: sha }] }, external),
+    "inspect-feedback",
+  );
+  assert.equal(
+    nextStep(
+      { ...approved, reviews: [...approved.reviews, { ...review, state: "COMMENTED" }] },
+      external,
+    ),
+    "inspect-feedback",
+  );
+  assert.equal(
+    nextStep(
+      { ...approved, comments: [{ user: { type: "User", id: 999 }, commit_id: sha }] },
+      external,
+    ),
+    "ready-for-human",
+  );
+});
+
+test("delayed events resume only tracked PRs or matching same-repo managed drafts", async () => {
+  const { isTracked } = await import("../src/follow.ts");
+  const scope = { repoId: 7, branch: "main", sha, author: 9, tracked: [12] };
+  const pr = {
+    state: "open",
+    number: 5,
+    user: { id: 9, type: "Bot" },
+    head: { sha, ref: `hexybot/draft-${"1".repeat(32)}`, repo: { id: 7 } },
+    base: { ref: "main", repo: { id: 7 } },
+  };
+  assert.equal(isTracked(pr, scope), true);
+  assert.equal(isTracked({ ...pr, user: { id: 8, type: "Bot" } }, scope), false);
+  assert.equal(isTracked({ ...pr, number: 12, user: { id: 8, type: "User" } }, scope), true);
+  assert.equal(
+    isTracked({ ...pr, number: 12, head: { ...pr.head, repo: { id: 8 } } }, scope),
+    false,
+  );
+  assert.equal(isTracked({ ...pr, state: "closed" }, scope), false);
+  assert.equal(isTracked({ ...pr, head: { ...pr.head, sha: "b".repeat(40) } }, scope), false);
+  assert.equal(isTracked({ ...pr, head: { ...pr.head, ref: "hexybot/draft-fake" } }, scope), false);
+  assert.equal(isTracked({ ...pr, base: { ...pr.base, ref: "dev" } }, scope), false);
+  assert.equal(isTracked(pr, { ...scope, author: undefined, tracked: [] }), false);
+});
+
+test("automatic follow-up filters reviews and CI before assigning a runner", async () => {
+  const { parse } = await import("yaml");
+  const { readFileSync } = await import("node:fs");
+  for (const file of ["examples/follow.yml", ".github/workflows/follow.yml"]) {
+    const flow = parse(readFileSync(file, "utf8"));
+    assert.ok(flow.on.pull_request_review_comment.types.includes("created"));
+    assert.match(flow.jobs.follow.if, /\.tracked/);
+    assert.match(flow.jobs.follow.if, /\.author/);
+    assert.match(flow.jobs.follow.if, /\.reviewers/);
+    assert.match(flow.jobs.follow.if, /workflow_run\.pull_requests\[0\]\.head\.ref/);
+    assert.equal(flow.on.schedule, undefined);
+  }
+});
+
+test("separate deliveries recompute readiness without polling or writing to GitHub", async () => {
+  const { follow } = await import("../src/follow.ts");
+  const scope = { repoId: 7, branch: "main", sha, tracked: [5] };
+  const pull = {
+    number: 5,
+    user: { id: 1, type: "User" },
+    draft: false,
+    state: "open",
+    mergeable: true,
+    head: { sha, repo: { id: 7 } },
+    base: { sha: "c".repeat(40), ref: "main", repo: { id: 7 } },
+  };
+  let reviews = [review];
+  let reads = 0;
+  const request: typeof fetch = async (url, init) => {
+    reads++;
+    assert.equal(init?.method, "GET");
+    const path = new URL(String(url)).pathname;
+    if (path.endsWith("/reviews")) return Response.json(reviews);
+    if (path.endsWith("/comments")) return Response.json([]);
+    if (path.endsWith("/check-runs")) return Response.json({ total_count: 1, check_runs: [check] });
+    assert.ok(path.endsWith("/pulls/5"));
+    return Response.json(pull);
+  };
+  const run = () => follow("org/example", 5, "fake", external, request, scope);
+  assert.equal((await run()).step, "wait-review");
+  assert.equal(reads, 5);
+  reviews = [review, { ...review, user: bot }];
+  assert.equal((await run()).step, "ready-for-human");
+  assert.equal(reads, 10);
+  pull.head.sha = "d".repeat(40);
+  await assert.rejects(run());
+  assert.equal(reads, 11);
+});
+
+test("resolved inline-only comments clear feedback only with complete current thread evidence", async () => {
+  const { openFeedback } = await import("../src/follow.ts");
+  const reviews = [{ id: 8, state: "COMMENTED", body: "" }],
+    comments = [{ node_id: "C", pull_request_review_id: 8 }];
+  const thread = {
+    isResolved: true,
+    comments: { nodes: [{ id: "C" }], pageInfo: { hasNextPage: false } },
+  };
+  const run = (data: unknown) => openFeedback(reviews, comments, data, sha, "b".repeat(40));
+  const pr = {
+    headRefOid: sha,
+    baseRefOid: "b".repeat(40),
+    reviewThreads: { nodes: [thread], pageInfo: { hasNextPage: false } },
+  };
+  assert.deepEqual(run(pr), { reviews: [], comments: [] });
+  thread.isResolved = false;
+  assert.deepEqual(run(pr), { reviews, comments });
+  thread.isResolved = true;
+  assert.ok(reviews[0]);
+  reviews[0].body = "additional concern";
+  assert.deepEqual(run(pr).reviews, reviews);
+  assert.throws(() => run({ ...pr, headRefOid: "d".repeat(40) }));
+  pr.reviewThreads.pageInfo.hasNextPage = true;
+  assert.throws(() => run(pr));
+});

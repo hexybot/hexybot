@@ -1,8 +1,17 @@
 # Offline review quality
 
-Run `node dist/cli.js analyze --staged` to scan staged changes or append a local
-diagnostics JSON filename to import findings. Analysis is advisory and runs
-without a provider, network requests, repository writes, or automated comments.
+[Documentation](README.md) · [Build the CLI](review.md#build-once) · [Run a sample](../README.md#try-it-offline)
+
+Run these commands in the Git repository you want to scan. The preview shows the patch. Analysis prints a JSON report without calling a provider, writing to the repository or posting comments.
+
+```sh
+node "$HEXYBOT" review --staged --dry-run
+node "$HEXYBOT" analyze --staged
+```
+
+For the [sorting example](../README.md#try-it-offline), check `findings[0].rule` for `numeric-sort` and `findings[0].line` for `1`. The command exits successfully even when it finds a problem. Check `coverage.skipped` before interpreting an empty findings list. The report contains source code, including when no rule matches.
+
+## Read the report
 
 The scanner reuses the review snapshot's path, text, and size exclusions. It
 checks added JS and TS lines for simple assignment conditions, lexicographic
@@ -20,6 +29,12 @@ numbers, omitting surrounding and deleted lines. It caps each JSON chunk at
 snapshot lines omitted from compact context.
 
 ## Import contracts
+
+To include a local diagnostics report, pass its filename as the last argument. The scanner also runs its built-in rules. Use the `source` field to distinguish `generic`, `sarif` and `deterministic` findings.
+
+```sh
+node "$HEXYBOT" analyze --staged /private/diagnostics.json
+```
 
 Generic JSON uses a single `findings` array of up to ten items with exactly
 `path`, `line`, `severity`, `title`, `evidence`, and `suggestion`. Use
@@ -99,7 +114,7 @@ jq -n --arg tree "$(git rev-parse 'HEAD^{tree}')" \
   '{repository:"installation-42/repo-123",prefix:"repo",platform:"linux-x64",
     paths:["lib.ts","lib.test.ts"],tree:$tree,engine:$engine,
     parser:$parser,policy:$policy}' > "$out/scope.json"
-node "$HEXYBOT_CLI" graph "$out/scope.json" "$out/raw.json" > "$out/map.json"
+node "$HEXYBOT" graph "$out/scope.json" "$out/raw.json" > "$out/map.json"
 jq '{tree,checksum}' "$out/map.json" > "$out/manifest.json"
 ```
 
@@ -125,7 +140,7 @@ independent checksum instead of `@manifest.json` to pin one export and the
 matching tree in the scope. Use a dedicated map for each target symbol.
 
 ```sh
-node "$HEXYBOT_CLI" callers scope.json map.json @manifest.json minimum
+node "$HEXYBOT" callers scope.json map.json @manifest.json minimum
 ```
 
 - `exact` means the indexed and current trees match. Results cover the
@@ -166,7 +181,7 @@ tree in the scope.
 jq -n --slurpfile scope "$out/scope.json" --arg root "$(pwd -P)" \
   --arg map "$out/map.json" --arg manifest "/trusted/manifest.json" \
   '{root:$root, map:$map, manifest:$manifest, scope:$scope[0]}' > "$out/profile.json"
-node "$HEXYBOT_CLI" review --staged --dry-run --graph "$out/profile.json" --json
+node "$HEXYBOT" review --staged --dry-run --graph "$out/profile.json" --json
 ```
 
 Use the same `--graph` option with a provider or ACP profile. The CLI
@@ -196,3 +211,39 @@ drop out. An unavailable map, truncated tree, failed GitHub read or oversized
 context falls back to ordinary diff review. The workflow sends selected
 hints to solo, council and team reviews without another inference request.
 Remove the variable to disable the integration.
+
+## Repository learning
+
+A maintainer can compile reviewed outcomes offline. Keep the input private and
+outside the checkout. Each array element has exactly six fields.
+
+```json
+[
+  {
+    "ownerId": 12,
+    "repoId": 42,
+    "pr": 7,
+    "at": 1795996800000,
+    "topic": "retries",
+    "outcome": "confirmed"
+  }
+]
+```
+
+Use numeric GitHub IDs and UTC epoch milliseconds. Choose retries, isolation,
+compatibility, concurrency or tests. Record confirmed or dismissed once per
+topic per PR. Use explicit human judgments. Omit synthetic work, bot replies,
+silence and ambiguous outcomes. The compiler cannot establish provenance.
+
+Run `node dist/cli.js learn 12 42 /private/feedback.json`. Inspect the result
+and set it as the repository Actions variable `HEXYBOT_REVIEW_LEARNING` with
+a workflow pinned to a build containing this feature. Clear it to disable.
+The compiler accepts up to 5,000 rows within the 1 MiB input limit. A majority
+of at least three distinct recent PRs produces a fixed reminder. The reminder
+expires when the oldest contributing observation reaches 90 days. Recompile
+after corrections or expiry. Remove obsolete private inputs separately.
+
+Hosted review models receive only predefined guidance. Dismissals prompt
+extra verification. No finding is automatically hidden. Owner or repository
+mismatches stop inference. No comments are harvested and no shared memory
+service is required.

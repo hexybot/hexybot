@@ -12,6 +12,9 @@ import { reviewName } from "./profiles.ts";
 import { selectHints } from "./quality/hints.ts";
 
 export type Context = {
+  automatic?: boolean;
+  since?: string;
+  access?: (pull: Record<string, unknown>) => Promise<string>;
   profile?: string;
   inlineBotId?: number;
   handle?: boolean;
@@ -20,7 +23,13 @@ export type Context = {
   triggeringActor: string;
   event: unknown;
 };
-export type Authorization = { number: number; head: string; base: string; commentId: number };
+export type Authorization = {
+  authority?: string;
+  number: number;
+  head: string;
+  base: string;
+  commentId: number;
+};
 
 const maxFiles = 100;
 const pageSize = 100;
@@ -39,6 +48,7 @@ function human(user: Record<string, unknown>, login: string): boolean {
 
 function sameAuthorization(first: Authorization, second: Authorization): boolean {
   return (
+    first.authority === second.authority &&
     first.number === second.number &&
     first.commentId === second.commentId &&
     first.head === second.head &&
@@ -93,10 +103,47 @@ export class GitHub {
       const path = repositoryPath(ctx.repo);
       const event = object(ctx.event);
       const repo = object(event.repository);
+      const sender = object(event.sender);
+      requireValue(
+        human(sender, ctx.actor) && sameName(repo.full_name, ctx.repo) && positiveId(repo.id),
+      );
+      for (const actor of new Set([ctx.actor.toLowerCase(), ctx.triggeringActor.toLowerCase()])) {
+        requireValue(/^[a-z0-9-]+$/.test(actor));
+        const { data } = await this.rest.json(`${path}/collaborators/${actor}/permission`);
+        const permission = object(data);
+        const user = object(permission.user);
+        requireValue(
+          human(user, actor) &&
+            (actor !== ctx.actor.toLowerCase() || user.id === sender.id) &&
+            (permission.permission === "admin" || permission.permission === "write"),
+        );
+      }
+
+      if (ctx.automatic) {
+        const pr = object(event.pull_request);
+        requireValue(
+          ["opened", "ready_for_review", "synchronize"].includes(String(event.action)) &&
+            positiveId(pr.number) &&
+            pr.draft === false,
+        );
+        const pull = await this.pull(ctx, pr.number);
+        requireValue(
+          pull.raw.draft === false &&
+            pull.head === object(pr.head).sha &&
+            pull.base === object(pr.base).sha,
+        );
+        return {
+          number: pr.number,
+          commentId: 0,
+          head: pull.head,
+          base: pull.base,
+          ...(ctx.access ? { authority: await ctx.access(pull.raw) } : {}),
+        };
+      }
       const issue = object(event.issue);
       const comment = object(event.comment);
       const author = object(comment.user);
-      const sender = object(event.sender);
+
       requireValue(
         event.action === "created" &&
           sameName(repo.full_name, ctx.repo) &&
@@ -113,18 +160,6 @@ export class GitHub {
           comment.created_at === comment.updated_at,
       );
 
-      for (const actor of new Set([ctx.actor.toLowerCase(), ctx.triggeringActor.toLowerCase()])) {
-        requireValue(/^[a-z0-9-]+$/.test(actor));
-        const { data } = await this.rest.json(`${path}/collaborators/${actor}/permission`);
-        const permission = object(data);
-        const user = object(permission.user);
-        requireValue(
-          human(user, actor) &&
-            (actor !== ctx.actor.toLowerCase() || user.id === author.id) &&
-            (permission.permission === "admin" || permission.permission === "write"),
-        );
-      }
-
       const { data } = await this.rest.json(`${path}/issues/comments/${comment.id}`);
       const current = object(data);
       const currentAuthor = object(current.user);
@@ -138,7 +173,13 @@ export class GitHub {
           sameName(current.issue_url, `https://api.github.com${path}/issues/${issue.number}`),
       );
       const pull = await this.pull(ctx, issue.number);
-      return { number: issue.number, commentId: comment.id, head: pull.head, base: pull.base };
+      return {
+        number: issue.number,
+        commentId: comment.id,
+        head: pull.head,
+        base: pull.base,
+        ...(ctx.access ? { authority: await ctx.access(pull.raw) } : {}),
+      };
     } catch (error) {
       if (error instanceof GitHubStatusError)
         throw new GitHubStatusError(error.status, "authorization read");
@@ -170,7 +211,7 @@ export class GitHub {
         sha(base.sha) &&
         count(pull.changed_files),
     );
-    return { head: head.sha, base: base.sha, count: pull.changed_files };
+    return { head: head.sha, base: base.sha, count: pull.changed_files, raw: pull };
   }
 
   async files(ctx: Context, auth: Authorization): Promise<RawFile[]> {
@@ -187,6 +228,41 @@ export class GitHub {
     requireValue(
       after.head === auth.head && after.base === auth.base && after.count === before.count,
     );
+    if (ctx.automatic) {
+      const event = object(ctx.event);
+      const previous = event.before;
+      if (event.action === "synchronize" && sha(previous) && previous !== auth.head) {
+        const root = repositoryPath(ctx.repo);
+        const marker = `<!-- hexybot-review:0:${previous}:${auth.base} -->`;
+        const reviewed =
+          (await this.alreadyPublished(`${root}/issues/${auth.number}/comments`, marker)) ||
+          (ctx.inlineBotId &&
+            (await this.alreadyPublished(`${root}/pulls/${auth.number}/reviews`, marker, {
+              bot: ctx.inlineBotId,
+              head: previous,
+            })));
+        if (reviewed) {
+          const comparison = object(
+            (await this.rest.json(`${root}/compare/${previous}...${auth.head}?per_page=1`)).data,
+          );
+          if (
+            comparison.status === "ahead" &&
+            Array.isArray(comparison.files) &&
+            comparison.files.length < 300
+          ) {
+            const changed = new Set(
+              comparison.files.map((item) => {
+                const name = object(item).filename;
+                requireValue(typeof name === "string");
+                return name;
+              }),
+            );
+            ctx.since = previous;
+            return files.filter((file) => changed.has(file.path));
+          }
+        }
+      }
+    }
     return files;
   }
 
@@ -294,6 +370,81 @@ export class GitHub {
     throw new Error("GitHub comment listing exceeded its limit.");
   }
 
+  async threadHistory(ctx: Context, auth: Authorization) {
+    if (!ctx.automatic || !positiveId(ctx.inlineBotId)) return;
+    const history = new Map<string, boolean>();
+    if (object(ctx.event).action !== "synchronize") return history;
+    const [owner, name] = ctx.repo.split("/");
+    const query = `query($owner:String!,$name:String!,$number:Int!,$after:String){
+      repository(owner:$owner,name:$name){ pullRequest(number:$number){
+        headRefOid baseRefOid reviewThreads(first:50,after:$after){
+          pageInfo{hasNextPage endCursor}
+          nodes{path line isOutdated isResolved diffSide
+            comments(first:1){nodes{author{... on Bot{databaseId}} body}}
+          }
+        }
+      }}
+    }`;
+    let after: string | null = null;
+    for (let page = 0; page < maxCommentPages; page++) {
+      const response = object(
+        (
+          await this.rest.json("/graphql", {
+            query,
+            variables: { owner, name, number: auth.number, after },
+          })
+        ).data,
+      );
+      requireValue(!response.errors);
+      const pr = object(object(object(response.data).repository).pullRequest);
+      requireValue(pr.headRefOid === auth.head && pr.baseRefOid === auth.base);
+      const threads = object(pr.reviewThreads);
+      requireValue(Array.isArray(threads.nodes) && threads.nodes.length <= 50);
+      for (const value of threads.nodes) {
+        const t = object(value);
+        if (
+          typeof t.isOutdated !== "boolean" ||
+          t.diffSide !== "RIGHT" ||
+          (!t.isOutdated && !positiveId(t.line)) ||
+          typeof t.path !== "string" ||
+          typeof t.isResolved !== "boolean"
+        )
+          continue;
+        const nodes = object(t.comments).nodes;
+        if (!Array.isArray(nodes) || !nodes[0]) continue;
+        const root = object(nodes[0]);
+        if (
+          !root.author ||
+          object(root.author).databaseId !== ctx.inlineBotId ||
+          typeof root.body !== "string"
+        )
+          continue;
+        for (const match of root.body.matchAll(/^<!-- hexybot-topic:([a-f0-9]{64}) -->$/gm)) {
+          const key = JSON.stringify([
+            t.path,
+            t.isOutdated ? "outdated" : t.line,
+            "topic",
+            match[1],
+          ]);
+          history.set(key, t.isResolved && history.get(key) !== false);
+        }
+        if (t.isOutdated) continue;
+        for (const match of root.body.matchAll(/^<!-- hexybot-finding:([a-f0-9]{64}) -->$/gm)) {
+          const key = JSON.stringify([t.path, t.line, match[1]]);
+          history.set(key, t.isResolved && history.get(key) !== false);
+        }
+      }
+      const info = object(threads.pageInfo);
+      if (info.hasNextPage === false) return history;
+      requireValue(
+        info.hasNextPage === true && typeof info.endCursor === "string" && info.endCursor !== after,
+      );
+      after = info.endCursor;
+    }
+    // Keep coverage when the bounded history is incomplete.
+    return new Map<string, boolean>();
+  }
+
   async publish(
     ctx: Context,
     auth: Authorization,
@@ -322,8 +473,21 @@ export class GitHub {
       (target ? `/pulls/${auth.number}/reviews` : `/issues/${auth.number}/comments`);
     const marker = `<!-- hexybot-review:${auth.commentId}:${auth.head}:${auth.base} -->`;
     if (await this.alreadyPublished(path, marker, target)) return;
+    // On replay, changed thread state can move the same review between surfaces.
+    if (ctx.automatic && ctx.inlineBotId) {
+      const root = repositoryPath(ctx.repo);
+      if (
+        target
+          ? await this.alreadyPublished(`${root}/issues/${auth.number}/comments`, marker)
+          : await this.alreadyPublished(`${root}/pulls/${auth.number}/reviews`, marker, {
+              bot: ctx.inlineBotId,
+              head: auth.head,
+            })
+      )
+        return;
+    }
     requireValue(sameAuthorization(await this.authorize(ctx), auth));
-    const markedBody = `${body}\n\n${marker}`;
+    const markedBody = `${body}${ctx.since ? `\n\nLimited to PR files changed since ${ctx.since.slice(0, 12)}.` : ""}\n\n${marker}`;
     requireValue(Buffer.byteLength(markedBody, "utf8") <= 65_536);
     const writer = this.app ? new Rest(await this.app.token(), this.request) : this.rest;
     try {

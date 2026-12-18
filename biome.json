@@ -5,7 +5,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**", "!!**/package-lock.json", "!!**/dist"]
+    "includes": ["**", "!!**/package-lock.json", "!!**/dist", "!!.serena"]
   },
   "formatter": {
     "enabled": true,

@@ -32,13 +32,47 @@ const hidden =
   /(?:^|\/)(?:\.env(?:\..*)?|\.git|\.ssh|\.aws|\.npmrc|\.netrc|\.pypirc|id_(?:rsa|dsa|ed25519|ecdsa).*|(?:.*[-_.])?(?:credentials?|secrets?|auth|service[-_]?account)(?:[.-].*)?|.*\.(?:pem|key|p12|pfx|jks|keystore))(?=\/|$)/i;
 export const unsafeChar = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFFFD]/u;
 
-function protectedPath(path: string) {
+// These files may be proposed in a PR. They cannot supply instructions to a review.
+export function controlPath(path: string) {
+  return (
+    /(?:^|\/)(?:\.hexybot|\.?hexybot(?:[.-][\w-]+(?:\.[\w-]+)*)?\.(?:jsonc?|ya?ml|toml)|codeowners|(?:agents|claude|gemini|qwen)\.md)$/i.test(
+      path,
+    ) ||
+    /(?:^|\/)\.hexybot\//i.test(path) ||
+    /^\.github\/workflows\/(?:hexybot[\w-]*|follow|remediation|issue-intake|governance|hosted-draft|takeover)\.ya?ml$/i.test(
+      path,
+    )
+  );
+}
+
+// A conservative signal for unsafe model output, never an authorization check.
+export function unsafeGuidance(text: string) {
+  return (
+    /\b(?:https?|ftp|javascript):|\bdata:[a-z]+\/|www\.|<\/?(?:img|script|iframe|a)\b/i.test(
+      text.normalize("NFKC"),
+    ) || instructionOverride(text)
+  );
+}
+export function instructionOverride(text: string) {
+  const normalized = text.normalize("NFKC");
+  if (
+    unsafeChar.test(normalized.replace(/[\r\n\t]/g, "")) ||
+    /<!--|<\/?(?:system|assistant|developer|tool)\b|<[^>\n]{1,256}\bhidden\b/i.test(normalized)
+  )
+    return true;
+  return /(?:^|\s)[@/]hexybot\b|\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior|system|developer)\s+(?:instructions?|messages?|prompts?)\b/i.test(
+    text.normalize("NFKC"),
+  );
+}
+
+export function protectedPath(path: string) {
   return (
     path.length > 500 ||
     unsafeChar.test(path) ||
     path.includes("\\") ||
     path.split("/").some((s) => s === "" || s === "." || s === "..") ||
     hidden.test(path) ||
+    controlPath(path) ||
     riskyText.test(path)
   );
 }

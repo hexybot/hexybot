@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { escapeMessage } from "../src/core.ts";
 import { scan } from "../src/maintenance/scan.ts";
@@ -130,5 +130,35 @@ test("alert pages preserve redaction and extract only an opaque cursor", async (
       product.items.map((i) => i.number),
       [2, 1],
     );
+  }
+});
+
+test("pilot jobs require an exact owner and repository enrollment", async () => {
+  const { parse } = await import("yaml");
+  for (const file of ["examples", ".github/workflows"].flatMap((dir) =>
+    readdirSync(dir)
+      .filter((name) => name.endsWith(".yml") && !["checks.yml", "runner-check.yml"].includes(name))
+      .map((name) => `${dir}/${name}`),
+  )) {
+    const jobs = parse(readFileSync(file, "utf8")).jobs;
+    for (const job of Object.values(jobs) as { if: string }[]) {
+      assert.ok(
+        job.if?.includes(
+          "contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id))",
+        ),
+        file,
+      );
+    }
+    if (jobs.reason)
+      assert.match(jobs.reason.env.HEXYBOT_REVIEW_LEARNING, /vars\.HEXYBOT_REVIEW_LEARNING/);
+  }
+});
+
+test("review jobs name separate environments for branch-restricted credentials", async () => {
+  const { parse } = await import("yaml");
+  for (const file of [".github/workflows/hexybot.yml", "examples/review.yml"]) {
+    const { jobs } = parse(readFileSync(file, "utf8"));
+    for (const phase of ["prepare", "reason", "publish", "triage"])
+      assert.equal(jobs[phase].environment, `hexybot-${phase}`);
   }
 });

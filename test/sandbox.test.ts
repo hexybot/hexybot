@@ -51,3 +51,14 @@ test -z "$HEXYBOT_TEST_KEY"
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("the browser failure channel reports classifications but no page content", async () => {
+  const { BuildFailure } = await import("../src/drafts/sandbox.ts");
+  const message = new BuildFailure(
+    1,
+    "ScreenshotMismatch private\nLayoutOverflow\nBrowserError",
+  ).describe(new Set());
+  assert.match(message, /ScreenshotMismatch/);
+  assert.match(message, /LayoutOverflow/);
+  assert.doesNotMatch(message, /private/);
+});

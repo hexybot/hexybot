@@ -8,10 +8,15 @@ import { stagedFiles } from "./local/staged.ts";
 import { chat, defaults, isPiProvider, review, route } from "./review.ts";
 
 const help = `HexyBot · advisory review
+  hexybot route MODE CONFIG.json --staged [--dry-run]
+  hexybot route MODE CONFIG.json TASK INPUT.json [--dry-run]
+  hexybot shadow TASK INPUT.json [--provider jev|flash|luna]
   hexybot review --staged --dry-run [--graph PROFILE.json] [--json]
-  hexybot review --staged --provider codex|command-code|openai [--model ID] [--json]
-  hexybot login codex | logout codex
+  hexybot review --staged --provider codex|command-code|openai [--model ID] [--credentials NAME,NAME] [--json]
+  hexybot login|logout|status codex [NAME [POLICY.json]]
   hexybot review --staged --acp PROFILE.json [--session NAME [--restart]] [--json]
+  hexybot evaluate-learning OWNER_ID REPO_ID TRIAL.json
+  hexybot learn OWNER_ID REPO_ID FEEDBACK.json
   hexybot analyze --staged [DIAGNOSTICS.json]
   hexybot map SCOPE.json PATHS.json
   hexybot graph SCOPE.json GORTEX.json
@@ -19,9 +24,10 @@ const help = `HexyBot · advisory review
   hexybot inspect ci|dependencies|security|security-inbox|code-scanning|upstream-scan CONFIG.json
   hexybot connect ticket|webhook|mcp CONFIG.json INPUT.json
   hexybot gateway POLICY.json STATE.sqlite
-  hexybot admin config|status|cost|pending|cancel|retry|restart|pause|resume|export|rollback|delete POLICY.json STATE.sqlite [ID]
+  hexybot admin pilot|track|linked|prerequisite|deliveries|health|redact|config|status|cost|pending|cancel|retry|restart|pause|resume|export|rollback|delete POLICY.json STATE.sqlite [ID]
   hexybot orchestration SETTINGS.json [--github]
   hexybot models pi/PROVIDER
+  hexybot preflight
   hexybot doctor
   hexybot init --github [--dry-run]
 Dry runs stay offline. Live reviews send selected patches to the named provider.`;
@@ -34,6 +40,7 @@ function options() {
     return parseArgs({
       allowPositionals: true,
       options: {
+        credentials: { type: "string" },
         graph: { type: "string" },
         acp: { type: "string" },
         session: { type: "string" },
@@ -61,10 +68,77 @@ async function main() {
     return 0;
   }
   const only = (...keys: string[]) => Object.keys(v).every((k) => keys.includes(k));
-  if (command === "login" || command === "logout") {
-    if (args.length !== 2 || args[1] !== "codex" || !only()) return invalid();
+  if (command === "shadow" || command === "route") {
+    const { load } = await import("./commands.ts");
+    if (command === "shadow") {
+      if (args.length !== 3 || !args[1] || !only("provider")) return invalid();
+      const { providers, shadow } = await import("./shadow.ts");
+      const name = v.provider ?? "jev";
+      if (name !== "jev" && name !== "flash" && name !== "luna") return invalid();
+      const key = process.env[providers[name].key];
+      if (!key?.trim()) {
+        console.error(`Missing ${providers[name].key}`);
+        return 1;
+      }
+      try {
+        console.log(JSON.stringify(await shadow(args[1], load(args[2]), name, key)));
+      } catch {
+        console.error(
+          "Shadow evaluation failed. Check the task input, provider access and response format.",
+        );
+        return 1;
+      }
+      return 0;
+    }
+    const [, mode, file, task, path] = args;
+    if (
+      !only("staged", "dry-run") ||
+      !mode ||
+      !file ||
+      (v.staged ? args.length !== 3 : args.length !== 5)
+    )
+      return invalid();
+    const { routes, dispatch, preview } = await import("./router.ts");
+    const config = load(file);
+    const input = v.staged
+      ? snapshot(stagedFiles(process.cwd()))
+      : { task: task ?? "", input: load(path) };
+    if (v["dry-run"]) {
+      if ("task" in input) (await import("./shadow.ts")).plan(input.task, input.input);
+      console.log(JSON.stringify(preview(routes(config, mode))));
+      return 0;
+    }
+    console.log(
+      JSON.stringify(
+        await dispatch(
+          config,
+          mode,
+          input,
+          (p) => chat(p, process.env[p.secret] ?? ""),
+          (p) => !!process.env[p.secret]?.trim(),
+        ),
+      ),
+    );
+    return 0;
+  }
+  if (command === "login" || command === "logout" || command === "status") {
+    if (args.length > 4 || args[1] !== "codex" || args.slice(2).some((x) => !x) || !only())
+      return invalid();
     try {
-      await (await import("./codex.ts")).account(command);
+      const { account, vault } = await import("./codex.ts");
+      const tenant = args[3]
+        ? (await import("./automation/policy.ts")).policy(
+            (await import("./commands.ts")).load(args[3]),
+          ).tenant
+        : "local";
+      const state = await account(
+        command,
+        args[2] ? vault(tenant, args[2], process.env.HEXYBOT_CODEX_SECRET ?? "") : undefined,
+      );
+      if (command === "status") {
+        console.log(state);
+        return state === "connected" ? 0 : 1;
+      }
     } catch {
       console.error(
         "Codex account operation failed. Use a local POSIX terminal, a private ~/.hexybot directory and device login.",
@@ -75,14 +149,32 @@ async function main() {
     return 0;
   }
   if (
-    ["analyze", "graph", "callers", "map", "inspect", "connect", "gateway", "admin"].includes(
-      command,
-    )
+    [
+      "learn",
+      "evaluate-learning",
+      "analyze",
+      "graph",
+      "callers",
+      "map",
+      "inspect",
+      "connect",
+      "gateway",
+      "admin",
+    ].includes(command)
   ) {
     if (!only("staged")) return invalid();
     try {
       const result = await (await import("./commands.ts")).command(args, !!v.staged);
       if (result !== undefined) console.log(JSON.stringify(result, null, 2));
+      if (
+        command === "admin" &&
+        args[1] === "health" &&
+        result &&
+        typeof result === "object" &&
+        "alert" in result &&
+        result.alert
+      )
+        return 2;
       return 0;
     } catch {
       console.error(
@@ -168,6 +260,11 @@ async function main() {
     return 0;
   }
   if (args.length !== 1) return invalid();
+  if (command === "preflight" && only()) {
+    const report = await (await import("./drafts/preflight.ts")).preflight();
+    console.log(JSON.stringify(report, null, 2));
+    return report.eligible ? 0 : 1;
+  }
   if (command === "doctor" && only()) {
     console.log(
       `Node ${process.versions.node}\nCodex login file ${(await import("./codex.ts")).loggedIn() ? "present" : "absent"}\nCommand Code key ${process.env.CMD_API_KEY ? "set" : "unset"}\nOpenAI key ${process.env.OPENAI_API_KEY ? "set" : "unset"}`,
@@ -187,13 +284,18 @@ async function main() {
     }
     writeFileSync(".github/workflows/hexybot.yml", workflow, { flag: "wx" });
     console.log(
-      "Created .github/workflows/hexybot.yml. Review it and configure HEXYBOT_MODEL_KEY before enabling.",
+      "Created .github/workflows/hexybot.yml. Review it and configure HEXYBOT_REPOSITORIES and HEXYBOT_MODEL_KEY before enabling.",
     );
     return 0;
   }
   if (command !== "review" || !v.staged || v.github) return invalid();
   const dry = v["dry-run"];
   const provider = v.provider;
+  if (v.credentials !== undefined && provider !== "codex") return invalid();
+  const names =
+    v.credentials === undefined
+      ? undefined
+      : (await import("./automation/models.ts")).credentialNames(v.credentials.split(","));
   if ((v.session !== undefined && (!v.acp || !v.session)) || (v.restart && !v.session))
     return invalid();
   if (
@@ -285,17 +387,24 @@ async function main() {
         throw new Error();
       }
     }
-    const engine =
-      provider === "codex"
-        ? (await import("./codex.ts")).codex(model ?? defaults.codex)
-        : chat(
-            route(provider ?? "", model),
-            (provider === "command-code"
-              ? process.env.CMD_API_KEY
-              : provider === "openai"
-                ? process.env.OPENAI_API_KEY
-                : process.env.HEXYBOT_PI_API_KEY) ?? "",
-          );
+    if (provider === "codex") {
+      const { codex, vault } = await import("./codex.ts");
+      return review(
+        input,
+        codex(
+          model ?? defaults.codex,
+          names?.map((name) => vault("local", name, process.env.HEXYBOT_CODEX_SECRET ?? "")),
+        ),
+      );
+    }
+    const engine = chat(
+      route(provider ?? "", model),
+      (provider === "command-code"
+        ? process.env.CMD_API_KEY
+        : provider === "openai"
+          ? process.env.OPENAI_API_KEY
+          : process.env.HEXYBOT_PI_API_KEY) ?? "",
+    );
     return review(input, engine);
   }
   console.log(

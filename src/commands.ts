@@ -16,6 +16,22 @@ export function load(file?: string): unknown {
 }
 function admin(q: Queue, op?: string, id?: string) {
   switch (op) {
+    case "deliveries":
+      return q.deliveries();
+    case "linked":
+      if (id) {
+        ok(
+          Array.isArray(q.p.linked)
+            ? q.p.linked.some((p) => p.issue === Number(id))
+            : q.p.linked?.issue === Number(id),
+        );
+        return q.snapshot(Number(id));
+      }
+      return Array.isArray(q.p.linked) ? q.p.linked.map((p) => q.snapshot(p.issue)) : q.snapshot();
+    case "health":
+      return q.health();
+    case "redact":
+      return { redacted: q.redact(Number(id)) };
     case "config":
       return q.p;
     case "pending":
@@ -66,6 +82,14 @@ export async function command(args: string[], staged: boolean) {
     return analyze(stagedFiles(process.cwd()), a ? load(a) : undefined);
   }
   ok(!staged);
+  if (name === "evaluate-learning") {
+    ok(args.length === 4);
+    return (await import("./learning.ts")).evaluateLearning(load(c), Number(a), Number(b));
+  }
+  if (name === "learn") {
+    ok(args.length === 4);
+    return (await import("./learning.ts")).learn(load(c), Number(a), Number(b));
+  }
   if (name === "graph") {
     ok(args.length === 3);
     return publishGraph(load(a), load(b));
@@ -120,6 +144,25 @@ export async function command(args: string[], staged: boolean) {
     if (serve) {
       const { gateway } = await import("./automation/gateway.ts");
       return await gateway(q, () => policy(load(config)).revision === p.revision, process.env);
+    }
+    if (a === "pilot") {
+      ok(!d);
+      return await (await import("./automation/linked.ts")).pilot(q, process.env);
+    }
+    if (a === "track" || a === "prerequisite") {
+      const { track, prerequisite } = await import("./automation/linked.ts");
+      if (a === "track") {
+        if (!d && Array.isArray(q.p.linked)) {
+          const reports = [];
+          for (const p of q.p.linked) reports.push(await track(q, process.env, fetch, p.issue));
+          return reports;
+        }
+        return await track(q, process.env, fetch, d ? Number(d) : undefined);
+      }
+      ok(d);
+      const [id, approval, ...rest] = d.split(":");
+      ok(id && !rest.length);
+      return await prerequisite(q, id, approval, process.env);
     }
     return admin(q, a, d);
   } finally {

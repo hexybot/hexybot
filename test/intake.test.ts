@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { parse } from "yaml";
 import { confirmedBug, intake } from "../src/intake.ts";
 
 const bug = {
@@ -12,6 +14,21 @@ const rule = {
   blob: "a".repeat(40),
   goal: "Restore zero rounding",
 };
+test("the required fields in each GitHub issue form are enough for intake", () => {
+  for (const [name, label] of Object.entries({ bug: "bug", feature: "enhancement" })) {
+    const path = new URL(`../.github/ISSUE_TEMPLATE/${name}.yml`, import.meta.url);
+    const form = parse(readFileSync(path, "utf8"));
+    const answers = [];
+    for (const field of form.body) {
+      if (!field.validations?.required) continue;
+      answers.push(`### ${field.attributes.label}\n\n${field.attributes.placeholder ?? ""}`);
+    }
+    const title = "Review of staged changes";
+    const issue = { title: form.title + title, body: answers.join("\n\n") };
+    assert.deepEqual(intake(issue), { title, label, clarify: false });
+  }
+});
+
 test("tidy public submissions without granting authority to labels or issue text", () => {
   assert.deepEqual(intake(bug), { title: "Rounding fails for zero", label: "bug", clarify: false });
   assert.equal(
@@ -47,4 +64,11 @@ test("a trusted reproducer can replace a known bad blob but never an empty probe
     goal,
   );
   assert.throws(() => confirmedBug(bug, { signature, path, goal, probe: [] }, rule.blob));
+});
+test("a git add command in a reproduction is not a feature request", () => {
+  assert.equal(intake({ ...bug, body: `${bug.body}\nRun git add file` }).label, "bug");
+  assert.equal(
+    intake({ ...bug, body: `${bug.body}\nRun git add file and add a new option` }).label,
+    "enhancement",
+  );
 });

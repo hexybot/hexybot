@@ -1,12 +1,15 @@
 name: HexyBot review
 
 on:
+  pull_request_target:
+    types: [opened, ready_for_review, synchronize]
   issue_comment:
     types: [created]
 
 permissions: {}
 
 env:
+  HEXYBOT_AUTO_REVIEW: ${{ vars.HEXYBOT_AUTO_REVIEW }}
   HEXYBOT_INLINE_BOT_ID: ${{ vars.HEXYBOT_APP_ID && vars.HEXYBOT_INLINE_BOT_ID || '' }}
   HEXYBOT_REACTIONS: ${{ vars.HEXYBOT_REACTIONS }}
   PROVIDER: ${{ vars.HEXYBOT_PROVIDER || 'command-code' }}
@@ -17,16 +20,29 @@ env:
 
 jobs:
   prepare:
+    environment: hexybot-prepare
+    env:
+      HEXYBOT_BOT_ID: ${{ vars.HEXYBOT_BOT_ID }}
+      HEXYBOT_ORG_READ_TOKEN: ${{ secrets.HEXYBOT_ORG_READ_TOKEN }}
+      HEXYBOT_DISABLE: ${{ vars.HEXYBOT_DISABLE }}
     if: >-
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
       vars.HEXYBOT_REVIEW_MODE != 'off' &&
       (vars.HEXYBOT_REVIEW_MODE != 'external' || github.event.comment.body != '@hexybot handle') &&
-      github.event.issue.pull_request &&
+      ((github.event_name == 'pull_request_target' &&
+        (vars.HEXYBOT_AUTO_REVIEW == 'all' || (vars.HEXYBOT_AUTO_REVIEW == 'ready' && github.event.action != 'synchronize')) &&
+        github.event.pull_request.head.repo.id == github.event.repository.id &&
+        github.event.pull_request.base.ref == github.event.repository.default_branch &&
+        github.event.sender.type == 'User' && !github.event.pull_request.draft) ||
+       (github.event.issue.pull_request &&
       github.event.comment.user.type == 'User' &&
       (github.event.comment.body == '@hexybot handle' ||
        github.event.comment.body == '/hexybot review' ||
        github.event.comment.body == '@hexybot review' ||
        startsWith(github.event.comment.body, '/hexybot review ') ||
-       startsWith(github.event.comment.body, '@hexybot review ')) &&
+       startsWith(github.event.comment.body, '@hexybot review ')))) &&
       github.run_attempt == '1'
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -43,7 +59,7 @@ jobs:
       - id: prepare
         env:
           HEXYBOT_REVIEW_GRAPH: ${{ vars.HEXYBOT_REVIEW_GRAPH }}
-        uses: hexybot/hexybot@be7a6d20c8b1d8f9ab9706060f67972713b3bfa8
+        uses: hexybot/hexybot@313fcb9752886f35933f5675ed8faacb2bdaf040
         with:
           phase: prepare
           provider: ${{ env.PROVIDER }}
@@ -51,6 +67,13 @@ jobs:
           github-token: ${{ github.token }}
 
   reason:
+    environment: hexybot-reason
+    if: >-
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id))
+    env:
+      HEXYBOT_REVIEW_LEARNING: ${{ vars.HEXYBOT_REVIEW_LEARNING }}
     needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -65,7 +88,7 @@ jobs:
           HEXYBOT_MODEL_KEY_DEEP: ${{ contains(fromJSON(needs.prepare.outputs.keys), 'HEXYBOT_MODEL_KEY_DEEP') && secrets.HEXYBOT_MODEL_KEY_DEEP || '' }}
           HEXYBOT_MODEL_KEY_SECONDARY: ${{ contains(fromJSON(needs.prepare.outputs.keys), 'HEXYBOT_MODEL_KEY_SECONDARY') && secrets.HEXYBOT_MODEL_KEY_SECONDARY || '' }}
         if: "!startsWith(needs.prepare.outputs.provider, 'pi/')"
-        uses: hexybot/hexybot@be7a6d20c8b1d8f9ab9706060f67972713b3bfa8
+        uses: hexybot/hexybot@313fcb9752886f35933f5675ed8faacb2bdaf040
         with:
           phase: reason
           provider: ${{ env.PROVIDER }}
@@ -77,7 +100,7 @@ jobs:
         if: startsWith(needs.prepare.outputs.provider, 'pi/')
         with:
           repository: hexybot/hexybot
-          ref: be7a6d20c8b1d8f9ab9706060f67972713b3bfa8
+          ref: 313fcb9752886f35933f5675ed8faacb2bdaf040
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: startsWith(needs.prepare.outputs.provider, 'pi/')
@@ -100,11 +123,20 @@ jobs:
           HEXYBOT_REASON_KEY: ${{ (needs.prepare.outputs.key == 'HEXYBOT_MODEL_KEY' && secrets.HEXYBOT_MODEL_KEY) || (needs.prepare.outputs.key == 'HEXYBOT_MODEL_KEY_DEEP' && secrets.HEXYBOT_MODEL_KEY_DEEP) || (needs.prepare.outputs.key == 'HEXYBOT_MODEL_KEY_FAST' && secrets.HEXYBOT_MODEL_KEY_FAST) || (needs.prepare.outputs.key == 'HEXYBOT_MODEL_KEY_SECONDARY' && secrets.HEXYBOT_MODEL_KEY_SECONDARY) || '' }}
 
   publish:
+    environment: hexybot-publish
+    env:
+      HEXYBOT_BOT_ID: ${{ vars.HEXYBOT_BOT_ID }}
+      HEXYBOT_ORG_READ_TOKEN: ${{ secrets.HEXYBOT_ORG_READ_TOKEN }}
+      HEXYBOT_DISABLE: ${{ vars.HEXYBOT_DISABLE }}
+    if: >-
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id))
     needs: reason
     runs-on: ubuntu-latest
     timeout-minutes: 3
     concurrency:
-      group: hexybot-publish-${{ github.event.issue.number }}
+      group: hexybot-publish-${{ github.event.issue.number || github.event.pull_request.number }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -115,7 +147,7 @@ jobs:
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
-        uses: hexybot/hexybot@be7a6d20c8b1d8f9ab9706060f67972713b3bfa8
+        uses: hexybot/hexybot@313fcb9752886f35933f5675ed8faacb2bdaf040
         with:
           phase: publish
           provider: ${{ env.PROVIDER }}
@@ -124,7 +156,11 @@ jobs:
           report: ${{ needs.reason.outputs.report }}
 
   triage:
+    environment: hexybot-triage
     if: >-
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
       !github.event.issue.pull_request &&
       github.event.comment.user.type == 'User' &&
       (github.event.comment.body == '@hexybot handle' ||
@@ -144,7 +180,7 @@ jobs:
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
-        uses: hexybot/hexybot@be7a6d20c8b1d8f9ab9706060f67972713b3bfa8
+        uses: hexybot/hexybot@313fcb9752886f35933f5675ed8faacb2bdaf040
         with:
           phase: triage
           provider: ${{ env.PROVIDER }}
@@ -155,7 +191,7 @@ jobs:
         if: startsWith(env.PROVIDER, 'pi/')
         with:
           repository: hexybot/hexybot
-          ref: be7a6d20c8b1d8f9ab9706060f67972713b3bfa8
+          ref: 313fcb9752886f35933f5675ed8faacb2bdaf040
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: startsWith(env.PROVIDER, 'pi/')

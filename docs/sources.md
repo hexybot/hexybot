@@ -1,0 +1,325 @@
+# Automatic work sources
+
+This experimental Node 24 worker runs once per repository and installation.
+Use a dedicated policy, account, working directory, database and service per
+client. Keep all credentials and local settings outside the checkout. Never
+load policy from a PR. GitHub still hosts the code and PRs. Set a stable
+`installation` identifier per client before the first run. After a successful
+identity read the database binds to this identifier and exact repository.
+On upgrade, verify the existing database belongs to that installation first.
+
+In this repository the issue intake, issue triage and manual GitHub issue draft
+jobs now require the Actions variable `HEXYBOT_GITHUB_ISSUES=true` in addition
+to their existing conditions. Leave it unset or false to ignore issues.
+PR review remains independent. For the separate [App gateway](gateway.md)
+set `githubIssues` to false to ignore issues and issue comments, including
+owner commands. Existing gateway policies default to true. Copied example
+workflows retain their own opt-ins.
+
+## Start with discovery
+
+From a target Git checkout run the trusted installation's
+`node /srv/hexy/scripts/discover.ts package.json src/main.ts` with your
+chosen build paths. Omit the paths for a full-tree check only. It reads
+committed metadata and workflow YAML without executing project scripts.
+The local JSON inventory lists events, runner labels, job IDs, candidate
+inputs and possible sensitive settings. Dynamic labels require review.
+A null workflow entry means inspection failed. Verify displayed job names,
+permissions, workflow IDs and exact test commands before configuring suites.
+Keep inventories private. Discovery never grants execution authority.
+To look up active workflow IDs, insert `--github owner/repository 12345`
+before the build paths and supply `HEXYBOT_SOURCE_READ`. The numeric ID
+must match the repository. Only paths whose committed workflow file matches
+the default branch blob receive an ID. Other project files may differ.
+
+Copy [the example](../examples/sources.json) outside the repository. Set the
+exact repository name and numeric ID. Remove unused sources. Supply
+`HEXYBOT_SOURCE_READ` with metadata, contents and PR read access, Actions and
+checks read access for CI, and separate product permissions for enabled
+security alerts. Use scoped read credentials for trackers. The example has
+no draft scopes, notification destination or tracker writers.
+
+After a [frozen install](review.md#build-once), run from a trusted checkout.
+
+```sh
+node scripts/sources.ts /srv/hexy/sources.json :memory: --observe
+node scripts/sources.ts /srv/hexy/sources.json /srv/hexy/sources.sqlite
+node scripts/sources.ts /srv/hexy/sources.json /srv/hexy/sources.sqlite --serve
+```
+
+The one-shot `--observe` flag forces observation and uses temporary state
+regardless of the supplied database path. It cannot see existing holds.
+For shadowing with history use the persistent observation policy below.
+The service reconciles immediately and every 15 minutes. Put a rate-limited
+HTTPS proxy in front of loopback port 8485 for optional POST wakeups.
+Set `HEXYBOT_SOURCE_PORT` to a distinct port from 1024 to 65535 per service.
+Use separate random signing keys of at least 32 characters. Linear uses
+`/linear` and `HEXYBOT_LINEAR_SIGNING`. It's a Plan uses project webhooks at
+`/itsaplan` and `HEXYBOT_ITSAPLAN_SIGNING`. A QA bridge can POST to `/qa`
+with `HEXYBOT_QA_SIGNING` and an `X-Hexybot-Signature` header in the same
+format as Plan, `t=SECONDS,v1=HEX` for HMAC-SHA256 over `SECONDS.RAW_BODY`.
+The worker checks freshness within one minute and suppresses replay.
+A wakeup only requests a fresh read. No event can select paths or tools.
+
+## Connect projects
+
+Use one named tracker entry per project, including multiple entries for the
+same team. Use stable names. Each entry names a read token environment
+variable. Only connect projects where everyone who can apply the trigger
+is trusted to authorize model access and scoped drafts. Keep customer intake
+in a separate triage queue. Polling does not authenticate the last editor.
+
+- Linear needs organization, team (`scope`), project, state and label IDs.
+  The default team visibility is private. Set `teamVisibility` to `public`
+  explicitly for a workspace-visible team. Use `oauth: true` for bearer tokens.
+- It's a Plan uses the HTTPS API base, project key as `tenant`, numeric
+  project ID, column ID and label IDs as strings. Bind credentials to the
+  deployment. Archived and shared tickets are excluded.
+- A trusted QA bridge uses `kind: qa` and an HTTPS collection endpoint.
+  Return an object with matching `tenant`, `project`, `complete: true` and
+  `items`. Each item has `id`, `title`, nullable `description`, `updatedAt`,
+  `private: true`, `state`, a string array of `labels`, and nullable
+  `assignee` and `delegate` IDs. Deduplicate mirrored tickets upstream.
+
+Require the configured ready state and trigger label. An optional `agent`
+ID accepts assignment or delegation in place of the trigger label.
+`readyOnly: true` allows the ready state alone. The ignore label always wins.
+An optional `route` label selects a repository. For public drafts require a
+distinct `publicLabel` for disclosure approval. Use mutually exclusive routes.
+A change or reassignment stops stale work before publication. Configure
+`writeEnv` for an optional QA comment or a QA bridge POST to `/status`.
+Ticket states stay unchanged by default. A verified handoff can move a
+Linear or Plan ticket to a configured in-progress QA state. Final acceptance
+stays with the team.
+
+## Authorize a bounded draft
+
+Add an entry to `drafts` keyed by tracker name or maintenance source.
+Use existing editable files, a locally available immutable image containing
+dependencies, and a trusted offline check. An optional `regression` argument
+array must demonstrate a regression before a fix and pass afterward.
+Use the [draft sandbox](drafts.md) on an isolated Linux host.
+
+```json
+{
+  "drafts": {
+    "engineering": {
+      "paths": ["src/math.ts", "test/math.test.ts"],
+      "image": "local/verify@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "check": ["node", "--test"]
+    }
+  }
+}
+```
+
+Provide `HEXYBOT_SOURCE_WRITE` with repository contents and PR write access,
+and `HEXYBOT_MODEL_KEY` for `provider` and optional `model` (default Command
+Code). Use a GitHub App token with appropriate refresh for PR workflows.
+The worker processes at most one draft per pass. SQLite retains task hashes,
+attempts, verification receipts and PR links. The default budget is six
+attempts per UTC day and three per task. Keep the database across restarts.
+Investigate a blocked or uncertain write before manual recovery. A published
+ticket will not automatically open a second draft after edits.
+
+## Coordinate tracker drafts
+
+The experimental worker checks ownership by default for configured tracker
+drafts. This changes existing installations. New triggers wait 15 minutes
+and the GitHub read token must list branches and open PRs. A one-shot run
+only records the next check. Use `--serve` or schedule repeated runs with the
+same private SQLite database. The App gateway, standalone Actions, PR reviews
+and maintenance jobs have separate policies.
+
+Start with a disposable tracker project and a policy like this. Keep the
+normal draft scope configured. Omit maintenance sources during a read-only
+pilot because observation mode applies only to tracker drafts.
+
+```json
+{
+  "coordination": {
+    "mode": "observe",
+    "graceMinutes": 15,
+    "idleHours": 24,
+    "tickets": {
+      "engineering": {
+        "issue-id": { "alias": "DEMO-42", "pull": 18 }
+      }
+    }
+  }
+}
+```
+
+Observation records decisions locally, including `would-draft`, and skips
+all drafting, sandbox probes, workflow dispatch and notifications, including
+maintenance writes. Set top-level `paused` to true to skip provider reads too.
+Compare predicted holds with owner decisions before switching to `enforce`
+(the default). Grace accepts 0–1440 minutes and idle time accepts 1–720 hours.
+The 15-minute poll cadence still applies. Signed wakeups and manual runs
+request an early read. Use observation mode again to suspend tracker writes
+without discarding holds. Keep source names and installation databases stable.
+
+### Recognize work in progress
+
+- Use the immutable tracker ID under the source name. Branch matching uses
+  Linear's identifier, the Plan tenant and issue number joined by a hyphen,
+  or the QA item ID. A trusted `alias` replaces that key. Match whole keys,
+  ignoring case. Keep keys distinct across projects sharing a repository.
+- A same-repository open PR with the key in its head branch, including a
+  draft, puts the ticket on hold. An unmerged branch with that key needs
+  overlapping editable paths, including renames. PR titles and fork branch
+  names alone can delay a ticket for one interval. Unrelated pushes and
+  commit messages do not trigger a hold.
+- Link other work explicitly with a repository PR number in `pull`, an exact
+  local branch name in `branch`, or an operator-managed worker ID in `claim`.
+  Remove a claim when its worker releases it. There is no universal tracker
+  link feed. Unlinked local edits and short-lived branches can go unseen.
+- Reassignment blocks work. The configured ignore label or `stop: true`
+  stops tracking. Removing only the trigger can leave other eligibility
+  rules active. Retagging cannot clear a confirmed hold.
+- Missing or truncated reads block drafting. The scheduled worker backs off
+  up to a day. Keep branch and open PR lists within 1,000 each, tracked PRs
+  within 20 per ticket and branch comparisons below 300 files. Unexpected
+  changes to a bot branch require manual inspection. This includes existing
+  branches without a recorded commit on upgrade. Never delete the database
+  to clear a hold.
+
+### Respond to a hold
+
+Private JSON summaries include the source, ticket, action, reason and next
+check in Unix milliseconds when scheduled. A hold does not reserve a model
+call. During generation, the worker rechecks ownership every 30 seconds and
+requests cancellation on takeover. A call already started still counts. A remote request in flight may
+finish. Inspect the existing branch and PR before recovery.
+
+1. Leave `watching` alone to keep checking. After a day without a change
+   the worker emits `needs-owner` once and checks daily. A closed unmerged
+   PR or released claim can prompt immediately. An optional
+   `coordination.notifyEnv` names an environment variable containing a
+   private HTTPS webhook URL. It receives identifiers, reason and choices.
+   A lost acknowledgement yields `owner-notification-uncertain`. Check
+   delivery manually. No inbound webhook can approve work.
+2. For a merged fix on the default branch or a changed target,
+   a configured `regression` command can establish `resolved` on the current
+   target in the offline sandbox. Exit 42 means the regression remains.
+   Other errors block the check. Use a probe specific to the accepted goal.
+   A merge alone cannot prove success. HexyBot leaves ticket closure to QA.
+3. To take over, review the current heads, target and permitted files.
+   Narrow the draft scope first if needed. Run once to obtain the current
+   `handoff` digest. A maintainer with access to the trusted policy can copy
+   it into the ticket entry alongside existing fields. The same mechanism
+   can waive initial grace. A new ticket revision, changed scope, competing
+   head or target invalidates the decision. Remove obsolete grants.
+   A handoff permits a separate scoped draft and cannot overwrite another
+   branch or bypass normal authorization.
+
+## Maintenance
+
+- `ci` waits 12 hours by default after a failed default-branch push on the
+  current head. A newer run supersedes the failure. Recent PR activity on the same head and base delays
+  repair for two hours. This is an activity heuristic. Set `hours` to adjust
+  the failure age. To limit CI intake to specific test workflows, set
+  `"ciWorkflows": [{"workflow": 123, "events": ["push", "schedule"]}]`.
+  This replaces the default push selection. Add `workflow_dispatch` only
+  for trusted manual test suites. Never include deployment, release or
+  candidate-dispatch workflows. A later selected run or rerun supersedes
+  the older failure on the same head. Optional `pullOwners` lists trusted numeric PR author IDs
+  for same-repo non-draft PR checks. Use the `pullCi` draft scope for those.
+- `updates` checks Dependabot and Renovate PRs. A failing mergeable update
+  can receive a separate repair PR targeting the update branch. CI and
+  update repairs require the trusted baseline check to exit 42 for the
+  expected defect, then pass on the candidate. Conflicts and stalled merges
+  need review. The existing Dependabot patch merge policy remains separate.
+- `dependencies` and `scanning` can draft from limited advisory or rule
+  metadata in private repositories. Public repositories require private
+  review. `secrets` requests hidden values and only emits incident metadata.
+  Set `notifyEnv` to the name of a private HTTPS webhook URL variable for
+  escalation. With a destination configured, security and dependency
+  update tasks without a draft scope also request private review.
+  Set top-level `reminderHours` (1–720) to repeat notifications for open
+  security alerts and unresolved update PRs after that many hours since
+  successful delivery. Each reminder has a new idempotency key. Without this
+  setting the worker sends once per revision. Keep native alerts on.
+  Owners verify rotation and revocation.
+  This worker never dismisses alerts, rotates credentials or merges PRs.
+
+Treat incomplete feeds as unavailable. GitHub lists allow ten pages of 100.
+Linear allows ten pages of 50 per binding, with at most 50 labels per issue.
+Plan allows 250 issues in a column and QA feeds allow 50 items. Keep tracker
+responses within 256 KiB.
+One unavailable feed does not authorize fallback to another.
+
+## Route verification to different machines
+
+Keep runner selection, device images and commands in each client's GitHub
+workflows. Add a `verification` list to installation policy. Use numeric
+workflow IDs and exact job names. These example IDs are synthetic.
+
+```json
+{
+  "verification": [
+    {
+      "workflow": 123,
+      "paths": ["ios/**", "src/**", "package.json"],
+      "jobs": ["Simulator tests"]
+    },
+    {
+      "workflow": 456,
+      "paths": ["android/**", "src/**", "package.json"],
+      "jobs": ["Emulator tests"],
+      "dispatch": { "inputs": { "suite": "smoke" } }
+    }
+  ]
+}
+```
+
+All matching workflows must pass, including matches on old filenames.
+Use `**` for a universal check. With no match the draft waits for mapping.
+By default observe PR runs for the exact PR, head and base. A green workflow
+with a skipped or missing required job fails verification.
+
+Optional dispatch uses a separate `HEXYBOT_ACTIONS_WRITE` token and a reviewed
+default-branch `workflow_dispatch` workflow that accepts `candidate_sha`.
+The workflow must check out that exact SHA, verify it and run the named
+jobs without production credentials. Use read-only permissions, disposable
+runners and disabled checkout credential persistence. Never dispatch a release
+or signing workflow. The worker pins the returned run ID and checks the
+default-branch revision. A lost response blocks retries pending investigation.
+Each required dispatched job must include a successful step named exactly
+`HexyBot verified <candidate_sha> attempt <run_attempt>` on that attempt.
+The [candidate workflow](../examples/candidate.yml) runs only for repositories
+enrolled in the `HEXYBOT_REPOSITORIES` JSON array of numeric
+`owner_id/repository_id` strings. Protect workflow edits and
+review the actual test command. A step name alone cannot prove test quality.
+
+Tracker verification requires continued eligibility. Maintenance verification
+continues after the original signal clears, until the PR closes or merges.
+Keep the same source, repository visibility, branch and verification policy.
+Use one persistent SQLite database per installation. Comment delivery is
+acknowledged after success. Linear and QA retries reuse a stable receipt.
+For Plan, reconcile ambiguous writes manually before retrying. Investigate
+`report-pending` or `report-blocked` before clearing any local state.
+
+Verification follows draft publication and gates QA reporting. Configure GitHub required checks separately to
+enforce merge protection. Without verification rules the local sandbox
+result alone permits the QA comment. Live device execution, automated
+cross-provider task linking and live tracker handoff remain pilot work.
+
+For a state change instead of a comment, set a Linear or Plan binding's
+`qaState` to a distinct QA state ID (Plan column ID as a string). This
+requires `writeEnv` and verification suites. The destination must be a
+`started` state in the bound team or project. The worker rechecks ownership
+and eligibility after reading the destination and before writing. Review
+downstream project automations before enabling this. Tracker APIs can race
+concurrent edits and a state change removes the issue from intake.
+
+## Sparse draft checks
+
+For a large repository set `buildPaths` in the draft scope to the exact existing
+files needed to run its offline checks, including every editable and context
+path. The verifier hashes the complete Git manifest and fetches only selected
+blobs. It preserves all excluded hashes when deriving the candidate tree.
+The same blob and byte budgets apply to selected content. Sparse mode rejects
+creation, deletion, sensitive selections and truncated manifests. The limit is
+50,000 manifest entries. A sparse check proves only the selected scope.
+Require full integration suites before merging. `contextPaths` gives the model
+additional read-only context and `revisions` bounds candidate corrections.

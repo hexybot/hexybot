@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import {
   existsSync,
   lstatSync,
@@ -11,97 +11,327 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type Credential, createModels, InMemoryCredentialStore } from "@earendil-works/pi-ai";
-import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
+import { builtinModels } from "@earendil-works/pi-ai/providers/all";
+import { credentialNames } from "./automation/models.ts";
+import { type Subscription, subscriptions } from "./automation/subscriptions.ts";
+import { ordered, withQuota } from "./credentials.ts";
+import { providerNetwork } from "./proxy.ts";
 import type { Engine } from "./review.ts";
+import { checkTransientStatus } from "./transient.ts";
 
-const provider = "openai-codex";
+const catalog = builtinModels();
+export function subscriptionModels(kind: Subscription) {
+  return catalog.getModels(subscriptions[kind].id).map((m) => m.id);
+}
 const directory = join(homedir(), ".hexybot");
-const filename = join(directory, "codex.json");
-
-// One local user per machine. Never read another client's auth files.
+type Login = Extract<Credential, { type: "oauth" }> & { reauth?: boolean };
+export function vault(tenant: string, name: string, secret: string, kind: Subscription = "codex") {
+  credentialNames([name]);
+  if (!/^(local|[0-9]+\/[0-9]+)$/.test(tenant) || secret.length < 32)
+    throw Error("Missing Codex encryption key or scope.");
+  const id = `${kind.replace("/", "-")}-${tenant.replace("/", "-")}-${name}`;
+  const key = Buffer.from(hkdfSync("sha256", secret, "hexybot-codex-v1", id, 32));
+  return {
+    id,
+    kind,
+    encrypt(value: Login) {
+      const iv = randomBytes(12);
+      const cipher = createCipheriv("aes-256-gcm", key, iv);
+      return Buffer.concat([
+        iv,
+        cipher.update(JSON.stringify(value)),
+        cipher.final(),
+        cipher.getAuthTag(),
+      ]).toString("base64");
+    },
+    decrypt(text: string): Login {
+      const bytes = Buffer.from(text, "base64");
+      const cipher = createDecipheriv("aes-256-gcm", key, bytes.subarray(0, 12));
+      cipher.setAuthTag(bytes.subarray(-16));
+      return JSON.parse(
+        Buffer.concat([cipher.update(bytes.subarray(12, -16)), cipher.final()]).toString(),
+      );
+    },
+  };
+}
+export function localLogin(kind: Subscription) {
+  if (kind === "codex") return undefined;
+  return {
+    kind,
+    id: kind.replace("/", "-"),
+    encrypt: (value: Login) => JSON.stringify(value),
+    decrypt: (raw: string): Login => JSON.parse(raw),
+  };
+}
+type Vault = ReturnType<typeof vault>;
+const pending = new Map<string, Promise<void>>();
 async function withAccount<T>(
-  action: "login" | "logout" | "review",
-  work: (store: InMemoryCredentialStore) => Promise<T>,
+  scope: Vault | undefined,
+  work: (read: () => Login, save: (value?: Login) => void) => Promise<T>,
+  signal?: AbortSignal,
 ) {
   if (process.env.CI || process.env.GITHUB_ACTIONS || !process.getuid)
-    throw new Error("Local POSIX login only.");
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const folder = lstatSync(directory);
-  if (!folder.isDirectory() || folder.uid !== process.getuid() || (folder.mode & 0o077) !== 0)
-    throw new Error("Private home directory required.");
-  const lock = join(directory, "codex.lock");
-  mkdirSync(lock, { mode: 0o700 });
+    throw Error("Local POSIX login only.");
+  const id = scope?.id ?? "codex";
+  const filename = join(directory, `${id}.json`);
+  const lock = join(directory, `${id}.lock`);
+  const prior = pending.get(id);
+  let release!: () => void;
+  const next = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  // An aborted waiter must never let a later caller overtake the current owner.
+  const tail = prior ? prior.then(() => next) : next;
+  pending.set(id, tail);
+  void tail.then(() => {
+    if (pending.get(id) === tail) pending.delete(id);
+  });
   try {
-    const store = new InMemoryCredentialStore();
-    if (action === "review") {
+    if (prior && signal) {
+      signal.throwIfAborted();
+      let abort!: () => void;
+      const cancelled = new Promise<never>((_, reject) => {
+        abort = () => reject(signal.reason);
+      });
+      signal.addEventListener("abort", abort, { once: true });
+      try {
+        await Promise.race([prior, cancelled]);
+      } finally {
+        signal.removeEventListener("abort", abort);
+      }
+    } else await prior;
+    signal?.throwIfAborted();
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const folder = lstatSync(directory);
+    const uid = process.getuid();
+    if (!folder.isDirectory() || folder.uid !== uid || (folder.mode & 0o077) !== 0)
+      throw Error("Private home directory required.");
+    mkdirSync(lock, { mode: 0o700 });
+    function read() {
       const file = lstatSync(filename);
-      if (!file.isFile() || file.uid !== process.getuid() || (file.mode & 0o077) !== 0)
-        throw new Error("Insecure login file.");
-      const credential: Credential = JSON.parse(readFileSync(filename, "utf8"));
-      if (credential.type !== "oauth" || !credential.refresh || !credential.access)
-        throw new Error("Invalid login.");
-      await store.modify(provider, async () => credential);
+      if (!file.isFile() || file.uid !== uid || (file.mode & 0o077) !== 0)
+        throw Error("Insecure login file.");
+      const raw = readFileSync(filename, "utf8");
+      const value: Login = scope ? scope.decrypt(raw) : JSON.parse(raw);
+      if (
+        value.type !== "oauth" ||
+        typeof value.refresh !== "string" ||
+        !value.refresh ||
+        typeof value.access !== "string" ||
+        !value.access ||
+        !Number.isFinite(value.expires)
+      )
+        throw Error("Invalid login.");
+      return value;
     }
-    try {
-      return await work(store);
-    } finally {
-      const updated = await store.read(provider);
-      if (action === "logout") rmSync(filename, { force: true });
-      else if (updated?.type === "oauth") {
-        const tmp = join(directory, randomUUID());
-        try {
-          writeFileSync(tmp, JSON.stringify(updated), { mode: 0o600, flag: "wx" });
-          renameSync(tmp, filename);
-        } finally {
-          rmSync(tmp, { force: true });
-        }
+    function save(value?: Login) {
+      if (!value) return rmSync(filename, { force: true });
+      const tmp = join(directory, randomUUID());
+      try {
+        writeFileSync(tmp, scope ? scope.encrypt(value) : JSON.stringify(value), {
+          mode: 0o600,
+          flag: "wx",
+        });
+        renameSync(tmp, filename);
+      } finally {
+        rmSync(tmp, { force: true });
       }
     }
+    try {
+      return await work(read, save);
+    } finally {
+      rmSync(lock, { recursive: true, force: true });
+    }
   } finally {
-    rmSync(lock, { recursive: true, force: true });
+    release();
   }
 }
 
-function modelsFor(store: InMemoryCredentialStore) {
+function modelsFor(store: InMemoryCredentialStore, provider: string) {
   const models = createModels({ credentials: store });
-  models.setProvider(openaiCodexProvider());
+  const config = catalog.getProvider(provider);
+  if (!config?.auth.oauth?.isSubscription) throw Error("Unknown subscription.");
+  models.setProvider({ ...config, auth: { oauth: config.auth.oauth } });
   return models;
 }
-export const loggedIn = () => existsSync(filename);
-export async function account(action: "login" | "logout") {
+export const loggedIn = () => existsSync(join(directory, "codex.json"));
+export async function account(
+  action: "login" | "logout" | "status",
+  scope?: Vault,
+  current = () => true,
+) {
   if (action === "login" && (!process.stdin.isTTY || !process.stderr.isTTY))
     throw new Error("Interactive login required.");
-  await withAccount(action, async (store) => {
-    if (action === "logout") return;
-    await modelsFor(store).login(provider, "oauth", {
-      signal: AbortSignal.timeout(600000),
-      async prompt(p) {
-        if (p.type === "select" && p.options.some((o) => o.id === "device_code"))
-          return "device_code";
-        throw new Error("Unexpected prompt.");
-      },
-      notify(event) {
-        if (event.type === "device_code")
-          console.error(`Open ${event.verificationUri} and enter ${event.userCode} to sign in.`);
-      },
-    });
+  if (action === "login")
+    return deviceLogin(
+      scope,
+      (code) =>
+        console.error(`Open https://auth.openai.com/codex/device and enter ${code} to sign in.`),
+      AbortSignal.timeout(600000),
+    );
+  return withAccount(scope, async (read, save) => {
+    if (!current()) throw Error("Stale request.");
+    if (action === "logout") return save();
+    return read().reauth ? "reauthentication required" : "connected";
   });
 }
-export function codex(modelId: string): Engine {
-  return (system, data, signal) =>
-    withAccount("review", async (store) => {
-      const models = modelsFor(store);
-      const model = models.getModel(provider, modelId);
-      if (!model) throw new Error("Unknown Codex model.");
-      const response = await models.completeSimple(
-        model,
-        {
-          systemPrompt: system,
-          messages: [{ role: "user", content: data, timestamp: Date.now() }],
-        },
-        { signal, maxTokens: 4096, maxRetries: 0, timeoutMs: 85000 },
+
+export async function deviceLogin(
+  scope: Vault | undefined,
+  show: (code: string, url: string) => void,
+  signal: AbortSignal,
+  current = () => true,
+  manual?: (signal: AbortSignal) => Promise<string>,
+  verify?: () => Promise<void>,
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  return withAccount(
+    scope,
+    async (_, save) => {
+      const store = new InMemoryCredentialStore();
+      const { id: provider, hosts } = subscriptions[scope?.kind ?? "codex"];
+      await providerNetwork(
+        scope?.kind ?? "codex",
+        () =>
+          modelsFor(store, provider).login(provider, "oauth", {
+            signal,
+            async prompt(p) {
+              if (p.type === "select" && p.options.some((o) => o.id === "device_code"))
+                return "device_code";
+              if (provider === "github-copilot" && p.type === "text") return "";
+              if (provider === "openai" && p.type === "manual_code" && manual)
+                return manual(p.signal ?? signal);
+              throw new Error("Unexpected prompt.");
+            },
+            notify(event) {
+              if (event.type !== "device_code" && event.type !== "auth_url") return;
+              const url = new URL(event.type === "device_code" ? event.verificationUri : event.url);
+              if (
+                url.protocol !== "https:" ||
+                !hosts.includes(url.host) ||
+                url.username ||
+                url.password
+              )
+                throw Error("Invalid sign-in origin.");
+              if (event.type === "auth_url") {
+                if (provider !== "openai" || url.pathname !== "/api/accounts/authorize")
+                  throw Error("Unexpected browser login.");
+                show("", url.href);
+              } else {
+                if (
+                  (provider === "openai-codex" &&
+                    url.href !== "https://auth.openai.com/codex/device") ||
+                  !/^[a-zA-Z0-9-]{4,32}$/.test(event.userCode)
+                )
+                  throw Error("Invalid sign-in prompt.");
+                show(event.userCode, url.href);
+              }
+            },
+          }),
+        env,
       );
-      if (response.stopReason !== "stop") throw new Error("Incomplete Codex response.");
-      return response.content.map((part) => (part.type === "text" ? part.text : "")).join("");
-    });
+      const value = await store.read(provider);
+      if (value?.type !== "oauth") throw Error("No credential.");
+      await verify?.();
+      signal.throwIfAborted();
+      if (!current()) throw Error("Stale enrollment.");
+      save(value);
+    },
+    signal,
+  );
+}
+
+export function codex(
+  modelId: string,
+  scopes: (Vault | undefined)[] = [undefined],
+  observe?: (headers: Headers) => void,
+  report?: (input: number, output: number) => void,
+  env: NodeJS.ProcessEnv = process.env,
+): Engine {
+  const kind = scopes[0]?.kind ?? "codex";
+  if (!scopes.length || scopes.some((s) => (s?.kind ?? "codex") !== kind))
+    throw Error("Mixed subscriptions.");
+  const provider = subscriptions[kind].id;
+  const models = modelsFor(new InMemoryCredentialStore(), provider);
+  const model = models.getModel(provider, modelId);
+  if (!model) throw Error(`Unknown ${subscriptions[kind].title} model.`);
+  return ordered(
+    scopes.map((scope) =>
+      withQuota(
+        (request) => async (system, data, signal) =>
+          withAccount(
+            scope,
+            async (read, save) => {
+              signal.throwIfAborted();
+              let login = read();
+              if (login.reauth) throw Error("Reauthentication required.");
+              if (login.expires <= Date.now() + 60000) {
+                const oauth = models.getProvider(provider)?.auth.oauth;
+                if (!oauth) throw Error("OAuth unavailable.");
+                try {
+                  login = await providerNetwork(kind, () => oauth.refresh(login, signal), env);
+                } catch (error) {
+                  signal.throwIfAborted();
+                  const match =
+                    error instanceof Error
+                      ? /^OpenAI Codex token refresh failed \((\d{3})\)/.exec(error.message)
+                      : null;
+                  const status = Number(match?.[1] ?? 0);
+                  checkTransientStatus(status);
+                  if ([400, 401, 403].includes(status)) save({ ...login, reauth: true });
+                  throw Error(`${subscriptions[kind].title} refresh failed.`);
+                }
+                save(login);
+                signal.throwIfAborted();
+              }
+              const store = new InMemoryCredentialStore();
+              await store.modify(provider, async () => login);
+              let status = 0;
+              const response = await providerNetwork(
+                kind,
+                () =>
+                  modelsFor(store, provider).completeSimple(
+                    model,
+                    {
+                      systemPrompt: system,
+                      messages: [{ role: "user", content: data, timestamp: Date.now() }],
+                    },
+                    {
+                      fetch: request,
+                      transport: "sse",
+                      signal,
+                      maxTokens: 4096,
+                      maxRetries: 0,
+                      timeoutMs: 85000,
+                      onResponse(r) {
+                        status = r.status;
+                      },
+                    },
+                  ),
+                env,
+              );
+              const updated = await store.read(provider);
+              if (
+                updated?.type === "oauth" &&
+                (updated.refresh !== login.refresh || status === 401)
+              )
+                save({ ...updated, reauth: status === 401 });
+              signal.throwIfAborted();
+              checkTransientStatus(status);
+              if (response.stopReason !== "stop")
+                throw Error(`Incomplete ${subscriptions[kind].title} response.`);
+              const u = response.usage;
+              report?.(u.input + u.cacheRead + u.cacheWrite, u.output);
+              return response.content
+                .map((part) => (part.type === "text" ? part.text : ""))
+                .join("");
+            },
+            signal,
+          ),
+        fetch,
+        kind,
+        observe,
+      ),
+    ),
+  );
 }

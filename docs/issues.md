@@ -1,6 +1,8 @@
 # Issue triage, maintainer decisions and project trackers
 
-**Goal** — Reduce work for maintainers and make useful contributions easier. HexyBot should investigate a report, challenge a costly or unsupported proposal with evidence, and turn accepted work into a verified draft. Judge the change on its merits. Never infer authorship, intent or competence from writing style.
+This design note describes how HexyBot should investigate a report, challenge a proposal with evidence and turn accepted work into a verified draft. For the commands available in your installation, see [Actions issue intake](drafts.md#public-issue-intake), [gateway conversations](gateway.md#ask-about-an-issue) or [tracker intake](sources.md#coordinate-tracker-drafts). Some decisions and tracker transitions below are proposals.
+
+Judge each change on its merits. Never infer authorship, intent or competence from writing style.
 
 ## A complete GitHub-only installation
 
@@ -37,6 +39,32 @@ Use these as synthetic examples. Never claim a reproduction without a recorded r
 **Unfocused PR** — Compare the diff to the accepted goal. Flag unrelated rewrites, duplicate helpers, unnecessary dependencies, missing tests, weakened checks and claims inconsistent with code. Cite exact lines and request the smallest correction. Offer to split or fix the change only with authorization. Avoid style policing and repeated generic reviews.
 
 **Potential abuse or security disclosure** — Suppress public analysis, preserve minimal identifiers for authorized maintainers, and direct the reporter to the repository’s private reporting path if available. Never repeat exposed credentials, automatically ban users, label an author as spam, lock a thread or close an issue based on a model score.
+
+## When someone else is already fixing the ticket
+
+The experimental [tracker worker](sources.md#coordinate-tracker-drafts)
+and GitHub issue drafts give existing work priority. Enable the
+[GitHub follow-up workflow](self-hosting.md) to revisit held issues without
+operating a server.
+
+Suppose a coding agent files DEMO-42, starts a branch and pushes a fix.
+A maintainer adds the HexyBot trigger by mistake. The worker allows time
+for a correction and checks competing work again before publishing. Give
+agents a shared ticket key for branch names or register a claim before
+the first push. Creating a ticket alone says little about who owns the fix.
+
+For example, a private status message could read as follows.
+
+> I paused work on DEMO-42 because draft #18 is active. I'll check again
+> in 15 minutes. You can leave me watching, stop tracking or hand me a
+> specific remaining task.
+
+The worker emits structured local status and an optional private owner
+prompt. Never publish private ticket relationships on public PRs. Silence
+does not transfer ownership. For parallel work, agree on separate outcomes,
+permitted files and branches. A merged PR can still leave part of the
+request unresolved. Check the target against the acceptance criteria
+before standing down.
 
 ## Who decides
 

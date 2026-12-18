@@ -1,0 +1,1108 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { eligible, stale } from "../src/sources/select.ts";
+
+test("only the most recent failure on the current head survives twelve hours", () => {
+  const now = Date.parse("2026-01-01T12:00Z");
+  const run = {
+    id: 1,
+    workflow_id: 2,
+    head_sha: "abc",
+    status: "completed",
+    conclusion: "failure",
+    updated_at: "2026-01-01T00:00Z",
+    run_number: 5,
+    event: "push",
+  };
+  assert.deepEqual(stale([run], "abc", now), [run]);
+  assert.deepEqual(stale([run], "abc", now - 1), []);
+  assert.deepEqual(stale([run], "other", now), []);
+  for (const status of ["queued", "in_progress", "completed"])
+    assert.deepEqual(
+      stale([run, { ...run, id: 3, run_number: 6, status, conclusion: "success" }], "abc", now),
+      [],
+    );
+});
+test("ready gated labels and delegation respect reassignment, opt-out and routing", () => {
+  const rule = { state: "ready", label: "bot", ignore: "stop", agent: "agent", route: "web" };
+  const item = { state: "ready", labels: ["bot", "web"], assignee: null, delegate: null };
+  assert.ok(eligible(rule, item));
+  assert.ok(eligible(rule, { ...item, labels: ["web"], delegate: "agent" }));
+  assert.ok(!eligible(rule, { ...item, assignee: "human" }));
+  assert.ok(!eligible(rule, { ...item, state: "backlog" }));
+  assert.ok(!eligible(rule, { ...item, labels: ["bot"] }));
+  assert.ok(!eligible(rule, { ...item, labels: ["bot", "web", "stop"] }));
+});
+
+import { createHmac } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { policy } from "../src/automation/policy.ts";
+import { github } from "../src/sources/github.ts";
+import { type Tracker, tracker } from "../src/sources/trackers.ts";
+import { wake } from "../src/sources/wake.ts";
+import { type Policy, reconcile } from "../src/sources/worker.ts";
+
+const config: Tracker = {
+  kind: "qa",
+  tenant: "workspace",
+  project: "product",
+  state: "ready",
+  label: "bot",
+  ignore: "skip",
+  tokenEnv: "READ",
+  endpoint: "https://qa.test/items",
+};
+const env = {
+  READ: "fake-read",
+  HEXYBOT_SOURCE_READ: "fake-github",
+  HEXYBOT_SOURCE_WRITE: "fake-write",
+  HEXYBOT_MODEL_KEY: "fake-model",
+};
+const item = {
+  id: "qa1",
+  title: "Incorrect result",
+  description: "Expected three",
+  private: true,
+  updatedAt: "v1",
+  labels: ["bot"],
+  assignee: null,
+  delegate: null,
+  state: "ready",
+};
+const repo = { repo: "org/product", repoId: 1 };
+const scope = { paths: ["lib.ts"], image: "image", check: ["test"] };
+const settings: Policy = {
+  ...repo,
+  coordination: { graceMinutes: 0 },
+  trackers: { qa: config },
+  drafts: { qa: scope },
+};
+const head = "a".repeat(40);
+function fake(
+  row: typeof item,
+  isPrivate = true,
+  extra?: (url: string, init?: RequestInit) => unknown,
+): typeof fetch {
+  return async (input, init) => {
+    const url = String(input);
+    const data =
+      url === config.endpoint
+        ? { tenant: "workspace", project: "product", complete: true, items: [row] }
+        : url.endsWith("/repos/org/product")
+          ? {
+              id: 1,
+              full_name: repo.repo,
+              private: isPrivate,
+              archived: false,
+              default_branch: "main",
+            }
+          : url.endsWith("/commits/main")
+            ? { sha: head }
+            : (extra?.(url, init) ??
+              (url.includes("/branches?") || url.includes("/pulls?") ? [] : undefined));
+    assert.notEqual(data, undefined, url);
+    return Response.json(data);
+  };
+}
+test("disable gateway issue intake independently", () => {
+  const p = policy({
+    ...repo,
+    installation: 2,
+    owners: [1],
+    mode: "triage",
+    maxCalls: 2,
+    enabled: true,
+    githubIssues: false,
+  });
+  assert.equal(p.githubIssues, false);
+});
+test("draft once, recheck before writes and keep private reports out of state", async () => {
+  const db = new DatabaseSync(":memory:");
+  const row = { ...item };
+  let calls = 0;
+  const run = () =>
+    reconcile(settings, db, {
+      request: fake(row),
+      env,
+      current: () => true,
+      publish: async (options) => {
+        calls++;
+        await options.authorize();
+        assert.match(options.goal, /Incorrect result/);
+        return { url: "https://github.com/org/product/pull/1", tree: head };
+      },
+    });
+  assert.equal((await run())[0]?.action, "published");
+  row.updatedAt = "v2";
+  assert.equal((await run())[0]?.action, "published");
+  assert.equal(calls, 1);
+  assert.doesNotMatch(
+    JSON.stringify(db.prepare("select * from source_jobs").all()),
+    /Incorrect result/,
+  );
+  db.close();
+});
+test("a removed label stops publication and a public repository needs distinct approval", async () => {
+  const db = new DatabaseSync(":memory:");
+  const row = { ...item };
+  const run = () =>
+    reconcile({ ...settings, trackers: { qa: { ...config, publicLabel: "release" } } }, db, {
+      request: fake(row, false),
+      env,
+      current: () => true,
+      publish: async (options) => {
+        row.labels = [];
+        await options.authorize();
+        return { url: "bad", tree: head };
+      },
+    });
+  assert.equal((await run())[0]?.action, "private-repository-required");
+  row.labels = ["bot", "release"];
+  assert.equal((await run())[0]?.action, "blocked");
+  db.close();
+});
+test("native Plan checks project, unshared ticket and eligible state", async () => {
+  const c = {
+    ...config,
+    kind: "itsaplan" as const,
+    tenant: "APP",
+    project: "42",
+    state: "7",
+    label: "3",
+  };
+  const row = {
+    ...item,
+    id: 5,
+    projectId: 42,
+    sequenceNumber: 13,
+    columnId: 7,
+    archivedAt: null,
+    shareToken: null as string | null,
+    labelIds: [3],
+    assigneeUserId: null,
+    delegateUserId: null,
+  };
+  const plan = tracker(
+    "plan",
+    c,
+    env,
+    fake(item, true, (url) => (url.endsWith("/issues/5") ? row : [{ id: 5 }])),
+  );
+  assert.equal((await plan.list())[0]?.id, "5");
+  assert.equal((await plan.list())[0]?.identifier, "APP-13");
+  row.shareToken = "public";
+  assert.deepEqual(await plan.list(), []);
+  row.projectId = 9;
+  await assert.rejects(plan.list());
+});
+test("Linear private team binding, labels and delegation", async () => {
+  const pageInfo = { hasNextPage: false };
+  const row = {
+    ...item,
+    archivedAt: null,
+    trashed: false,
+    team: { id: "t", visibility: "private" },
+    project: { id: "product" },
+    state: { id: "ready", type: "unstarted" },
+    labels: { nodes: [], pageInfo },
+    delegate: { id: "agent" },
+  };
+  const linear = tracker(
+    "linear",
+    { ...config, kind: "linear", scope: "t", agent: "agent" },
+    env,
+    async () =>
+      Response.json({
+        data: { organization: { id: "workspace" }, issues: { nodes: [row], pageInfo } },
+      }),
+  );
+  assert.equal((await linear.list()).length, 1);
+  row.team.visibility = "public";
+  await assert.rejects(linear.list());
+});
+test("secret notification never forwards values and deduplicates delivery", async () => {
+  const db = new DatabaseSync(":memory:");
+  const messages: string[] = [];
+  const request = fake(item, true, (url, init) => {
+    if (url === "https://incident.test/") {
+      messages.push(String(init?.body));
+      return {};
+    }
+    assert.match(url, /hide_secret=true/);
+    return [{ number: 3, state: "open", secret: "never-forward", validity: "active" }];
+  });
+  const run = () =>
+    reconcile({ ...repo, maintenance: ["secrets"], notifyEnv: "ALERT" }, db, {
+      request,
+      env: { ...env, ALERT: "https://incident.test/" },
+      current: () => true,
+    });
+  await run();
+  await run();
+  assert.equal(messages.length, 1);
+  assert.match(messages.join(""), /rotate-and-investigate/);
+  assert.doesNotMatch(messages.join(""), /never-forward/);
+  db.close();
+});
+test("only signed fresh Plan wakeups pass", () => {
+  const key = "a".repeat(32),
+    body = Buffer.from("{}"),
+    now = 1700000000000;
+  const signature = createHmac("sha256", key).update("1700000000.{}").digest("hex");
+  const headers = { "x-itsaplan-signature": `t=1700000000,v1=${signature}` };
+  const secrets = { HEXYBOT_ITSAPLAN_SIGNING: key };
+  assert.equal(wake("itsaplan", body, headers, secrets, now), signature);
+  assert.throws(() => wake("itsaplan", body, headers, secrets, now + 61000));
+  assert.throws(() => wake("itsaplan", Buffer.from("[]"), headers, secrets, now));
+});
+test("CI ignores unrelated activity and runs a red-to-green check", async () => {
+  const now = Date.now();
+  let active = true;
+  const request = fake(item, true, (url) =>
+    url.includes("actions/runs")
+      ? {
+          workflow_runs: [
+            {
+              id: 5,
+              workflow_id: 4,
+              head_repository: { id: 1 },
+              head_branch: "main",
+              head_sha: head,
+              run_number: 3,
+              event: "push",
+              status: "completed",
+              conclusion: "failure",
+              updated_at: new Date(now - 43200000).toISOString(),
+            },
+          ],
+        }
+      : active
+        ? [{ base: { ref: "main" }, updated_at: new Date(now).toISOString() }]
+        : [],
+  );
+  assert.equal((await github(repo, "read", request).ci(12, now)).length, 1);
+  active = false;
+  const db = new DatabaseSync(":memory:");
+  const result = await reconcile({ ...repo, maintenance: ["ci"], drafts: { ci: scope } }, db, {
+    request,
+    env,
+    current: () => true,
+    now: () => now,
+    publish: async (o) => {
+      assert.equal(o.repairBaseline, true);
+      await o.authorize();
+      return { url: "draft", tree: head };
+    },
+  });
+  assert.equal(result[0]?.action, "published");
+  db.close();
+});
+
+test("dependency failures produce scoped follow-ups, conflicts escalate and forks are excluded", async () => {
+  const p = {
+    user: { id: 49699333, login: "dependabot[bot]", type: "Bot" },
+    number: 8,
+    base: { ref: "main" },
+    head: { ref: "dependabot/npm/package", sha: head, repo: { id: 1 } },
+    draft: false,
+    updated_at: "2025-01-01",
+  };
+  const detail = { ...p, state: "open", mergeable: true, mergeable_state: "unstable" };
+  const request = fake(item, true, (url) =>
+    url.includes("check-runs")
+      ? {
+          check_runs: [
+            { id: 2, status: "completed", conclusion: "failure", completed_at: "2025-01-01" },
+          ],
+        }
+      : url.endsWith("/pulls/8")
+        ? detail
+        : [p],
+  );
+  const api = github(repo, "fake", request);
+  const now = Date.parse("2026-01-01");
+  assert.equal((await api.updates(now))[0]?.parent?.sha, head);
+  detail.mergeable = false;
+  assert.equal((await api.updates(now))[0]?.action, "rebase-required");
+  detail.mergeable = true;
+  p.user = { id: 33, login: "author", type: "User" };
+  p.head.ref = "fix/one";
+  assert.equal((await api.updates(now, [33]))[0]?.source, "pullCi");
+  assert.deepEqual(await api.updates(now, [11]), []);
+  p.head.repo.id = 2;
+  assert.deepEqual(await api.updates(now, [33]), []);
+});
+test("security updates use advisory metadata and never trust alert descriptions", async () => {
+  const api = github(
+    repo,
+    "fake",
+    fake(item, true, () => [
+      {
+        number: 42,
+        state: "open",
+        security_advisory: { severity: "critical", description: "never forward" },
+        security_vulnerability: {
+          package: { name: "example" },
+          first_patched_version: { identifier: "2.0.0" },
+        },
+      },
+    ]),
+  );
+  const result = await api.alerts("dependencies");
+  assert.equal(result[0]?.priority, 1);
+  assert.match(result[0]?.goal ?? "", /example.*2.0.0/);
+  assert.doesNotMatch(JSON.stringify(result), /never forward/);
+});
+
+import { choose, verifyPull } from "../src/sources/verification.ts";
+
+const suites = [
+  { workflow: 5, paths: ["ios/**", "shared/**"], jobs: ["device"] },
+  { workflow: 7, paths: ["android/**", "shared/**"], jobs: ["emulator"] },
+];
+test("renames and shared files select all matching suites", () => {
+  assert.deepEqual(choose(suites, [{ filename: "shared/view.ts" }]), suites);
+  assert.deepEqual(
+    choose(suites, [{ filename: "other/new", previous_filename: "ios/view.ts" }]),
+    suites.slice(0, 1),
+  );
+  assert.deepEqual(choose(suites, [{ filename: "docs/a" }]), []);
+});
+test("verification waits for matching PR runs, rejects skipped jobs and dispatches once per head", async () => {
+  const db = new DatabaseSync(":memory:");
+  const tree = "c".repeat(40);
+  const run = {
+    id: 18,
+    workflow_id: 5,
+    repository: { id: 1 },
+    event: "pull_request",
+    status: "completed",
+    conclusion: "success",
+    head_sha: head,
+    pull_requests: [{ number: 12, base: { sha: head } }],
+  };
+  const job = { name: "device", head_sha: head, run_id: 18, conclusion: "skipped" };
+  let calls = 0;
+  const request = fake(item, true, (url, init) => {
+    if (url.endsWith("/pulls/12"))
+      return {
+        state: "open",
+        head: { sha: head, repo: { id: 1 } },
+        base: { sha: head },
+        changed_files: 1,
+      };
+    if (url.includes("/git/commits/")) return { tree: { sha: tree } };
+    if (url.includes("/files?")) return [{ filename: "ios/app" }];
+    if (url.includes("/runs?")) return { workflow_runs: [run] };
+    if (url.includes("/jobs?")) return { jobs: [job] };
+    if (url.endsWith("/dispatches")) {
+      calls++;
+      assert.deepEqual(JSON.parse(String(init?.body)), {
+        ref: "main",
+        inputs: { candidate_sha: head },
+      });
+      return { workflow_run_id: 18 };
+    }
+    if (url.endsWith("/runs/18")) return run;
+  });
+  const ctx = {
+    db,
+    repo,
+    api: github(repo, "read", request),
+    pr: 12,
+    tree,
+    env: { ...env, HEXYBOT_ACTIONS_WRITE: "fake" },
+    request,
+    authorize: async () => {},
+  };
+  assert.equal(await verifyPull(suites, ctx), "failed");
+  job.conclusion = "success";
+  assert.equal(await verifyPull(suites, ctx), "passed");
+  run.event = "workflow_dispatch";
+  assert.equal(await verifyPull(suites, ctx), "waiting");
+  assert.ok(suites[0]);
+  const manual = [{ ...suites[0], dispatch: { inputs: {} } }];
+  assert.equal(await verifyPull(manual, ctx), "waiting");
+  assert.equal(await verifyPull(manual, ctx), "failed");
+  Object.assign(run, { run_attempt: 2 });
+  Object.assign(job, {
+    run_attempt: 2,
+    steps: [{ name: `HexyBot verified ${head} attempt 2`, conclusion: "success" }],
+  });
+  assert.equal(await verifyPull(manual, ctx), "passed");
+  assert.equal(calls, 1);
+  db.close();
+});
+
+test("a linked PR appearing during verification pauses writes and survives restart", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "hexybot-coordination-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "worker.sqlite");
+  let db = new DatabaseSync(path);
+  let now = 1000,
+    writes = 0;
+  const pulls: unknown[] = [];
+  const request = fake(item, true, (url) =>
+    url.includes("/pulls?") ? pulls : url.includes("/branches?") ? [] : undefined,
+  );
+  const run = () =>
+    reconcile({ ...settings, coordination: {} }, db, {
+      env,
+      request,
+      now: () => now,
+      current: () => true,
+      publish: async (options) => {
+        pulls.push({
+          number: 7,
+          state: "open",
+          head: { ref: "fix/qa1", sha: head, repo: { id: 1 } },
+          base: { ref: "main" },
+        });
+        await options.authorize();
+        writes++;
+        return { url: "bad", tree: head };
+      },
+    });
+  assert.equal((await run())[0]?.action, "waiting-grace");
+  now += 900000;
+  assert.equal((await run())[0]?.action, "watching");
+  assert.equal(writes, 0);
+  db.close();
+  db = new DatabaseSync(path);
+  assert.equal((await run())[0]?.action, "watching");
+  now += 86400000;
+  assert.equal((await run())[0]?.action, "needs-owner");
+  assert.equal((await run())[0]?.action, "watching");
+  db.close();
+});
+
+function collision() {
+  const db = new DatabaseSync(":memory:");
+  const row = { ...item };
+  const competing = {
+    number: 7,
+    state: "open",
+    head: { ref: "fix/qa1", sha: "b".repeat(40), repo: { id: 1 } },
+    base: { ref: "main" },
+  };
+  const data = {
+    now: 1000,
+    writes: 0,
+    probes: 0,
+    passed: false,
+    notifications: 0,
+    merged: false,
+    pulls: [competing],
+    branches: [] as { name: string; commit: { sha: string } }[],
+    files: ["lib.ts"],
+    broken: false,
+    rule: {} as { handoff?: string; claim?: string; stop?: boolean },
+  };
+  const request = fake(row, true, (url, init) => {
+    if (url.includes("/branches?")) return data.broken ? {} : data.branches;
+    if (url.includes("/pulls?")) return data.pulls;
+    if (url.endsWith("/pulls/7")) return { ...competing, state: "closed", merged: data.merged };
+    if (url.includes("/compare/")) return { files: data.files.map((filename) => ({ filename })) };
+    if (url === "https://notify.test/") {
+      data.notifications++;
+      assert.doesNotMatch(String(init?.body), /Incorrect result|Expected three|handoff":/);
+      return {};
+    }
+  });
+  const run = (mode: "observe" | "enforce" = "enforce", scheduled = false) =>
+    reconcile(
+      {
+        ...settings,
+        drafts: { qa: { ...scope, regression: ["probe"] } },
+        coordination: {
+          mode,
+          graceMinutes: 0,
+          notifyEnv: "NOTICE",
+          tickets: { qa: { qa1: data.rule } },
+        },
+      },
+      db,
+      {
+        request,
+        env: { ...env, NOTICE: "https://notify.test/" },
+        now: () => data.now,
+        scheduled,
+        current: () => true,
+        probe: async () => {
+          data.probes++;
+          return data.passed;
+        },
+        publish: async (options) => {
+          await options.authorize();
+          data.writes++;
+          return { url: "https://github.com/org/product/pull/1", tree: head };
+        },
+      },
+    ).then((rows) => rows[0]);
+  return { db, row, data, run, competing };
+}
+test("automatic holds spend nothing and handoff is scoped to the competing head and ticket", async () => {
+  const { db, row, data, run, competing } = collision();
+  const paused = await run();
+  assert.equal(paused?.action, "watching");
+  assert.equal(db.prepare("SELECT * FROM source_budget").all().length, 0);
+  assert.equal(db.prepare("SELECT * FROM source_jobs").all().length, 0);
+  data.rule.handoff = paused?.handoff;
+  competing.head.sha = "c".repeat(40);
+  const changed = await run();
+  assert.equal(changed?.action, "watching");
+  data.rule.handoff = changed?.handoff;
+  row.updatedAt = "v2";
+  const retag = await run();
+  assert.equal(retag?.action, "watching");
+  data.rule.handoff = retag?.handoff;
+  assert.equal((await run())?.action, "published");
+  assert.equal(data.writes, 1);
+  db.close();
+});
+test("a merged fix needs target evidence, closed work needs a handoff and only alerts once", async () => {
+  for (const merged of [true, false])
+    for (const passed of [false, true]) {
+      const { db, data, run } = collision();
+      await run();
+      data.pulls = [];
+      data.merged = merged;
+      data.passed = passed;
+      const resolved = merged && passed;
+      assert.equal((await run())?.action, resolved ? "resolved" : "needs-owner");
+      assert.equal((await run())?.action, resolved ? "resolved" : "watching");
+      assert.equal(data.notifications, resolved ? 0 : 1);
+      assert.equal(data.probes, merged ? 1 : 0);
+      assert.equal(data.writes, 0);
+      db.close();
+    }
+});
+test("only exact ticket branches with overlapping files keep a hold", async () => {
+  const { db, data, run } = collision();
+  data.pulls = [];
+  data.branches = [{ name: "fix/qa1-detail", commit: { sha: "c".repeat(40) } }];
+  data.files = ["other.ts"];
+  assert.equal((await run())?.action, "checking-overlap");
+  data.now += 900000;
+  assert.equal((await run("observe"))?.action, "would-draft");
+  data.files = ["lib.ts"];
+  assert.equal((await run())?.action, "watching");
+  data.branches = [];
+  assert.equal((await run())?.action, "needs-owner");
+  assert.equal(data.writes, 0);
+  db.close();
+});
+test("broken ownership reads back off, stop prevents work and unrelated commits do not hold", async () => {
+  const { db, data, run } = collision();
+  data.pulls = [];
+  data.broken = true;
+  assert.equal((await run())?.action, "ownership-unavailable");
+  data.broken = false;
+  assert.equal((await run("enforce", true))?.action, "ownership-unavailable");
+  data.rule.stop = true;
+  assert.equal((await run())?.action, "stopped");
+  data.rule.stop = false;
+  data.branches = [{ name: "fix/qa12", commit: { sha: "c".repeat(40) } }];
+  assert.equal((await run("observe"))?.action, "would-draft");
+  assert.equal(data.writes, 0);
+  assert.equal((await run())?.action, "published");
+  db.close();
+});
+test("an unexpected push after branch creation suspends publication even for the same account", async () => {
+  const db = new DatabaseSync(":memory:");
+  const branches: { name: string; commit: { sha: string } }[] = [];
+  const request = fake(item, true, (url) => (url.includes("/branches?") ? branches : []));
+  const run = () =>
+    reconcile(settings, db, {
+      env,
+      request,
+      current: () => true,
+      publish: async (options) => {
+        options.recordCommit?.(head);
+        branches.push({ name: `hexybot/draft-${options.taskId}`, commit: { sha: head } });
+        await options.authorize();
+        if (branches[0]) branches[0].commit.sha = "c".repeat(40);
+        await options.authorize();
+        return { url: "bad", tree: head };
+      },
+    });
+  assert.equal((await run())[0]?.reason, "draft-changed");
+  assert.equal((await run())[0]?.handoff, undefined);
+  db.close();
+});
+test("an assigned ticket stays held on release without starving the next ticket", async () => {
+  const db = new DatabaseSync(":memory:");
+  const first = { ...item, assignee: "other" as string | null };
+  const githubRead = fake(item);
+  const request: typeof fetch = async (input, init) =>
+    String(input) === config.endpoint
+      ? Response.json({
+          tenant: config.tenant,
+          project: config.project,
+          complete: true,
+          items: [first, { ...item, id: "qa2" }],
+        })
+      : githubRead(input, init);
+  const run = () =>
+    reconcile(settings, db, {
+      env,
+      request,
+      current: () => true,
+      publish: async () => ({ url: "ok", tree: head }),
+    });
+  assert.deepEqual(
+    (await run()).map((x) => x.action),
+    ["watching", "published"],
+  );
+  first.assignee = null;
+  assert.equal((await run())[0]?.action, "needs-owner");
+  db.close();
+});
+
+test("an ignored trigger revokes the grace decision and a new trigger waits again", async () => {
+  const db = new DatabaseSync(":memory:");
+  const row = { ...item };
+  let now = 1000;
+  const run = () =>
+    reconcile({ ...settings, coordination: {} }, db, {
+      request: fake(row),
+      env,
+      now: () => now,
+      current: () => true,
+      publish: async () => ({ url: "ok", tree: head }),
+    });
+  assert.equal((await run())[0]?.action, "waiting-grace");
+  row.labels = ["bot", "skip"];
+  assert.deepEqual(await run(), []);
+  now += 900000;
+  row.labels = ["bot"];
+  assert.equal((await run())[0]?.action, "waiting-grace");
+  assert.equal(db.prepare("SELECT * FROM source_jobs").all().length, 0);
+  db.close();
+});
+test("independent tenants and racing scans do not share grants or duplicate publication", async () => {
+  const db = new DatabaseSync(":memory:");
+  let writes = 0;
+  const run = (tenant: string, claim?: string) =>
+    reconcile(
+      {
+        ...settings,
+        trackers: { qa: { ...config, tenant } },
+        coordination: { graceMinutes: 0, tickets: { qa: { qa1: { claim } } } },
+      },
+      db,
+      {
+        request: async (input, init) =>
+          String(input) === config.endpoint
+            ? Response.json({ tenant, project: config.project, complete: true, items: [item] })
+            : fake(item)(input, init),
+        env,
+        current: () => true,
+        publish: async (options) => {
+          await options.authorize();
+          writes++;
+          return { url: "ok", tree: head };
+        },
+      },
+    );
+  assert.equal((await run("one", "agent"))[0]?.action, "watching");
+  await Promise.all([run("two"), run("two")]);
+  assert.equal(writes, 1);
+  assert.equal((await run("one"))[0]?.action, "needs-owner");
+  assert.equal(db.prepare("SELECT * FROM ownership").all().length, 2);
+  db.close();
+});
+test("lost publication responses reconcile the recorded head and hold on a later push", async () => {
+  const db = new DatabaseSync(":memory:");
+  const branches: { name: string; commit: { sha: string } }[] = [];
+  let now = 1000,
+    attempts = 0;
+  const request = fake(item, true, (url) => (url.includes("/branches?") ? branches : []));
+  const run = () =>
+    reconcile(settings, db, {
+      env,
+      request,
+      now: () => now,
+      current: () => true,
+      publish: async (options) => {
+        attempts++;
+        if (!branches.length) {
+          options.recordCommit?.(head);
+          branches.push({ name: `hexybot/draft-${options.taskId}`, commit: { sha: head } });
+          throw new Error("lost response");
+        }
+        await options.authorize();
+        return { url: "https://github.com/org/product/pull/1", tree: head };
+      },
+    });
+  assert.equal((await run())[0]?.action, "blocked");
+  now += 900000;
+  assert.equal((await run())[0]?.action, "published");
+  assert.ok(branches[0]);
+  branches[0].commit.sha = "c".repeat(40);
+  assert.equal((await run())[0]?.reason, "draft-changed");
+  assert.equal(attempts, 2);
+  db.close();
+});
+
+test("long generation aborts on takeover without waiting for a provider response", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const db = new DatabaseSync(":memory:");
+  const pulls: unknown[] = [];
+  const githubRead = fake(item, true, (url) => (url.includes("/pulls?") ? pulls : []));
+  let cancelled = false;
+  const request: typeof fetch = async (input, init) => {
+    if (!String(input).includes("api.commandcode.ai")) return githubRead(input, init);
+    const signal = init?.signal;
+    assert.ok(signal);
+    pulls.push({
+      number: 2,
+      state: "open",
+      head: { ref: "fix/qa1", repo: { id: 1 }, sha: head },
+      base: { ref: "main" },
+    });
+    const stopped = new Promise<Response>((_, reject) =>
+      signal.addEventListener("abort", () => {
+        cancelled = true;
+        reject(new Error("cancelled"));
+      }),
+    );
+    t.mock.timers.tick(30000);
+    return Promise.race([
+      stopped,
+      new Promise<Response>((_, reject) => setImmediate(() => reject(new Error("still waiting")))),
+    ]);
+  };
+  const result = await reconcile(settings, db, {
+    env,
+    request,
+    current: () => true,
+    publish: async (options) => {
+      await options.engine("synthetic", "{}", options.signal);
+      return { url: "bad", tree: head };
+    },
+  });
+  assert.equal(cancelled, true);
+  assert.equal(result[0]?.action, "watching");
+  db.close();
+});
+
+test("a direct fix during grace is verified on the current target before reserving a draft", async () => {
+  const db = new DatabaseSync(":memory:");
+  let now = 1000,
+    base = head;
+  const read = fake(item);
+  const request: typeof fetch = async (input, init) =>
+    String(input).endsWith("/commits/main") ? Response.json({ sha: base }) : read(input, init);
+  const run = () =>
+    reconcile(
+      { ...settings, coordination: {}, drafts: { qa: { ...scope, regression: ["probe"] } } },
+      db,
+      {
+        env,
+        request,
+        current: () => true,
+        now: () => now,
+        probe: async (options) => {
+          assert.equal(options.base, base);
+          return true;
+        },
+        publish: async () => {
+          throw new Error("unexpected draft");
+        },
+      },
+    );
+  assert.equal((await run())[0]?.action, "waiting-grace");
+  now += 900000;
+  base = "c".repeat(40);
+  assert.equal((await run())[0]?.action, "resolved");
+  assert.equal(db.prepare("SELECT * FROM source_budget").all().length, 0);
+  db.close();
+});
+
+test("observe mode blocks maintenance effects and follows published verification after recovery", async () => {
+  const db = new DatabaseSync(":memory:");
+  let failed = true,
+    writes = 0,
+    done = false;
+  const request = fake(item, true, (url) => {
+    if (url.includes("actions/runs?"))
+      return {
+        workflow_runs: failed
+          ? [
+              {
+                id: 5,
+                workflow_id: 4,
+                head_repository: { id: 1 },
+                head_branch: "main",
+                head_sha: head,
+                run_number: 3,
+                event: "push",
+                status: "completed",
+                conclusion: "failure",
+                updated_at: "2024-01-01",
+              },
+            ]
+          : [],
+      };
+    if (url.endsWith("/pulls/8"))
+      return {
+        state: "open",
+        head: { repo: { id: 1 }, sha: head },
+        base: { sha: head },
+        changed_files: 1,
+      };
+    if (url.includes("/git/commits/")) return { tree: { sha: head } };
+    if (url.includes("/files?")) return [{ filename: "ios/app" }];
+    if (url.includes("/runs?"))
+      return {
+        workflow_runs: done
+          ? [
+              {
+                event: "pull_request",
+                id: 9,
+                workflow_id: 5,
+                head_sha: head,
+                pull_requests: [{ number: 8, base: { sha: head } }],
+                repository: { id: 1 },
+                status: "completed",
+                conclusion: "success",
+              },
+            ]
+          : [],
+      };
+    if (url.includes("/jobs?"))
+      return { jobs: [{ name: "device", run_id: 9, head_sha: head, conclusion: "success" }] };
+  });
+  const run = (mode: "observe" | "enforce") =>
+    reconcile(
+      {
+        ...repo,
+        coordination: { mode },
+        maintenance: ["ci"],
+        drafts: { ci: scope },
+        verification: suites,
+      },
+      db,
+      {
+        env,
+        request,
+        current: () => true,
+        publish: async () => {
+          writes++;
+          return { tree: head, url: "https://github.com/org/product/pull/8" };
+        },
+      },
+    );
+  await run("observe");
+  assert.equal(writes, 0);
+  assert.equal((await run("enforce")).at(-1)?.action, "verification-waiting");
+  failed = false;
+  done = true;
+  assert.equal((await run("enforce")).at(-1)?.action, "verification-passed");
+  assert.equal(writes, 1);
+  db.close();
+});
+
+test("private QA delivery retries with a stable idempotency key without publishing again", async () => {
+  const db = new DatabaseSync(":memory:");
+  let writes = 0;
+  const keys: string[] = [];
+  const request = fake(item, true, (url, init) => {
+    if (url.endsWith("/status")) {
+      keys.push(new Headers(init?.headers).get("idempotency-key") ?? "");
+      if (keys.length === 1) throw new Error("timeout");
+      return {};
+    }
+  });
+  const run = () =>
+    reconcile({ ...settings, trackers: { qa: { ...config, writeEnv: "READ" } } }, db, {
+      request,
+      env,
+      current: () => true,
+      publish: async () => {
+        writes++;
+        return { url: "https://github.com/org/product/pull/9", tree: head };
+      },
+    });
+  await run();
+  await run();
+  await run();
+  assert.equal(keys.length, 2);
+  assert.ok(keys[0] && keys[0] === keys[1]);
+  assert.equal(writes, 1);
+  db.close();
+});
+
+test("secret paging keeps the trusted endpoint and hides every value", async () => {
+  const api = github(repo, "read", async (input) => {
+    const url = new URL(String(input));
+    assert.equal(url.origin, "https://api.github.com");
+    assert.equal(url.searchParams.get("hide_secret"), "true");
+    const more = !url.searchParams.has("after");
+    return Response.json([{ number: more ? 1 : 2, state: "open", secret: "never expose" }], {
+      headers: more ? { link: '<https://untrusted.test/?after=abc>; rel="next"' } : {},
+    });
+  });
+  const list = await api.alerts("secrets");
+  assert.equal(list.length, 2);
+  assert.doesNotMatch(JSON.stringify(list), /never expose/);
+});
+
+test("QA state handoff checks Linear team and in-progress status, and Plan project", async () => {
+  let type = "completed",
+    team = "other",
+    writes = 0;
+  const linear = tracker(
+    "inbox",
+    { ...config, kind: "linear", scope: "team", qaState: "testing", writeEnv: "WRITE" },
+    { ...env, WRITE: "write" },
+    async (_, init) => {
+      const body = JSON.parse(String(init?.body));
+      if (body.query.includes("issueUpdate")) {
+        writes++;
+        assert.deepEqual(body.variables, { issue: "abc", state: "testing" });
+        return Response.json({
+          data: { issueUpdate: { success: true, issue: { id: "abc", state: { id: "testing" } } } },
+        });
+      }
+      return Response.json({
+        data: {
+          organization: { id: "workspace" },
+          workflowState: { id: "testing", type, team: { id: team } },
+        },
+      });
+    },
+  );
+  await assert.rejects(linear.handoff("abc", async () => {}));
+  type = "started";
+  await assert.rejects(linear.handoff("abc", async () => {}));
+  assert.equal(writes, 0);
+  team = "team";
+  await linear.handoff("abc", async () => {});
+  assert.equal(writes, 1);
+  const plan = tracker(
+    "plan",
+    { ...config, kind: "itsaplan", project: "42", state: "1", qaState: "7", writeEnv: "WRITE" },
+    { ...env, WRITE: "write" },
+    async (url, init) => {
+      if (String(url).endsWith("/projects/workspace"))
+        return Response.json({ project: { id: 42 }, columns: [{ id: 7, stateType: type }] });
+      assert.ok(String(url).endsWith("/issues/5"));
+      assert.equal(init?.method, "PATCH");
+      assert.deepEqual(JSON.parse(String(init.body)), { columnId: 7 });
+      return Response.json({ id: 5, projectId: 42, columnId: 7 });
+    },
+  );
+  type = "completed";
+  await assert.rejects(plan.handoff("5", async () => {}));
+  type = "started";
+  await plan.handoff("5", async () => {});
+  assert.throws(() => tracker("qa", { ...config, qaState: "done" }, env, fetch));
+});
+
+test("scheduled and manual CI require an explicit workflow binding and yield to later attempts", async () => {
+  const now = Date.now();
+  const run = {
+    id: 1,
+    workflow_id: 27,
+    head_repository: { id: 1 },
+    head_branch: "main",
+    head_sha: head,
+    run_number: 9,
+    run_attempt: 1,
+    event: "schedule",
+    status: "completed",
+    conclusion: "failure",
+    updated_at: new Date(now - 43200000).toISOString(),
+  };
+  const runs = [run, { ...run, id: 3, workflow_id: 28, event: "workflow_dispatch" }];
+  const api = github(
+    repo,
+    "read",
+    fake(item, true, (url) => (url.includes("actions/runs") ? { workflow_runs: runs } : [])),
+  );
+  assert.deepEqual(await api.ci(12, now), []);
+  const policy = [{ workflow: 27, events: ["schedule", "workflow_dispatch"] as const }];
+  assert.deepEqual(
+    (await api.ci(12, now, policy)).map((t) => t.id),
+    ["27"],
+  );
+  runs.push({ ...run, id: 2, run_number: 10, event: "workflow_dispatch", conclusion: "success" });
+  assert.deepEqual(await api.ci(12, now, policy), []);
+  runs.pop();
+  runs.push({ ...run, run_attempt: 2, conclusion: "success" });
+  assert.deepEqual(await api.ci(12, now, policy), []);
+  await assert.rejects(api.ci(12, now, []));
+});
+
+test("installation databases reject client or repository changes before sending credentials", async () => {
+  const db = new DatabaseSync(":memory:");
+  let calls = 0;
+  const run = (policy: Policy) =>
+    reconcile(policy, db, {
+      env,
+      request: async (...args) => {
+        calls++;
+        return fake(item)(...args);
+      },
+      current: () => true,
+    });
+  assert.deepEqual(await run({ ...repo, paused: true }), [{ source: "worker", action: "paused" }]);
+  assert.equal(calls, 0);
+  await run({ ...repo, installation: "client-one" });
+  calls = 0;
+  await assert.rejects(run({ ...repo, installation: "client-two" }));
+  await assert.rejects(run({ ...repo, repoId: 2, installation: "client-one" }));
+  assert.equal(calls, 0);
+  db.close();
+});
+
+test("unscoped security alerts escalate privately and repeat only after the configured interval", async () => {
+  const db = new DatabaseSync(":memory:");
+  let now = 12345;
+  const sent: string[] = [];
+  const request = fake(item, true, (url, init) => {
+    if (url === "https://incident.test/") {
+      sent.push(String(init?.body));
+      return {};
+    }
+    return [
+      {
+        number: 7,
+        state: "open",
+        security_advisory: { severity: "critical" },
+        security_vulnerability: {
+          package: { name: "hidden-package" },
+          first_patched_version: { identifier: "2" },
+        },
+      },
+    ];
+  });
+  const run = () =>
+    reconcile(
+      { ...repo, maintenance: ["dependencies"], notifyEnv: "ALERT", reminderHours: 24 },
+      db,
+      {
+        env: { ...env, ALERT: "https://incident.test/" },
+        request,
+        now: () => now,
+        current: () => true,
+      },
+    );
+  await run();
+  assert.equal(sent.length, 1);
+  now += 86400000 - 1;
+  await run();
+  assert.equal(sent.length, 1);
+  now++;
+  await run();
+  await run();
+  assert.equal(sent.length, 2);
+  assert.doesNotMatch(sent.join(""), /hidden-package/);
+  assert.match(sent[0] ?? "", /private-review/);
+  db.close();
+});

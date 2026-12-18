@@ -1,0 +1,587 @@
+import type { DatabaseSync } from "node:sqlite";
+import { https, id, secret, send } from "../connectors/http.ts";
+import { digest } from "../core.ts";
+import { draft } from "../drafts/index.ts";
+import { verify } from "../drafts/sandbox.ts";
+import { targetPasses } from "../drafts/workflow.ts";
+import { requireValue as ok } from "../github/rest.ts";
+import { interruptible } from "../github/work.ts";
+import { chat, route } from "../review.ts";
+import { github, type Repository } from "./github.ts";
+import { type Coordination, type Decision, guard, revokeMissing, setup } from "./ownership.ts";
+import type { CiRule, Task } from "./select.ts";
+import { type Tracker, tracker } from "./trackers.ts";
+import { type Suite, verifyPull } from "./verification.ts";
+
+type Scope = {
+  buildPaths?: string[];
+  contextPaths?: string[];
+  revisions?: number;
+  paths: string[];
+  check: string[];
+  image: string;
+  regression?: string[];
+};
+export type Policy = Repository & {
+  paused?: boolean;
+  installation?: string;
+  coordination?: Coordination;
+  verification?: Suite[];
+  trackers?: Record<string, Tracker>;
+  maintenance?: ("secrets" | "scanning" | "dependencies" | "ci" | "updates")[];
+  hours?: number;
+  ciWorkflows?: CiRule[];
+  pullOwners?: number[];
+  drafts?: Record<string, Scope>;
+  provider?: string;
+  model?: string;
+  notifyEnv?: string;
+  reminderHours?: number;
+  maxAttempts?: number;
+  dailyLimit?: number;
+};
+type Feed = {
+  list: () => Promise<Task[]>;
+  report?: (issue: string, body: string) => Promise<void>;
+};
+type Options = {
+  env: NodeJS.ProcessEnv;
+  request: typeof fetch;
+  current: () => boolean;
+  publish?: typeof draft;
+  probe?: typeof targetPasses;
+  now?: () => number;
+  scheduled?: boolean;
+};
+export async function reconcile(
+  c: Policy,
+  db: DatabaseSync,
+  {
+    env,
+    request,
+    current,
+    publish = draft,
+    probe = targetPasses,
+    scheduled,
+    now = Date.now,
+  }: Options,
+) {
+  if (c.paused === true) return [{ source: "worker", action: "paused" }];
+  const installation = digest([
+    c.repoId,
+    c.repo,
+    c.installation === undefined ? null : id(c.installation),
+  ]);
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS source_installation(singleton INTEGER PRIMARY KEY CHECK(singleton=1), identity TEXT NOT NULL)",
+  );
+  const bound = () =>
+    db.prepare("SELECT identity FROM source_installation WHERE singleton=1").get()?.identity;
+  const existing = bound();
+  ok(existing === undefined || existing === installation);
+  const coordination = c.coordination ?? {};
+  setup(db, coordination);
+  const namespace = (source: string) => {
+    const b = c.trackers?.[source];
+    return digest([c.repoId, c.repo, source, b?.tenant, b?.scope, b?.project, b?.endpoint]);
+  };
+  const taskKey = (t: Task) => {
+    const b = c.trackers?.[t.source];
+    return digest([
+      c.repoId,
+      c.repo,
+      t.source,
+      t.id,
+      b ? [b.tenant, b.scope, b.project, b.endpoint] : t.revision,
+    ]);
+  };
+  const api = github(c, secret(env, "HEXYBOT_SOURCE_READ"), request);
+  const repo = await api.identity();
+  if (existing === undefined) {
+    ok(current());
+    db.prepare("INSERT OR IGNORE INTO source_installation VALUES(1,?)").run(installation);
+    ok(bound() === installation);
+  }
+  // Share list reads within discovery only. Write gates always fetch fresh data.
+  const pages = new Map<string, Promise<unknown>>();
+  const initialRead = (path: string) => {
+    const response = pages.get(path) ?? api.get(path);
+    pages.set(path, response);
+    return response;
+  };
+  const feeds = new Map<string, Feed>();
+  const reserved = ["ci", "pullCi", "updates", "secrets", "scanning", "dependencies"];
+  const reminder = c.reminderHours;
+  if (reminder !== undefined) ok(Number.isInteger(reminder) && reminder >= 1 && reminder <= 720);
+  const max = c.maxAttempts ?? 3,
+    limit = c.dailyLimit ?? 6;
+  ok(
+    Number.isInteger(max) &&
+      max > 0 &&
+      max <= 5 &&
+      Number.isInteger(limit) &&
+      limit > 0 &&
+      limit <= 100,
+  );
+  for (const [name, config] of Object.entries(c.trackers ?? {})) {
+    ok(!reserved.includes(id(name)));
+    if (config.qaState !== undefined) ok(c.verification?.length);
+    feeds.set(name, {
+      list: () => tracker(name, config, env, request, true).list(),
+      report: (issue, body) => tracker(name, config, env, request).report(issue, body),
+    });
+  }
+  for (const name of c.maintenance ?? []) {
+    ok(reserved.includes(name));
+    feeds.set(name, {
+      list: () =>
+        name === "ci"
+          ? api.ci(c.hours ?? 12, now(), c.ciWorkflows)
+          : name === "updates"
+            ? api.updates(now())
+            : api.alerts(name),
+    });
+  }
+  if (c.pullOwners)
+    feeds.set("pullCi", { list: () => api.updates(now(), c.pullOwners, c.hours ?? 12) });
+  db.exec(`CREATE TABLE IF NOT EXISTS maintenance_watch(key TEXT PRIMARY KEY,repo INTEGER,source TEXT,issue TEXT,policy TEXT);
+ CREATE TABLE IF NOT EXISTS incident_receipts(key TEXT PRIMARY KEY, sent INTEGER, generation INTEGER);
+ CREATE TABLE IF NOT EXISTS deliveries(key TEXT PRIMARY KEY,tries INTEGER,until_ms INTEGER);
+ CREATE TABLE IF NOT EXISTS published_trees(key TEXT PRIMARY KEY, tree TEXT, revision TEXT, reported INTEGER DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS source_jobs (
+ key TEXT PRIMARY KEY, attempts INTEGER DEFAULT 0, state TEXT, until_ms INTEGER, url TEXT);
+ CREATE TABLE IF NOT EXISTS source_budget (repo INTEGER, day INTEGER, count INTEGER, PRIMARY KEY(repo,day));`);
+  const summary: (Decision & { source: string; id?: string; url?: string })[] = [];
+  const tasks: Task[] = [];
+  for (const [source, feed] of feeds) {
+    try {
+      const list = await feed.list();
+      ok(current());
+      if (!reserved.includes(source))
+        revokeMissing(db, namespace(source), new Set(list.map(taskKey)));
+      tasks.push(...list);
+    } catch {
+      summary.push({ source, action: "unavailable-or-incomplete" });
+    }
+  }
+  // A repair can remove its own discovery signal. Continue watching the
+  // published tree independently, without storing a ticket body or model input.
+  const watchPolicy = (name: string) =>
+    digest([c.repo, c.repoId, repo.branch, repo.private, c.verification, c.drafts?.[name]]);
+  const observed = new Set(tasks.map(taskKey));
+  const watches = new Set<string>();
+  if (c.verification)
+    for (const row of db
+      .prepare(
+        `SELECT w.*,t.revision FROM maintenance_watch w JOIN published_trees t ON w.key=t.key WHERE repo=?`,
+      )
+      .all(c.repoId)) {
+      const source = String(row.source);
+      if (!reserved.includes(source) || !feeds.has(source) || row.policy !== watchPolicy(source))
+        continue;
+      const task = {
+        source,
+        id: String(row.issue),
+        revision: String(row.revision),
+        priority: 5,
+        action: "watch",
+      };
+      ok(taskKey(task) === row.key);
+      watches.add(row.key);
+      if (!observed.has(row.key)) tasks.push(task);
+    }
+  let ran = false;
+  for (const task of tasks.sort((a, b) => a.priority - b.priority)) {
+    const { source, id: issue, action, goal } = task;
+    const item = { source, id: issue };
+    const feed = feeds.get(source);
+    ok(feed);
+    const external = !reserved.includes(source);
+    const scope = c.drafts && Object.hasOwn(c.drafts, source) ? c.drafts[source] : undefined;
+    const binding = c.trackers?.[source];
+    const security = source === "dependencies" || source === "scanning";
+    const restricted = security && !repo.private;
+    const unscoped = !scope && goal && (security || source === "updates");
+    const notify = (!goal || restricted || unscoped) && c.notifyEnv;
+    const incident = notify && (security || source === "secrets" || source === "updates");
+    const primary = taskKey(task);
+    const receiptKey = unscoped || restricted ? digest([primary, "private-review"]) : primary;
+    const receipt = incident
+      ? db.prepare("SELECT sent,generation FROM incident_receipts WHERE key=?").get(receiptKey)
+      : undefined;
+    const generation = receipt
+      ? Number(receipt.generation) +
+        (reminder !== undefined && now() >= Number(receipt.sent) + reminder * 3600000 ? 1 : 0)
+      : 0;
+    const key = incident ? (generation ? digest([receiptKey, generation]) : receiptKey) : primary;
+    const previous = db.prepare("SELECT * FROM source_jobs WHERE key=?").get(key);
+    let decision: Decision | undefined;
+    const eligible = async () => {
+      ok(current() && feed);
+      const matches = (await feed.list()).filter((t) => t.id === issue);
+      ok(matches.length === 1 && digest(matches[0]) === digest(task) && current());
+    };
+    const assigned = action === "assigned-elsewhere";
+    if (assigned && !scope) continue;
+    const regression = scope?.regression;
+    const owner =
+      external && scope && (assigned || (goal && (repo.private || task.publicApproved)))
+        ? guard(db, api, coordination, {
+            key,
+            scheduled,
+            initialRead,
+            namespace: namespace(source),
+            repoId: c.repoId,
+            task,
+            scope,
+            now,
+            current,
+            published: previous?.url ? String(previous.url) : undefined,
+            probe: regression
+              ? () =>
+                  probe(
+                    {
+                      repo: c.repo,
+                      token: secret(env, "HEXYBOT_SOURCE_READ"),
+                      base: repo.head,
+                      image: scope.image,
+                      buildPaths: scope.buildPaths,
+                      request,
+                      signal: AbortSignal.timeout(180000),
+                      authorize: eligible,
+                    },
+                    regression,
+                    verify,
+                  )
+              : undefined,
+          })
+        : undefined;
+    async function ownership(preflight = false) {
+      if (!owner) return;
+      try {
+        decision = await owner.inspect(repo, preflight);
+        if (
+          decision?.action === "needs-owner" &&
+          coordination.notifyEnv &&
+          coordination.mode !== "observe"
+        ) {
+          try {
+            await eligible();
+            const response = await send(request, https(secret(env, coordination.notifyEnv)), {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                "Idempotency-Key": digest([key, decision.handoff, now()]),
+              },
+              body: JSON.stringify({
+                ...item,
+                repoId: c.repoId,
+                action: decision.action,
+                reason: decision.reason,
+                choices: ["watch", "stop", "handoff"],
+              }),
+            });
+            await response.body?.cancel();
+          } catch {
+            decision = { ...decision, action: "owner-notification-uncertain" };
+          }
+        }
+      } catch {
+        decision = { action: "ownership-unavailable" };
+      }
+      ok(!decision && current());
+    }
+    if (owner) {
+      try {
+        await ownership(true);
+      } catch {
+        summary.push({ ...item, ...(decision ?? { action: "blocked" }) });
+        continue;
+      }
+    }
+    if (coordination.mode === "observe") {
+      summary.push({ ...item, action: "observation-only" });
+      continue;
+    }
+    if (external && previous?.state === "published" && !owner) {
+      summary.push({ ...item, action: "verification-blocked" });
+      continue;
+    }
+    async function deliver(url: string, verified: boolean) {
+      if (!binding?.writeEnv || !feed?.report) return;
+      const row = db.prepare("SELECT revision,reported FROM published_trees WHERE key=?").get(key);
+      if (row?.reported) return;
+      ok(row?.revision === task.revision);
+      await eligible();
+      await ownership();
+      const claimed = db
+        .prepare(
+          `INSERT INTO deliveries VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET tries=tries+1,until_ms=excluded.until_ms WHERE tries<? AND until_ms<=?`,
+        )
+        .run(key, now() + 60000, max, now());
+      if (!claimed.changes) {
+        summary.push({ ...item, action: "report-pending", url });
+        return;
+      }
+      try {
+        if (binding.qaState !== undefined) {
+          ok(verified);
+          await tracker(source, binding, env, request).handoff(issue, async () => {
+            await eligible();
+            await ownership();
+          });
+        } else
+          await feed.report(
+            issue,
+            verified
+              ? `Required checks passed. Ready for QA: ${url}`
+              : `Verified draft ready for QA: ${url}`,
+          );
+        db.prepare("UPDATE published_trees SET reported=1 WHERE key=?").run(key);
+      } catch {
+        db.prepare("UPDATE deliveries SET until_ms=? WHERE key=?").run(
+          binding.kind === "itsaplan" ? Number.MAX_SAFE_INTEGER : now(),
+          key,
+        );
+        summary.push({ ...item, action: "report-failed", url });
+      }
+    }
+    async function checkSuites(url: string) {
+      ok(feed && c.verification && current());
+      const row = db.prepare("SELECT * FROM published_trees WHERE key=?").get(key);
+      ok(
+        row &&
+          row.revision === task.revision &&
+          typeof row.tree === "string" &&
+          url.startsWith(`https://github.com/${c.repo}/pull/`),
+      );
+      const authorize = async () => {
+        await ownership();
+        if (!external && watches.has(key)) {
+          const fresh = await api.identity();
+          ok(current() && fresh.private === repo.private && fresh.branch === repo.branch);
+          return;
+        }
+        ok(
+          feed &&
+            current() &&
+            (await feed.list()).some((t) => digest(t) === digest(task)) &&
+            current(),
+        );
+      };
+      const result = await verifyPull(c.verification, {
+        db,
+        repo: c,
+        api,
+        pr: Number(url.split("/").at(-1)),
+        tree: row.tree,
+        env,
+        request,
+        authorize,
+      });
+      summary.push({ ...item, url, action: `verification-${result}` });
+      if (result === "passed") await deliver(url, true);
+      if (result === "closed" || result === "merged")
+        db.prepare("DELETE FROM maintenance_watch WHERE key=?").run(key);
+    }
+    if (previous?.state === "published" || previous?.state === "notified") {
+      if (c.verification && previous.url) {
+        try {
+          await checkSuites(String(previous.url));
+        } catch {
+          summary.push({ ...item, ...(decision ?? { action: "verification-blocked" }) });
+        }
+        continue;
+      }
+      if (previous.url && binding?.writeEnv) {
+        try {
+          await deliver(String(previous.url), false);
+        } catch {
+          summary.push({ ...item, action: "report-blocked" });
+        }
+      }
+      summary.push({
+        ...item,
+        action: String(previous.state),
+        ...(previous.url ? { url: String(previous.url) } : {}),
+      });
+      continue;
+    }
+
+    if (
+      !notify &&
+      (!scope ||
+        !goal ||
+        ran ||
+        (!repo.private &&
+          ((external && !task.publicApproved) ||
+            source === "dependencies" ||
+            source === "scanning")))
+    ) {
+      summary.push({
+        ...item,
+        action: goal
+          ? !repo.private && external && !task.publicApproved
+            ? "private-repository-required"
+            : `pending-${action}`
+          : action,
+      });
+      continue;
+    }
+    const day = Math.floor(now() / 86400000);
+    db.exec("BEGIN IMMEDIATE");
+    let attempt = 0;
+    try {
+      const budget = db
+        .prepare("SELECT count FROM source_budget WHERE repo=? AND day=?")
+        .get(c.repoId, day);
+      if (notify || Number(budget?.count ?? 0) < limit) {
+        attempt = Number(
+          db
+            .prepare(`INSERT INTO source_jobs(key,attempts,state,until_ms) VALUES(?,1,'running',?)
+ ON CONFLICT(key) DO UPDATE SET attempts=attempts+1,state='running',until_ms=excluded.until_ms
+ WHERE attempts<? AND state IN ('running','failed') AND until_ms<=? RETURNING attempts`)
+            .get(key, now() + 1800000, max, now())?.attempts ?? 0,
+        );
+        if (attempt && !notify)
+          db.prepare(
+            "INSERT INTO source_budget VALUES(?,?,1) ON CONFLICT(repo,day) DO UPDATE SET count=count+1",
+          ).run(c.repoId, day);
+      }
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+    if (!attempt) {
+      summary.push({
+        ...item,
+        action: Number(previous?.attempts) >= max ? "attempt-limit" : "deferred",
+      });
+      continue;
+    }
+    const finish = (state: string, url?: string) =>
+      db
+        .prepare(
+          "UPDATE source_jobs SET state=?,url=?,until_ms=? WHERE key=? AND attempts=? AND state='running'",
+        )
+        .run(state, url ?? null, now() + 900000, key, attempt);
+    try {
+      ok(current());
+      if (notify) {
+        const response = await send(request, https(secret(env, c.notifyEnv)), {
+          method: "POST",
+          headers: { "content-type": "application/json", "Idempotency-Key": key },
+          body: JSON.stringify({
+            ...item,
+            repoId: c.repoId,
+            action: restricted || unscoped ? "private-review" : action,
+            priority: task.priority,
+          }),
+        });
+        await response.body?.cancel();
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          ok(finish("notified").changes);
+          if (incident)
+            db.prepare(
+              "INSERT INTO incident_receipts VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET sent=excluded.sent,generation=excluded.generation WHERE generation<excluded.generation",
+            ).run(receiptKey, now(), generation);
+          db.exec("COMMIT");
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
+
+        summary.push({ ...item, action: "notified" });
+        continue;
+      }
+      ok(scope && goal);
+      ran = true;
+      const signal = AbortSignal.timeout(900000);
+      const authorize = async () => {
+        signal.throwIfAborted();
+        ok(current());
+        const fresh = await api.identity();
+        ok(
+          fresh.head === repo.head &&
+            fresh.private === repo.private &&
+            fresh.branch === repo.branch,
+        );
+        await eligible();
+        await ownership();
+        signal.throwIfAborted();
+      };
+      await authorize();
+      const engine = chat(
+        route(c.provider ?? "command-code", c.model),
+        secret(env, "HEXYBOT_MODEL_KEY"),
+        request,
+      );
+      const { url, tree } = await publish({
+        repo: c.repo,
+        taskId: key.slice(0, 32),
+        recordCommit: owner?.receipt,
+        goal,
+        base: task.parent?.sha ?? repo.head,
+        paths: scope.paths,
+        contextPaths: scope.contextPaths,
+        revisions: scope.revisions,
+        check: scope.check,
+        image: scope.image,
+        buildPaths: scope.buildPaths,
+        regression: scope.regression,
+        repairBaseline: action === "repair",
+        parent: task.parent && {
+          ...task.parent,
+          takeover: async () => {
+            ok(current());
+          },
+        },
+        token: secret(env, "HEXYBOT_SOURCE_WRITE"),
+        engine: owner ? interruptible(engine, authorize) : engine,
+        request,
+        signal,
+        authorize,
+      });
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        ok(finish("published", url).changes);
+        db.prepare("INSERT INTO published_trees(key,tree,revision) VALUES(?,?,?)").run(
+          key,
+          tree,
+          task.revision,
+        );
+        if (!external && c.verification) {
+          db.prepare("INSERT INTO maintenance_watch VALUES(?,?,?,?,?)").run(
+            key,
+            c.repoId,
+            source,
+            issue,
+            watchPolicy(source),
+          );
+          watches.add(key);
+        }
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+      summary.push({ ...item, action: "published", url });
+      try {
+        if (c.verification) await checkSuites(url);
+        else await deliver(url, false);
+      } catch {
+        summary.push({
+          ...item,
+          ...(decision ?? { action: c.verification ? "verification-blocked" : "report-failed" }),
+          url,
+        });
+      }
+    } catch {
+      finish("failed");
+      summary.push({ ...item, ...(decision ?? { action: "blocked" }) });
+    }
+  }
+  return summary;
+}

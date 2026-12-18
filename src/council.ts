@@ -39,6 +39,7 @@ export function summarize(
   members: Profile[],
   votes: unknown,
   inline?: InlineComment[],
+  history?: ReadonlyMap<string, boolean>,
 ) {
   ok(Array.isArray(votes) && votes.length === members.length);
   const severity = ["high", "medium", "low"];
@@ -64,6 +65,7 @@ export function summarize(
     shown.map((g) => g.finding),
     shown.map((g) => g.attribution.join(", ")),
     inline,
+    history,
   );
   return [
     body,

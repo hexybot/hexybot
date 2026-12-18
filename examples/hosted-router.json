@@ -1,0 +1,38 @@
+{
+  "provider": "pi/deepseek",
+  "model": "deepseek-flash",
+  "profiles": {
+    "pro": {
+      "provider": "pi/deepseek",
+      "model": "deepseek-v4-pro",
+      "secret": "HEXYBOT_MODEL_KEY"
+    },
+    "luna": {
+      "provider": "openai",
+      "model": "gpt-6-luna",
+      "secret": "HEXYBOT_MODEL_KEY_FAST"
+    }
+  },
+  "council": ["default", "pro"],
+  "orchestration": {
+    "teams": {
+      "specialists": { "lead": "pro", "workers": ["default"] },
+      "extended": { "lead": "pro", "workers": ["default", "luna"] }
+    },
+    "routers": {
+      "balanced": {
+        "mode": "balanced",
+        "planner": "default",
+        "maxCalls": 4,
+        "choices": ["default", "pro", "council", "specialists"]
+      },
+      "quality": {
+        "mode": "quality",
+        "planner": "default",
+        "maxCalls": 5,
+        "choices": ["default", "pro", "council", "specialists", "extended"]
+      }
+    },
+    "routes": { "review": "default", "handle": "default" }
+  }
+}

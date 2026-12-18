@@ -61,3 +61,35 @@ Each attempt creates a reservation branch named
 against modification and deletion and exclude them from deployment triggers.
 Duplicate claims stop. If a run fails after reservation, inspect target run
 history before manual recovery. Deleting the ref permits another dispatch.
+
+The approval job requires confirmed mergeability, including on its final
+read before approval. Unknown mergeability requires a new check.
+
+## Reconcile a release
+
+Use a read-only GitHub token in `GH_TOKEN` and run
+`node scripts/release-evidence.ts /private/receipt.json`. Supply a trusted
+JSON object with repo, numeric repository id, sha, numeric workflow ID in
+workflow, workflow file path in path and numeric run ID in run. Check the
+actor and dispatch provenance separately before trusting this run ID.
+The command checks the reservation, repository, default branch, workflow,
+event and revision. Reruns fail closed. Exit 0 confirms workflow success,
+2 means pending or unsuccessful, and 1 means missing or inconsistent evidence.
+This does not dispatch again or establish deployment health.
+
+To require a health check as well, add this field to the trusted receipt.
+
+```json
+{
+  "health": { "job": "health", "step": "Verify served revision" }
+}
+```
+
+Use the display names from the trusted target workflow. The verifier
+requires one matching job from the same run attempt and commit, with one
+matching step. Both must finish successfully. Skipped steps, duplicate
+names and incomplete job lists fail verification. Keep the run within
+100 jobs. Configure the step to query the intended service, compare the
+served revision with the expected commit and exit nonzero on any error.
+Protect the workflow and probe code. This records what the step observed
+at rollout time. It cannot establish ongoing availability.

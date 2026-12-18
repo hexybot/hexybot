@@ -5,6 +5,7 @@ import { mkdtemp, open, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { digest } from "../core.ts";
+import { proxySettings } from "../proxy.ts";
 import type { Engine } from "../review.ts";
 import type { Recovery, Session } from "./session.ts";
 
@@ -28,7 +29,7 @@ function strings(value: unknown): string[] {
   return [...value];
 }
 
-async function pinnedExecutable(path: string, sha256: string, signal: AbortSignal) {
+export async function pinnedExecutable(path: string, sha256: string, signal: AbortSignal) {
   const executable = await realpath(path);
   const file = await open(executable, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
@@ -44,7 +45,15 @@ async function pinnedExecutable(path: string, sha256: string, signal: AbortSigna
 }
 
 export function acpEngine(config: unknown, env: NodeJS.ProcessEnv, recover?: Recovery): Engine {
-  const { executable, sha256, args = [], envAllowlist = [], timeoutMs = 60_000 } = record(config);
+  const {
+    model,
+    executable,
+    sha256,
+    args = [],
+    envAllowlist = [],
+    proxyProfile,
+    timeoutMs = 60_000,
+  } = record(config);
   if (typeof executable !== "string" || !isAbsolute(executable) || executable.includes("\0")) {
     throw new Error("ACP executable must be an absolute path.");
   }
@@ -59,6 +68,8 @@ export function acpEngine(config: unknown, env: NodeJS.ProcessEnv, recover?: Rec
   ) {
     throw new Error("Invalid ACP timeout.");
   }
+  if (model !== undefined && (typeof model !== "string" || !/^[\w~][\w./:~-]{0,127}$/.test(model)))
+    throw new Error("Invalid ACP model.");
   const argv = strings(args);
   const childEnv: NodeJS.ProcessEnv = Object.create(null);
   for (const key of strings(envAllowlist)) {
@@ -67,6 +78,11 @@ export function acpEngine(config: unknown, env: NodeJS.ProcessEnv, recover?: Rec
     if (Object.hasOwn(env, key)) childEnv[key] = env[key];
   }
 
+  if (proxyProfile !== undefined) {
+    if (typeof proxyProfile !== "string" || !/^[a-z][a-z0-9-]{0,30}$/.test(proxyProfile))
+      throw Error("Invalid ACP proxy profile.");
+    Object.assign(childEnv, proxySettings(`acp/${proxyProfile}`, env));
+  }
   return async (system, data, caller) => {
     const deadline = AbortSignal.timeout(timeoutMs);
     const signal = AbortSignal.any([caller, deadline]);
@@ -75,13 +91,15 @@ export function acpEngine(config: unknown, env: NodeJS.ProcessEnv, recover?: Rec
       const path = await pinnedExecutable(executable, sha256, signal);
       signal.throwIfAborted();
       if (recover)
-        return await recover(digest([1, path, sha256, argv, childEnv, system, data]), (session) =>
-          prompt(path, argv, childEnv, session.cwd, system, data, signal, session),
+        return await recover(
+          digest([1, ...(model ? [model] : []), path, sha256, argv, childEnv, system, data]),
+          (session) =>
+            prompt(path, argv, childEnv, session.cwd, system, data, signal, model, session),
         );
       const cwd = await mkdtemp(join(tmpdir(), "hexybot-acp-"));
       try {
         signal.throwIfAborted();
-        return await prompt(path, argv, childEnv, await realpath(cwd), system, data, signal);
+        return await prompt(path, argv, childEnv, await realpath(cwd), system, data, signal, model);
       } finally {
         await rm(cwd, { recursive: true, force: true });
       }
@@ -101,6 +119,7 @@ async function prompt(
   system: string,
   data: string,
   signal: AbortSignal,
+  model?: string,
   session?: Session,
 ) {
   signal.throwIfAborted();
@@ -121,6 +140,8 @@ async function prompt(
   try {
     return await new Promise<string>((resolve, reject) => {
       let requestId = 1;
+      const promptId = model && model !== "default" ? 4 : 3;
+      let modelOption: string | undefined;
       let finished = false;
       let wireBytes = 0;
       let replyBytes = 0;
@@ -148,7 +169,7 @@ async function prompt(
             } else {
               send({ id: message.id, error: { code: -32601, message: "Method not supported" } });
             }
-          } else if (message.method === "session/update" && requestId === 3) {
+          } else if (message.method === "session/update" && requestId === promptId) {
             const params = record(message.params);
             if (params.sessionId !== sessionId) return;
             const update = record(params.update);
@@ -197,30 +218,63 @@ async function prompt(
               session?.save(sessionId);
             }
             requestId++;
-            request("session/prompt", {
-              sessionId,
-              prompt: [
-                ...(session?.id
-                  ? [
-                      {
-                        type: "text",
-                        text: "Continue the interrupted review. Return a complete replacement JSON response for the unchanged input below.",
-                      },
-                    ]
-                  : []),
-                { type: "text", text: system },
-                { type: "text", text: data },
-              ],
-            });
+            if (promptId === 4) {
+              const options = Array.isArray(result.configOptions) ? result.configOptions : [];
+              const option = options.find(
+                (o) => o?.category === "model" && typeof o.id === "string",
+              );
+              modelOption = option?.id;
+              if (option)
+                request("session/set_config_option", {
+                  sessionId,
+                  configId: option.id,
+                  value: model,
+                });
+              else request("session/set_model", { sessionId, modelId: model });
+            } else sendPrompt();
             break;
           case 3:
-            if (result.stopReason !== "end_turn" || !replyBytes) {
-              return fail("ACP agent returned an incomplete reply.");
+            if (promptId === 4) {
+              if (modelOption !== undefined) {
+                const options = Array.isArray(result.configOptions) ? result.configOptions : [];
+                const selected = options.filter((o) => o?.id === modelOption);
+                if (selected.length !== 1 || selected[0].currentValue !== model)
+                  return fail("ACP model selection was not confirmed.");
+              }
+              requestId++;
+              sendPrompt();
+              break;
             }
-            finished = true;
-            resolve(reply.join(""));
+            finishReply(result);
+            break;
+          case 4:
+            finishReply(result);
             break;
         }
+      }
+      function sendPrompt() {
+        request("session/prompt", {
+          sessionId,
+          prompt: [
+            ...(session?.id
+              ? [
+                  {
+                    type: "text",
+                    text: "Continue the interrupted review. Return a complete replacement JSON response for the unchanged input below.",
+                  },
+                ]
+              : []),
+            { type: "text", text: system },
+            { type: "text", text: data },
+          ],
+        });
+      }
+      function finishReply(result: Record<string, unknown>) {
+        if (result.stopReason !== "end_turn" || !replyBytes) {
+          return fail("ACP agent returned an incomplete reply.");
+        }
+        finished = true;
+        resolve(reply.join(""));
       }
 
       cancel = () => {

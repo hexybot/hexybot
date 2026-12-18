@@ -1,11 +1,12 @@
 {
   "name": "hexybot",
+  "license": "SEE LICENSE IN LICENSE",
   "version": "0.0.0",
   "private": true,
   "description": "Advisory review of staged changes and GitHub pull requests",
   "type": "module",
   "engines": {
-    "node": ">=24 <25"
+    "node": "24.x || 26.x"
   },
   "scripts": {
     "check": "biome check . && tsc --noEmit && node --test test/*.test.ts && markdownlint-cli2 && node scripts/check-docs.ts && node scripts/build.ts && node scripts/test-dist.ts",
@@ -37,7 +38,8 @@
     }
   },
   "dependencies": {
-    "@earendil-works/pi-ai": "1.10.0"
+    "@earendil-works/pi-ai": "1.10.0",
+    "undici": "7.30.5"
   },
   "bin": {
     "hexybot": "dist/cli.js"

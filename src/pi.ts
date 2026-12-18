@@ -11,7 +11,13 @@ export function piCatalog(provider: string): string[] {
     .sort();
 }
 
-export function piChat(provider: string, id: string, key: string): Engine {
+export function piChat(
+  provider: string,
+  id: string,
+  key: string,
+  request: typeof fetch = fetch,
+  report?: (input: number, output: number) => void,
+): Engine {
   const model = models.getModel(provider, id);
   if (!model) throw new Error("Model is missing from the installed Pi catalog.");
   return async (systemPrompt, content, signal) => {
@@ -22,10 +28,12 @@ export function piChat(provider: string, id: string, key: string): Engine {
           systemPrompt,
           messages: [{ role: "user", content, timestamp: Date.now() }],
         },
-        { apiKey: key, signal, maxTokens: 4096, maxRetries: 0, timeoutMs: 85000 },
+        { fetch: request, apiKey: key, signal, maxTokens: 4096, maxRetries: 0, timeoutMs: 85000 },
       );
       signal.throwIfAborted();
       if (response.stopReason !== "stop") throw new Error();
+      const u = response.usage;
+      report?.(u.input + u.cacheRead + u.cacheWrite, u.output);
       const answer = response.content
         .filter((part) => part.type === "text")
         .map((part) => part.text)

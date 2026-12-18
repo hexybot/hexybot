@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { readFileSync } from "node:fs";
 
+const notice = readFileSync("LICENSE", "utf8").trim();
 for (const entry of ["dist/cli.js", "dist/action/index.js"])
-  assert.ok(existsSync(entry), "Build HexyBot first.");
+  assert.ok(readFileSync(entry, "utf8").includes(notice), "Missing distribution license.");
 execFileSync(
   process.execPath,
   [

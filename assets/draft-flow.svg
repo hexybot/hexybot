@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="310" viewBox="0 0 880 310" role="img" aria-labelledby="title desc">
+  <title id="title">Default path from owner approval to a verified draft PR</title>
+  <desc id="desc">Run the check on the base tree before requesting a patch. Run the same check on the candidate. A failing check stops the draft. Before publishing, recheck the approval and base.</desc>
+  <rect width="880" height="310" rx="18" fill="#070f28"/>
+  <g fill="none" stroke="#6b84a8" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M86 100h144l-9-8m9 8-9 8M295 100h112l-9-8m9 8-9 8M473 100h112l-9-8m9 8-9 8M650 100h112l-9-8m9 8-9 8"/>
+    <path d="M263 133v95q0 14 14 14h42m-8-8 8 8-8 8m306-117v95q0 14-14 14h-42m8-8-8 8 8 8" stroke="#f69e93"/>
+    <g stroke="#99f9c7">
+      <circle cx="263" cy="100" r="32" fill="#0c3239"/>
+      <circle cx="617" cy="100" r="32" fill="#0c3239"/>
+      <path d="M250 100l9 9 17-19m328 10 9 9 17-19" stroke-width="4"/>
+    </g>
+    <g stroke="#ffce25">
+      <path d="M424 72h32l16 28-16 28h-32l-16-28z" fill="#3b2f1e"/>
+      <path d="M428 94h10m4 12h10m-5-5v10"/>
+    </g>
+    <g stroke="#d2e1ff" fill="#152744">
+      <circle cx="86" cy="100" r="24"/>
+      <circle cx="794" cy="100" r="24"/>
+      <path d="M78 100l6 6 10-12m692 0v14m16 0V98q0-4-5-4h-3" fill="none"/>
+      <circle cx="786" cy="92" r="3"/>
+      <circle cx="786" cy="109" r="3"/>
+      <circle cx="802" cy="109" r="3"/>
+    </g>
+  </g>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">
+    <g fill="#f9f4e9" font-weight="bold" font-size="20">
+      <text x="86" y="47">Owner</text>
+      <text x="263" y="47">Base tree</text>
+      <text x="440" y="47">Model</text>
+      <text x="617" y="47">Candidate</text>
+      <text x="794" y="47">Draft PR</text>
+    </g>
+    <g font-size="17" fill="#d0daf0">
+      <text x="86" y="164">Approve scope</text>
+      <text x="440" y="164" fill="#ffda66">Propose patch</text>
+      <text x="794" y="164">Recheck &amp; publish</text>
+    </g>
+    <rect x="184" y="141" width="158" height="34" fill="#070f28"/>
+    <rect x="538" y="141" width="158" height="34" fill="#070f28"/>
+    <g font-size="17" fill="#99f9c7">
+      <text x="263" y="164">Run check</text>
+      <text x="617" y="164">Repeat check</text>
+      <text x="351" y="86">Pass</text>
+      <text x="706" y="86">Pass</text>
+    </g>
+    <g fill="#ffb6ad" font-size="17">
+      <text x="229" y="214">Fail</text>
+      <text x="651" y="214">Fail</text>
+      <rect x="330" y="217" width="220" height="50" rx="12" fill="#422333"/>
+      <text x="440" y="249" font-size="19" font-weight="bold">No draft opened</text>
+    </g>
+  </g>
+</svg>

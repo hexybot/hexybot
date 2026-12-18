@@ -1,0 +1,148 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { snapshot } from "../src/core.ts";
+import type { Engine } from "../src/review.ts";
+import { dispatch } from "../src/router.ts";
+
+const input = snapshot([{ path: "a.ts", patch: "@@ -0,0 +1 @@\n+foo()" }]);
+const config = {
+  provider: "command-code",
+  profiles: {
+    strong: { provider: "openai", model: "gpt-6-luna", secret: "HEXYBOT_MODEL_KEY_DEEP" },
+  },
+  planner: "default",
+  speed: "default",
+  single: "strong",
+  maxCalls: 5,
+  scenarios: {
+    direct: { kind: "solo", members: ["default"] },
+    independent: { kind: "council", members: ["default", "strong"] },
+    specialists: { kind: "team", members: ["strong", "default"] },
+  },
+};
+test("direct modes skip the planner and adaptive modes run approved scenarios", async () => {
+  for (const [mode, scenario, count] of [
+    ["single", "single", 1],
+    ["speed", "speed", 1],
+    ["balanced", "independent", 3],
+    ["quality", "specialists", 4],
+  ] as const) {
+    const calls: string[] = [];
+    const engine: Engine = async (system, data) => {
+      calls.push(system);
+      if (system.includes("scenario")) {
+        assert.ok(!data.includes("HEXYBOT_MODEL_KEY"));
+        return JSON.stringify({ scenario });
+      }
+      if (system.includes('assignments":')) return '{"assignments":["boundaries"]}';
+      if (system.includes('{"note":')) return '{"note":"No issue"}';
+      return '{"findings":[]}';
+    };
+    const result = await dispatch(config, mode, input, () => engine);
+    assert.equal(result.scenario, scenario);
+    assert.equal(calls.length, count);
+  }
+});
+test("unapproved or over-budget decisions stop before delegation", async () => {
+  for (const scenario of ["specialists", "constructor", "unknown"]) {
+    let calls = 0;
+    await assert.rejects(
+      dispatch({ ...config, maxCalls: 2 }, "balanced", input, () => async () => {
+        calls++;
+        return JSON.stringify({ scenario });
+      }),
+    );
+    assert.equal(calls, 1);
+  }
+});
+test("only configured, available profiles can receive advisory input", async () => {
+  const seen: string[] = [];
+  const result = await dispatch(
+    config,
+    "balanced",
+    { task: "release", input: { title: "CSV", body: "New export format" } },
+    (p) => async (_, data) => {
+      seen.push(p.profile);
+      if (seen.length === 1) {
+        assert.deepEqual(
+          JSON.parse(data).options.map((x: { scenario: string }) => x.scenario),
+          ["direct"],
+        );
+        return '{"scenario":"direct"}';
+      }
+      return '{"summary":"Export tables as CSV."}';
+    },
+    (p) => p.profile === "default",
+  );
+  assert.deepEqual(seen, ["default", "default"]);
+  assert.ok("reports" in result);
+  assert.deepEqual(result.reports, ["Export tables as CSV."]);
+});
+test("a planner cannot inject a model and unsafe summaries are rejected", async () => {
+  const advice = { task: "qa", input: { title: "Crash", body: "On launch" } };
+  await assert.rejects(
+    dispatch(config, "quality", advice, () => async () => '{"scenario":"direct","model":"other"}'),
+  );
+  await assert.rejects(
+    dispatch(config, "single", advice, () => async () => '{"summary":"@owner"}'),
+  );
+});
+test("quality can use two specialists while balanced excludes five-call routes", async () => {
+  const { preview, routes } = await import("../src/router.ts");
+  const { readFileSync } = await import("node:fs");
+  const settings = JSON.parse(readFileSync("examples/router.json", "utf8"));
+  for (const mode of ["quality", "balanced"]) {
+    const options = preview(routes(settings, mode)).options;
+    assert.equal(
+      options.some((p) => p.calls === 5),
+      mode === "quality",
+    );
+    assert.equal(
+      options.some((p) => p.kind === "team"),
+      true,
+    );
+  }
+});
+test("offline route previews do not require model credentials", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const result = execFileSync(
+    process.execPath,
+    [
+      "--permission",
+      "--allow-fs-read=*",
+      "src/cli.ts",
+      "route",
+      "balanced",
+      "examples/router.json",
+      "issue",
+      "examples/shadow.json",
+      "--dry-run",
+    ],
+    { encoding: "utf8", env: {} },
+  );
+  const menu = JSON.parse(result);
+  assert.equal(menu.planner.model, "deepseek-flash");
+  assert.ok(menu.options.length);
+  assert.ok(!result.includes("HEXYBOT_MODEL_KEY"));
+});
+
+test("HexyBot speaks as a teammate in reviews and advice", async () => {
+  const engine: Engine = async (system, data) => {
+    assert.match(system, /HexyBot, a friendly/);
+    assert.doesNotMatch(data, /HexyBot, a friendly/);
+    if (system.includes('"findings"')) {
+      assert.match(system, /behavior, never the author/);
+      return '{"findings":[]}';
+    }
+    return '{"summary":"Check the first failing step."}';
+  };
+  const result = await dispatch(config, "single", input, () => engine);
+  assert.ok("report" in result);
+  assert.match(result.report, /I didn’t spot a concrete regression.*I didn’t run tests/);
+  await dispatch(
+    config,
+    "single",
+    { task: "ci", input: { title: "Build", body: "Failed" } },
+    () => engine,
+  );
+});

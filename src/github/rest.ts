@@ -43,12 +43,14 @@ export class Rest {
 
   async json(
     path: string,
-    body?: {
-      body: string;
-      event?: "COMMENT";
-      commit_id?: string;
-      comments?: import("../findings.ts").InlineComment[];
-    },
+    body?:
+      | { query: string; variables: Record<string, unknown> }
+      | {
+          body: string;
+          event?: "COMMENT";
+          commit_id?: string;
+          comments?: import("../findings.ts").InlineComment[];
+        },
   ): Promise<{ data: unknown; next: boolean; cursor?: string }> {
     try {
       const response = await this.request(origin + path, {
@@ -64,7 +66,7 @@ export class Rest {
         body: body && JSON.stringify(body),
       });
       if (!body) checkTransientStatus(response.status);
-      if (response.status !== (body && !body.event ? 201 : 200)) {
+      if (response.status !== (body && !("query" in body) && !body.event ? 201 : 200)) {
         await response.body?.cancel().catch(() => {});
         throw new GitHubStatusError(response.status, body ? "comment POST" : "API read");
       }

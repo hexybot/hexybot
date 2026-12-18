@@ -1,0 +1,8 @@
+{
+  "name": "hexybot-relay",
+  "main": "../src/relay.ts",
+  "compatibility_date": "2026-01-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false
+}

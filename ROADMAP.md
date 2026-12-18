@@ -2,18 +2,36 @@
 
 **Current focus** — Expand [GitHub-hosted verified drafts](docs/drafts.md#run-a-draft-entirely-on-github-actions) after the first public pilot. The PR review workflow has already posted as the App in a public synthetic trial. Live provider compatibility and production hardening are separate gates.
 
+See the [pilot gates and remaining work](docs/readiness.md) before installation.
+
 ## What you can run
 
 - **M0 and M1** · [Staged review, Codex login, Command Code, OpenAI and the pinned Action](docs/review.md). One live Command Code smoke test correctly identified a seeded min/max inversion at line 1 in about five seconds. The public repository pilot ran all three review jobs and produced one App-authored comment on the correct line of a synthetic PR. Codex refresh, OpenAI and the private PR pilot remain opt-in.
 - **M2** · [Issue triage and owner decisions](docs/gateway.md), [offline diagnostics, imports and path maps](docs/quality.md), [maintenance reports](docs/maintenance.md) and independent status delivery. The deterministic evaluator found all ten seeded cases and flagged none of five clean controls. These are fixture results. [Inline GitHub reviews](docs/review.md#inline-github-reviews) are optional. [Portable Gortex caller maps](docs/quality.md#gortex-caller-maps) work with externally refreshed indexes. [Automatic caller selection](docs/quality.md#automatic-caller-selection) is opt-in for local and hosted reviews.
-- **M3** · [Verified drafts](docs/drafts.md) for small repositories with passing baseline checks. GitHub Actions supports an approved issue-to-draft run. Offline tests cover authorization, stale approvals, publication and replay. The sandbox workflow runs the real offline verifier with synthetic GitHub responses. [Draft #4](https://github.com/hexybot/hexybot/pull/4) passed live verification and CI. [Draft #9](https://github.com/hexybot/hexybot/pull/9) added a test on top of [draft #6](https://github.com/hexybot/hexybot/pull/6). Its first CI run needed a manual formatting correction. Repair of an already failing baseline is outside the current verifier.
-- **M4** · [ACP](docs/acp.md), [manual tracker and MCP connections](docs/connectors.md), [GitHub App, SQLite queue and administration](docs/gateway.md). [Owner-dispatched drafts](docs/connectors.md#draft-from-an-existing-qa-ticket) support existing Linear, Trello and It's a Plan tickets with synthetic coverage. External agent certification, live tracker contracts, automatic tracker intake and production multi-tenant operations remain open.
+- **M3** · [Verified drafts](docs/drafts.md) for bounded full trees with passing baseline checks by default. GitHub Actions supports an approved issue-to-draft run. Offline tests cover authorization, stale approvals, publication and replay. The sandbox workflow runs the real offline verifier with synthetic GitHub responses. [Draft #4](https://github.com/hexybot/hexybot/pull/4) passed live verification and CI. [Draft #9](https://github.com/hexybot/hexybot/pull/9) added a test on top of [draft #6](https://github.com/hexybot/hexybot/pull/6). Its first CI run needed a manual formatting correction. An opt-in repair requires a trusted verifier to signal the expected regression with exit code 42.
+- **M4** · [ACP](docs/acp.md), [manual tracker and MCP connections](docs/connectors.md), [GitHub App, SQLite queue and administration](docs/gateway.md). [Owner-dispatched drafts](docs/connectors.md#draft-from-an-existing-qa-ticket) support existing Linear, Trello and It's a Plan tickets with synthetic coverage. [Automatic intake and workflow verification](docs/sources.md) are experimental. Live draft and device workflow pilots, external agent certification and production multi-tenant operations remain open.
 
 ## Future orchestration
 
-[Model profiles and task recovery](docs/orchestration.md) are available. [Council reviews](docs/orchestration.md#council-review) support two or three named profiles. [Named teams](docs/orchestration.md#named-teams-and-task-routing) support a lead and one or two specialists for reviews and approved drafts. [Named local ACP sessions](docs/acp.md#resume-an-interrupted-review) support retry and restart. Hosted external worker sessions remain open.
+[Model profiles and task recovery](docs/orchestration.md) are available. [Council reviews](docs/orchestration.md#council-review) support two or three named profiles. [Named teams](docs/orchestration.md#named-teams-and-task-routing) support a lead and one or two specialists for reviews and approved drafts. [Named local ACP sessions](docs/acp.md#resume-an-interrupted-review) support retry and restart. [Gateway ACP recovery](docs/gateway.md#resume-an-interrupted-gateway-agent) supports interrupted prompts on compatible agents.
 
 GitHub-hosted drafts apply and verify a bounded patch from an explicitly approved issue. Public issue intake can start a scoped draft on owner approval or match a preapproved repair. General task selection and cross-run checkpoints remain roadmap items. Installation policy controls which tasks can proceed automatically. [Documentation approvals and release dispatch](docs/governance.md) are opt-in. Writes are disabled by default. [Private QA submission to Linear](docs/linear-qa.md) has offline coverage.
+
+### Experimental multi-repository work
+
+[Verified campaigns](docs/campaigns.md) stage grouped edits across enrolled
+repositories and run combined checks before releasing drafts. Browser
+exploration, screenshot comparison, OCR, scanner reproduction and offline
+lockfile resolution have local fixtures. Live campaign publication remains
+unverified.
+
+The App can [track linked issues and stacked PRs](docs/gateway.md#track-linked-issues-and-stacked-prs),
+gate a root draft, create an operator-approved prerequisite, select
+[private diagnostic context](docs/gateway.md#select-private-mcp-context)
+and [route task feedback](docs/gateway.md#route-and-track-feedback).
+[Multiple plans and signed cross-repository dispatch](docs/gateway.md#multiple-plans-and-automatic-dispatch),
+public prerequisite backlinks and [native Figma renewal](docs/gateway.md#native-figma-authorization)
+have synthetic coverage. Live integration pilots remain open.
 
 ## Next verification gates
 
@@ -25,4 +43,4 @@ GitHub-hosted drafts apply and verify a bounded patch from an explicitly approve
 
 Use a [task or proposal](https://github.com/hexybot/hexybot/issues/new/choose) to agree on one outcome and what would prove it. Link the implementation PR. Include before-and-after evidence, verification, costs and rollback. Mark a feature available only when a clean install demonstrates it. [Contribution guide](CONTRIBUTING.md) · [Detailed backlog](docs/implementation-plan.md)
 
-A dashboard, hosted service and automatic merging are outside the first release. A deployment must remain useful with just GitHub and its own model account.
+The [M5–M10 pilot](docs/github-assistant.md#agent-pilot-status) includes a local dashboard with optional administration, usage and cost estimates. A hosted service remains outside the first release. [Owner-requested takeover](docs/authority.md) includes an experimental protected merge path. It is off by default. A deployment must remain useful with just GitHub and its own model account.

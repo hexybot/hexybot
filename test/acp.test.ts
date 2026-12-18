@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { acpEngine } from "../src/connectors/acp.ts";
 
-async function fixture(body: string, run: (config: object) => Promise<void>) {
+async function fixture(body: string, run: (config: object) => Promise<void>, session: object = {}) {
   const dir = await mkdtemp(join(tmpdir(), "acp-test-"));
   try {
     const executable = join(dir, "agent");
@@ -31,7 +31,7 @@ rl.on("line", (line) => {
     assert.equal(msg.params.cwd, process.cwd());
     assert.deepEqual(fs.readdirSync(process.cwd()), []);
     assert.deepEqual(msg.params.mcpServers, []);
-    result(msg.id, {sessionId:"test"});
+    result(msg.id, {sessionId:"test",...${JSON.stringify(session)}});
     return;
   }
   ${body}
@@ -106,4 +106,68 @@ test("ACP times out and honors caller cancellation", async () => {
     setTimeout(() => controller.abort(), 100);
     await assert.rejects(pending, /cancelled/);
   });
+});
+
+test("selects an explicit ACP model before sending data", async () => {
+  await fixture(
+    `
+ if(msg.method==="session/set_model"){assert.equal(msg.params.modelId,"gemini-test");promptId=msg.id;result(msg.id,{});}
+ if(msg.method==="session/prompt"){assert.ok(promptId);update("selected");result(msg.id,{stopReason:"end_turn"});}
+ `,
+    async (config) => {
+      assert.equal(
+        await acpEngine({ ...config, model: "gemini-test" }, {})(
+          "system",
+          "data",
+          AbortSignal.timeout(3000),
+        ),
+        "selected",
+      );
+    },
+  );
+});
+
+test("ACP requires confirmation of the requested model when using config options", async () => {
+  await fixture(
+    `
+ if(msg.method==="session/set_config_option")result(msg.id,{configOptions:[{id:"model",category:"model",currentValue:"other"}]});
+ if(msg.method==="session/prompt"){update("wrong model");result(msg.id,{stopReason:"end_turn"});}
+ `,
+    async (config) => {
+      await assert.rejects(
+        acpEngine({ ...config, model: "expected" }, {})(
+          "system",
+          "data",
+          AbortSignal.timeout(4000),
+        ),
+        /model/,
+      );
+    },
+    { configOptions: [{ id: "model", category: "model", currentValue: "other" }] },
+  );
+});
+
+test("ACP receives only the four proxy variables for its selected profile", async () => {
+  await fixture(
+    `
+ if(msg.method==="session/prompt"){
+   for(const key of ["HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","NO_PROXY"])assert.equal(process.env[key],"selected-"+key);
+   assert.equal(process.env.HEXYBOT_ACP_FAST_HTTP_PROXY,undefined);
+   assert.equal(process.env.HEXYBOT_MODEL_KEY,undefined);
+   update("ok");
+   result(msg.id,{stopReason:"end_turn"});
+ }
+ `,
+    async (config) => {
+      const env: NodeJS.ProcessEnv = {
+        HTTP_PROXY: "ambient",
+        HEXYBOT_MODEL_KEY: "private",
+        HEXYBOT_ACP_OTHER_HTTP_PROXY: "other",
+      };
+      for (const name of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"])
+        env[`HEXYBOT_ACP_FAST_${name}`] = `selected-${name}`;
+      const run = acpEngine({ ...config, proxyProfile: "fast" }, env);
+      assert.equal(await run("", "", AbortSignal.timeout(3000)), "ok");
+    },
+  );
 });

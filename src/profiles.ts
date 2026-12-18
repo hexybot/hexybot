@@ -29,7 +29,7 @@ export function catalog(base: Route, entries: unknown = {}) {
   }
   return profiles;
 }
-export function select(profiles: Map<string, Profile>, name: unknown = "default") {
+export function select<T extends object>(profiles: Map<string, T>, name: unknown = "default") {
   ok(typeof name === "string");
   const entry = profiles.get(name);
   ok(entry);
