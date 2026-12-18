@@ -227,7 +227,13 @@ finish. Inspect the existing branch and PR before recovery.
   metadata in private repositories. Public repositories require private
   review. `secrets` requests hidden values and only emits incident metadata.
   Set `notifyEnv` to the name of a private HTTPS webhook URL variable for
-  escalation. Keep native alerts on. Owners verify rotation and revocation.
+  escalation. With a destination configured, security and dependency
+  update tasks without a draft scope also request private review.
+  Set top-level `reminderHours` (1–720) to repeat notifications for open
+  security alerts and unresolved update PRs after that many hours since
+  successful delivery. Each reminder has a new idempotency key. Without this
+  setting the worker sends once per revision. Keep native alerts on.
+  Owners verify rotation and revocation.
   This worker never dismisses alerts, rotates credentials or merges PRs.
 
 Treat incomplete feeds as unavailable. GitHub lists allow ten pages of 100.

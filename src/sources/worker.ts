@@ -35,6 +35,7 @@ export type Policy = Repository & {
   provider?: string;
   model?: string;
   notifyEnv?: string;
+  reminderHours?: number;
   maxAttempts?: number;
   dailyLimit?: number;
 };
@@ -135,6 +136,8 @@ export async function reconcile(
   };
   const feeds = new Map<string, Feed>();
   const reserved = ["ci", "pullCi", "updates", "secrets", "scanning", "dependencies"];
+  const reminder = c.reminderHours;
+  if (reminder !== undefined) ok(Number.isInteger(reminder) && reminder >= 1 && reminder <= 720);
   const max = c.maxAttempts ?? 3,
     limit = c.dailyLimit ?? 6;
   ok(
@@ -167,6 +170,7 @@ export async function reconcile(
   if (c.pullOwners)
     feeds.set("pullCi", { list: () => api.updates(now(), c.pullOwners, c.hours ?? 12) });
   db.exec(`CREATE TABLE IF NOT EXISTS maintenance_watch(key TEXT PRIMARY KEY,repo INTEGER,source TEXT,issue TEXT,policy TEXT);
+ CREATE TABLE IF NOT EXISTS incident_receipts(key TEXT PRIMARY KEY, sent INTEGER, generation INTEGER);
  CREATE TABLE IF NOT EXISTS deliveries(key TEXT PRIMARY KEY,tries INTEGER,until_ms INTEGER);
  CREATE TABLE IF NOT EXISTS published_trees(key TEXT PRIMARY KEY, tree TEXT, revision TEXT, reported INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS source_jobs (
@@ -220,7 +224,21 @@ export async function reconcile(
     const external = !reserved.includes(source);
     const scope = c.drafts && Object.hasOwn(c.drafts, source) ? c.drafts[source] : undefined;
     const binding = c.trackers?.[source];
-    const key = taskKey(task);
+    const security = source === "dependencies" || source === "scanning";
+    const restricted = security && !repo.private;
+    const unscoped = !scope && goal && (security || source === "updates");
+    const notify = (!goal || restricted || unscoped) && c.notifyEnv;
+    const incident = notify && (security || source === "secrets" || source === "updates");
+    const primary = taskKey(task);
+    const receiptKey = unscoped || restricted ? digest([primary, "private-review"]) : primary;
+    const receipt = incident
+      ? db.prepare("SELECT sent,generation FROM incident_receipts WHERE key=?").get(receiptKey)
+      : undefined;
+    const generation = receipt
+      ? Number(receipt.generation) +
+        (reminder !== undefined && now() >= Number(receipt.sent) + reminder * 3600000 ? 1 : 0)
+      : 0;
+    const key = incident ? (generation ? digest([receiptKey, generation]) : receiptKey) : primary;
     const previous = db.prepare("SELECT * FROM source_jobs WHERE key=?").get(key);
     let decision: Decision | undefined;
     const eligible = async () => {
@@ -415,8 +433,6 @@ export async function reconcile(
       continue;
     }
 
-    const restricted = !repo.private && (source === "dependencies" || source === "scanning");
-    const notify = (!goal || restricted) && c.notifyEnv;
     if (
       !notify &&
       (!scope ||
@@ -484,12 +500,24 @@ export async function reconcile(
           body: JSON.stringify({
             ...item,
             repoId: c.repoId,
-            action: restricted ? "private-review" : action,
+            action: restricted || unscoped ? "private-review" : action,
             priority: task.priority,
           }),
         });
         await response.body?.cancel();
-        finish("notified");
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          ok(finish("notified").changes);
+          if (incident)
+            db.prepare(
+              "INSERT INTO incident_receipts VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET sent=excluded.sent,generation=excluded.generation WHERE generation<excluded.generation",
+            ).run(receiptKey, now(), generation);
+          db.exec("COMMIT");
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
+
         summary.push({ ...item, action: "notified" });
         continue;
       }

@@ -1060,3 +1060,49 @@ test("installation databases reject client or repository changes before sending 
   assert.equal(calls, 0);
   db.close();
 });
+
+test("unscoped security alerts escalate privately and repeat only after the configured interval", async () => {
+  const db = new DatabaseSync(":memory:");
+  let now = 12345;
+  const sent: string[] = [];
+  const request = fake(item, true, (url, init) => {
+    if (url === "https://incident.test/") {
+      sent.push(String(init?.body));
+      return {};
+    }
+    return [
+      {
+        number: 7,
+        state: "open",
+        security_advisory: { severity: "critical" },
+        security_vulnerability: {
+          package: { name: "hidden-package" },
+          first_patched_version: { identifier: "2" },
+        },
+      },
+    ];
+  });
+  const run = () =>
+    reconcile(
+      { ...repo, maintenance: ["dependencies"], notifyEnv: "ALERT", reminderHours: 24 },
+      db,
+      {
+        env: { ...env, ALERT: "https://incident.test/" },
+        request,
+        now: () => now,
+        current: () => true,
+      },
+    );
+  await run();
+  assert.equal(sent.length, 1);
+  now += 86400000 - 1;
+  await run();
+  assert.equal(sent.length, 1);
+  now++;
+  await run();
+  await run();
+  assert.equal(sent.length, 2);
+  assert.doesNotMatch(sent.join(""), /hidden-package/);
+  assert.match(sent[0] ?? "", /private-review/);
+  db.close();
+});
