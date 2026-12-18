@@ -252,3 +252,40 @@ test("MCP uses fixed arguments and a bounded stream, rejects other calls before 
   );
   assert.deepEqual(methods, ["initialize", "notifications/initialized", "tools/call"]);
 });
+
+test("Linear checks the optional exact project even inside an authorized team", async () => {
+  const config = {
+    provider: "linear",
+    tenant: "org",
+    scope: "team",
+    project: "pilot",
+    tokenEnv: "TOKEN",
+  };
+  const run = (project: unknown) =>
+    connect(
+      "ticket",
+      config,
+      { id: "ENG-1", tenant: "org" },
+      { TOKEN: "synthetic" },
+      async (_, init) => {
+        const { query } = JSON.parse(String(init?.body));
+        assert.match(query, /project \{ id \}/);
+        return Response.json({
+          data: {
+            organization: { id: "org" },
+            issue: {
+              id: "uuid",
+              identifier: "ENG-1",
+              team: { id: "team" },
+              project,
+              title: "fixture",
+              description: null,
+            },
+          },
+        });
+      },
+    );
+  await run({ id: "pilot" });
+  await assert.rejects(run({ id: "other" }));
+  await assert.rejects(run(null));
+});

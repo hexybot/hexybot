@@ -198,3 +198,17 @@ owners can use the GitHub issue approval flow. There is no polling or mirroring.
 During migration, keep Linear enabled for existing work and choose It's a Plan
 for new tickets. Choose one source for each task because approvals and retries
 are independent across trackers. Remove the old entry and secrets after cutover.
+
+### Verify Linear isolation
+
+Set `project` in the Linear entry to an exact project UUID to narrow team
+access further. Moving a ticket to another project, including no project,
+blocks the read. Use a private team for draft intake.
+
+To check a synthetic ticket using the authenticated Linear CLI, supply a
+private JSON file with tenant (workspace UUID), scope (team UUID), project,
+issue (ticket UUID) and states (allowed active state UUIDs). The title
+must start with `[Synthetic HexyBot E2E]`. Run
+`node scripts/linear-pilot.ts /private/scope.json`. It sends the connector's
+GraphQL reads via `linear api`, checks revision stability and prints no
+ticket content. It cannot update the ticket or test the deployed token.
