@@ -60,7 +60,7 @@ async function main() {
         engine: (system, data, signal) =>
           chat(
             route(required("INPUT_PROVIDER"), process.env.INPUT_MODEL),
-            required("INPUT_MODEL-KEY"),
+            process.env.HEXYBOT_REASON_KEY ?? required("INPUT_MODEL-KEY"),
           )(system, data, signal),
         write: async () => {
           if (!appId) return { token: required("INPUT_GITHUB-TOKEN") };
@@ -99,7 +99,11 @@ async function main() {
   const run = { ctx, config, id: required("GITHUB_RUN_ID") };
   if (step === "reason") {
     const engine: import("./review.ts").Engine = (system, data, signal) =>
-      chat(config, required("INPUT_MODEL-KEY"))(system, data, signal);
+      chat(config, process.env.HEXYBOT_REASON_KEY ?? required("INPUT_MODEL-KEY"))(
+        system,
+        data,
+        signal,
+      );
     const report = await phase({ ...run, step, engine, packet: required("INPUT_PACKET") });
     appendFileSync(required("GITHUB_OUTPUT"), `report=${report}\n`);
   } else if (step === "prepare" || step === "publish") {
@@ -114,7 +118,10 @@ async function main() {
     const api = new GitHub(required("INPUT_GITHUB-TOKEN"), fetch, app);
     if (step === "prepare") {
       const packet = await phase({ ...run, step, api });
-      appendFileSync(required("GITHUB_OUTPUT"), `key=${config.secret}\npacket=${packet}\n`);
+      appendFileSync(
+        required("GITHUB_OUTPUT"),
+        `key=${config.secret}\nprovider=${config.provider}\npacket=${packet}\n`,
+      );
     } else {
       try {
         await phase({ ...run, step, api, report: required("INPUT_REPORT") });

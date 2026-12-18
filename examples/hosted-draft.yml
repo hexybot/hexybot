@@ -1,0 +1,47 @@
+name: HexyBot verified draft
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Open GitHub issue number
+        type: number
+        required: true
+      approval:
+        description: Leave blank for a read-only preview. Enter its digest to approve.
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  issues: read
+
+concurrency:
+  group: hexybot-draft-${{ github.repository_id }}-${{ inputs.issue }}
+  cancel-in-progress: false
+
+jobs:
+  draft:
+    if: github.ref_name == github.event.repository.default_branch && vars.HEXYBOT_DRAFT_POLICY != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: hexybot/hexybot
+          ref: TOOL_PIN
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        if: inputs.approval != ''
+      - run: node scripts/hosted-draft.ts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEXYBOT_ISSUE: ${{ inputs.issue }}
+          HEXYBOT_APPROVAL: ${{ inputs.approval }}
+          HEXYBOT_DRAFT_POLICY: ${{ vars.HEXYBOT_DRAFT_POLICY }}
+          HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
+          HEXYBOT_APP_PRIVATE_KEY: ${{ inputs.approval != '' && secrets.HEXYBOT_APP_PRIVATE_KEY || '' }}
+          HEXYBOT_DRAFT_MODEL_KEY: ${{ inputs.approval != '' && secrets.HEXYBOT_DRAFT_MODEL_KEY || '' }}

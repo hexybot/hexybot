@@ -290,3 +290,28 @@ test("retry reuses a validated patch after interrupted verification and verifies
   f.options.checkpoint.fresh = true;
   await assert.rejects(runDraft(f.options, f.verify), /branch/);
 });
+
+test("validates a draft with real offline Docker checks and a simulated publisher", {
+  skip: !process.env.HEXYBOT_SANDBOX_SMOKE_IMAGE,
+}, async () => {
+  const image = process.env.HEXYBOT_SANDBOX_SMOKE_IMAGE;
+  assert.ok(image);
+  const { verify } = await import("../src/drafts/sandbox.ts");
+  const f = fixture();
+  f.options.image = image;
+  f.options.check = [
+    "node",
+    "-e",
+    `const fs=require("node:fs");
+ if(process.getuid()!==65534|| !["before\\n","after\\n"].includes(fs.readFileSync(${JSON.stringify(path)},"utf8")))process.exit(1);
+ try {fs.writeFileSync("unexpected","data");process.exit(2);} catch(e){if(!["EACCES","EROFS"].includes(e.code))process.exit(3);}
+ `,
+  ];
+  const result = await runDraft(f.options, async (...args) => {
+    await verify(...args);
+    await f.verify(...args);
+  });
+  assert.equal(result.tree, f.changed.tree);
+  assert.deepEqual(f.checked, ["before\n", "after\n"]);
+  assert.ok(f.writes.includes("/pulls"));
+});

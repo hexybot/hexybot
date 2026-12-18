@@ -47,7 +47,9 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
       profile.secret === "HEXYBOT_MODEL_KEY"
         ? profile.provider === "command-code"
           ? env.CMD_API_KEY
-          : env.OPENAI_API_KEY
+          : profile.provider === "openai"
+            ? env.OPENAI_API_KEY
+            : env.HEXYBOT_PI_API_KEY
         : env[profile.secret];
     return chat(profile, key ?? "");
   };

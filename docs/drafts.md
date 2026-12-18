@@ -61,3 +61,40 @@ does not schedule work or persist leases, decisions or receipts.
 Run the offline fixtures with `node --test test/drafts.test.ts`. They inject a
 synthetic engine, GitHub API and verifier. A live Docker run and disposable
 GitHub installation remain deployment checks.
+
+## Run a draft entirely on GitHub Actions
+
+Copy the [pinned hosted workflow](../examples/hosted-draft.yml) into the target
+repository's `.github/workflows/`. It runs on a GitHub-hosted Linux runner,
+checks out the pinned HexyBot tools and fetches the target repository as Git
+objects. Use a small pilot repository that fits the tree limits above.
+
+1. Set the repository variable `HEXYBOT_DRAFT_POLICY` to a JSON installation
+   policy. Start with the [example](../examples/installation.json), set
+   `enabled` to true and `mode` to `approval`, and provide exact `paths`, a
+   digest-pinned verifier `image` and fixed test `check` arguments. Use a trusted
+   public image with everything needed for offline verification. Include only
+   numeric owner IDs authorized to propose and approve changes. Enable
+   `codeOwners` for the same direct-handle checks used by the gateway.
+2. Give the installed GitHub App contents and pull requests write permissions
+   for this repository. Configure `HEXYBOT_APP_ID` and
+   `HEXYBOT_APP_PRIVATE_KEY`. Set `HEXYBOT_DRAFT_MODEL_KEY` for the selected draft
+   provider. Installation scope comes from the validated policy.
+3. Dispatch **HexyBot verified draft** on the default branch with an open issue
+   number. Leave approval blank. The job summary shows the selected model, paths,
+   base and approval digest. This run makes no model call and mints no write token.
+4. Review the issue and configured scope. Dispatch again with the digest. Any
+   change to the issue text, base or policy requires a new preview. HexyBot
+   rechecks the maintainer and revision during verification and publication.
+
+A successful run creates a draft PR. The workflow serializes runs for the
+same issue. The deterministic draft branch allows a retry to recover work after
+branch creation. A failure before branch creation can require another model
+call. Hosted drafts currently require an explicit dispatch by an allowed
+maintainer and use one inference call per run. The gateway provides the shared
+daily call ledger and pre-publication checkpoints. Keep redeployment and merge
+automation in your existing workflows.
+
+Run **HexyBot draft sandbox smoke** in HexyBot's repository to exercise Docker
+against synthetic before and after trees with a simulated GitHub publisher.
+The smoke test uses no model key or write credentials.

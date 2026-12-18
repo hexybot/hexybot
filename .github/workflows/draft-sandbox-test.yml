@@ -1,0 +1,24 @@
+name: HexyBot draft sandbox smoke
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      HEXYBOT_SANDBOX_SMOKE_IMAGE: node@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8d1e94f9c5ce
+        with:
+          node-version-file: .node-version
+      - run: docker pull "$HEXYBOT_SANDBOX_SMOKE_IMAGE"
+      - run: node --test test/drafts.test.ts

@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 import { snapshot } from "./core.ts";
 import { renderComment } from "./findings.ts";
 import { stagedFiles } from "./local/staged.ts";
-import { chat, defaults, review, route } from "./review.ts";
+import { chat, defaults, isPiProvider, review, route } from "./review.ts";
 
 const help = `HexyBot · advisory review
   hexybot review --staged --dry-run [--json]
@@ -18,6 +18,7 @@ const help = `HexyBot · advisory review
   hexybot connect ticket|webhook|mcp CONFIG.json INPUT.json
   hexybot gateway POLICY.json STATE.sqlite
   hexybot admin config|status|cost|pending|cancel|retry|restart|pause|resume|export|rollback|delete POLICY.json STATE.sqlite [ID]
+  hexybot models pi/PROVIDER
   hexybot doctor
   hexybot init --github [--dry-run]
 Dry runs stay offline. Live reviews send selected patches to the named provider.`;
@@ -80,6 +81,10 @@ async function main() {
       return 1;
     }
   }
+  if (command === "models" && args.length === 2 && args[1] && isPiProvider(args[1]) && only()) {
+    console.log((await import("./pi.ts")).piCatalog(args[1].slice(3)).join("\n"));
+    return 0;
+  }
   if (args.length !== 1) return invalid();
   if (command === "doctor" && only()) {
     console.log(
@@ -109,8 +114,9 @@ async function main() {
   const provider = v.provider;
   if (v.acp !== undefined && (!v.acp || !only("staged", "acp", "json"))) return invalid();
   if (!provider && !v.acp && (!dry || v.model)) return invalid();
-  if (provider && !Object.hasOwn(defaults, provider)) return invalid();
-  if (v.model !== undefined && !/^[\w][\w./:-]{0,127}$/.test(v.model)) return invalid();
+  if (provider && !Object.hasOwn(defaults, provider) && !isPiProvider(provider)) return invalid();
+  if (v.model !== undefined && !/^[\w~][\w./:~-]{0,127}$/.test(v.model)) return invalid();
+  if (provider && isPiProvider(provider) && !v.model) return invalid();
   const model = v.model ?? (provider ? defaults[provider as keyof typeof defaults] : undefined);
   const input = snapshot(stagedFiles(process.cwd()));
   if (dry) {
@@ -147,8 +153,11 @@ async function main() {
       ? (await import("./codex.ts")).codex(model ?? defaults.codex)
       : chat(
           route(provider ?? "", model),
-          (provider === "command-code" ? process.env.CMD_API_KEY : process.env.OPENAI_API_KEY) ??
-            "",
+          (provider === "command-code"
+            ? process.env.CMD_API_KEY
+            : provider === "openai"
+              ? process.env.OPENAI_API_KEY
+              : process.env.HEXYBOT_PI_API_KEY) ?? "",
         );
   const findings = await review(input, engine);
   console.log(

@@ -73,12 +73,18 @@
       "default": 2
     },
     "provider": {
-      "enum": ["command-code", "openai"],
+      "anyOf": [
+        { "enum": ["command-code", "openai"] },
+        {
+          "type": "string",
+          "pattern": "^pi/(anthropic|cerebras|deepseek|fireworks|google|groq|mistral|minimax|moonshotai|openrouter|together|xai|zai|zai-coding-cn)$"
+        }
+      ],
       "default": "command-code"
     },
     "model": {
       "type": "string",
-      "pattern": "^[A-Za-z0-9_][A-Za-z0-9_./:-]{0,127}$"
+      "pattern": "^[A-Za-z0-9_~][A-Za-z0-9_./:~-]{0,127}$"
     },
     "notify": {
       "enum": ["none", "slack", "mattermost", "webhook"],
@@ -140,12 +146,18 @@
         "additionalProperties": false,
         "properties": {
           "provider": {
-            "enum": ["command-code", "openai"],
+            "anyOf": [
+              { "enum": ["command-code", "openai"] },
+              {
+                "type": "string",
+                "pattern": "^pi/(anthropic|cerebras|deepseek|fireworks|google|groq|mistral|minimax|moonshotai|openrouter|together|xai|zai|zai-coding-cn)$"
+              }
+            ],
             "default": "command-code"
           },
           "model": {
             "type": "string",
-            "pattern": "^[A-Za-z0-9_][A-Za-z0-9_./:-]{0,127}$"
+            "pattern": "^[A-Za-z0-9_~][A-Za-z0-9_./:~-]{0,127}$"
           },
           "secret": {
             "type": "string",

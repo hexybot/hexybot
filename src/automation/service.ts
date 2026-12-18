@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { digest, riskyText, unsafeChar } from "../core.ts";
 import { draft } from "../drafts/index.ts";
+import { verifyCodeOwner } from "../github/codeowners.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "../github/rest.ts";
 import { investigate, upstreamPatch } from "../maintenance/index.ts";
 import type { Engine } from "../review.ts";
@@ -115,30 +116,6 @@ async function notify(q: Queue, job: Job, deps: Deps) {
   checkTransientStatus(response.status);
   ok(response.ok);
 }
-function owns(source: string, paths: string[], login: string) {
-  const rules = source
-    .split(/\r?\n/)
-    .map((s) => s.split("#")[0]?.trim())
-    .filter(Boolean)
-    .map((s) => s?.split(/\s+/) ?? []);
-  const assigned = new Map<string, string[]>();
-  for (const [pattern, ...handles] of rules) {
-    ok(
-      pattern &&
-        (pattern === "*" || /^\/[\w./-]+$/.test(pattern)) &&
-        handles.length &&
-        handles.every((h) => /^@[\w-]+$/.test(h)),
-    );
-    for (const path of paths)
-      if (
-        pattern === "*" ||
-        pattern === `/${path}` ||
-        (pattern.endsWith("/") && `/${path}`.startsWith(pattern))
-      )
-        assigned.set(path, handles);
-  }
-  return paths.every((p) => assigned.get(p)?.some((h) => sameName(h, `@${login}`)));
-}
 async function execute(q: Queue, job: Job, deps: Deps) {
   const { p } = q,
     input = job.payload,
@@ -219,22 +196,8 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       object(permission.user).id === actor.id &&
         ["admin", "maintain", "write"].includes(String(permission.permission)),
     );
-    if (p.codeOwners) {
-      const file = await read(`/contents/.github/CODEOWNERS?ref=${base}`);
-      ok(
-        file.type === "file" &&
-          file.encoding === "base64" &&
-          typeof file.content === "string" &&
-          file.content.length < 100000,
-      );
-      ok(
-        owns(
-          new TextDecoder("utf8", { fatal: true }).decode(Buffer.from(file.content, "base64")),
-          p.paths,
-          login,
-        ),
-      );
-    }
+    if (p.codeOwners)
+      verifyCodeOwner(await read(`/contents/.github/CODEOWNERS?ref=${base}`), p.paths, login);
     guard();
   }
   if (input.actor) await authorize(input.actor, issue);

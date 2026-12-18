@@ -26,6 +26,8 @@ inputs:
     description: Output of the reason job
     required: false
 outputs:
+  provider:
+    description: Validated provider for the reason job
   key:
     description: Name of the selected repository secret for the reason job
   packet:

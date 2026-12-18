@@ -38,3 +38,23 @@ Start a council with a small, operator-selected set of independent reviewers and
 For implementation, assign one worker to each independent change and use separate worktrees. Keep publication with the parent worker. Reserve budget before dispatch. Persist child task IDs, input revisions, dispositions and validated artifacts so a resumed parent can reuse completed work. For a harness that supports session resume, store its session reference scoped to the task and execution environment. If the harness cannot resume that session, restart the current step from its latest usable checkpoint.
 
 PandaCode separates architect and worker profiles and considers provider and model diversity for council reviewers. T3 Code distinguishes provider-native agents from delegated workers that can choose a model and worktree. ZCode uses isolated contexts and includes a read-only Explore role. Those patterns fit a bot whose commands run without a developer watching the entire session. [PandaCode architect and workers](https://github.com/aicodeking/pandacode/blob/main/docs/architect-workers.md) · [T3 Code delegation](https://github.com/pingdotgg/t3code/blob/main/docs/user/subagents.md) · [ZCode subagents](https://zcode.z.ai/en/docs/subagents)
+
+## Additional Pi models
+
+Use `pi/<provider>` and an explicit model ID to route through HexyBot's installed
+Pi catalog. List IDs locally without contacting a provider.
+
+```sh
+node dist/cli.js models pi/anthropic
+node dist/cli.js models pi/openrouter
+node dist/cli.js review --staged --provider pi/anthropic --model YOUR_MODEL_ID
+```
+
+Set `HEXYBOT_PI_API_KEY` for local review and default gateway routes. Hosted
+review profiles use their named Actions secrets. Hosted drafts use the separate
+`HEXYBOT_DRAFT_MODEL_KEY`. Each call uses the selected key and static chat model.
+This API-key path covers Anthropic, Google, OpenRouter, DeepSeek, Z.AI and the
+other integrations listed in the [installation schema](../schema/installation.json).
+Codex device login remains a separate local option. Providers that need ambient
+cloud credentials, local accounts or runtime model discovery require a separate
+integration. Exact available models come from the pinned SDK catalog.

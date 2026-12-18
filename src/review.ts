@@ -4,17 +4,37 @@ import { validateFindings } from "./findings.ts";
 import { checkTransientStatus, TransientRequestError } from "./transient.ts";
 
 export type Engine = (system: string, data: string, signal: AbortSignal) => Promise<string>;
-export type Route = { provider: "command-code" | "openai"; model: string };
+export const piProviders = [
+  "anthropic",
+  "cerebras",
+  "deepseek",
+  "fireworks",
+  "google",
+  "groq",
+  "mistral",
+  "minimax",
+  "moonshotai",
+  "openrouter",
+  "together",
+  "xai",
+  "zai",
+  "zai-coding-cn",
+] as const;
+type PiProvider = `pi/${(typeof piProviders)[number]}`;
+export type Route = { provider: "command-code" | "openai" | PiProvider; model: string };
+export function isPiProvider(value: string): value is PiProvider {
+  return piProviders.some((name) => value === `pi/${name}`);
+}
 export const defaults = {
   "command-code": "deepseek/deepseek-v4-flash",
   openai: "gpt-5-mini",
   codex: "gpt-6.1-terra",
 };
 export function route(provider: string, model?: string): Route {
-  if (provider !== "command-code" && provider !== "openai")
+  if (provider !== "command-code" && provider !== "openai" && !isPiProvider(provider))
     throw new Error("Unsupported API provider.");
-  const id = model || defaults[provider];
-  if (!/^[\w][\w./:-]{0,127}$/.test(id)) throw new Error("Invalid model identifier.");
+  const id = model || (isPiProvider(provider) ? "" : defaults[provider]);
+  if (!/^[\w~][\w./:~-]{0,127}$/.test(id)) throw new Error("Invalid model identifier.");
   return { provider, model: id };
 }
 
@@ -35,6 +55,14 @@ export async function review(input: Snapshot, engine: Engine) {
 
 export function chat(config: Route, key: string, request: typeof fetch = fetch): Engine {
   if (!key.trim()) throw new Error("Missing model key.");
+  if (isPiProvider(config.provider)) {
+    return async (system, data, signal) =>
+      (await import("./pi.ts")).piChat(config.provider.slice(3), config.model, key)(
+        system,
+        data,
+        signal,
+      );
+  }
   const cmd = config.provider === "command-code";
   const endpoint = cmd
     ? "https://api.commandcode.ai/provider/v1/chat/completions"
