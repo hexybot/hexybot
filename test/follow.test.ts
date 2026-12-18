@@ -161,3 +161,29 @@ test("separate deliveries recompute readiness without polling or writing to GitH
   await assert.rejects(run());
   assert.equal(reads, 11);
 });
+
+test("resolved inline-only comments clear feedback only with complete current thread evidence", async () => {
+  const { openFeedback } = await import("../src/follow.ts");
+  const reviews = [{ id: 8, state: "COMMENTED", body: "" }],
+    comments = [{ node_id: "C", pull_request_review_id: 8 }];
+  const thread = {
+    isResolved: true,
+    comments: { nodes: [{ id: "C" }], pageInfo: { hasNextPage: false } },
+  };
+  const run = (data: unknown) => openFeedback(reviews, comments, data, sha, "b".repeat(40));
+  const pr = {
+    headRefOid: sha,
+    baseRefOid: "b".repeat(40),
+    reviewThreads: { nodes: [thread], pageInfo: { hasNextPage: false } },
+  };
+  assert.deepEqual(run(pr), { reviews: [], comments: [] });
+  thread.isResolved = false;
+  assert.deepEqual(run(pr), { reviews, comments });
+  thread.isResolved = true;
+  assert.ok(reviews[0]);
+  reviews[0].body = "additional concern";
+  assert.deepEqual(run(pr).reviews, reviews);
+  assert.throws(() => run({ ...pr, headRefOid: "d".repeat(40) }));
+  pr.reviewThreads.pageInfo.hasNextPage = true;
+  assert.throws(() => run(pr));
+});

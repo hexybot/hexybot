@@ -160,6 +160,40 @@ export async function follow(
       Array.isArray(checks) &&
       page.total_count === checks.length,
   );
+  let feedback = { reviews: reviews.map(object), comments: comments.map(object) };
+  const base = object(pull.base).sha;
+  if (
+    typeof base === "string" &&
+    feedback.comments.some((c) => c.commit_id === sha && typeof c.node_id === "string")
+  ) {
+    const [owner, name] = repo.split("/");
+    try {
+      const response = object(
+        (
+          await api.json("/graphql", {
+            query: `query($owner:String!,$name:String!,$number:Int!){
+        repository(owner:$owner,name:$name){pullRequest(number:$number){
+          headRefOid baseRefOid reviewThreads(first:100){
+            pageInfo{hasNextPage} nodes{isResolved comments(first:100){pageInfo{hasNextPage} nodes{id}}}
+          }
+        }}
+      }`,
+            variables: { owner, name, number },
+          })
+        ).data,
+      );
+      ok(!response.errors);
+      feedback = openFeedback(
+        feedback.reviews,
+        feedback.comments,
+        object(object(response.data).repository).pullRequest,
+        sha,
+        base,
+      );
+    } catch {
+      // Preserve every REST reminder when thread state cannot be proved.
+    }
+  }
   const current = object(await get(path));
   ok(
     object(current.head).sha === sha &&
@@ -177,11 +211,60 @@ export async function follow(
         draft: current.draft,
         state: current.state,
         conflict: typeof current.mergeable === "boolean" ? !current.mergeable : null,
-        reviews: reviews.map(object),
-        comments: comments.map(object),
+        ...feedback,
         checks: checks.map(object),
       },
       rules,
+    ),
+  };
+}
+
+export function openFeedback(
+  reviews: Signal[],
+  comments: Signal[],
+  raw: unknown,
+  head: string,
+  base: string,
+) {
+  const pr = object(raw),
+    threads = object(pr.reviewThreads);
+  ok(
+    pr.headRefOid === head &&
+      pr.baseRefOid === base &&
+      object(threads.pageInfo).hasNextPage === false &&
+      Array.isArray(threads.nodes),
+  );
+  const states = new Map<string, boolean>();
+  for (const entry of threads.nodes) {
+    const thread = object(entry),
+      list = object(thread.comments);
+    ok(
+      typeof thread.isResolved === "boolean" &&
+        object(list.pageInfo).hasNextPage === false &&
+        Array.isArray(list.nodes),
+    );
+    for (const item of list.nodes) {
+      const id = object(item).id;
+      ok(typeof id === "string" && id && !states.has(id));
+      states.set(id, thread.isResolved);
+    }
+  }
+  const seen = new Set(comments.map((c) => c.node_id));
+  ok(
+    seen.size === comments.length &&
+      states.size === seen.size &&
+      [...states.keys()].every((id) => seen.has(id)),
+  );
+  const active = comments.filter((c) => !states.get(String(c.node_id)));
+  return {
+    comments: active,
+    reviews: reviews.filter(
+      (r) =>
+        r.state !== "COMMENTED" ||
+        r.body !== "" ||
+        !positiveId(r.id) ||
+        !comments.some((c) => c.pull_request_review_id === r.id) ||
+        active.some((c) => c.pull_request_review_id === r.id),
     ),
   };
 }
