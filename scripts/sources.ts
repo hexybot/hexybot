@@ -12,7 +12,7 @@ ok(file && path && (!mode || mode === "--serve"));
 const db = new DatabaseSync(path, { timeout: 5000 });
 let running = false,
   pending = false;
-async function run() {
+async function run(scheduled = false) {
   if (running) {
     pending = true;
     return;
@@ -22,6 +22,7 @@ async function run() {
     const read = () => readFileSync(file as string, "utf8");
     const raw = read();
     const summary = await reconcile(JSON.parse(raw), db, {
+      scheduled,
       env: process.env,
       request: fetch,
       current: () => read() === raw,
@@ -31,6 +32,8 @@ async function run() {
       !mode &&
       summary.some((x) =>
         [
+          "ownership-unavailable",
+          "owner-notification-uncertain",
           "verification-blocked",
           "verification-dispatch-uncertain",
           "verification-failed",
@@ -77,7 +80,7 @@ if (mode) {
       res.writeHead(400).end();
     }
   }).listen(8485, "127.0.0.1");
-  setInterval(run, 900000);
+  setInterval(() => run(true), 900000);
 }
 await run();
 if (!mode) db.close();

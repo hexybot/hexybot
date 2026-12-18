@@ -15,7 +15,13 @@ export type Tracker = Rule & {
   writeEnv?: string;
   publicLabel?: string;
 };
-export function tracker(name: string, c: Tracker, env: NodeJS.ProcessEnv, request: typeof fetch) {
+export function tracker(
+  name: string,
+  c: Tracker,
+  env: NodeJS.ProcessEnv,
+  request: typeof fetch,
+  includeAssigned = false,
+) {
   const linear = c.kind === "linear",
     plan = c.kind === "itsaplan";
   ok(linear || plan || c.kind === "qa");
@@ -52,17 +58,31 @@ export function tracker(name: string, c: Tracker, env: NodeJS.ProcessEnv, reques
     assignee: unknown,
     delegate: unknown,
   ): Task[] {
-    if (
-      !eligible(c, {
-        state,
-        labels,
-        assignee: assignee === null ? null : id(assignee),
-        delegate: delegate === null ? null : id(delegate),
-      })
-    )
-      return [];
+    const ownership = {
+      state,
+      labels,
+      assignee: assignee === null ? null : id(assignee),
+      delegate: delegate === null ? null : id(delegate),
+    };
     const issue = id(String(row.id));
     ok(positiveId(row.id) || typeof row.id === "string");
+    if (!eligible(c, ownership)) {
+      if (
+        includeAssigned &&
+        (ownership.delegate ?? ownership.assignee) &&
+        eligible(c, { ...ownership, delegate: null, assignee: null })
+      )
+        return [
+          {
+            source: name,
+            id: issue,
+            priority: 3,
+            action: "assigned-elsewhere",
+            revision: digest([state, labels, assignee, delegate, row.updatedAt]),
+          },
+        ];
+      return [];
+    }
     const text =
       string(row.title) +
       "\n" +
@@ -77,6 +97,12 @@ export function tracker(name: string, c: Tracker, env: NodeJS.ProcessEnv, reques
       {
         source: name,
         id: issue,
+        identifier:
+          linear && row.identifier !== undefined
+            ? id(row.identifier)
+            : plan
+              ? id(c.tenant + "-" + issue)
+              : issue,
         publicApproved: !!c.publicLabel && labels.includes(c.publicLabel),
         priority: 3,
         action: safe ? "draft" : "review-privately",
@@ -93,7 +119,7 @@ export function tracker(name: string, c: Tracker, env: NodeJS.ProcessEnv, reques
       const query = `query Ready($team:ID!, $project:ID!, $state:ID!) {
  organization { id }
  issues(first:50,filter:{team:{id:{eq:$team}},project:{id:{eq:$project}},state:{id:{eq:$state}}}) {
- pageInfo { hasNextPage } nodes { id title description updatedAt archivedAt trashed
+ pageInfo { hasNextPage } nodes { id identifier title description updatedAt archivedAt trashed
  team { id visibility } project { id } state { id type } assignee { id } delegate { id }
  labels(first:50) { nodes { id } pageInfo { hasNextPage } } } } }`;
       const data = record(

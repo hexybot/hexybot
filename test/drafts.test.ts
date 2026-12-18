@@ -26,7 +26,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { RegressionObserved, type Verify } from "../src/drafts/sandbox.ts";
 import { gitHash } from "../src/drafts/tree.ts";
-import { type Options, runDraft } from "../src/drafts/workflow.ts";
+import { type Options, runDraft, targetPasses } from "../src/drafts/workflow.ts";
 
 const base = "a".repeat(40);
 const head = "b".repeat(40);
@@ -645,4 +645,22 @@ test("independent candidate reviewers can request a bounded revision followed by
   assert.equal(reviews, 2);
   assert.equal(revisions, 1);
   assert.equal(f.checked.length, 3);
+});
+
+test("target probes verify the pinned baseline without publication", async () => {
+  const { options, verify, checked, writes } = fixture();
+  assert.equal(await targetPasses(options, options.check, verify), true);
+  assert.equal(
+    await targetPasses(options, options.check, async () => {
+      throw new RegressionObserved();
+    }),
+    false,
+  );
+  await assert.rejects(
+    targetPasses(options, options.check, async () => {
+      throw new Error("offline");
+    }),
+  );
+  assert.deepEqual(checked, ["before\n"]);
+  assert.deepEqual(writes, []);
 });

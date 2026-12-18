@@ -42,6 +42,7 @@ export type Task = {
   source: string;
   id: string;
   revision: string;
+  identifier?: string;
   priority: number;
   goal?: string;
   publicApproved?: boolean;

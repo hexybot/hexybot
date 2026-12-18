@@ -97,6 +97,96 @@ attempts per UTC day and three per task. Keep the database across restarts.
 Investigate a blocked or uncertain write before manual recovery. A published
 ticket will not automatically open a second draft after edits.
 
+## Coordinate tracker drafts
+
+The experimental worker checks ownership by default for configured tracker
+drafts. This changes existing installations. New triggers wait 15 minutes
+and the GitHub read token must list branches and open PRs. A one-shot run
+only records the next check. Use `--serve` or schedule repeated runs with the
+same private SQLite database. The App gateway, standalone Actions, PR reviews
+and maintenance jobs have separate policies.
+
+Start with a disposable tracker project and a policy like this. Keep the
+normal draft scope configured. Omit maintenance sources during a read-only
+pilot because observation mode applies only to tracker drafts.
+
+```json
+{
+  "coordination": {
+    "mode": "observe",
+    "graceMinutes": 15,
+    "idleHours": 24,
+    "tickets": {
+      "engineering": {
+        "issue-id": { "alias": "DEMO-42", "pull": 18 }
+      }
+    }
+  }
+}
+```
+
+Observation records decisions locally, including `would-draft`, and skips
+tracker drafting, sandbox probes, workflow dispatch and notifications.
+Compare predicted holds with owner decisions before switching to `enforce`
+(the default). Grace accepts 0–1440 minutes and idle time accepts 1–720 hours.
+The 15-minute poll cadence still applies. Signed wakeups and manual runs
+request an early read. Use observation mode again to suspend tracker writes
+without discarding holds. Keep source names and installation databases stable.
+
+### Recognize work in progress
+
+- Use the immutable tracker ID under the source name. Branch matching uses
+  Linear's identifier, the Plan tenant and issue number joined by a hyphen,
+  or the QA item ID. A trusted `alias` replaces that key. Match whole keys,
+  ignoring case. Keep keys distinct across projects sharing a repository.
+- A same-repository open PR with the key in its head branch, including a
+  draft, puts the ticket on hold. An unmerged branch with that key needs
+  overlapping editable paths, including renames. PR titles and fork branch
+  names alone can delay a ticket for one interval. Unrelated pushes and
+  commit messages do not trigger a hold.
+- Link other work explicitly with a repository PR number in `pull`, an exact
+  local branch name in `branch`, or an operator-managed worker ID in `claim`.
+  Remove a claim when its worker releases it. There is no universal tracker
+  link feed. Unlinked local edits and short-lived branches can go unseen.
+- Reassignment blocks work. The configured ignore label or `stop: true`
+  stops tracking. Removing only the trigger can leave other eligibility
+  rules active. Retagging cannot clear a confirmed hold.
+- Missing or truncated reads block drafting. The scheduled worker backs off
+  up to a day. Keep branch and open PR lists within 100 each, tracked PRs
+  within 20 per ticket and branch comparisons below 300 files. Unexpected
+  changes to a bot branch require manual inspection. This includes existing
+  branches without a recorded commit on upgrade. Never delete the database
+  to clear a hold.
+
+### Respond to a hold
+
+Private JSON summaries include the source, ticket, action, reason and next
+check in Unix milliseconds when scheduled. A hold does not reserve a model
+call. During generation, the worker rechecks ownership every 30 seconds and
+requests cancellation on takeover. A call already started still counts. A remote request in flight may
+finish. Inspect the existing branch and PR before recovery.
+
+1. Leave `watching` alone to keep checking. After a day without a change
+   the worker emits `needs-owner` once and checks daily. A closed unmerged
+   PR or released claim can prompt immediately. An optional
+   `coordination.notifyEnv` names an environment variable containing a
+   private HTTPS webhook URL. It receives identifiers, reason and choices.
+   A lost acknowledgement yields `owner-notification-uncertain`. Check
+   delivery manually. No inbound webhook can approve work.
+2. For a merged fix on the default branch or a changed target,
+   a configured `regression` command can establish `resolved` on the current
+   target in the offline sandbox. Exit 42 means the regression remains.
+   Other errors block the check. Use a probe specific to the accepted goal.
+   A merge alone cannot prove success. HexyBot leaves ticket closure to QA.
+3. To take over, review the current heads, target and permitted files.
+   Narrow the draft scope first if needed. Run once to obtain the current
+   `handoff` digest. A maintainer with access to the trusted policy can copy
+   it into the ticket entry alongside existing fields. The same mechanism
+   can waive initial grace. A new ticket revision, changed scope, competing
+   head or target invalidates the decision. Remove obsolete grants.
+   A handoff permits a separate scoped draft and cannot overwrite another
+   branch or bypass normal authorization.
+
 ## Maintenance
 
 - `ci` waits 12 hours by default after a failed default-branch push on the

@@ -38,6 +38,31 @@ Use these as synthetic examples. Never claim a reproduction without a recorded r
 
 **Potential abuse or security disclosure** — Suppress public analysis, preserve minimal identifiers for authorized maintainers, and direct the reporter to the repository’s private reporting path if available. Never repeat exposed credentials, automatically ban users, label an author as spam, lock a thread or close an issue based on a model score.
 
+## When someone else is already fixing the ticket
+
+The experimental [tracker worker](sources.md#coordinate-tracker-drafts)
+gives existing work priority. These rules are a proposal for other intake
+paths. The standalone Action has no durable scheduler for follow-ups.
+
+Suppose a coding agent files DEMO-42, starts a branch and pushes a fix.
+A maintainer adds the HexyBot trigger by mistake. The worker allows time
+for a correction and checks competing work again before publishing. Give
+agents a shared ticket key for branch names or register a claim before
+the first push. Creating a ticket alone says little about who owns the fix.
+
+For example, a private status message could read as follows.
+
+> I paused work on DEMO-42 because draft #18 is active. I'll check again
+> in 15 minutes. You can leave me watching, stop tracking or hand me a
+> specific remaining task.
+
+The worker emits structured local status and an optional private owner
+prompt. Never publish private ticket relationships on public PRs. Silence
+does not transfer ownership. For parallel work, agree on separate outcomes,
+permitted files and branches. A merged PR can still leave part of the
+request unresolved. Check the target against the acceptance criteria
+before standing down.
+
 ## Who decides
 
 GitHub [CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners) describes file ownership for PRs. An issue has no authoritative changed paths. Use a separate trusted component map for intake. A model may suggest an area but cannot manufacture an approver.

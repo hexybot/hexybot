@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { eligible, stale } from "../src/sources/select.ts";
 
@@ -71,7 +74,12 @@ const item = {
 };
 const repo = { repo: "org/product", repoId: 1 };
 const scope = { paths: ["lib.ts"], image: "image", check: ["test"] };
-const settings: Policy = { ...repo, trackers: { qa: config }, drafts: { qa: scope } };
+const settings: Policy = {
+  ...repo,
+  coordination: { graceMinutes: 0 },
+  trackers: { qa: config },
+  drafts: { qa: scope },
+};
 const head = "a".repeat(40);
 function fake(
   row: typeof item,
@@ -93,7 +101,8 @@ function fake(
             }
           : url.endsWith("/commits/main")
             ? { sha: head }
-            : extra?.(url, init);
+            : (extra?.(url, init) ??
+              (url.includes("/branches?") || url.includes("/pulls?") ? [] : undefined));
     assert.notEqual(data, undefined, url);
     return Response.json(data);
   };
@@ -417,5 +426,391 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
   assert.equal(await verifyPull(manual, ctx), "waiting");
   assert.equal(await verifyPull(manual, ctx), "passed");
   assert.equal(calls, 1);
+  db.close();
+});
+
+test("a linked PR appearing during verification pauses writes and survives restart", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "hexybot-coordination-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "worker.sqlite");
+  let db = new DatabaseSync(path);
+  let now = 1000,
+    writes = 0;
+  const pulls: unknown[] = [];
+  const request = fake(item, true, (url) =>
+    url.includes("/pulls?") ? pulls : url.includes("/branches?") ? [] : undefined,
+  );
+  const run = () =>
+    reconcile({ ...settings, coordination: {} }, db, {
+      env,
+      request,
+      now: () => now,
+      current: () => true,
+      publish: async (options) => {
+        pulls.push({
+          number: 7,
+          state: "open",
+          head: { ref: "fix/qa1", sha: head, repo: { id: 1 } },
+          base: { ref: "main" },
+        });
+        await options.authorize();
+        writes++;
+        return { url: "bad", tree: head };
+      },
+    });
+  assert.equal((await run())[0]?.action, "waiting-grace");
+  now += 900000;
+  assert.equal((await run())[0]?.action, "watching");
+  assert.equal(writes, 0);
+  db.close();
+  db = new DatabaseSync(path);
+  assert.equal((await run())[0]?.action, "watching");
+  now += 86400000;
+  assert.equal((await run())[0]?.action, "needs-owner");
+  assert.equal((await run())[0]?.action, "watching");
+  db.close();
+});
+
+function collision() {
+  const db = new DatabaseSync(":memory:");
+  const row = { ...item };
+  const competing = {
+    number: 7,
+    state: "open",
+    head: { ref: "fix/qa1", sha: "b".repeat(40), repo: { id: 1 } },
+    base: { ref: "main" },
+  };
+  const data = {
+    now: 1000,
+    writes: 0,
+    probes: 0,
+    passed: false,
+    notifications: 0,
+    merged: false,
+    pulls: [competing],
+    branches: [] as { name: string; commit: { sha: string } }[],
+    files: ["lib.ts"],
+    broken: false,
+    rule: {} as { handoff?: string; claim?: string; stop?: boolean },
+  };
+  const request = fake(row, true, (url, init) => {
+    if (url.includes("/branches?")) return data.broken ? {} : data.branches;
+    if (url.includes("/pulls?")) return data.pulls;
+    if (url.endsWith("/pulls/7")) return { ...competing, state: "closed", merged: data.merged };
+    if (url.includes("/compare/")) return { files: data.files.map((filename) => ({ filename })) };
+    if (url === "https://notify.test/") {
+      data.notifications++;
+      assert.doesNotMatch(String(init?.body), /Incorrect result|Expected three|handoff":/);
+      return {};
+    }
+  });
+  const run = (mode: "observe" | "enforce" = "enforce", scheduled = false) =>
+    reconcile(
+      {
+        ...settings,
+        drafts: { qa: { ...scope, regression: ["probe"] } },
+        coordination: {
+          mode,
+          graceMinutes: 0,
+          notifyEnv: "NOTICE",
+          tickets: { qa: { qa1: data.rule } },
+        },
+      },
+      db,
+      {
+        request,
+        env: { ...env, NOTICE: "https://notify.test/" },
+        now: () => data.now,
+        scheduled,
+        current: () => true,
+        probe: async () => {
+          data.probes++;
+          return data.passed;
+        },
+        publish: async (options) => {
+          await options.authorize();
+          data.writes++;
+          return { url: "https://github.com/org/product/pull/1", tree: head };
+        },
+      },
+    ).then((rows) => rows[0]);
+  return { db, row, data, run, competing };
+}
+test("automatic holds spend nothing and handoff is scoped to the competing head and ticket", async () => {
+  const { db, row, data, run, competing } = collision();
+  const paused = await run();
+  assert.equal(paused?.action, "watching");
+  assert.equal(db.prepare("SELECT * FROM source_budget").all().length, 0);
+  assert.equal(db.prepare("SELECT * FROM source_jobs").all().length, 0);
+  data.rule.handoff = paused?.handoff;
+  competing.head.sha = "c".repeat(40);
+  const changed = await run();
+  assert.equal(changed?.action, "watching");
+  data.rule.handoff = changed?.handoff;
+  row.updatedAt = "v2";
+  const retag = await run();
+  assert.equal(retag?.action, "watching");
+  data.rule.handoff = retag?.handoff;
+  assert.equal((await run())?.action, "published");
+  assert.equal(data.writes, 1);
+  db.close();
+});
+test("a merged fix needs target evidence, closed work needs a handoff and only alerts once", async () => {
+  for (const merged of [true, false])
+    for (const passed of [false, true]) {
+      const { db, data, run } = collision();
+      await run();
+      data.pulls = [];
+      data.merged = merged;
+      data.passed = passed;
+      const resolved = merged && passed;
+      assert.equal((await run())?.action, resolved ? "resolved" : "needs-owner");
+      assert.equal((await run())?.action, resolved ? "resolved" : "watching");
+      assert.equal(data.notifications, resolved ? 0 : 1);
+      assert.equal(data.probes, merged ? 1 : 0);
+      assert.equal(data.writes, 0);
+      db.close();
+    }
+});
+test("only exact ticket branches with overlapping files keep a hold", async () => {
+  const { db, data, run } = collision();
+  data.pulls = [];
+  data.branches = [{ name: "fix/qa1-detail", commit: { sha: "c".repeat(40) } }];
+  data.files = ["other.ts"];
+  assert.equal((await run())?.action, "checking-overlap");
+  data.now += 900000;
+  assert.equal((await run("observe"))?.action, "would-draft");
+  data.files = ["lib.ts"];
+  assert.equal((await run())?.action, "watching");
+  data.branches = [];
+  assert.equal((await run())?.action, "needs-owner");
+  assert.equal(data.writes, 0);
+  db.close();
+});
+test("broken ownership reads back off, stop prevents work and unrelated commits do not hold", async () => {
+  const { db, data, run } = collision();
+  data.pulls = [];
+  data.broken = true;
+  assert.equal((await run())?.action, "ownership-unavailable");
+  data.broken = false;
+  assert.equal((await run("enforce", true))?.action, "ownership-unavailable");
+  data.rule.stop = true;
+  assert.equal((await run())?.action, "stopped");
+  data.rule.stop = false;
+  data.branches = [{ name: "fix/qa12", commit: { sha: "c".repeat(40) } }];
+  assert.equal((await run("observe"))?.action, "would-draft");
+  assert.equal(data.writes, 0);
+  assert.equal((await run())?.action, "published");
+  db.close();
+});
+test("an unexpected push after branch creation suspends publication even for the same account", async () => {
+  const db = new DatabaseSync(":memory:");
+  const branches: { name: string; commit: { sha: string } }[] = [];
+  const request = fake(item, true, (url) => (url.includes("/branches?") ? branches : []));
+  const run = () =>
+    reconcile(settings, db, {
+      env,
+      request,
+      current: () => true,
+      publish: async (options) => {
+        options.recordCommit?.(head);
+        branches.push({ name: `hexybot/draft-${options.taskId}`, commit: { sha: head } });
+        await options.authorize();
+        if (branches[0]) branches[0].commit.sha = "c".repeat(40);
+        await options.authorize();
+        return { url: "bad", tree: head };
+      },
+    });
+  assert.equal((await run())[0]?.reason, "draft-changed");
+  assert.equal((await run())[0]?.handoff, undefined);
+  db.close();
+});
+test("an assigned ticket stays held on release without starving the next ticket", async () => {
+  const db = new DatabaseSync(":memory:");
+  const first = { ...item, assignee: "other" as string | null };
+  const githubRead = fake(item);
+  const request: typeof fetch = async (input, init) =>
+    String(input) === config.endpoint
+      ? Response.json({
+          tenant: config.tenant,
+          project: config.project,
+          complete: true,
+          items: [first, { ...item, id: "qa2" }],
+        })
+      : githubRead(input, init);
+  const run = () =>
+    reconcile(settings, db, {
+      env,
+      request,
+      current: () => true,
+      publish: async () => ({ url: "ok", tree: head }),
+    });
+  assert.deepEqual(
+    (await run()).map((x) => x.action),
+    ["watching", "published"],
+  );
+  first.assignee = null;
+  assert.equal((await run())[0]?.action, "needs-owner");
+  db.close();
+});
+
+test("an ignored trigger revokes the grace decision and a new trigger waits again", async () => {
+  const db = new DatabaseSync(":memory:");
+  const row = { ...item };
+  let now = 1000;
+  const run = () =>
+    reconcile({ ...settings, coordination: {} }, db, {
+      request: fake(row),
+      env,
+      now: () => now,
+      current: () => true,
+      publish: async () => ({ url: "ok", tree: head }),
+    });
+  assert.equal((await run())[0]?.action, "waiting-grace");
+  row.labels = ["bot", "skip"];
+  assert.deepEqual(await run(), []);
+  now += 900000;
+  row.labels = ["bot"];
+  assert.equal((await run())[0]?.action, "waiting-grace");
+  assert.equal(db.prepare("SELECT * FROM source_jobs").all().length, 0);
+  db.close();
+});
+test("independent tenants and racing scans do not share grants or duplicate publication", async () => {
+  const db = new DatabaseSync(":memory:");
+  let writes = 0;
+  const run = (tenant: string, claim?: string) =>
+    reconcile(
+      {
+        ...settings,
+        trackers: { qa: { ...config, tenant } },
+        coordination: { graceMinutes: 0, tickets: { qa: { qa1: { claim } } } },
+      },
+      db,
+      {
+        request: async (input, init) =>
+          String(input) === config.endpoint
+            ? Response.json({ tenant, project: config.project, complete: true, items: [item] })
+            : fake(item)(input, init),
+        env,
+        current: () => true,
+        publish: async (options) => {
+          await options.authorize();
+          writes++;
+          return { url: "ok", tree: head };
+        },
+      },
+    );
+  assert.equal((await run("one", "agent"))[0]?.action, "watching");
+  await Promise.all([run("two"), run("two")]);
+  assert.equal(writes, 1);
+  assert.equal((await run("one"))[0]?.action, "needs-owner");
+  assert.equal(db.prepare("SELECT * FROM ownership").all().length, 2);
+  db.close();
+});
+test("lost publication responses reconcile the recorded head and hold on a later push", async () => {
+  const db = new DatabaseSync(":memory:");
+  const branches: { name: string; commit: { sha: string } }[] = [];
+  let now = 1000,
+    attempts = 0;
+  const request = fake(item, true, (url) => (url.includes("/branches?") ? branches : []));
+  const run = () =>
+    reconcile(settings, db, {
+      env,
+      request,
+      now: () => now,
+      current: () => true,
+      publish: async (options) => {
+        attempts++;
+        if (!branches.length) {
+          options.recordCommit?.(head);
+          branches.push({ name: `hexybot/draft-${options.taskId}`, commit: { sha: head } });
+          throw new Error("lost response");
+        }
+        await options.authorize();
+        return { url: "https://github.com/org/product/pull/1", tree: head };
+      },
+    });
+  assert.equal((await run())[0]?.action, "blocked");
+  now += 900000;
+  assert.equal((await run())[0]?.action, "published");
+  assert.ok(branches[0]);
+  branches[0].commit.sha = "c".repeat(40);
+  assert.equal((await run())[0]?.reason, "draft-changed");
+  assert.equal(attempts, 2);
+  db.close();
+});
+
+test("long generation aborts on takeover without waiting for a provider response", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const db = new DatabaseSync(":memory:");
+  const pulls: unknown[] = [];
+  const githubRead = fake(item, true, (url) => (url.includes("/pulls?") ? pulls : []));
+  let cancelled = false;
+  const request: typeof fetch = async (input, init) => {
+    if (!String(input).includes("api.commandcode.ai")) return githubRead(input, init);
+    const signal = init?.signal;
+    assert.ok(signal);
+    pulls.push({
+      number: 2,
+      state: "open",
+      head: { ref: "fix/qa1", repo: { id: 1 }, sha: head },
+      base: { ref: "main" },
+    });
+    const stopped = new Promise<Response>((_, reject) =>
+      signal.addEventListener("abort", () => {
+        cancelled = true;
+        reject(new Error("cancelled"));
+      }),
+    );
+    t.mock.timers.tick(30000);
+    return Promise.race([
+      stopped,
+      new Promise<Response>((_, reject) => setImmediate(() => reject(new Error("still waiting")))),
+    ]);
+  };
+  const result = await reconcile(settings, db, {
+    env,
+    request,
+    current: () => true,
+    publish: async (options) => {
+      await options.engine("synthetic", "{}", options.signal);
+      return { url: "bad", tree: head };
+    },
+  });
+  assert.equal(cancelled, true);
+  assert.equal(result[0]?.action, "watching");
+  db.close();
+});
+
+test("a direct fix during grace is verified on the current target before reserving a draft", async () => {
+  const db = new DatabaseSync(":memory:");
+  let now = 1000,
+    base = head;
+  const read = fake(item);
+  const request: typeof fetch = async (input, init) =>
+    String(input).endsWith("/commits/main") ? Response.json({ sha: base }) : read(input, init);
+  const run = () =>
+    reconcile(
+      { ...settings, coordination: {}, drafts: { qa: { ...scope, regression: ["probe"] } } },
+      db,
+      {
+        env,
+        request,
+        current: () => true,
+        now: () => now,
+        probe: async (options) => {
+          assert.equal(options.base, base);
+          return true;
+        },
+        publish: async () => {
+          throw new Error("unexpected draft");
+        },
+      },
+    );
+  assert.equal((await run())[0]?.action, "waiting-grace");
+  now += 900000;
+  base = "c".repeat(40);
+  assert.equal((await run())[0]?.action, "resolved");
+  assert.equal(db.prepare("SELECT * FROM source_budget").all().length, 0);
   db.close();
 });

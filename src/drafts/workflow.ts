@@ -26,6 +26,7 @@ import {
 export type Stage =
   "reviewing" | "baseline" | "generating" | "verifying" | "revising" | "publishing";
 export type Options = {
+  recordCommit?: (sha: string) => void;
   reviewers?: Engine[];
   progress?: (stage: Stage) => void;
   repo: string;
@@ -59,7 +60,14 @@ export type Options = {
 
 type Api = ReturnType<typeof github>;
 
-function github({ repo, token, gitWriteToken, signal, request = fetch, authorize }: Options) {
+function github({
+  repo,
+  token,
+  gitWriteToken,
+  signal,
+  request = fetch,
+  authorize,
+}: Pick<Options, "repo" | "token" | "gitWriteToken" | "signal" | "request" | "authorize">) {
   return async (path: string, body?: object, missing?: 404 | 422): Promise<unknown> => {
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
     deadline.throwIfAborted();
@@ -675,6 +683,7 @@ export async function runDraft(
     commit = await publishCommit(api, base, baseTree, tree, patch, marker);
     await requireFresh(api, target, base, primary);
     await authorize();
+    options.recordCommit?.(commit);
     options.checkpoint?.publishing();
     const created = await api("/git/refs", { ref: `refs/heads/${branch}`, sha: commit }, 422);
     if (!created) {
@@ -698,4 +707,37 @@ export async function runDraft(
   const body = `${marker}\n\nVerified tree \`${tree}\` against \`${base}\`.\n\n${summary}\n\n${before} Candidate passed the configured check.${options.regression ? " Regression probe passed." : ""}\n\nReview the diff and required CI before merging.`;
   const url = await publishPull(api, repo, branch, target, commit, marker, base, primary, body);
   return { url, tree };
+}
+
+// Read only the pinned default tree. No model, patch or write credentials.
+export async function targetPasses(
+  options: Pick<Options, "repo" | "token" | "request" | "signal" | "authorize" | "image" | "base">,
+  probe: string[],
+  verify: Verify,
+) {
+  requireValue(
+    /^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$/.test(options.image) &&
+      probe.length > 0 &&
+      probe.length <= 32 &&
+      probe.every(
+        (arg) =>
+          typeof arg === "string" && arg.length > 0 && arg.length <= 1024 && !arg.includes("\0"),
+      ),
+  );
+  const api = github(options);
+  const files = await loadTree(api, await commitTree(api, options.base));
+  await readFiles(api, files);
+  const dir = await mkdtemp(join(await realpath(tmpdir()), "hexybot-target-"));
+  try {
+    const root = join(dir, "target");
+    await materialize(root, files.values());
+    await options.authorize();
+    await verify(root, options.image, probe, options.signal);
+    return true;
+  } catch (error) {
+    if (error instanceof RegressionObserved) return false;
+    throw error;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
