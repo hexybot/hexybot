@@ -33,11 +33,12 @@ export function tracker(
     ? "https://api.linear.app/graphql"
     : https(c.endpoint).href.replace(/\/$/, "");
   const key = secret(env, c.tokenEnv);
-  async function call(path: string, body?: object, write = false) {
+  async function call(path: string, body?: object, write = false, receipt?: string) {
     const token = write ? secret(env, c.writeEnv) : key;
     const response = await send(request, base + path, {
       method: body ? "POST" : "GET",
       headers: {
+        ...(receipt ? { "Idempotency-Key": receipt } : {}),
         authorization: linear && !c.oauth ? token : `Bearer ${token}`,
         "content-type": "application/json",
       },
@@ -101,7 +102,10 @@ export function tracker(
           linear && row.identifier !== undefined
             ? id(row.identifier)
             : plan
-              ? id(c.tenant + "-" + issue)
+              ? id(
+                  row.identifier ??
+                    (positiveId(row.sequenceNumber) ? `${c.tenant}-${row.sequenceNumber}` : issue),
+                )
               : issue,
         publicApproved: !!c.publicLabel && labels.includes(c.publicLabel),
         priority: 3,
@@ -116,55 +120,64 @@ export function tracker(
   async function list() {
     const tasks: Task[] = [];
     if (linear) {
-      const query = `query Ready($team:ID!, $project:ID!, $state:ID!) {
+      const query = `query Ready($team:ID!, $project:ID!, $state:ID!, $after:String) {
  organization { id }
- issues(first:50,filter:{team:{id:{eq:$team}},project:{id:{eq:$project}},state:{id:{eq:$state}}}) {
- pageInfo { hasNextPage } nodes { id identifier title description updatedAt archivedAt trashed
+ issues(first:50,after:$after,filter:{team:{id:{eq:$team}},project:{id:{eq:$project}},state:{id:{eq:$state}}}) {
+ pageInfo { hasNextPage endCursor } nodes { id identifier title description updatedAt archivedAt trashed
  team { id visibility } project { id } state { id type } assignee { id } delegate { id }
  labels(first:50) { nodes { id } pageInfo { hasNextPage } } } } }`;
-      const data = record(
-        await call("", {
-          query,
-          variables: { team: id(c.scope), project: c.project, state: c.state },
-        }),
-      );
-      const page = record(data.issues);
-      ok(record(page.pageInfo).hasNextPage === false && Array.isArray(page.nodes));
-      for (const raw of page.nodes) {
-        const row = record(raw),
-          team = record(row.team),
-          labels = record(row.labels),
-          state = record(row.state);
-        ok(
-          team.id === c.scope &&
-            (c.teamVisibility === undefined ||
-              c.teamVisibility === "private" ||
-              c.teamVisibility === "public") &&
-            team.visibility === (c.teamVisibility ?? "private") &&
-            record(row.project).id === c.project &&
-            record(labels.pageInfo).hasNextPage === false &&
-            Array.isArray(labels.nodes),
+      let after: string | null = null;
+      const seen = new Set<string>();
+      for (;;) {
+        const data = record(
+          await call("", {
+            query,
+            variables: { after, team: id(c.scope), project: c.project, state: c.state },
+          }),
         );
-        if (
-          row.archivedAt !== null ||
-          !(row.trashed === false || row.trashed === null) ||
-          !["unstarted", "started", "triage", "backlog"].includes(string(state.type))
-        )
-          continue;
-        tasks.push(
-          ...task(
-            row,
-            id(state.id),
-            labels.nodes.map((x) => id(record(x).id)),
-            row.assignee === null ? null : record(row.assignee).id,
-            row.delegate === null ? null : record(row.delegate).id,
-          ),
-        );
+        const page = record(data.issues);
+        ok(Array.isArray(page.nodes) && page.nodes.length <= 50);
+        for (const raw of page.nodes) {
+          const row = record(raw),
+            team = record(row.team),
+            labels = record(row.labels),
+            state = record(row.state);
+          ok(
+            team.id === c.scope &&
+              (c.teamVisibility === undefined ||
+                c.teamVisibility === "private" ||
+                c.teamVisibility === "public") &&
+              team.visibility === (c.teamVisibility ?? "private") &&
+              record(row.project).id === c.project &&
+              record(labels.pageInfo).hasNextPage === false &&
+              Array.isArray(labels.nodes),
+          );
+          if (
+            row.archivedAt !== null ||
+            !(row.trashed === false || row.trashed === null) ||
+            !["unstarted", "started", "triage", "backlog"].includes(string(state.type))
+          )
+            continue;
+          tasks.push(
+            ...task(
+              row,
+              id(state.id),
+              labels.nodes.map((x) => id(record(x).id)),
+              row.assignee === null ? null : record(row.assignee).id,
+              row.delegate === null ? null : record(row.delegate).id,
+            ),
+          );
+        }
+        const info = record(page.pageInfo);
+        if (info.hasNextPage === false) break;
+        after = string(info.endCursor);
+        ok(info.hasNextPage === true && seen.size < 9 && !seen.has(after));
+        seen.add(after);
       }
     } else if (plan) {
       ok(/^\d+$/.test(c.project) && /^\d+$/.test(c.state));
-      const rows = await call(`/projects/${c.tenant}/issues?columnId=${c.state}&limit=51`);
-      ok(Array.isArray(rows) && rows.length <= 50);
+      const rows = await call(`/projects/${c.tenant}/issues?columnId=${c.state}&limit=251`);
+      ok(Array.isArray(rows) && rows.length <= 250);
       for (const hit of rows) {
         const number = record(hit).id;
         ok(positiveId(number));
@@ -207,14 +220,16 @@ export function tracker(
   async function report(issue: string, body: string) {
     if (!c.writeEnv) return;
     id(issue);
+    const h = digest([name, c.tenant, c.project, issue, body]);
+    const receipt = `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
     if (linear) {
       const data = record(
         await call(
           "",
           {
             query:
-              "mutation Report($issue:String!, $body:String!) { commentCreate(input:{issueId:$issue,body:$body}) { success } }",
-            variables: { issue, body },
+              "mutation Report($issue:String!, $body:String!, $receipt:String!) { commentCreate(input:{id:$receipt,issueId:$issue,body:$body}) { success } }",
+            variables: { issue, body, receipt },
           },
           true,
         ),
@@ -225,6 +240,7 @@ export function tracker(
         plan ? `/issues/${issue}/comments` : "/status",
         { body, ...(plan ? {} : { issue }) },
         true,
+        receipt,
       );
   }
   return { list, report };

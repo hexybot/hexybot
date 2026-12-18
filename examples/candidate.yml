@@ -1,0 +1,25 @@
+name: Candidate checks
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      CANDIDATE: ${{ inputs.candidate_sha }}
+    steps:
+      - name: Require a full commit hash
+        run: '[[ "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+      - name: HexyBot verified ${{ inputs.candidate_sha }} attempt ${{ github.run_attempt }}
+        run: test "$(git rev-parse HEAD)" = "$CANDIDATE"
+      # Replace with the reviewed suite for this disposable runner.
+      - run: node --test

@@ -9,8 +9,37 @@ export function github(c: Repository, token: string, request: typeof fetch) {
   const api = new Rest(token, request);
   async function get(path: string) {
     const page = await api.json(root + path);
-    ok(!page.next);
-    return page.data;
+    if (!page.next) return page.data;
+    const field =
+      path.startsWith("/actions/runs?") || path.includes("/runs?")
+        ? "workflow_runs"
+        : path.includes("/check-runs?")
+          ? "check_runs"
+          : path.includes("/jobs?")
+            ? "jobs"
+            : undefined;
+    const rows = (data: unknown) => {
+      const items = field ? object(data)[field] : data;
+      ok(Array.isArray(items));
+      return items;
+    };
+    const items = [...rows(page.data)];
+    const seen = new Set<string>();
+    let current = page;
+    for (let n = 2; current.next; n++) {
+      ok(n <= 10 && path.includes("?"));
+      const cursor = current.cursor;
+      if (cursor) {
+        ok(!seen.has(cursor));
+        seen.add(cursor);
+      } else ok(!path.includes("secret-scanning/") && !path.includes("dependabot/alerts"));
+      current = await api.json(
+        root + path + (cursor ? `&after=${encodeURIComponent(cursor)}` : `&page=${n}`),
+      );
+      items.push(...rows(current.data));
+      ok(items.length <= 1000);
+    }
+    return field ? { ...object(page.data), [field]: items } : items;
   }
   async function identity() {
     const repo = object(await get(""));
@@ -46,22 +75,27 @@ export function github(c: Repository, token: string, request: typeof fetch) {
     );
     if (!failures.length) return [];
     const open = await pulls();
-    if (
-      open.some(
-        (p) => object(p.base).ref === branch && Date.parse(String(p.updated_at)) > now - 7200000,
+    return failures
+      .filter(
+        () =>
+          !open.some(
+            (p) =>
+              object(p.base).ref === branch &&
+              p.head &&
+              object(p.head).sha === head &&
+              Date.parse(String(p.updated_at)) > now - 7200000,
+          ),
       )
-    )
-      return [];
-    return failures.map(
-      (r): Task => ({
-        source: "ci",
-        id: String(r.workflow_id),
-        revision: digest([r.id, r.run_attempt, r.updated_at, head]),
-        priority: 2,
-        action: "repair",
-        goal: `Reproduce and fix failed workflow ${r.workflow_id} on this revision. Preserve all checks, tests and security controls.`,
-      }),
-    );
+      .map(
+        (r): Task => ({
+          source: "ci",
+          id: String(r.workflow_id),
+          revision: digest([r.id, r.run_attempt, r.updated_at, head]),
+          priority: 2,
+          action: "repair",
+          goal: `Reproduce and fix failed workflow ${r.workflow_id} on this revision. Preserve all checks, tests and security controls.`,
+        }),
+      );
   }
   async function updates(now: number, owners?: number[], hours = 12) {
     if (owners)

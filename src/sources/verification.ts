@@ -45,9 +45,11 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
   const { db, repo, api, pr, tree, env, request, authorize } = ctx;
   ok(positiveId(pr) && /^[a-f0-9]{40}$/.test(tree));
   const path = `/pulls/${pr}`;
-  async function current() {
-    const pull = object(await api.get(path)),
-      head = object(pull.head);
+  const initial = object(await api.get(path));
+  if (initial.state === "closed") return initial.merged === true ? "merged" : "closed";
+  async function current(input?: Record<string, unknown>) {
+    const pull = input ?? object(await api.get(path));
+    const head = object(pull.head);
     ok(
       pull.state === "open" &&
         object(head.repo).id === repo.repoId &&
@@ -58,7 +60,7 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
     ok(object(commit.tree).sha === tree);
     return { sha: head.sha, base: object(pull.base).sha, count: pull.changed_files };
   }
-  const snapshot = await current();
+  const snapshot = await current(initial);
   const files = await api.get(`${path}/files?per_page=100`);
   ok(Array.isArray(files) && files.length === snapshot.count);
   const selected = choose(suites, files.map(object));
@@ -151,7 +153,17 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
           matches.length === 1 &&
           matches[0].conclusion === "success" &&
           matches[0].run_id === run.id &&
-          matches[0].head_sha === run.head_sha
+          matches[0].head_sha === run.head_sha &&
+          (!suite.dispatch ||
+            (positiveId(run.run_attempt) &&
+              matches[0].run_attempt === run.run_attempt &&
+              Array.isArray(matches[0].steps) &&
+              matches[0].steps.some(
+                (step: unknown) =>
+                  object(step).name ===
+                    `HexyBot verified ${snapshot.sha} attempt ${run.run_attempt}` &&
+                  object(step).conclusion === "success",
+              )))
         );
       })
         ? "passed"

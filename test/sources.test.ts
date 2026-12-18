@@ -177,6 +177,7 @@ test("native Plan checks project, unshared ticket and eligible state", async () 
     ...item,
     id: 5,
     projectId: 42,
+    sequenceNumber: 13,
     columnId: 7,
     archivedAt: null,
     shareToken: null as string | null,
@@ -191,6 +192,7 @@ test("native Plan checks project, unshared ticket and eligible state", async () 
     fake(item, true, (url) => (url.endsWith("/issues/5") ? row : [{ id: 5 }])),
   );
   assert.equal((await plan.list())[0]?.id, "5");
+  assert.equal((await plan.list())[0]?.identifier, "APP-13");
   row.shareToken = "public";
   assert.deepEqual(await plan.list(), []);
   row.projectId = 9;
@@ -256,7 +258,7 @@ test("only signed fresh Plan wakeups pass", () => {
   assert.throws(() => wake("itsaplan", body, headers, secrets, now + 61000));
   assert.throws(() => wake("itsaplan", Buffer.from("[]"), headers, secrets, now));
 });
-test("CI suppresses recent activity and runs a red-to-green check", async () => {
+test("CI ignores unrelated activity and runs a red-to-green check", async () => {
   const now = Date.now();
   let active = true;
   const request = fake(item, true, (url) =>
@@ -281,7 +283,7 @@ test("CI suppresses recent activity and runs a red-to-green check", async () => 
         ? [{ base: { ref: "main" }, updated_at: new Date(now).toISOString() }]
         : [],
   );
-  assert.deepEqual(await github(repo, "read", request).ci(12, now), []);
+  assert.equal((await github(repo, "read", request).ci(12, now)).length, 1);
   active = false;
   const db = new DatabaseSync(":memory:");
   const result = await reconcile({ ...repo, maintenance: ["ci"], drafts: { ci: scope } }, db, {
@@ -424,6 +426,12 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
   assert.ok(suites[0]);
   const manual = [{ ...suites[0], dispatch: { inputs: {} } }];
   assert.equal(await verifyPull(manual, ctx), "waiting");
+  assert.equal(await verifyPull(manual, ctx), "failed");
+  Object.assign(run, { run_attempt: 2 });
+  Object.assign(job, {
+    run_attempt: 2,
+    steps: [{ name: `HexyBot verified ${head} attempt 2`, conclusion: "success" }],
+  });
   assert.equal(await verifyPull(manual, ctx), "passed");
   assert.equal(calls, 1);
   db.close();
@@ -813,4 +821,133 @@ test("a direct fix during grace is verified on the current target before reservi
   assert.equal((await run())[0]?.action, "resolved");
   assert.equal(db.prepare("SELECT * FROM source_budget").all().length, 0);
   db.close();
+});
+
+test("observe mode blocks maintenance effects and follows published verification after recovery", async () => {
+  const db = new DatabaseSync(":memory:");
+  let failed = true,
+    writes = 0,
+    done = false;
+  const request = fake(item, true, (url) => {
+    if (url.includes("actions/runs?"))
+      return {
+        workflow_runs: failed
+          ? [
+              {
+                id: 5,
+                workflow_id: 4,
+                head_repository: { id: 1 },
+                head_branch: "main",
+                head_sha: head,
+                run_number: 3,
+                event: "push",
+                status: "completed",
+                conclusion: "failure",
+                updated_at: "2024-01-01",
+              },
+            ]
+          : [],
+      };
+    if (url.endsWith("/pulls/8"))
+      return {
+        state: "open",
+        head: { repo: { id: 1 }, sha: head },
+        base: { sha: head },
+        changed_files: 1,
+      };
+    if (url.includes("/git/commits/")) return { tree: { sha: head } };
+    if (url.includes("/files?")) return [{ filename: "ios/app" }];
+    if (url.includes("/runs?"))
+      return {
+        workflow_runs: done
+          ? [
+              {
+                event: "pull_request",
+                id: 9,
+                workflow_id: 5,
+                head_sha: head,
+                pull_requests: [{ number: 8, base: { sha: head } }],
+                repository: { id: 1 },
+                status: "completed",
+                conclusion: "success",
+              },
+            ]
+          : [],
+      };
+    if (url.includes("/jobs?"))
+      return { jobs: [{ name: "device", run_id: 9, head_sha: head, conclusion: "success" }] };
+  });
+  const run = (mode: "observe" | "enforce") =>
+    reconcile(
+      {
+        ...repo,
+        coordination: { mode },
+        maintenance: ["ci"],
+        drafts: { ci: scope },
+        verification: suites,
+      },
+      db,
+      {
+        env,
+        request,
+        current: () => true,
+        publish: async () => {
+          writes++;
+          return { tree: head, url: "https://github.com/org/product/pull/8" };
+        },
+      },
+    );
+  await run("observe");
+  assert.equal(writes, 0);
+  assert.equal((await run("enforce")).at(-1)?.action, "verification-waiting");
+  failed = false;
+  done = true;
+  assert.equal((await run("enforce")).at(-1)?.action, "verification-passed");
+  assert.equal(writes, 1);
+  db.close();
+});
+
+test("private QA delivery retries with a stable idempotency key without publishing again", async () => {
+  const db = new DatabaseSync(":memory:");
+  let writes = 0;
+  const keys: string[] = [];
+  const request = fake(item, true, (url, init) => {
+    if (url.endsWith("/status")) {
+      keys.push(new Headers(init?.headers).get("idempotency-key") ?? "");
+      if (keys.length === 1) throw new Error("timeout");
+      return {};
+    }
+  });
+  const run = () =>
+    reconcile({ ...settings, trackers: { qa: { ...config, writeEnv: "READ" } } }, db, {
+      request,
+      env,
+      current: () => true,
+      publish: async () => {
+        writes++;
+        return { url: "https://github.com/org/product/pull/9", tree: head };
+      },
+    });
+  await run();
+  await run();
+  await run();
+  assert.equal(keys.length, 2);
+  assert.ok(keys[0] && keys[0] === keys[1]);
+  assert.equal(writes, 1);
+  db.close();
+});
+
+test("secret paging keeps the trusted endpoint and hides every value", async () => {
+  const api = github(repo, "read", async (input) => {
+    const url = new URL(String(input));
+    assert.equal(url.origin, "https://api.github.com");
+    assert.equal(url.searchParams.get("hide_secret"), "true");
+    const more = !url.searchParams.has("after");
+    return Response.json([{ number: more ? 1 : 2, state: "open", secret: "never expose" }], {
+      headers: more ? { link: '<https://untrusted.test/?after=abc>; rel="next"' } : {},
+    });
+  });
+  const list = await api.alerts("secrets");
+  assert.equal(list.length, 2);
+  assert.doesNotMatch(JSON.stringify(list), /never expose/);
 });

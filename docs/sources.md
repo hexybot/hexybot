@@ -126,7 +126,8 @@ pilot because observation mode applies only to tracker drafts.
 ```
 
 Observation records decisions locally, including `would-draft`, and skips
-tracker drafting, sandbox probes, workflow dispatch and notifications.
+all drafting, sandbox probes, workflow dispatch and notifications, including
+maintenance writes. Set top-level `paused` to true to skip provider reads too.
 Compare predicted holds with owner decisions before switching to `enforce`
 (the default). Grace accepts 0–1440 minutes and idle time accepts 1–720 hours.
 The 15-minute poll cadence still applies. Signed wakeups and manual runs
@@ -152,7 +153,7 @@ without discarding holds. Keep source names and installation databases stable.
   stops tracking. Removing only the trigger can leave other eligibility
   rules active. Retagging cannot clear a confirmed hold.
 - Missing or truncated reads block drafting. The scheduled worker backs off
-  up to a day. Keep branch and open PR lists within 100 each, tracked PRs
+  up to a day. Keep branch and open PR lists within 1,000 each, tracked PRs
   within 20 per ticket and branch comparisons below 300 files. Unexpected
   changes to a bot branch require manual inspection. This includes existing
   branches without a recorded commit on upgrade. Never delete the database
@@ -190,7 +191,7 @@ finish. Inspect the existing branch and PR before recovery.
 ## Maintenance
 
 - `ci` waits 12 hours by default after a failed default-branch push on the
-  current head. A newer run supersedes the failure. Recent PR activity delays
+  current head. A newer run supersedes the failure. Recent PR activity on the same head and base delays
   repair for two hours. This is an activity heuristic. Set `hours` to adjust
   the failure age. Optional `pullOwners` lists trusted numeric PR author IDs
   for same-repo non-draft PR checks. Use the `pullCi` draft scope for those.
@@ -206,8 +207,10 @@ finish. Inspect the existing branch and PR before recovery.
   escalation. Keep native alerts on. Owners verify rotation and revocation.
   This worker never dismisses alerts, rotates credentials or merges PRs.
 
-Treat incomplete feeds as unavailable. Each GitHub list must fit one page
-of 100, each tracker list at most 50, and each connector response 256 KiB.
+Treat incomplete feeds as unavailable. GitHub lists allow ten pages of 100.
+Linear allows ten pages of 50 per binding, with at most 50 labels per issue.
+Plan allows 250 issues in a column and QA feeds allow 50 items. Keep tracker
+responses within 256 KiB.
 One unavailable feed does not authorize fallback to another.
 
 ## Route verification to different machines
@@ -246,9 +249,20 @@ jobs without production credentials. Use read-only permissions, disposable
 runners and disabled checkout credential persistence. Never dispatch a release
 or signing workflow. The worker pins the returned run ID and checks the
 default-branch revision. A lost response blocks retries pending investigation.
-A dispatch receipt alone cannot prove what the workflow tested.
+Each required dispatched job must include a successful step named exactly
+`HexyBot verified <candidate_sha> attempt <run_attempt>` on that attempt.
+See [the example](../examples/candidate.yml). Protect workflow edits and
+review the actual test command. A step name alone cannot prove test quality.
 
-Verification follows draft publication while the source stays eligible.
+Tracker verification requires continued eligibility. Maintenance verification
+continues after the original signal clears, until the PR closes or merges.
+Keep the same source, repository visibility, branch and verification policy.
+Use one persistent SQLite database per installation. Comment delivery is
+acknowledged after success. Linear and QA retries reuse a stable receipt.
+For Plan, reconcile ambiguous writes manually before retrying. Investigate
+`report-pending` or `report-blocked` before clearing any local state.
+
+Verification follows draft publication.
 It gates the QA comment. Configure GitHub required checks separately to
 enforce merge protection. Without verification rules the local sandbox
 result alone permits the QA comment. Live device execution, automated

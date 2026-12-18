@@ -22,6 +22,7 @@ type Scope = {
   regression?: string[];
 };
 export type Policy = Repository & {
+  paused?: boolean;
   coordination?: Coordination;
   verification?: Suite[];
   trackers?: Record<string, Tracker>;
@@ -87,6 +88,7 @@ export async function reconcile(
     now = Date.now,
   }: Options,
 ) {
+  if (c.paused === true) return [{ source: "worker", action: "paused" }];
   const coordination = c.coordination ?? {};
   setup(db, coordination);
   const namespace = (source: string) => {
@@ -144,7 +146,9 @@ export async function reconcile(
   }
   if (c.pullOwners)
     feeds.set("pullCi", { list: () => api.updates(now(), c.pullOwners, c.hours ?? 12) });
-  db.exec(`CREATE TABLE IF NOT EXISTS published_trees(key TEXT PRIMARY KEY, tree TEXT, revision TEXT, reported INTEGER DEFAULT 0);
+  db.exec(`CREATE TABLE IF NOT EXISTS maintenance_watch(key TEXT PRIMARY KEY,repo INTEGER,source TEXT,issue TEXT,policy TEXT);
+ CREATE TABLE IF NOT EXISTS deliveries(key TEXT PRIMARY KEY,tries INTEGER,until_ms INTEGER);
+ CREATE TABLE IF NOT EXISTS published_trees(key TEXT PRIMARY KEY, tree TEXT, revision TEXT, reported INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS source_jobs (
  key TEXT PRIMARY KEY, attempts INTEGER DEFAULT 0, state TEXT, until_ms INTEGER, url TEXT);
  CREATE TABLE IF NOT EXISTS source_budget (repo INTEGER, day INTEGER, count INTEGER, PRIMARY KEY(repo,day));`);
@@ -161,6 +165,32 @@ export async function reconcile(
       summary.push({ source, action: "unavailable-or-incomplete" });
     }
   }
+  // A repair can remove its own discovery signal. Continue watching the
+  // published tree independently, without storing a ticket body or model input.
+  const watchPolicy = (name: string) =>
+    digest([c.repo, c.repoId, repo.branch, repo.private, c.verification, c.drafts?.[name]]);
+  const observed = new Set(tasks.map(taskKey));
+  const watches = new Set<string>();
+  if (c.verification)
+    for (const row of db
+      .prepare(
+        `SELECT w.*,t.revision FROM maintenance_watch w JOIN published_trees t ON w.key=t.key WHERE repo=?`,
+      )
+      .all(c.repoId)) {
+      const source = String(row.source);
+      if (!reserved.includes(source) || !feeds.has(source) || row.policy !== watchPolicy(source))
+        continue;
+      const task = {
+        source,
+        id: String(row.issue),
+        revision: String(row.revision),
+        priority: 5,
+        action: "watch",
+      };
+      ok(taskKey(task) === row.key);
+      watches.add(row.key);
+      if (!observed.has(row.key)) tasks.push(task);
+    }
   let ran = false;
   for (const task of tasks.sort((a, b) => a.priority - b.priority)) {
     const { source, id: issue, action, goal } = task;
@@ -256,9 +286,45 @@ export async function reconcile(
         continue;
       }
     }
+    if (coordination.mode === "observe") {
+      summary.push({ ...item, action: "observation-only" });
+      continue;
+    }
     if (external && previous?.state === "published" && !owner) {
       summary.push({ ...item, action: "verification-blocked" });
       continue;
+    }
+    async function deliver(url: string, verified: boolean) {
+      if (!binding?.writeEnv || !feed?.report) return;
+      const row = db.prepare("SELECT revision,reported FROM published_trees WHERE key=?").get(key);
+      if (row?.reported) return;
+      ok(row?.revision === task.revision);
+      await eligible();
+      await ownership();
+      const claimed = db
+        .prepare(
+          `INSERT INTO deliveries VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET tries=tries+1,until_ms=excluded.until_ms WHERE tries<? AND until_ms<=?`,
+        )
+        .run(key, now() + 60000, max, now());
+      if (!claimed.changes) {
+        summary.push({ ...item, action: "report-pending", url });
+        return;
+      }
+      try {
+        await feed.report(
+          issue,
+          verified
+            ? `Required checks passed. Ready for QA: ${url}`
+            : `Verified draft ready for QA: ${url}`,
+        );
+        db.prepare("UPDATE published_trees SET reported=1 WHERE key=?").run(key);
+      } catch {
+        db.prepare("UPDATE deliveries SET until_ms=? WHERE key=?").run(
+          binding.kind === "itsaplan" ? Number.MAX_SAFE_INTEGER : now(),
+          key,
+        );
+        summary.push({ ...item, action: "report-failed", url });
+      }
     }
     async function checkSuites(url: string) {
       ok(feed && c.verification && current());
@@ -271,6 +337,11 @@ export async function reconcile(
       );
       const authorize = async () => {
         await ownership();
+        if (!external && watches.has(key)) {
+          const fresh = await api.identity();
+          ok(current() && fresh.private === repo.private && fresh.branch === repo.branch);
+          return;
+        }
         ok(
           feed &&
             current() &&
@@ -289,14 +360,9 @@ export async function reconcile(
         authorize,
       });
       summary.push({ ...item, url, action: `verification-${result}` });
-      if (result === "passed" && binding?.writeEnv && feed.report && !row.reported) {
-        await authorize();
-        if (
-          db.prepare("UPDATE published_trees SET reported=1 WHERE key=? AND reported=0").run(key)
-            .changes
-        )
-          await feed.report(issue, `Required checks passed. Ready for QA: ${url}`);
-      }
+      if (result === "passed") await deliver(url, true);
+      if (result === "closed" || result === "merged")
+        db.prepare("DELETE FROM maintenance_watch WHERE key=?").run(key);
     }
     if (previous?.state === "published" || previous?.state === "notified") {
       if (c.verification && previous.url) {
@@ -307,6 +373,13 @@ export async function reconcile(
         }
         continue;
       }
+      if (previous.url && binding?.writeEnv) {
+        try {
+          await deliver(String(previous.url), false);
+        } catch {
+          summary.push({ ...item, action: "report-blocked" });
+        }
+      }
       summary.push({
         ...item,
         action: String(previous.state),
@@ -314,10 +387,7 @@ export async function reconcile(
       });
       continue;
     }
-    if (external && coordination.mode === "observe") {
-      summary.push({ ...item, action: "observation-only" });
-      continue;
-    }
+
     const restricted = !repo.private && (source === "dependencies" || source === "scanning");
     const notify = (!goal || restricted) && c.notifyEnv;
     if (
@@ -444,26 +514,39 @@ export async function reconcile(
         signal,
         authorize,
       });
-      finish("published", url);
-      summary.push({ ...item, action: "published", url });
-      if (c.verification) {
-        try {
-          db.prepare("INSERT INTO published_trees(key,tree,revision) VALUES(?,?,?)").run(
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        ok(finish("published", url).changes);
+        db.prepare("INSERT INTO published_trees(key,tree,revision) VALUES(?,?,?)").run(
+          key,
+          tree,
+          task.revision,
+        );
+        if (!external && c.verification) {
+          db.prepare("INSERT INTO maintenance_watch VALUES(?,?,?,?,?)").run(
             key,
-            tree,
-            task.revision,
+            c.repoId,
+            source,
+            issue,
+            watchPolicy(source),
           );
-          await checkSuites(url);
-        } catch {
-          summary.push({ ...item, ...(decision ?? { action: "verification-blocked" }), url });
+          watches.add(key);
         }
-      } else if (feed.report && binding?.writeEnv) {
-        try {
-          await authorize();
-          await feed.report(issue, `Verified draft ready for QA: ${url}`);
-        } catch {
-          summary.push({ ...item, ...(decision ?? { action: "report-failed" }), url });
-        }
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+      summary.push({ ...item, action: "published", url });
+      try {
+        if (c.verification) await checkSuites(url);
+        else await deliver(url, false);
+      } catch {
+        summary.push({
+          ...item,
+          ...(decision ?? { action: c.verification ? "verification-blocked" : "report-failed" }),
+          url,
+        });
       }
     } catch {
       finish("failed");

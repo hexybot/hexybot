@@ -207,8 +207,8 @@ export function guard(
       ok(
         Array.isArray(branches) &&
           Array.isArray(pulls) &&
-          branches.length <= 100 &&
-          pulls.length <= 100,
+          branches.length <= 1000 &&
+          pulls.length <= 1000,
       );
       const tracked = new Set(s.pulls);
       if (link?.pull !== undefined) {
