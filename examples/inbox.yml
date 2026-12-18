@@ -1,0 +1,25 @@
+name: HexyBot private alert inbox
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 5 * * *'
+permissions: {}
+jobs:
+  inbox:
+    if: github.ref_name == github.event.repository.default_branch && vars.HEXYBOT_INBOX == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: hexybot/hexybot
+          ref: f2877f73556ddd55db0b2a84a859a775ddc5205f
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+      - run: node scripts/inbox.ts
+        env:
+          HEXYBOT_ALERTS_TOKEN: ${{ secrets.HEXYBOT_ALERTS_TOKEN }}
