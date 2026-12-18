@@ -17,7 +17,11 @@
     "minutes": "node scripts/minutes.ts",
     "build": "node scripts/build.ts",
     "test:dist": "node scripts/test-dist.ts",
-    "hexybot": "node src/cli.ts"
+    "hexybot": "node src/cli.ts",
+    "test:eval": "node scripts/eval.ts",
+    "bench:context": "node scripts/bench-context.ts",
+    "test:sandbox": "node --test test/drafts.test.ts test/sandbox.test.ts",
+    "test:publish": "node --test test/drafts.test.ts test/automation.test.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",

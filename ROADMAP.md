@@ -1,21 +1,19 @@
 # HexyBot roadmap
 
-**Current focus** — Verify the [review preview](docs/review.md) on live, authorized provider accounts and a disposable private pull request. Each milestone ends in a demonstration someone outside the project can repeat. Dates follow working evidence.
+**Current focus** — Validate the review Action and [optional GitHub App](docs/gateway.md) in disposable installations. The CLI and App have offline implementation coverage. Live compatibility and production hardening are separate gates.
 
-| Stage                  | Deliverable                                                                      | Ready when                                                                                                      |
-| ---------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Foundation · available | Project checks, contribution forms, runner calculator and design specifications  | A clean clone passes the documented checks without credentials                                                  |
-| M0 · preview           | Offline staged-change preview                                                    | A developer can see included files, exclusions and budget with no model call or changes to Git state            |
-| M1 · preview           | Local review and pinned GitHub Action                                            | A fresh repo gets one accurate advisory comment from one authorized request                                     |
-| M2                     | Issue triage, code-owner decisions, review quality and maintenance reports       | The bot challenges weak proposals constructively, suppresses duplicate work and exposes incomplete coverage     |
-| M3                     | Verified drafts for issues, upstream improvements, dependencies and CI           | Every published patch matches a verified tree and current authorization. Replays do not create duplicate drafts |
-| M4                     | Additional ACP agents, optional App, multi-tracker intake and scoped cloud tools | Two installations with opposing policies can run concurrently and pause or resume independently                 |
+## What you can run
 
-## Next three changes
+- **M0 and M1** · [Staged review, Codex login, Command Code, OpenAI and the pinned Action](docs/review.md). One live Command Code smoke test correctly identified a seeded min/max inversion at line 1 in about five seconds. Codex refresh, OpenAI and the private PR pilot remain opt-in.
+- **M2** · [Issue triage and owner decisions](docs/gateway.md), [offline diagnostics, imports and path maps](docs/quality.md), [maintenance reports](docs/maintenance.md) and independent status delivery. The deterministic evaluator found all ten seeded cases and flagged none of five clean controls. These are fixture results. Inline GitHub annotations and symbol-level graph integration remain open.
+- **M3** · [Verified drafts](docs/drafts.md) for small repositories with passing baseline checks. Offline tests cover the publisher, replay and Docker command construction. Live container isolation, real permissions and failure recovery still need a pilot. Repair of an already failing baseline is outside the current verifier.
+- **M4** · [ACP](docs/acp.md), [manual tracker and MCP connections](docs/connectors.md), [GitHub App, SQLite queue and administration](docs/gateway.md). External agent certification, live tracker contracts, automatic tracker dispatch and production multi-tenant operations remain open.
 
-1. **Live verification.** Verify Codex login and refresh, a Command Code key and a separate OpenAI key using synthetic changes. Record redacted results and failures.
-2. **Pilot install.** Install the SHA-pinned workflow in a private pilot repository. Verify one paid request, one advisory comment and no publication after permission or revision changes.
-3. **Review quality.** Compare results on seeded regressions and clean patches. Measure missed findings, unsupported claims and cost before expanding automation.
+## Next verification gates
+
+1. Run the opt-in provider checks and a private Action pilot. Confirm one comment per authorized request and no publication after a revision or permission change.
+2. Exercise real Docker isolation and GitHub App draft publication on a disposable host. Test a crash at each external write, a 24-hour pause and two installations with opposing policies.
+3. Validate one real ACP agent, one tracker and one scoped diagnostic tool at a time. Measure provider cost and missed findings on a larger benchmark before broadening defaults.
 
 ## How work moves
 

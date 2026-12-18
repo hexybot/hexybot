@@ -1,0 +1,243 @@
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { digest } from "../core.ts";
+import { requireValue as ok } from "../github/rest.ts";
+import type { Policy } from "./policy.ts";
+
+export type Job = {
+  id: string;
+  kind: string;
+  payload: Record<string, unknown>;
+  status: string;
+  attempt: number;
+  lease: string;
+  revision: string;
+  until: number;
+  created: number;
+};
+export class Queue {
+  readonly db: DatabaseSync;
+  readonly p: Policy;
+  private readonly secret: string;
+  constructor(file: string, p: Policy, secret: string) {
+    ok(file !== ":memory:" && secret.length >= 32);
+    this.db = new DatabaseSync(file);
+    this.p = p;
+    this.secret = secret;
+    const version = Number(this.db.prepare("PRAGMA user_version").get()?.user_version);
+    if (version > 1) {
+      this.close();
+      throw new Error("Unsupported HexyBot database version.");
+    }
+    this.db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;
+  CREATE TABLE IF NOT EXISTS work(tenant TEXT, id TEXT, kind TEXT, revision TEXT, payload TEXT, status TEXT, attempt INTEGER, lease TEXT, until INTEGER, created INTEGER, PRIMARY KEY(tenant,id));
+  CREATE TABLE IF NOT EXISTS reservations(tenant TEXT, day TEXT, bucket TEXT, used INTEGER, PRIMARY KEY(tenant,day,bucket));
+  CREATE TABLE IF NOT EXISTS stops(tenant TEXT PRIMARY KEY);
+  CREATE INDEX IF NOT EXISTS ready ON work(tenant,revision,status,created);
+  PRAGMA user_version=1;`);
+  }
+  close() {
+    this.db.close();
+  }
+  private tx<T>(fn: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = fn();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  sign(id: string) {
+    return (
+      id +
+      "." +
+      createHmac("sha256", this.secret)
+        .update(JSON.stringify([this.p.tenant, this.p.revision, id]))
+        .digest("hex")
+        .slice(0, 32)
+    );
+  }
+  verify(ref: string) {
+    ok(/^[a-f0-9]{32}\.[a-f0-9]{32}$/.test(ref));
+    const id = ref.slice(0, 32);
+    ok(timingSafeEqual(Buffer.from(this.sign(id)), Buffer.from(ref)));
+    return id;
+  }
+  get(id: string): Job | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM work WHERE tenant=? AND id=?")
+      .get(this.p.tenant, id);
+    if (row) return { ...row, payload: JSON.parse(String(row.payload)) } as Job;
+  }
+  list(status?: string) {
+    return this.db
+      .prepare(
+        "SELECT id,kind,status,attempt,revision,created,until FROM work WHERE tenant=? AND (? IS NULL OR status=?) ORDER BY created DESC",
+      )
+      .all(this.p.tenant, status ?? null, status ?? null);
+  }
+  stopped() {
+    return (
+      !this.p.enabled || !!this.db.prepare("SELECT 1 FROM stops WHERE tenant=?").get(this.p.tenant)
+    );
+  }
+  stop() {
+    this.db.prepare("INSERT OR IGNORE INTO stops VALUES (?)").run(this.p.tenant);
+  }
+  start() {
+    this.db.prepare("DELETE FROM stops WHERE tenant=?").run(this.p.tenant);
+  }
+  private charge(bucket: string, max: number) {
+    const day = new Date().toISOString().slice(0, 10);
+    const r = this.db
+      .prepare(
+        "INSERT INTO reservations VALUES (?,?,?,1) ON CONFLICT(tenant,day,bucket) DO UPDATE SET used=used+1 WHERE used<?",
+      )
+      .run(this.p.tenant, day, bucket, max);
+    if (!r.changes) throw new Error("Daily limit exceeded.");
+  }
+  cost() {
+    return Number(
+      this.db
+        .prepare("SELECT used FROM reservations WHERE tenant=? AND day=? AND bucket='model'")
+        .get(this.p.tenant, new Date().toISOString().slice(0, 10))?.used ?? 0,
+    );
+  }
+  reserve(job: Job) {
+    this.tx(() => {
+      this.guard(job);
+      this.charge("model", this.p.maxCalls);
+    });
+  }
+  private insert(kind: string, payload: Record<string, unknown>, key: string, reporter?: number) {
+    // Different delivery or approval IDs may refer to the same requested patch.
+    const identity =
+      kind === "draft"
+        ? [
+            payload.number,
+            payload.version,
+            payload.base,
+            payload.answer,
+            payload.task,
+            payload.evidenceHash,
+          ]
+        : key;
+    const id = digest([this.p.tenant, this.p.revision, kind, identity]).slice(0, 32);
+    const data = JSON.stringify(payload);
+    ok(Buffer.byteLength(data) <= 65536);
+    const result = this.db
+      .prepare("INSERT OR IGNORE INTO work VALUES(?,?,?,?,?,'queued',0,'',0,?)")
+      .run(this.p.tenant, id, kind, this.p.revision, data, Date.now());
+    if (result.changes && reporter) this.charge(`reporter-${reporter}`, this.p.perReporter);
+    return id;
+  }
+  enqueue(kind: string, payload: Record<string, unknown>, key: string, reporter?: number) {
+    return this.tx(() => {
+      ok(!this.stopped());
+      return this.insert(kind, payload, key, reporter);
+    });
+  }
+  claim() {
+    return this.tx(() => {
+      if (this.stopped()) return;
+      const now = Date.now(),
+        tenant = this.p.tenant;
+      this.db
+        .prepare(
+          "UPDATE work SET status='failed',lease='' WHERE tenant=? AND status='running' AND until<=?",
+        )
+        .run(tenant, now);
+      const row = this.db
+        .prepare(
+          "SELECT id FROM work WHERE tenant=? AND revision=? AND status='queued' ORDER BY created,rowid LIMIT 1",
+        )
+        .get(tenant, this.p.revision);
+      if (!row) return;
+      const id = String(row.id);
+      this.db
+        .prepare(
+          "UPDATE work SET lease=?,until=?,status='running',attempt=attempt+1 WHERE tenant=? AND id=?",
+        )
+        .run(randomUUID(), now + 900000, tenant, id);
+      return this.get(id);
+    });
+  }
+  guard(job: Job) {
+    const active = this.get(job.id);
+    ok(
+      !this.stopped() &&
+        active?.status === "running" &&
+        active.lease === job.lease &&
+        active.revision === this.p.revision &&
+        active.until > Date.now(),
+    );
+  }
+  finish(
+    job: Job,
+    status: "waiting" | "done" | "failed" | "rejected",
+    payload: Record<string, unknown>,
+    effects: { kind: string; payload: Record<string, unknown>; key?: string }[] = [],
+  ) {
+    this.tx(() => {
+      this.guard(job);
+      ok(Buffer.byteLength(JSON.stringify(payload)) <= 65536);
+      this.db
+        .prepare("UPDATE work SET status=?,payload=?,until=0,lease='' WHERE tenant=? AND id=?")
+        .run(status, JSON.stringify(payload), this.p.tenant, job.id);
+      for (const effect of effects) this.insert(effect.kind, effect.payload, effect.key ?? job.id);
+    });
+  }
+  decide(
+    job: Job,
+    ref: string,
+    decision: "approve" | "reject" | "answer",
+    extra: Record<string, unknown>,
+  ) {
+    this.tx(() => {
+      this.guard(job);
+      const id = this.verify(ref);
+      const proposal = this.get(id);
+      ok(proposal?.status === "waiting" && proposal.revision === this.p.revision);
+      this.db
+        .prepare("UPDATE work SET status=? WHERE tenant=? AND id=?")
+        .run(decision === "reject" ? "rejected" : "done", this.p.tenant, id);
+      if (decision !== "reject")
+        this.insert(
+          decision === "approve" ? "draft" : "triage",
+          { ...proposal.payload, ...extra, proposal: id },
+          id,
+        );
+      this.db
+        .prepare("UPDATE work SET status='done',until=0,lease='' WHERE tenant=? AND id=?")
+        .run(this.p.tenant, job.id);
+    });
+  }
+  cancel(id: string) {
+    ok(
+      this.db
+        .prepare(
+          "UPDATE work SET status='cancelled',lease='',until=0 WHERE tenant=? AND id=? AND status IN ('waiting','queued','running','failed')",
+        )
+        .run(this.p.tenant, id).changes,
+    );
+  }
+  retry(id: string) {
+    ok(
+      this.db
+        .prepare(
+          "UPDATE work SET status='queued' WHERE tenant=? AND id=? AND revision=? AND status='failed' AND attempt<?",
+        )
+        .run(this.p.tenant, id, this.p.revision, this.p.maxAttempts).changes,
+    );
+  }
+  purge() {
+    this.tx(() => {
+      ok(this.stopped());
+      this.db.prepare("DELETE FROM work WHERE tenant=?").run(this.p.tenant);
+      this.db.prepare("DELETE FROM reservations WHERE tenant=?").run(this.p.tenant);
+    });
+  }
+}

@@ -1,0 +1,63 @@
+# Verified draft pull requests
+
+`draft(options)` in `src/drafts/index.ts` returns the GitHub pull request URL and
+the verified Git tree SHA. The caller supplies an approved goal and exact file
+allowlist, the repository, the current default-branch commit SHA, a stable hex
+task ID, an installation token, the existing review engine, a pinned verifier
+image, fixed check arguments, and an abort signal. An injected fetch function
+supports offline fixtures.
+
+The caller holds a durable lease for the repository and task, keeps task inputs
+and the ID stable on retry, and reserves the `hexybot/draft-*` branch namespace
+for this worker. The caller's `authorize()` callback rechecks the approved input
+decision, installation permissions, and kill switch before model generation,
+each sandbox run, and every GitHub write. The worker needs GitHub Contents and
+Pull requests write permissions. Keep tokens current across resumed runs.
+
+## Patch and verification
+
+The engine receives the approved goal and selected UTF-8 file contents with
+their preimage blob SHAs. Its JSON response can replace existing regular files
+only. The application checks paths, preimages, file modes, encodings and size
+limits. It rejects workflow and Git metadata edits, suspected credential paths
+and common credential markers in model inputs and edits. Approvals must exclude
+sensitive data and files that can weaken the fixed check. Pattern matching
+cannot identify every embedded secret.
+
+The worker reads GitHub trees and verifies blob and tree hashes. It supports up
+to 256 regular files, 512 tree entries, 256 KiB per blob, 4 MiB for the full tree,
+and eight approved targets up to 32 KiB each. The complete snapshot must fit
+these limits. Symlinks, submodules, unsafe paths, case collisions and truncated
+trees are rejected. The verifier sees tracked file bytes directly, without
+checkout filters, Git metadata, or fetched dependencies.
+
+Use a dedicated Linux Docker worker with a local daemon at
+`/var/run/docker.sock`. Preload the approved digest-pinned image with tools and
+any dependencies needed by the fixed check. Trusted images must have no
+implicit Docker volumes and must support running as UID and GID 65534. The
+worker runs the same argv against independent read-only baseline and candidate
+mounts, with networking disabled, temporary storage capped, and CPU, memory,
+process and time limits. Both runs must pass. Checks that require modifying the
+checkout, access to credentials or external services, or repair of a failing
+baseline are outside this verifier's contract. Exit status is the verification
+signal. Dispose of a runner if it loses Docker connectivity during cleanup.
+
+## Publication and replay
+
+After verification, GitHub receives only the changed blobs, the resulting tree,
+and a single-parent commit. The published tree SHA must match the locally
+verified one. The worker creates the task branch and opens a draft against the
+default branch. It never updates refs. A retry can reverify an existing task
+branch, finish an interrupted publication, or return the existing pull request,
+including one a maintainer has since closed or promoted. A conflicting branch
+or unrelated pull request fails closed. Use a new task ID for a new decision.
+
+The worker checks the default branch before generation and again during
+publication. GitHub provides separate read, ref creation and PR creation calls,
+so these checks are not atomic with an external ref update. Failed requests
+can leave unreferenced Git objects or a task branch awaiting retry. This module
+does not schedule work or persist leases, decisions or receipts.
+
+Run the offline fixtures with `node --test test/drafts.test.ts`. They inject a
+synthetic engine, GitHub API and verifier. A live Docker run and disposable
+GitHub installation remain deployment checks.

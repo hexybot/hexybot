@@ -1,0 +1,109 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { acpEngine } from "../src/connectors/acp.ts";
+
+async function fixture(body: string, run: (config: object) => Promise<void>) {
+  const dir = await mkdtemp(join(tmpdir(), "acp-test-"));
+  try {
+    const executable = join(dir, "agent");
+    const source = `#!${process.execPath}
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const rl = require("node:readline").createInterface({input: process.stdin});
+const send = (fields) => console.log(JSON.stringify({jsonrpc:"2.0", ...fields}));
+const result = (id, value) => send({id, result:value});
+const update = (text) => send({method:"session/update",params:{sessionId:"test",update:{
+  sessionUpdate:"agent_message_chunk",content:{type:"text",text}
+}}});
+let promptId;
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    assert.deepEqual(msg.params.clientCapabilities, {});
+    result(msg.id, {protocolVersion:1});
+    return;
+  }
+  if (msg.method === "session/new") {
+    assert.equal(msg.params.cwd, process.cwd());
+    assert.deepEqual(fs.readdirSync(process.cwd()), []);
+    assert.deepEqual(msg.params.mcpServers, []);
+    result(msg.id, {sessionId:"test"});
+    return;
+  }
+  ${body}
+});
+`;
+    await writeFile(executable, source, { mode: 0o700 });
+    await run({ executable, sha256: createHash("sha256").update(source).digest("hex") });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test("ACP streams the advisory reply and denies client tool requests", async () => {
+  await fixture(
+    `
+if (msg.method === "session/prompt") {
+  assert.equal(process.env.ACP_FIXTURE, "allowed");
+  assert.equal(process.env.HOST_SECRET, undefined);
+  assert.deepEqual(msg.params.prompt.map(({text}) => text), ["instructions", "diff"]);
+  promptId = msg.id;
+  send({id:10,method:"session/request_permission",params:{sessionId:"test",options:[]}});
+} else if (msg.id === 10) {
+  assert.deepEqual(msg.result, {outcome:{outcome:"cancelled"}});
+  send({id:11,method:"fs/read_text_file",params:{}});
+} else if (msg.id === 11) {
+  assert.equal(msg.error.code, -32601);
+  update('{"findings":');
+  update('[]}');
+  result(promptId, {stopReason:"end_turn"});
+}
+`,
+    async (config) => {
+      const engine = acpEngine(
+        { ...config, envAllowlist: ["ACP_FIXTURE"] },
+        {
+          ACP_FIXTURE: "allowed",
+          HOST_SECRET: "private",
+        },
+      );
+      assert.equal(
+        await engine("instructions", "diff", AbortSignal.timeout(5_000)),
+        '{"findings":[]}',
+      );
+    },
+  );
+});
+
+test("ACP rejects a digest mismatch before spawn", async () => {
+  await fixture("process.exit(1);", async (config) => {
+    const engine = acpEngine({ ...config, sha256: "0".repeat(64) }, {});
+    await assert.rejects(engine("", "", AbortSignal.timeout(5_000)), /digest/);
+  });
+});
+
+test("ACP rejects oversized replies", async () => {
+  await fixture(
+    'if (msg.method === "session/prompt") update("X".repeat(50_000));',
+    async (config) => {
+      await assert.rejects(acpEngine(config, {})("", "", AbortSignal.timeout(5_000)), /limit/);
+    },
+  );
+});
+
+test("ACP times out and honors caller cancellation", async () => {
+  await fixture("", async (config) => {
+    await assert.rejects(
+      acpEngine({ ...config, timeoutMs: 100 }, {})("", "", new AbortController().signal),
+      /timed out/,
+    );
+    const controller = new AbortController();
+    const pending = acpEngine(config, {})("", "", controller.signal);
+    setTimeout(() => controller.abort(), 100);
+    await assert.rejects(pending, /cancelled/);
+  });
+});

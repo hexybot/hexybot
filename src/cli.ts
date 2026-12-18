@@ -11,6 +11,13 @@ const help = `HexyBot · advisory review
   hexybot review --staged --dry-run [--json]
   hexybot review --staged --provider codex|command-code|openai [--model ID] [--json]
   hexybot login codex | logout codex
+  hexybot review --staged --acp PROFILE.json [--json]
+  hexybot analyze --staged [DIAGNOSTICS.json]
+  hexybot map SCOPE.json PATHS.json
+  hexybot inspect ci|dependencies|security|upstream-scan CONFIG.json
+  hexybot connect ticket|webhook|mcp CONFIG.json INPUT.json
+  hexybot gateway POLICY.json STATE.sqlite
+  hexybot admin config|status|cost|pending|cancel|retry|pause|resume|export|rollback|delete POLICY.json STATE.sqlite [ID]
   hexybot doctor
   hexybot init --github [--dry-run]
 Dry runs stay offline. Live reviews send selected patches to the named provider.`;
@@ -23,6 +30,7 @@ function options() {
     return parseArgs({
       allowPositionals: true,
       options: {
+        acp: { type: "string" },
         staged: { type: "boolean" },
         "dry-run": { type: "boolean" },
         json: { type: "boolean" },
@@ -59,6 +67,19 @@ async function main() {
     console.log(command === "login" ? "Codex account connected." : "Local Codex login removed.");
     return 0;
   }
+  if (["analyze", "map", "inspect", "connect", "gateway", "admin"].includes(command)) {
+    if (!only("staged")) return invalid();
+    try {
+      const result = await (await import("./commands.ts")).command(args, !!v.staged);
+      if (result !== undefined) console.log(JSON.stringify(result, null, 2));
+      return 0;
+    } catch {
+      console.error(
+        "HexyBot command failed. Check input, policy, credentials and state permissions.",
+      );
+      return 1;
+    }
+  }
   if (args.length !== 1) return invalid();
   if (command === "doctor" && only()) {
     console.log(
@@ -86,7 +107,8 @@ async function main() {
   if (command !== "review" || !v.staged || v.github) return invalid();
   const dry = v["dry-run"];
   const provider = v.provider;
-  if (!provider && (!dry || v.model)) return invalid();
+  if (v.acp !== undefined && (!v.acp || !only("staged", "acp", "json"))) return invalid();
+  if (!provider && !v.acp && (!dry || v.model)) return invalid();
   if (provider && !Object.hasOwn(defaults, provider)) return invalid();
   if (v.model !== undefined && !/^[\w][\w./:-]{0,127}$/.test(v.model)) return invalid();
   const model = v.model ?? (provider ? defaults[provider as keyof typeof defaults] : undefined);
@@ -116,8 +138,12 @@ async function main() {
     console.error("No eligible changes. Use --dry-run to inspect exclusions.");
     return 1;
   }
-  const engine =
-    provider === "codex"
+  const engine = v.acp
+    ? (await import("./connectors/acp.ts")).acpEngine(
+        (await import("./commands.ts")).load(v.acp),
+        process.env,
+      )
+    : provider === "codex"
       ? (await import("./codex.ts")).codex(model ?? defaults.codex)
       : chat(
           route(provider ?? "", model),
@@ -127,7 +153,13 @@ async function main() {
   const findings = await review(input, engine);
   console.log(
     v.json
-      ? JSON.stringify({ provider, model, findings, digest: input.digest, skipped: input.skipped })
+      ? JSON.stringify({
+          provider: v.acp ? "acp" : provider,
+          model,
+          findings,
+          digest: input.digest,
+          skipped: input.skipped,
+        })
       : renderComment(input, findings),
   );
   return 0;

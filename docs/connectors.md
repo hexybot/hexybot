@@ -1,0 +1,129 @@
+# Read-only connectors
+
+Run the connector with Node 24 after building HexyBot.
+
+```sh
+node dist/cli.js connect <operation> <config.json> <input.json>
+```
+
+Keep configuration under operator control. Select a configuration through an
+authenticated installation mapping before invoking the CLI. The input's
+`tenant` must match the configured tenant, but the input field itself carries
+no authorization. Use separate read-only credentials restricted to the intended
+workspace, board, project, or account. Configured credential fields hold
+environment variable names.
+
+HTTP requests forbid redirects and time out after five seconds per request,
+including response reads. Each response and webhook body is capped at 256 KiB.
+Errors omit provider bodies and request details. Returned strings redact exact
+and URI-encoded copies of the credentials used by the connector. Treat ticket
+text and diagnostic results as untrusted and potentially sensitive.
+
+## Ticket lookup
+
+Use operation `ticket` with input such as
+`{"tenant":"workspace-id","id":"ENG-42"}`. Success returns
+`{"id":"provider-id","title":"…","description":"…"}`.
+
+- Linear uses the organization ID as `tenant` and the team UUID as `scope`.
+  Set `tokenEnv` to the credential reference and `oauth: true` for a bearer
+  token. Look up an issue by UUID or identifier.
+- Trello uses the workspace ID as `tenant` and the full board ID as `scope`.
+  Set `keyEnv` and `tokenEnv` to the credential references. Look up a card by
+  card ID or short link.
+- It's a Plan uses deployment-defined organization and project IDs as
+  `tenant` and `scope`. Supply the HTTPS endpoint, bearer `tokenEnv`, and
+  field mapping.
+
+For an It's a Plan deployment, the configured endpoint is a collection URL.
+The connector appends the ticket ID as one path segment and expects a flat JSON
+object. A deployment that serves a different shape can expose this contract
+through a trusted read-only adapter. The five mapped fields must be distinct.
+IDs and title are strings. Description is a string or null.
+
+```json
+{
+  "provider": "itsaplan",
+  "tenant": "workspace-id",
+  "scope": "project-id",
+  "endpoint": "https://tickets.example.test/api/tickets",
+  "tokenEnv": "PLAN_READ_TOKEN",
+  "fields": {
+    "id": "ticketId",
+    "tenant": "organizationId",
+    "scope": "projectId",
+    "title": "summary",
+    "description": "details"
+  }
+}
+```
+
+## Webhook verification
+
+Use operation `webhook` with input containing `tenant`, `body` as the
+original UTF-8 request body string, and `signature` as the provider header
+value. Preserve whitespace and avoid reserializing the payload before
+verification. Configure `provider`, `tenant`, `scope`, `signingSecretEnv`,
+and `actorIds` for each installation.
+
+- Linear verifies `Linear-Signature`, checks the signed timestamp within
+  60 seconds of the local clock, and accepts issue events matching the
+  organization, team, configured `webhookId`, and actor allowlist.
+  [Linear webhook documentation](https://linear.app/developers/webhooks)
+- Trello verifies `X-Trello-Webhook` against the raw body followed by the exact
+  configured `callbackUrl`. Use a board webhook with workspace and board IDs
+  present in the signed model and board and card IDs in the signed action.
+  The result includes the action ID for consumer-side deduplication.
+  [Trello webhook documentation](https://developer.atlassian.com/cloud/trello/guides/rest-api/webhooks/)
+
+The command returns verified actor and ticket IDs. Verification is stateless.
+A receiver that dispatches work must handle duplicate deliveries and authorize
+that dispatch separately. It's a Plan webhook verification requires a
+deployment-specific signing contract.
+
+## MCP diagnostics
+
+Use operation `mcp` with `{"tenant":"workspace-id","tool":"read_worker_health"}`
+or select another configured tool. Configuration authorizes each tool by exact
+name and fixes its arguments. Use a trusted gateway that enforces read-only
+credentials and binds the account or project server-side. The `readOnly`
+flag records the operator's approval of those semantics.
+
+These are examples for operator-managed gateways. Expose
+`read_worker_health` as a fixed Cloudflare Workers observability query with
+account-scoped read permissions.
+[Cloudflare Workers observability](https://developers.cloudflare.com/workers/observability/)
+
+```json
+{
+  "tenant": "workspace-id",
+  "endpoint": "https://cloudflare-diagnostics.example.test/mcp",
+  "tokenEnv": "CLOUDFLARE_GATEWAY_TOKEN",
+  "tools": {
+    "read_worker_health": {
+      "readOnly": true,
+      "arguments": { "worker": "example-worker" }
+    }
+  }
+}
+```
+
+For Firebase, expose `firebase_get_project` through a gateway backed by a
+Firebase MCP instance pinned to one project and read-only credentials.
+[Firebase MCP server documentation](https://firebase.google.com/docs/ai-assistance/mcp-server)
+
+```json
+{
+  "tenant": "workspace-id",
+  "endpoint": "https://firebase-diagnostics.example.test/mcp",
+  "tokenEnv": "FIREBASE_GATEWAY_TOKEN",
+  "tools": {
+    "firebase_get_project": { "readOnly": true, "arguments": {} }
+  }
+}
+```
+
+The gateway must support MCP 2025-11-25 Streamable HTTP and bearer
+authentication. The client performs initialization and calls one tool.
+It accepts JSON and SSE responses and forwards the negotiated session ID.
+[Streamable HTTP specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)

@@ -4,7 +4,7 @@
 | --------------------------------------------------------------- | --------------------------------------------------- |
 | <img alt="HexyBot avatar on mint" src="avatar.png" width="160"> | <img alt="HexyBot logo" src="logo.png" width="160"> |
 
-[Square avatar](avatar.png) · [Transparent PNG](logo.png) · [README banner](banner.png)
+[GitHub avatar · 900 × 900 PNG](github-avatar.png) · [Original avatar](avatar.png) · [Transparent PNG](logo.png) · [README banner](banner.png)
 
 ![HexyBot horizontal wordmark](banner.png)
 

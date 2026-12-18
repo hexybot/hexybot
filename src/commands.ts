@@ -1,0 +1,93 @@
+import { readFileSync, statSync } from "node:fs";
+import { policy } from "./automation/policy.ts";
+import type { Queue } from "./automation/queue.ts";
+import { connect } from "./connectors/index.ts";
+import { requireValue as ok } from "./github/rest.ts";
+import { stagedFiles } from "./local/staged.ts";
+import { investigate } from "./maintenance/index.ts";
+import { analyze, buildRepositoryMap } from "./quality/index.ts";
+
+export function load(file?: string): unknown {
+  ok(file && statSync(file).size <= 1_048_576);
+  return JSON.parse(readFileSync(file, "utf8"));
+}
+function admin(q: Queue, op?: string, id?: string) {
+  switch (op) {
+    case "config":
+      return q.p;
+    case "pending":
+      return q.list("waiting").map((item) => ({ ...item, ref: q.sign(String(item.id)) }));
+    case "cost":
+      return { calls: q.cost(), dailyLimit: q.p.maxCalls };
+    case "status":
+      return { paused: q.stopped(), tasks: q.list() };
+    case "export":
+      return { policy: q.p, calls: q.cost(), tasks: q.list().map((row) => q.get(String(row.id))) };
+    case "cancel":
+      ok(id);
+      q.cancel(id);
+      break;
+    case "retry":
+      ok(id);
+      q.retry(id);
+      break;
+    case "resume":
+      q.start();
+      break;
+    case "pause":
+      q.stop();
+      break;
+    case "rollback":
+      q.stop();
+      for (const row of q.list())
+        if (["queued", "waiting", "running", "failed"].includes(String(row.status)))
+          q.cancel(String(row.id));
+      break;
+    case "delete":
+      ok(id === q.p.tenant);
+      q.purge();
+      break;
+    default:
+      throw new Error("Unknown admin operation.");
+  }
+  return { operation: op, paused: q.stopped() };
+}
+export async function command(args: string[], staged: boolean) {
+  const [name, a, b, c, d] = args;
+  if (name === "analyze") {
+    ok(staged && args.length <= 2);
+    return analyze(stagedFiles(process.cwd()), a ? load(a) : undefined);
+  }
+  ok(!staged);
+  if (name === "map") {
+    const paths = load(b);
+    ok(args.length === 3 && Array.isArray(paths) && paths.every((p) => typeof p === "string"));
+    return buildRepositoryMap(load(a) as Parameters<typeof buildRepositoryMap>[0], paths);
+  }
+  if (name === "inspect") {
+    ok(a && args.length === 3);
+    return investigate(a, load(b), process.env.GH_TOKEN ?? "");
+  }
+  if (name === "connect") {
+    ok(a && args.length === 4);
+    return connect(a, load(b), load(c), process.env);
+  }
+  const serve = name === "gateway";
+  ok(serve ? args.length === 3 : name === "admin" && args.length >= 4 && args.length <= 5);
+  const config = serve ? a : b,
+    file = serve ? b : c;
+  const p = policy(load(config));
+  ok(file);
+  process.umask(0o077);
+  const { Queue } = await import("./automation/queue.ts");
+  const q = new Queue(file, p, process.env.HEXYBOT_STATE_SECRET ?? "");
+  try {
+    if (serve) {
+      const { gateway } = await import("./automation/gateway.ts");
+      return await gateway(q, () => policy(load(config)).revision === p.revision, process.env);
+    }
+    return admin(q, a, d);
+  } finally {
+    q.close();
+  }
+}

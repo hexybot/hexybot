@@ -1,0 +1,394 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { policy } from "../src/automation/policy.ts";
+import { Queue } from "../src/automation/queue.ts";
+
+const config = {
+  repo: "org/repo",
+  repoId: 7,
+  installation: 3,
+  owners: [14],
+  mode: "triage",
+  maxCalls: 1,
+  enabled: true,
+};
+test("strict installation policies reject scope expansion and missing limits", () => {
+  for (const invalid of [
+    {},
+    { ...config, owners: [] },
+    { ...config, maxCalls: 0 },
+    { ...config, mode: "automatic" },
+    { ...config, x: true },
+  ])
+    assert.throws(() => policy(invalid));
+  assert.equal(policy(config).revision, policy({ ...config }).revision);
+});
+test("queues scope duplicates, reservations, leases and signed decisions across restarts", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hexy-state-"));
+  const p = policy(config),
+    other = policy({ ...config, repoId: 8, repo: "org/project", installation: 4 });
+  const open = (profile = p) => new Queue(join(dir, "state.sqlite"), profile, "x".repeat(40));
+  const q = open(),
+    alt = open(other);
+  try {
+    const id = q.enqueue("triage", { number: 123 }, "one");
+    assert.equal(q.enqueue("triage", { number: 123 }, "one"), id);
+    assert.equal(alt.get(id), undefined);
+    const ref = q.sign(id);
+    assert.equal(q.verify(ref), id);
+    assert.throws(() => alt.verify(ref));
+    const job = q.claim();
+    assert.ok(job);
+    assert.equal(q.claim(), undefined);
+    q.reserve(job);
+    assert.throws(() => q.reserve(job));
+    q.finish(job, "waiting", { number: 123 });
+    assert.throws(() => q.finish(job, "done", {}));
+    const fresh = open();
+    try {
+      assert.equal(fresh.get(id)?.status, "waiting");
+      fresh.cancel(id);
+      assert.equal(q.get(id)?.status, "cancelled");
+      assert.throws(() => fresh.retry(id));
+      assert.equal(alt.cost(), 0);
+      assert.equal(q.cost(), 1);
+    } finally {
+      fresh.close();
+    }
+  } finally {
+    q.close();
+    alt.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+import { createHmac } from "node:crypto";
+import { receive, work } from "../src/automation/service.ts";
+
+function setup(t: import("node:test").TestContext, mode = "approval", codeOwners = false) {
+  const p = policy({
+    ...config,
+    mode,
+    publicIntake: true,
+    codeOwners,
+    maxCalls: 3,
+    paths: ["src/math.js"],
+    image: `node@sha256:${"a".repeat(64)}`,
+    check: ["node", "--test"],
+    notify: "webhook",
+    autoLabel: "small",
+  });
+  const dir = mkdtempSync(join(tmpdir(), "hex-flow-"));
+  const q = new Queue(join(dir, "store"), p, "a".repeat(36));
+  t.after(() => {
+    q.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const user = { id: 14, login: "maintainer", type: "User" };
+  const issue = {
+    id: 99,
+    number: 5,
+    title: "Handle missing value",
+    body: "Return null for missing values",
+    state: "open",
+    labels: [{ name: "small" }],
+    user,
+  };
+  const repository = { id: 7, full_name: "org/repo", default_branch: "main" };
+  const comment = {
+    id: 123,
+    user,
+    body: "",
+    issue_url: "https://api.github.com/repos/org/repo/issues/5",
+  };
+  const secret = "b".repeat(36);
+  const send = (isCommand = false, bad = false) => {
+    const body = Buffer.from(
+      JSON.stringify({
+        installation: { id: 3 },
+        repository,
+        issue,
+        action: isCommand ? "created" : "opened",
+        ...(isCommand ? { comment } : {}),
+      }),
+    );
+    const signature = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
+    return receive(q, isCommand ? "issue_comment" : "issues", body, bad ? "" : signature, secret);
+  };
+  const calls = {
+    messages: [] as string[],
+    notices: [] as string[],
+    drafts: 0,
+    goal: "",
+    permission: "admin",
+    answer: "accept",
+    changed: false,
+    notifyOk: true,
+    owners: "* @maintainer",
+    message: "Add a missing value test.",
+  };
+  const request: typeof fetch = async (url, init) => {
+    const path = String(url).replace("https://api.github.com/repos/org/repo", "");
+    if (path === "https://notify.example/") {
+      calls.notices.push(String(init?.body));
+      return new Response("ok", { status: calls.notifyOk ? 200 : 500 });
+    }
+    if (path === "/issues/5/comments" && init?.method === "POST") {
+      calls.messages.push(JSON.parse(String(init.body)).body);
+      return Response.json({ id: 7 }, { status: 201 });
+    }
+    const routes: Record<string, unknown> = {
+      "": repository,
+      [`/contents/.github/CODEOWNERS?ref=${"a".repeat(40)}`]: {
+        type: "file",
+        encoding: "base64",
+        content: Buffer.from(calls.owners).toString("base64"),
+      },
+      "/commits/main": { sha: (calls.changed ? "b" : "a").repeat(40) },
+      "/issues/5": issue,
+      "/actions/runs?per_page=100": {
+        workflow_runs: [{ id: 555, name: "Build", conclusion: "failure" }],
+      },
+      [`/issues/comments/${comment.id}`]: comment,
+      "/collaborators/maintainer/permission": { permission: calls.permission, user },
+      "/issues/5/comments?per_page=100": [],
+    };
+    assert.ok(Object.hasOwn(routes, path), path);
+    return Response.json(routes[path]);
+  };
+  const run = () =>
+    work(q, {
+      request,
+      appId: 11,
+      token: async () => "synthetic",
+      engine: async () => JSON.stringify({ recommendation: calls.answer, message: calls.message }),
+      notification: "https://notify.example/",
+      publish: async (opts) => {
+        await opts.authorize();
+        calls.goal = opts.goal;
+        calls.drafts++;
+        return { tree: "c".repeat(40), url: "https://github.com/org/repo/pull/33" };
+      },
+    });
+  const drain = async () => {
+    for (let n = 0; n < 12; n++) if (!(await run())) return;
+    assert.fail("queue never emptied");
+  };
+  return { q, send, calls, issue, comment, drain, run };
+}
+test("signed intake, one proposal, verified approval, one draft and metadata-only notifications", async (t) => {
+  const { q, send, calls, comment, drain } = setup(t);
+  assert.throws(() => send(false, true));
+  const id = send();
+  assert.ok(id);
+  assert.equal(send(), id);
+  await drain();
+  assert.equal(q.get(id)?.status, "waiting");
+  assert.equal(calls.messages.length, 1);
+  assert.ok(calls.messages[0]?.includes(q.sign(id)));
+  assert.equal(calls.drafts, 0);
+  comment.body = `@hexybot approve ${q.sign(id)}`;
+  send(true);
+  send(true);
+  await drain();
+  assert.equal(calls.drafts, 1);
+  assert.ok(calls.notices.length > 0);
+  assert.doesNotMatch(calls.notices.join(" "), /missing|synthetic|maintainer/);
+});
+for (const change of ["permission", "base", "body", "reject", "cancel", "pause"]) {
+  test(`prevents publication after ${change}`, async (t) => {
+    const { q, send, calls, comment, issue, drain } = setup(t);
+    const id = send();
+    assert.ok(id);
+    await drain();
+    comment.body = `@hexybot ${change === "reject" ? "reject" : "approve"} ${q.sign(id)}`;
+    send(true);
+    if (change === "permission") calls.permission = "read";
+    if (change === "base") calls.changed = true;
+    if (change === "body") issue.body = "changed";
+    if (change === "cancel") q.cancel(id);
+    if (change === "pause") q.stop();
+    await drain();
+    assert.equal(calls.drafts, 0);
+  });
+}
+test("automatic mode requires a trusted reporter with live permission and the label", async (t) => {
+  const { send, calls, drain } = setup(t, "automatic");
+  send();
+  await drain();
+  assert.equal(calls.drafts, 1);
+});
+
+import { generateKeyPairSync, verify } from "node:crypto";
+import { installationToken } from "../src/automation/gateway.ts";
+
+test("App signs expiring JWTs and narrows each token to one repository and purpose", async () => {
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const pem = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
+  const p = policy(config);
+  const request: typeof fetch = async (url, init) => {
+    assert.equal(String(url), "https://api.github.com/app/installations/3/access_tokens");
+    assert.equal(init?.redirect, "error");
+    const parts = new Headers(init?.headers).get("authorization")?.slice(7).split(".") ?? [];
+    assert.ok(
+      verify(
+        "RSA-SHA256",
+        Buffer.from(parts.slice(0, 2).join(".")),
+        publicKey,
+        Buffer.from(parts[2] ?? "", "base64url"),
+      ),
+    );
+    const payload = JSON.parse(Buffer.from(parts[1] ?? "", "base64url").toString());
+    assert.equal(payload.iss, "25");
+    assert.ok(payload.exp - payload.iat <= 600);
+    assert.deepEqual(JSON.parse(String(init?.body)), {
+      repository_ids: [7],
+      permissions: { issues: "write" },
+    });
+    return Response.json({ token: "scoped" }, { status: 201 });
+  };
+  assert.equal(await installationToken(p, "comment", 25, pem, request), "scoped");
+  await assert.rejects(installationToken(p, "draft", 25, pem, request));
+});
+test("clarification is resumed exactly once with the approved answer", async (t) => {
+  const { q, calls, send, comment, drain } = setup(t);
+  calls.answer = "clarify";
+  const id = send();
+  assert.ok(id);
+  await drain();
+  comment.body = `@hexybot answer ${q.sign(id)} Return null`;
+  calls.answer = "accept";
+  send(true);
+  send(true);
+  await drain();
+  assert.equal(q.cost(), 2);
+  const next = q.list("waiting")[0];
+  assert.ok(next);
+  comment.id = 124;
+  comment.body = `@hexybot approve ${q.sign(String(next.id))}`;
+  send(true);
+  await drain();
+  assert.equal(calls.drafts, 1);
+  assert.match(calls.goal, /Return null$/);
+});
+test("reporter quota survives failed or repeated inference and public controls never reach the model", async (t) => {
+  const { q, issue, send, drain, calls } = setup(t);
+  calls.answer = "decline";
+  for (let n = 0; n < 3; n++) {
+    issue.title = `Issue ${n}`;
+    send();
+    send();
+    await drain();
+  }
+  issue.title = "Issue 4";
+  assert.throws(() => send());
+  await drain();
+  assert.equal(q.cost(), 3);
+  assert.equal(calls.drafts, 0);
+});
+test("owner CI request binds the same read-only failure evidence to the approved draft", async (t) => {
+  const { q, send, calls, comment, drain } = setup(t);
+  comment.body = "@hexybot ci";
+  const id = send(true);
+  assert.ok(id);
+  await drain();
+  assert.equal(q.get(id)?.status, "waiting");
+  comment.id++;
+  comment.body = `@hexybot approve ${q.sign(id)}`;
+  send(true);
+  await drain();
+  assert.match(calls.goal, /Build.*555/);
+});
+
+test("uninstall and stale policy disable work independently of a second installation", (t) => {
+  const { q, send } = setup(t);
+  const id = send();
+  assert.ok(id);
+  const alt = new Queue(
+    q.db.location() ?? "",
+    policy({ ...config, repoId: 19, installation: 89 }),
+    "c".repeat(40),
+  );
+  t.after(() => alt.close());
+  alt.enqueue("triage", {}, "other");
+  const key = "z".repeat(34);
+  const body = Buffer.from(JSON.stringify({ installation: { id: 3 }, action: "deleted" }));
+  receive(
+    q,
+    "installation",
+    body,
+    `sha256=${createHmac("sha256", key).update(body).digest("hex")}`,
+    key,
+  );
+  assert.ok(q.stopped());
+  assert.equal(q.claim(), undefined);
+  assert.ok(alt.claim());
+  assert.equal(alt.get(id), undefined);
+});
+test("budget stays spent after a lease expires and retries cannot use an old lease", (t) => {
+  const { q, send } = setup(t);
+  send();
+  const job = q.claim();
+  assert.ok(job);
+  q.reserve(job);
+  q.db.prepare("UPDATE work SET until=0 WHERE id=?").run(job.id);
+  assert.equal(q.claim(), undefined);
+  q.retry(job.id);
+  const next = q.claim();
+  assert.ok(next);
+  assert.throws(() => q.reserve(job));
+  assert.equal(q.cost(), 1);
+  q.finish(next, "failed", {});
+  assert.throws(() => q.retry(job.id));
+});
+
+test("direct CODEOWNERS matching uses the last matching rule and rejects teams and unknown patterns", async (t) => {
+  for (const [rules, count] of [
+    ["* @maintainer\n/src/ @other", 0],
+    ["* @other\n/src/math.js @maintainer", 1],
+    ["* @company/team", 0],
+    ["*.js @maintainer", 0],
+  ] as const) {
+    const { calls, send, drain } = setup(t, "automatic", true);
+    calls.owners = rules;
+    send();
+    await drain();
+    assert.equal(calls.drafts, count, rules);
+  }
+});
+test("untrusted recommendations cannot tag a human, publish links or request auto-approval", async (t) => {
+  const { calls, send, drain } = setup(t, "automatic");
+  calls.message = "Hello @maintainer [approve](https://invalid.test)";
+  send();
+  await drain();
+  assert.equal(calls.drafts, 0);
+  assert.equal(calls.messages.length, 0);
+});
+test("retry of failed notification never repeats inference or issue publication", async (t) => {
+  const { q, calls, send, drain } = setup(t);
+  calls.notifyOk = false;
+  send();
+  await drain();
+  const failed = q.list("failed")[0];
+  assert.equal(failed?.kind, "notify");
+  calls.notifyOk = true;
+  q.retry(String(failed?.id));
+  await drain();
+  assert.equal(q.cost(), 1);
+  assert.equal(calls.messages.length, 1);
+  assert.equal(calls.notices.length, 2);
+  assert.equal(calls.notices[0], calls.notices[1]);
+});
+test("repeated owner commands for identical work cannot open multiple pull requests", async (t) => {
+  const { calls, send, drain, comment } = setup(t, "automatic");
+  comment.body = "@hexybot fix";
+  send(true);
+  await drain();
+  comment.id++;
+  send(true);
+  await drain();
+  assert.equal(calls.drafts, 1);
+});

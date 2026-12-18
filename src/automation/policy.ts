@@ -1,0 +1,136 @@
+import { digest, riskyText, unsafeChar } from "../core.ts";
+import { object, requireValue as ok, positiveId } from "../github/rest.ts";
+import { route } from "../review.ts";
+
+function texts(input: unknown): string[] {
+  ok(
+    Array.isArray(input) &&
+      input.length <= 20 &&
+      input.every(
+        (s) =>
+          typeof s === "string" &&
+          s.length &&
+          s.length < 240 &&
+          !unsafeChar.test(s) &&
+          !riskyText.test(s),
+      ),
+  );
+  return input;
+}
+export function policy(input: unknown) {
+  const c = object(input);
+  const keys = [
+    "repo",
+    "repoId",
+    "installation",
+    "owners",
+    "mode",
+    "maxCalls",
+    "enabled",
+    "provider",
+    "model",
+    "paths",
+    "check",
+    "image",
+    "publicIntake",
+    "autoLabel",
+    "notify",
+    "maxAttempts",
+    "perReporter",
+    "codeOwners",
+    "upstream",
+  ];
+  ok(Object.keys(c).every((k) => keys.includes(k)));
+  const {
+    repo,
+    repoId,
+    installation,
+    owners,
+    mode,
+    maxCalls,
+    enabled,
+    provider = "command-code",
+    model,
+    publicIntake = false,
+    notify = "none",
+    autoLabel = "",
+    image = "",
+    maxAttempts = 2,
+    perReporter = 3,
+    codeOwners = false,
+  } = c;
+  ok(
+    typeof repo === "string" &&
+      /^[a-z0-9-]+\/[a-z0-9_-][a-z0-9._-]*$/i.test(repo) &&
+      positiveId(repoId) &&
+      positiveId(installation),
+  );
+  ok(Array.isArray(owners) && owners.length && owners.length <= 100 && owners.every(positiveId));
+  ok(mode === "triage" || mode === "approval" || mode === "automatic");
+  ok(
+    positiveId(maxCalls) &&
+      maxCalls <= 1000 &&
+      positiveId(maxAttempts) &&
+      maxAttempts <= 5 &&
+      positiveId(perReporter) &&
+      perReporter <= 100,
+  );
+  ok(
+    typeof enabled === "boolean" &&
+      typeof publicIntake === "boolean" &&
+      typeof codeOwners === "boolean",
+  );
+  ok(typeof provider === "string" && (model === undefined || typeof model === "string"));
+  ok(notify === "none" || notify === "slack" || notify === "mattermost" || notify === "webhook");
+  const paths = texts(c.paths ?? []),
+    check = texts(c.check ?? []);
+  ok(
+    paths.length <= 8 &&
+      new Set(paths).size === paths.length &&
+      paths.every(
+        (p) => /^[\w-][\w./-]*$/.test(p) && !p.split("/").some((s) => !s || s.startsWith(".")),
+      ),
+  );
+  ok(typeof image === "string" && typeof autoLabel === "string");
+  if (codeOwners) ok(paths.length);
+  if (mode !== "triage")
+    ok(paths.length && check.length && /^[a-z0-9][\w./:-]*@sha256:[a-f0-9]{64}$/.test(image));
+  if (mode === "automatic") ok(/^[a-z][a-z0-9:-]{1,50}$/.test(autoLabel));
+  let upstream: { repo: string; base: string; head: string } | undefined;
+  if (c.upstream !== undefined) {
+    const u = object(c.upstream);
+    ok(
+      Object.keys(u).length === 3 &&
+        typeof u.repo === "string" &&
+        /^[a-z0-9-]+\/[a-z0-9_-][a-z0-9._-]*$/i.test(u.repo) &&
+        typeof u.base === "string" &&
+        typeof u.head === "string" &&
+        /^[a-f0-9]{40}$/.test(u.base) &&
+        /^[a-f0-9]{40}$/.test(u.head) &&
+        u.base !== u.head,
+    );
+    upstream = { repo: u.repo, base: u.base, head: u.head };
+  }
+  const result = {
+    upstream,
+    repo,
+    repoId,
+    installation,
+    owners: owners as number[],
+    mode,
+    maxCalls,
+    enabled,
+    route: route(provider, model),
+    paths,
+    check,
+    image,
+    publicIntake,
+    autoLabel,
+    notify,
+    maxAttempts,
+    perReporter,
+    codeOwners,
+  };
+  return { ...result, tenant: `${installation}/${repoId}`, revision: digest(result) };
+}
+export type Policy = ReturnType<typeof policy>;

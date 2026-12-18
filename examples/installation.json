@@ -1,0 +1,14 @@
+{
+  "enabled": false,
+  "repo": "octo-org/example",
+  "repoId": 701,
+  "installation": 302,
+  "owners": [114],
+  "mode": "triage",
+  "publicIntake": false,
+  "provider": "command-code",
+  "maxCalls": 10,
+  "perReporter": 2,
+  "maxAttempts": 2,
+  "notify": "none"
+}

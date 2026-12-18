@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HexyBot GitHub App installation",
+  "type": "object",
+  "additionalProperties": false,
+  "$defs": {
+    "id": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "repo": { "type": "string", "pattern": "^[A-Za-z0-9-]+/[A-Za-z0-9_-][A-Za-z0-9._-]*$" },
+    "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" }
+  },
+  "required": ["repo", "repoId", "installation", "owners", "mode", "enabled", "maxCalls"],
+  "properties": {
+    "repo": { "$ref": "#/$defs/repo" },
+    "repoId": { "$ref": "#/$defs/id" },
+    "installation": { "$ref": "#/$defs/id" },
+    "owners": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": { "$ref": "#/$defs/id" }
+    },
+    "mode": { "enum": ["triage", "approval", "automatic"] },
+    "enabled": { "type": "boolean" },
+    "publicIntake": { "type": "boolean", "default": false },
+    "codeOwners": { "type": "boolean", "default": false },
+    "autoLabel": { "type": "string", "pattern": "^[a-z][a-z0-9:-]{1,50}$" },
+    "maxCalls": { "type": "integer", "minimum": 1, "maximum": 1000 },
+    "perReporter": { "type": "integer", "minimum": 1, "maximum": 100, "default": 3 },
+    "maxAttempts": { "type": "integer", "minimum": 1, "maximum": 5, "default": 2 },
+    "provider": { "enum": ["command-code", "openai"], "default": "command-code" },
+    "model": { "type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9_./:-]{0,127}$" },
+    "notify": { "enum": ["none", "slack", "mattermost", "webhook"], "default": "none" },
+    "paths": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": { "type": "string", "maxLength": 239, "pattern": "^[a-zA-Z0-9_-][a-zA-Z0-9_./-]*$" }
+    },
+    "check": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": { "type": "string", "minLength": 1, "maxLength": 239 }
+    },
+    "image": { "type": "string", "pattern": "^[a-z0-9][A-Za-z0-9_./:-]*@sha256:[a-f0-9]{64}$" },
+    "upstream": {
+      "type": "object",
+      "properties": {
+        "repo": { "$ref": "#/$defs/repo" },
+        "base": { "$ref": "#/$defs/commit" },
+        "head": { "$ref": "#/$defs/commit" }
+      },
+      "required": ["repo", "base", "head"],
+      "additionalProperties": false
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "mode": { "enum": ["approval", "automatic"] } } },
+      "then": { "required": ["paths", "image", "check"] }
+    },
+    {
+      "if": { "properties": { "mode": { "const": "automatic" } } },
+      "then": { "required": ["autoLabel"] }
+    },
+    {
+      "if": { "required": ["codeOwners"], "properties": { "codeOwners": { "const": true } } },
+      "then": { "required": ["paths"] }
+    }
+  ]
+}

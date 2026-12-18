@@ -100,3 +100,58 @@ test("GitHub installer previews its exact pinned workflow, refuses overwrite and
     rmSync(cwd, { recursive: true, force: true });
   }
 });
+
+test("offline analysis, cache and admin commands use explicit inputs", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "hexy-admin-"));
+  const run = (...args: string[]) =>
+    spawnSync(process.execPath, [cli, ...args], {
+      cwd,
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, HOME: cwd, HEXYBOT_STATE_SECRET: "fake".repeat(10) },
+    });
+  try {
+    execFileSync("git", ["init", "-q"], { cwd });
+    const analysis = run("analyze", "--staged");
+    assert.equal(analysis.status, 0, analysis.stderr);
+    assert.ok(JSON.parse(analysis.stdout).coverage);
+    writeFileSync(
+      join(cwd, "scope.json"),
+      JSON.stringify({ repository: "a/b", tree: "b".repeat(40), policy: "1".repeat(64) }),
+    );
+    writeFileSync(join(cwd, "paths.json"), JSON.stringify(["lib/a.ts"]));
+    const map = run("map", "scope.json", "paths.json");
+    assert.equal(map.status, 0);
+    assert.ok(JSON.parse(map.stdout).checksum);
+    writeFileSync(
+      join(cwd, "config.json"),
+      JSON.stringify({
+        repo: "org/project",
+        repoId: 1,
+        installation: 23,
+        owners: [4],
+        maxCalls: 3,
+        enabled: true,
+        mode: "triage",
+      }),
+    );
+    for (const op of [
+      "pause",
+      "pending",
+      "status",
+      "resume",
+      "cost",
+      "config",
+      "export",
+      "rollback",
+    ])
+      assert.equal(run("admin", op, "config.json", "store.sqlite").status, 0, op);
+    assert.equal(run("admin", "delete", "config.json", "store.sqlite", "wrong").status, 1);
+    assert.equal(run("admin", "delete", "config.json", "store.sqlite", "23/1").status, 0);
+    assert.equal(
+      run("review", "--staged", "--acp", "config.json", "--provider", "codex").status,
+      2,
+    );
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});

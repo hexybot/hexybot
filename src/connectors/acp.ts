@@ -1,0 +1,241 @@
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { mkdtemp, open, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import type { Engine } from "../review.ts";
+
+const replyLimit = 48 * 1024;
+const wireLimit = 256 * 1024;
+
+function record(value: unknown): Record<string, unknown> {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  throw new Error("Invalid ACP object.");
+}
+
+function strings(value: unknown): string[] {
+  if (
+    !Array.isArray(value) ||
+    value.some((item) => typeof item !== "string" || item.includes("\0"))
+  ) {
+    throw new Error("Invalid ACP string list.");
+  }
+  return [...value];
+}
+
+async function pinnedExecutable(path: string, sha256: string, signal: AbortSignal) {
+  const executable = await realpath(path);
+  const file = await open(executable, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    if (!(await file.stat()).isFile()) throw new Error("ACP executable must be a regular file.");
+    const hash = createHash("sha256");
+    for await (const chunk of file.createReadStream({ autoClose: false, signal }))
+      hash.update(chunk);
+    if (hash.digest("hex") !== sha256) throw new Error("ACP executable digest mismatch.");
+  } finally {
+    await file.close();
+  }
+  return executable;
+}
+
+export function acpEngine(config: unknown, env: NodeJS.ProcessEnv): Engine {
+  const { executable, sha256, args = [], envAllowlist = [], timeoutMs = 60_000 } = record(config);
+  if (typeof executable !== "string" || !isAbsolute(executable) || executable.includes("\0")) {
+    throw new Error("ACP executable must be an absolute path.");
+  }
+  if (typeof sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sha256)) {
+    throw new Error("ACP requires a lowercase SHA-256 digest.");
+  }
+  if (
+    typeof timeoutMs !== "number" ||
+    !Number.isInteger(timeoutMs) ||
+    timeoutMs < 1 ||
+    timeoutMs > 90_000
+  ) {
+    throw new Error("Invalid ACP timeout.");
+  }
+  const argv = strings(args);
+  const childEnv: NodeJS.ProcessEnv = Object.create(null);
+  for (const key of strings(envAllowlist)) {
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key))
+      throw new Error("Invalid ACP environment variable name.");
+    if (Object.hasOwn(env, key)) childEnv[key] = env[key];
+  }
+
+  return async (system, data, caller) => {
+    const deadline = AbortSignal.timeout(timeoutMs);
+    const signal = AbortSignal.any([caller, deadline]);
+    try {
+      signal.throwIfAborted();
+      const path = await pinnedExecutable(executable, sha256, signal);
+      signal.throwIfAborted();
+      const cwd = await mkdtemp(join(tmpdir(), "hexybot-acp-"));
+      try {
+        signal.throwIfAborted();
+        return await prompt(path, argv, childEnv, await realpath(cwd), system, data, signal);
+      } finally {
+        await rm(cwd, { recursive: true, force: true });
+      }
+    } catch (error) {
+      if (caller.aborted) throw new Error("ACP review cancelled.");
+      if (deadline.aborted) throw new Error("ACP review timed out.");
+      throw error;
+    }
+  };
+}
+
+async function prompt(
+  executable: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+  system: string,
+  data: string,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  const group = process.platform !== "win32";
+  const child = spawn(executable, args, {
+    cwd,
+    env,
+    detached: group,
+    stdio: ["pipe", "pipe", "ignore"],
+  });
+  const exited = new Promise<void>((resolve) => {
+    child.once("exit", () => resolve());
+    child.once("error", () => resolve());
+  });
+  let sessionId: string | undefined;
+  let cancel = () => {};
+  let cancellationTimer: NodeJS.Timeout | undefined;
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      let requestId = 1;
+      let finished = false;
+      let wireBytes = 0;
+      let replyBytes = 0;
+      let pending = Buffer.alloc(0);
+      const reply: string[] = [];
+      const fail = (message: string) => {
+        finished = true;
+        reject(new Error(message));
+      };
+      const send = (fields: object) =>
+        child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...fields })}\n`);
+      const request = (method: string, params: object) => send({ id: requestId, method, params });
+
+      function receive(line: Buffer) {
+        const message = record(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(line)));
+        if (message.jsonrpc !== "2.0") throw new Error();
+        if (typeof message.method === "string") {
+          if (
+            typeof message.id === "number" ||
+            typeof message.id === "string" ||
+            message.id === null
+          ) {
+            if (message.method === "session/request_permission") {
+              send({ id: message.id, result: { outcome: { outcome: "cancelled" } } });
+            } else {
+              send({ id: message.id, error: { code: -32601, message: "Method not supported" } });
+            }
+          } else if (message.method === "session/update" && requestId === 3) {
+            const params = record(message.params);
+            if (params.sessionId !== sessionId) return;
+            const update = record(params.update);
+            if (update.sessionUpdate !== "agent_message_chunk") return;
+            const content = record(update.content);
+            if (content.type !== "text" || typeof content.text !== "string") throw new Error();
+            replyBytes += Buffer.byteLength(content.text);
+            if (replyBytes > replyLimit) return fail("ACP reply exceeds limit.");
+            reply.push(content.text);
+          }
+          return;
+        }
+
+        if (message.id !== requestId) throw new Error();
+        if ("error" in message) return fail("ACP agent rejected a request.");
+        const result = record(message.result);
+        switch (requestId) {
+          case 1:
+            if (result.protocolVersion !== 1) return fail("Unsupported ACP protocol version.");
+            requestId++;
+            request("session/new", { cwd, mcpServers: [] });
+            break;
+          case 2:
+            if (typeof result.sessionId !== "string" || !result.sessionId) throw new Error();
+            sessionId = result.sessionId;
+            requestId++;
+            request("session/prompt", {
+              sessionId,
+              prompt: [
+                { type: "text", text: system },
+                { type: "text", text: data },
+              ],
+            });
+            break;
+          case 3:
+            if (result.stopReason !== "end_turn" || !replyBytes) {
+              return fail("ACP agent returned an incomplete reply.");
+            }
+            finished = true;
+            resolve(reply.join(""));
+            break;
+        }
+      }
+
+      cancel = () => {
+        if (finished) return;
+        if (sessionId) {
+          send({ method: "session/cancel", params: { sessionId } });
+          // Give the cancellation notification a short opportunity to reach the agent.
+          cancellationTimer = setTimeout(() => fail("ACP review interrupted."), 100);
+        } else {
+          fail("ACP review interrupted.");
+        }
+      };
+      child.on("error", () => fail("ACP agent could not start."));
+      child.stdin.on("error", () => fail("ACP agent input closed."));
+      child.stdout.on("error", () => fail("ACP agent output failed."));
+      child.stdout.on("end", () => {
+        if (!finished) fail("ACP agent closed before completing the reply.");
+      });
+      child.stdout.on("data", (chunk: Buffer) => {
+        if (finished || signal.aborted) return;
+        wireBytes += chunk.length;
+        if (wireBytes > wireLimit) return fail("ACP output exceeds limit.");
+        pending = Buffer.concat([pending, chunk]);
+        try {
+          let newline = pending.indexOf(10);
+          while (!finished && newline !== -1) {
+            const line = pending.subarray(0, newline);
+            pending = pending.subarray(newline + 1);
+            receive(line);
+            newline = pending.indexOf(10);
+          }
+        } catch {
+          fail("Invalid ACP response.");
+        }
+      });
+      signal.addEventListener("abort", cancel, { once: true });
+      request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+    });
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    clearTimeout(cancellationTimer);
+    if (group && child.pid !== undefined) {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        child.kill("SIGKILL");
+      }
+    } else {
+      child.kill("SIGKILL");
+    }
+    child.stdin.destroy();
+    child.stdout.destroy();
+    await exited;
+  }
+}

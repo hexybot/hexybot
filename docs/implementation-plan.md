@@ -1,5 +1,7 @@
 # HexyBot implementation plan
 
+> This is the original target design and acceptance checklist. See the [current implementation and outstanding pilot gates](../ROADMAP.md) for the features available today. Use the [installation guide](gateway.md) for working App settings and commands.
+
 **Goal** — Give individuals and organizations a bot that can review, investigate, implement, test and open a pull request in their own environment. Let maintainers delegate routine work in advance and keep control over meaningful decisions.
 
 **Architecture** — Use one typed task runner from a local CLI, a public GitHub Action and, later, an optional self-hosted GitHub App. A policy evaluator bounds each task. Pi or an external agent proposes work. Separate deterministic components verify and publish it.

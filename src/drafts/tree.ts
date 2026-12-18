@@ -1,0 +1,145 @@
+import { createHash } from "node:crypto";
+import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { object, requireValue } from "../github/rest.ts";
+
+export type File = { path: string; mode: string; sha: string; bytes: Buffer };
+export const shaPattern = /^[a-f0-9]{40}(?![\s\S])/;
+export const maxFile = 256 * 1024;
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+export function gitHash(type: "blob" | "tree", bytes: Buffer): string {
+  return createHash("sha1").update(`${type} ${bytes.length}\0`).update(bytes).digest("hex");
+}
+
+export function safePath(path: unknown): asserts path is string {
+  requireValue(typeof path === "string" && path.length <= 240);
+  const parts = path.split("/");
+  requireValue(
+    parts.length <= 16 &&
+      parts.every(
+        (part) =>
+          /^[\w.-]{1,100}(?![\s\S])/.test(part) &&
+          !part.endsWith(".") &&
+          part.toLowerCase() !== ".git" &&
+          !/^(con|aux|nul|prn|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part),
+      ),
+  );
+}
+
+export function secretPath(path: string): boolean {
+  return path
+    .split("/")
+    .some((part) =>
+      /^(?:\.env(?:\.|$)|\.npmrc$|\.netrc$|\.ssh$|\.aws$|\.docker$|id_(?:rsa|ed25519|ecdsa)$|secrets?(?:\.|$)|credentials?(?:\.|$))|\.(?:pem|key|p12|pfx)$/i.test(
+        part,
+      ),
+    );
+}
+
+export function treeHash(files: Iterable<File>): string {
+  const dirs = new Map<string, { name: string; mode: string; sha: string }[]>([[".", []]]);
+  for (const file of files) {
+    let dir = dirname(file.path);
+    if (!dirs.has(dir)) dirs.set(dir, []);
+    dirs.get(dir)?.push({
+      name: file.path.slice(file.path.lastIndexOf("/") + 1),
+      mode: file.mode,
+      sha: file.sha,
+    });
+    while (dir !== ".") {
+      dir = dirname(dir);
+      if (!dirs.has(dir)) dirs.set(dir, []);
+    }
+  }
+  for (const dir of [...dirs.keys()].sort((a, b) => b.length - a.length)) {
+    const entries = dirs.get(dir) ?? [];
+    const sortName = (entry: (typeof entries)[number]) =>
+      entry.mode === "40000" ? `${entry.name}/` : entry.name;
+    entries.sort((a, b) => Buffer.compare(Buffer.from(sortName(a)), Buffer.from(sortName(b))));
+    const sha = gitHash(
+      "tree",
+      Buffer.concat(
+        entries.flatMap(({ name, mode, sha }) => [
+          Buffer.from(`${mode} ${name}\0`),
+          Buffer.from(sha, "hex"),
+        ]),
+      ),
+    );
+    if (dir === ".") return sha;
+    dirs.get(dirname(dir))?.push({ name: dir.slice(dir.lastIndexOf("/") + 1), mode: "40000", sha });
+  }
+  throw new Error("Missing root tree.");
+}
+
+export async function loadTree(get: (path: string) => Promise<unknown>, sha: string) {
+  const response = object(await get(`/git/trees/${sha}?recursive=1`));
+  requireValue(
+    response.sha === sha && response.truncated === false && Array.isArray(response.tree),
+  );
+  requireValue(response.tree.length <= 512);
+  const seen = new Map<string, string>();
+  const files = new Map<string, File>();
+  let size = 0;
+  for (const raw of response.tree) {
+    const { path, mode, type, sha: entrySha, size: bytes } = object(raw);
+    safePath(path);
+    requireValue(!secretPath(path) && !seen.has(path.toLowerCase()));
+    requireValue(typeof entrySha === "string" && shaPattern.test(entrySha));
+    requireValue(typeof mode === "string");
+    seen.set(path.toLowerCase(), mode);
+    if (mode === "040000" && type === "tree") continue;
+    requireValue(type === "blob" && (mode === "100644" || mode === "100755"));
+    requireValue(
+      typeof bytes === "number" && Number.isInteger(bytes) && bytes >= 0 && bytes <= maxFile,
+    );
+    size += bytes;
+    requireValue(size <= 4 * 1024 * 1024 && files.size < 256);
+    files.set(path, { path, mode, sha: entrySha, bytes: Buffer.alloc(bytes) });
+  }
+  for (const path of seen.keys()) {
+    const dir = dirname(path);
+    requireValue(dir === "." || seen.get(dir) === "040000");
+  }
+  requireValue(treeHash(files.values()) === sha);
+  return files;
+}
+
+export async function readFiles(get: (path: string) => Promise<unknown>, files: Map<string, File>) {
+  const blobs = new Map<string, Buffer>();
+  for (const file of files.values()) {
+    const saved = blobs.get(file.sha);
+    if (saved) {
+      requireValue(saved.length === file.bytes.length);
+      file.bytes = saved;
+      continue;
+    }
+    const { content, encoding, sha } = object(await get(`/git/blobs/${file.sha}`));
+    requireValue(encoding === "base64" && sha === file.sha && typeof content === "string");
+    const compact = content.replaceAll("\n", "");
+    const bytes = Buffer.from(compact, "base64");
+    requireValue(bytes.toString("base64") === compact && bytes.length === file.bytes.length);
+    requireValue(gitHash("blob", bytes) === file.sha);
+    file.bytes = bytes;
+    blobs.set(file.sha, bytes);
+  }
+}
+
+export function sourceText(bytes: Buffer): string {
+  const text = decoder.decode(bytes);
+  requireValue(!text.includes("\0"));
+  return text;
+}
+
+export async function materialize(root: string, files: Iterable<File>) {
+  await mkdir(root, { mode: 0o755 });
+  await chmod(root, 0o755);
+  for (const file of files) {
+    safePath(file.path);
+    const path = join(root, file.path);
+    await mkdir(dirname(path), { recursive: true, mode: 0o755 });
+    for (let dir = dirname(path); dir !== root; dir = dirname(dir)) await chmod(dir, 0o755);
+    await writeFile(path, file.bytes, { flag: "wx", mode: file.mode === "100755" ? 0o755 : 0o644 });
+    await chmod(path, file.mode === "100755" ? 0o755 : 0o644);
+  }
+}

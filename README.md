@@ -1,4 +1,4 @@
-# HexyBot
+# <img src="assets/github-avatar.png" width="42" alt=""> HexyBot
 
 ![HexyBot — a little robot bee following a Git branch](assets/banner.png)
 
@@ -7,6 +7,7 @@
 </p>
 
 <p align="center">
+  <a href="docs/gateway.md">Install the App</a> ·
   <a href="docs/examples.md">See the workflows</a> ·
   <a href="ROADMAP.md">Roadmap</a> ·
   <a href="docs/configuration.md">Settings</a> ·
@@ -48,34 +49,32 @@ Copy [the pinned workflow](examples/review.yml) into your repository or run `nod
 On a same-repository PR targeting the default branch, a maintainer with write access can post `/hexybot review`. HexyBot checks the request, sends only selected changes to the model and posts an advisory comment. The publishing job checks every reported line against GitHub's current diff. The Action never checks out the PR.
 
 > [!IMPORTANT]
-> This preview is tested with synthetic GitHub and model responses. Verify it on a small private PR before wider use. The issue, repair, automation and integration examples below describe planned features.
+> The review Action and the optional App have separate permissions. The App is experimental and disabled by default. GitHub publication and Docker verification have been exercised with synthetic fixtures. Run a private pilot before broader deployment.
 
-## Planned issue workflow
+## From an issue to a draft
+
+[Set up the GitHub App](docs/gateway.md) on your own server. Start with triage, then allow edits to a few specific files. No Actions runner stays busy while the bot waits for a decision.
 
 > **Contributor** · Clearing search brings the old results back.
 >
-> **HexyBot** · I reproduced it by clearing the field while a slow request was still running. The late response overwrites the empty list. I’ll add a regression test and ignore stale responses.
+> **HexyBot** · Does this happen when you clear the field while a request is still running?
 >
-> **HexyBot** · The test failed before the fix and passes now. The search suite passed. I opened a draft PR with changes to the handler and its test.
-
-That’s the proposed **automatic** path for a narrow, pre-authorized fix. For a product decision, the conversation changes.
-
-> **Contributor** · Can we export every account field to CSV?
+> **Owner** · `@hexybot answer REF Yes, the slow response repopulates the list.`
 >
-> **HexyBot** · That would expose private metadata. I suggest exporting only the columns the current user can see, with the same filters. I’ll test restricted roles and spreadsheet formulas. Proposal **H42** is waiting for an exports owner.
+> **HexyBot** · Ignore stale responses after clearing search. Add a regression case for a response arriving after the field is empty.
 >
-> **Code owner** · `@hexybot approve H42`
+> **Owner** · `@hexybot approve REF`
 
-An owner can also reply `@hexybot reject H42` or narrow the scope. Approval starts the agreed work. Branch protection and review still apply. [See how ownership and decisions work →](docs/issues.md)
+Copy the signed reference from the latest reply in place of `REF`. Owners can also reject a proposal. In automatic mode a trusted reporter and a configured label can authorize narrow changes. [Checks must pass on both trees](docs/drafts.md) before HexyBot opens a draft PR. Humans retain merge control.
 
 ```mermaid
 flowchart LR
     A["Issue opened"] --> B["Check evidence"]
-    B -->|Missing detail| Q["Ask the reporter"]
+    B -->|Missing detail| Q["Ask for clarification"]
     B -->|Within standing rules| D["Patch and test"]
     B -->|Owner needed| C{"Decision"}
     C -->|Approve| D
-    C -->|Reject| S["Explain and stop"]
+    C -->|Reject| S["Stop"]
     D -->|Checks pass| P["Draft PR"]
     classDef action fill:#a0fac4,color:#060d24,stroke:#060d24
     classDef choice fill:#ffcc19,color:#060d24,stroke:#060d24
@@ -83,21 +82,17 @@ flowchart LR
     class C choice
 ```
 
-## What would you put on autopilot?
+## Choose a workflow
 
-| Workflow                                   | What HexyBot would do                                                                                             |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| [Triage the inbox](docs/issues.md)         | Check for duplicates, try to reproduce bugs and ask only for missing evidence.                                    |
-| [Review a PR](docs/playbooks.md)           | Trace callers, check failure cases and flag missing tests with line-level evidence.                               |
-| [Keep a fork current](docs/examples.md)    | Find useful upstream changes and adapt their behavior to your architecture.                                       |
-| [Unblock Dependabot](docs/playbooks.md)    | Distinguish a broken API from a missing approval. Test a compatibility fix when warranted.                        |
-| [Repair CI](docs/playbooks.md)             | Find the first causal failure, reproduce it and propose a patch without weakening the check.                      |
-| [Work from a ticket](docs/integrations.md) | Use GitHub alone, or connect Linear, It’s a Plan or Trello. Send a safe update to Slack, Mattermost or a webhook. |
+- **Catch a regression locally.** Run `node "$HEXYBOT" analyze --staged` for [offline checks and SARIF import](docs/quality.md). Try a [pinned ACP agent](docs/acp.md) for an additional review.
+- **Keep a diverged fork current.** [Inspect upstream commits](docs/maintenance.md), pin a small upstream change, then ask `@hexybot upstream-port` to adapt it to the files you own.
+- **Investigate a failed build.** Use `@hexybot ci` or `@hexybot dependencies` on an issue with reproduction steps. Review the evidence before approving a draft.
+- **Bring your existing tools.** [Read a Linear, Trello or It’s a Plan ticket and run scoped MCP diagnostics](docs/connectors.md). [Send task status](docs/gateway.md#operate-and-recover) to Slack, Mattermost or an HTTPS webhook.
 
 ## Your repository, your setup
 
-- **Choose your engine.** The current reviewer supports Codex login, Command Code and OpenAI. GLM and ACP agents are planned. [Runtime and compatibility](docs/runtime.md)
-- **Decide what needs a human.** The preview is advisory. Future policies will allow owner approval and tested drafts for selected tasks. Keep credentials, budgets, rules and data inside each installation. [Configuration guide](docs/configuration.md)
+- **Choose your engine.** The current reviewer supports Codex login, Command Code and OpenAI. Local reviews also support operator-pinned ACP agents. [Runtime and compatibility](docs/runtime.md)
+- **Decide what needs a human.** The review Action is advisory. The optional App supports owner approval and tested drafts for selected tasks. Keep credentials, budgets, rules and data inside each installation. [Configuration guide](docs/configuration.md)
 - **Spend minutes on useful work.** Skip duplicate events, stop runners while waiting for answers and test only the relevant scope first. Start with GitHub-hosted runners, [connect a VPS or spare server](docs/vps.md) for trusted jobs, or [compare managed runners](docs/runners.md).
 
 ## Try the development tools

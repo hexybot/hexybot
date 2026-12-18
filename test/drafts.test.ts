@@ -1,0 +1,266 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { draft } from "../src/drafts/index.ts";
+
+test("rejects a workflow target before contacting GitHub or the engine", async () => {
+  await assert.rejects(
+    draft({
+      repo: "owner/repo",
+      base: "a".repeat(40),
+      taskId: "123abc",
+      goal: "Update configuration",
+      paths: [".github/workflows/ci.yml"],
+      image: `fixture@sha256:${"0".repeat(64)}`,
+      check: ["test-command"],
+      token: "fixture",
+      engine: async () => assert.fail("unexpected engine call"),
+      authorize: async () => assert.fail("unexpected authorization"),
+      signal: new AbortController().signal,
+      request: async () => assert.fail("unexpected network call"),
+    }),
+    /protected path/,
+  );
+});
+
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { Verify } from "../src/drafts/sandbox.ts";
+import { gitHash } from "../src/drafts/tree.ts";
+import { type Options, runDraft } from "../src/drafts/workflow.ts";
+
+const base = "a".repeat(40);
+const head = "b".repeat(40);
+const branch = "hexybot/draft-123abc";
+const marker = "HexyBot draft 123abc";
+const path = "source.txt";
+
+function snapshot(text: string) {
+  const bytes = Buffer.from(text);
+  const blob = gitHash("blob", bytes);
+  const tree = gitHash(
+    "tree",
+    Buffer.concat([Buffer.from("100644 source.txt\0"), Buffer.from(blob, "hex")]),
+  );
+  return { bytes, blob, tree };
+}
+
+function fixture() {
+  const original = snapshot("before\n");
+  const changed = snapshot("after\n");
+  const writes: string[] = [];
+  const checked: string[] = [];
+  let branchExists = false;
+  let pullExists = false;
+  let authorization = false;
+  let targetHead = base;
+  let treeMode = "100644";
+  const pull = {
+    number: 1,
+    html_url: "https://github.com/owner/repo/pull/1",
+    draft: true,
+    body: marker,
+    head: { ref: branch, sha: head, repo: { full_name: "owner/repo" } },
+    base: { ref: "main", repo: { full_name: "owner/repo" } },
+  };
+  const options: Options = {
+    repo: "owner/repo",
+    base,
+    taskId: "123abc",
+    goal: "Update the source",
+    paths: [path],
+    image: `fixture@sha256:${"0".repeat(64)}`,
+    check: ["fixture-test"],
+    token: "test-token",
+    signal: new AbortController().signal,
+    engine: async (_system, input) => {
+      assert.deepEqual(JSON.parse(input).files, [
+        { path, before: original.blob, content: "before\n" },
+      ]);
+      authorization = false;
+      return JSON.stringify({ edits: [{ path, before: original.blob, content: "after\n" }] });
+    },
+    authorize: async () => {
+      authorization = true;
+    },
+    request: async (input, init) => {
+      const url = new URL(String(input));
+      assert.equal(url.origin, "https://api.github.com");
+      assert.equal(init?.redirect, "error");
+      const route = url.pathname.slice("/repos/owner/repo".length);
+      const json = (value: unknown, status = 200) => Response.json(value, { status });
+      if (init?.method === "POST") {
+        assert.ok(authorization);
+        authorization = false;
+        writes.push(route);
+        const body = JSON.parse(String(init.body));
+        switch (route) {
+          case "/git/blobs":
+            assert.deepEqual(body, {
+              content: changed.bytes.toString("base64"),
+              encoding: "base64",
+            });
+            return json({ sha: changed.blob }, 201);
+          case "/git/trees":
+            assert.deepEqual(body, {
+              base_tree: original.tree,
+              tree: [{ path, mode: "100644", type: "blob", sha: changed.blob }],
+            });
+            return json({ sha: changed.tree }, 201);
+          case "/git/commits":
+            assert.deepEqual(body, { message: marker, tree: changed.tree, parents: [base] });
+            return json({ sha: head }, 201);
+          case "/git/refs":
+            assert.deepEqual(body, { ref: `refs/heads/${branch}`, sha: head });
+            branchExists = true;
+            return json({}, 201);
+          case "/pulls":
+            assert.deepEqual(body, {
+              title: marker,
+              body: marker,
+              head: branch,
+              base: "main",
+              draft: true,
+            });
+            pullExists = true;
+            return json(pull, 201);
+          default:
+            return assert.fail(`unexpected POST ${route}`);
+        }
+      }
+      switch (route) {
+        case "":
+          return json({ default_branch: "main" });
+        case "/git/ref/heads/main":
+          return json({ ref: "refs/heads/main", object: { type: "commit", sha: targetHead } });
+        case `/git/ref/heads/${branch}`:
+          return branchExists
+            ? json({ ref: `refs/heads/${branch}`, object: { type: "commit", sha: head } })
+            : json({}, 404);
+        case `/git/commits/${base}`:
+          return json({ sha: base, tree: { sha: original.tree } });
+        case `/git/commits/${head}`:
+          return json({
+            sha: head,
+            message: marker,
+            tree: { sha: changed.tree },
+            parents: [{ sha: base }],
+          });
+        case "/pulls":
+          assert.equal(url.searchParams.get("state"), "all");
+          assert.equal(url.searchParams.get("head"), `owner:${branch}`);
+          return json(pullExists ? [pull] : []);
+        default:
+          for (const state of [original, changed]) {
+            if (route === `/git/trees/${state.tree}`) {
+              return json({
+                sha: state.tree,
+                truncated: false,
+                tree: [
+                  { path, mode: treeMode, type: "blob", sha: state.blob, size: state.bytes.length },
+                ],
+              });
+            }
+            if (route === `/git/blobs/${state.blob}`) {
+              return json({
+                sha: state.blob,
+                encoding: "base64",
+                content: state.bytes.toString("base64"),
+              });
+            }
+          }
+          return assert.fail(`unexpected GET ${route}`);
+      }
+    },
+  };
+  const verify: Verify = async (root, image, check) => {
+    assert.equal(image, options.image);
+    assert.deepEqual(check, options.check);
+    assert.ok(authorization);
+    authorization = false;
+    checked.push(await readFile(join(root, path), "utf8"));
+  };
+  return {
+    options,
+    verify,
+    checked,
+    writes,
+    original,
+    changed,
+    advanceBase: () => {
+      targetHead = head;
+    },
+    addSymlink: () => {
+      treeMode = "120000";
+    },
+  };
+}
+
+test("publishes the verified tree once and replays the existing draft", async () => {
+  const { options, verify, checked, writes, changed } = fixture();
+  const expected = { url: "https://github.com/owner/repo/pull/1", tree: changed.tree };
+  assert.deepEqual(await runDraft(options, verify), expected);
+  options.engine = async () => assert.fail("replay invoked the engine");
+  assert.deepEqual(await runDraft(options, verify), expected);
+  assert.deepEqual(checked, ["before\n", "after\n", "before\n", "after\n"]);
+  assert.deepEqual(writes, ["/git/blobs", "/git/trees", "/git/commits", "/git/refs", "/pulls"]);
+});
+
+test("stale preimage, symlink and failed verification cause no writes", async () => {
+  const badPreimage = fixture();
+  badPreimage.options.engine = async () =>
+    JSON.stringify({ edits: [{ path, before: base, content: "after" }] });
+  await assert.rejects(runDraft(badPreimage.options, badPreimage.verify));
+  const symlink = fixture();
+  symlink.addSymlink();
+  await assert.rejects(runDraft(symlink.options, symlink.verify));
+  const failed = fixture();
+  await assert.rejects(
+    runDraft(failed.options, async (root, image, check, signal) => {
+      await failed.verify(root, image, check, signal);
+      if (failed.checked.length === 2) throw new Error("fixture failure");
+    }),
+    /fixture failure/,
+  );
+  assert.deepEqual([badPreimage.writes, symlink.writes, failed.writes], [[], [], []]);
+});
+
+test("rejects a base advance after verification", async () => {
+  const f = fixture();
+  await assert.rejects(
+    runDraft(f.options, async (root, image, check, signal) => {
+      await f.verify(root, image, check, signal);
+      if (f.checked.length === 2) f.advanceBase();
+    }),
+    /stale/,
+  );
+  assert.deepEqual(f.writes, []);
+});
+
+test("rechecks authorization before the first write", async () => {
+  const f = fixture();
+  const authorize = f.options.authorize;
+  f.options.authorize = async () => {
+    if (f.checked.length === 2) throw new Error("authorization revoked");
+    await authorize();
+  };
+  await assert.rejects(runDraft(f.options, f.verify), /authorization revoked/);
+  assert.deepEqual(f.writes, []);
+});
+
+test("resumes after losing authorization between branch and pull request creation", async () => {
+  const f = fixture();
+  const authorize = f.options.authorize;
+  f.options.authorize = async () => {
+    if (f.writes.includes("/git/refs")) throw new Error("authorization revoked");
+    await authorize();
+  };
+  await assert.rejects(runDraft(f.options, f.verify), /authorization revoked/);
+  assert.deepEqual(f.writes, ["/git/blobs", "/git/trees", "/git/commits", "/git/refs"]);
+  f.options.authorize = authorize;
+  f.options.engine = async () => assert.fail("resume invoked the engine");
+  assert.deepEqual(await runDraft(f.options, f.verify), {
+    url: "https://github.com/owner/repo/pull/1",
+    tree: f.changed.tree,
+  });
+  assert.deepEqual(f.writes, ["/git/blobs", "/git/trees", "/git/commits", "/git/refs", "/pulls"]);
+});

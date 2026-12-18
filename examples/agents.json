@@ -1,0 +1,7 @@
+{
+  "executable": "/opt/hexybot/agents/review-agent",
+  "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "args": [],
+  "envAllowlist": [],
+  "timeoutMs": 60000
+}
