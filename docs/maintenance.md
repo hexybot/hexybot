@@ -44,3 +44,20 @@ The default `HEXYBOT_SCAN_THRESHOLD=report` makes no merge decision. Use
 security severity or higher or for incomplete coverage. Quality-only results
 are still listed by the CLI. The default-branch report is not a PR gate.
 Keep GitHub's native scanning checks and protection rules for merge controls.
+
+### Secret scanning and Dependabot inbox
+
+Run `node dist/cli.js inspect security-inbox maintenance.json` in a private
+terminal with a read-only `GH_TOKEN` scoped to secret scanning and Dependabot
+alerts. GitHub receives `hide_secret=true` on every secret alert request.
+Only alert numbers, priorities and fixed actions leave the adapter. Unknown
+and active credentials need prompt investigation and rotation by their owner.
+Verify that inactive credentials really were revoked. Never paste alerts or
+credential values into issues, prompts, logs or chat. The adapter does not
+open location URLs, test credentials, change settings or dismiss alerts.
+
+Check each product's coverage separately. Disabled products and denied reads
+return unavailable. The limit is 250 secret alerts and 50 Dependabot alerts.
+More pages yield partial coverage. The built-in Actions token does not grant
+all of these reads. Use the separate optional inbox workflow with an isolated
+read-only credential and keep GitHub's native private notifications enabled.

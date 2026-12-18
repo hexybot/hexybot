@@ -50,3 +50,52 @@ test("denial, stale analysis and truncation never mean clean", async () => {
   assert.equal((await report(200, "b".repeat(40))).coverage, "stale");
   assert.equal((await report(200, sha, true)).coverage, "partial");
 });
+
+import { securityInbox } from "../src/maintenance/inbox.ts";
+
+test("security inbox forces server redaction and never returns private scanner fields", async () => {
+  const report = await securityInbox("org/repo", "token", async (url, init) => {
+    const u = new URL(String(url));
+    assert.equal(init?.method, "GET");
+    assert.equal(init.redirect, "error");
+    const secret = u.pathname.includes("secret-scanning");
+    if (secret) assert.equal(u.searchParams.get("hide_secret"), "true");
+    else assert.equal(u.searchParams.has("page"), false);
+    return Response.json(
+      secret
+        ? [
+            {
+              number: 42,
+              state: "open",
+              validity: "active",
+              secret: "never-export",
+              secret_type: "do-not-reveal",
+              locations_url: "https://wrong.invalid",
+            },
+          ]
+        : [
+            {
+              number: 22,
+              state: "open",
+              security_advisory: { severity: "high", description: "never-export" },
+              security_vulnerability: { first_patched_version: { identifier: "private-version" } },
+            },
+          ],
+    );
+  });
+  assert.equal(report.secrets.items[0]?.priority, "urgent");
+  assert.equal(report.dependencies.items[0]?.action, "upgrade");
+  assert.doesNotMatch(
+    JSON.stringify(report),
+    /never-export|wrong.invalid|do-not-reveal|private-version/,
+  );
+});
+test("one inaccessible security product does not erase another product's report", async () => {
+  const r = await securityInbox("org/repo", "token", async (url) =>
+    String(url).includes("secret-scanning")
+      ? new Response(null, { status: 403 })
+      : Response.json([]),
+  );
+  assert.equal(r.secrets.coverage, "unavailable");
+  assert.equal(r.dependencies.coverage, "current");
+});
