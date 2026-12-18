@@ -132,3 +132,21 @@ test("automatic repeats follow moved lines, leaving new evidence on a shared lin
     if (resolved) assert.match(summary, /Value may be null/);
   }
 });
+
+test("related findings stay actionable when wording changes or a previous thread is outdated", () => {
+  const before: import("../src/findings.ts").InlineComment[] = [];
+  renderComment(snapshot, [finding], undefined, before, new Map());
+  const topic = before[0]?.body.match(/<!-- hexybot-topic:([a-f0-9]{64}) -->/)?.[1];
+  assert.ok(topic);
+  for (const anchor of [4, "outdated"]) {
+    const next: typeof before = [];
+    renderComment(
+      snapshot,
+      [{ ...finding, title: "Dereference null", suggestion: "Guard before access." }],
+      undefined,
+      next,
+      new Map([[JSON.stringify([finding.path, anchor, "topic", topic]), false]]),
+    );
+    assert.match(next[0]?.body ?? "", anchor === 4 ? /Related open/ : /outdated/);
+  }
+});

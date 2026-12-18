@@ -493,6 +493,40 @@ async function acknowledge(repo, comment, token, request = fetch) {
 // src/review.ts
 import { randomUUID } from "node:crypto";
 
+// src/concepts.ts
+var groups = [
+  ["auth", "authenticate", "authentication", "login", "signin", "logon"],
+  ["authorize", "authorization", "permission", "permissions", "access"],
+  ["crash", "panic", "exception", "throw"],
+  ["null", "nil", "undefined", "nullable"],
+  ["delete", "deletion", "remove", "removal"],
+  ["create", "insert", "creation", "add"],
+  ["payment", "payments", "billing", "invoice", "checkout"],
+  ["cache", "memoize", "memoization"],
+  ["concurrent", "concurrency", "parallel", "race"],
+  ["encrypt", "encryption", "encrypted"],
+  ["retry", "retries", "backoff"],
+  ["timeout", "deadline", "timeouts"],
+  ["parse", "parsing", "parser"],
+  ["validate", "validation", "validator"],
+  ["database", "db", "storage", "sql"],
+  ["save", "persist", "persistence", "write"]
+];
+var vocabulary = new Map(
+  groups.flatMap((group) => group.map((term) => [term, group[0] ?? term]))
+);
+var ignored = new Set(
+  "the a an and is are be can in of to with how why what does when for this that from into on as or".split(
+    " "
+  )
+);
+function concepts(text) {
+  const tokens = text.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().match(/[a-z][a-z0-9]+/g) ?? [];
+  return [
+    ...new Set(tokens.filter((t) => !ignored.has(t)).map((t) => vocabulary.get(t) ?? t))
+  ].sort();
+}
+
 // src/findings.ts
 var fail = () => {
   throw new Error("Invalid findings");
@@ -552,6 +586,10 @@ function renderComment(snapshot2, findings, attribution, inline, history) {
   const key = (f) => JSON.stringify([f.path, f.line]);
   const fingerprint = (f) => digest([f.title, f.severity, f.evidence, f.suggestion, f.replacement ?? null]);
   const status = (f) => history?.get(JSON.stringify([f.path, f.line, fingerprint(f)]));
+  const topic2 = (f) => {
+    const terms = concepts(f.title);
+    return terms.length >= 2 ? digest(terms) : void 0;
+  };
   let repeated = 0;
   if (inline) {
     const ranked = ["high", "medium"];
@@ -572,10 +610,21 @@ function renderComment(snapshot2, findings, attribution, inline, history) {
       `Evidence: ${safeText(f.evidence)}`,
       `Suggestion: ${safeText(f.suggestion)}`
     ];
+    const subject = history && topic2(f);
+    if (subject && history && resolved === void 0) {
+      const related = history.get(JSON.stringify([f.path, f.line, "topic", subject]));
+      if (related !== void 0)
+        details.unshift(
+          related ? "Related resolved discussion on this line." : "Related open discussion on this line."
+        );
+      else if (history.has(JSON.stringify([f.path, "outdated", "topic", subject])))
+        details.unshift("Possibly related to an outdated discussion in this file.");
+    }
     if (resolved) details.unshift("Reported again on a previously resolved thread.");
     if (inline && resolved === void 0 && f.severity !== "low" && anchors.has(key(f))) {
       const current = inline.find((c) => c.path === f.path && c.line === f.line);
       if (history) details.push(`<!-- hexybot-finding:${fingerprint(f)} -->`);
+      if (subject) details.push(`<!-- hexybot-topic:${subject} -->`);
       const body = [heading, ...details].join("\n\n");
       if (current)
         current.body += `
@@ -1159,13 +1208,23 @@ ${marker}`)) {
       requireValue(Array.isArray(threads.nodes) && threads.nodes.length <= 50);
       for (const value of threads.nodes) {
         const t = object(value);
-        if (t.isOutdated !== false || t.diffSide !== "RIGHT" || !positiveId(t.line) || typeof t.path !== "string" || typeof t.isResolved !== "boolean")
+        if (typeof t.isOutdated !== "boolean" || t.diffSide !== "RIGHT" || !t.isOutdated && !positiveId(t.line) || typeof t.path !== "string" || typeof t.isResolved !== "boolean")
           continue;
         const nodes = object(t.comments).nodes;
         if (!Array.isArray(nodes) || !nodes[0]) continue;
         const root = object(nodes[0]);
         if (!root.author || object(root.author).databaseId !== ctx.inlineBotId || typeof root.body !== "string")
           continue;
+        for (const match of root.body.matchAll(/^<!-- hexybot-topic:([a-f0-9]{64}) -->$/gm)) {
+          const key = JSON.stringify([
+            t.path,
+            t.isOutdated ? "outdated" : t.line,
+            "topic",
+            match[1]
+          ]);
+          history.set(key, t.isResolved && history.get(key) !== false);
+        }
+        if (t.isOutdated) continue;
         for (const match of root.body.matchAll(/^<!-- hexybot-finding:([a-f0-9]{64}) -->$/gm)) {
           const key = JSON.stringify([t.path, t.line, match[1]]);
           history.set(key, t.isResolved && history.get(key) !== false);
@@ -1684,20 +1743,20 @@ async function collect2(input, members, worker) {
 function summarize(input, members, votes, inline, history) {
   requireValue(Array.isArray(votes) && votes.length === members.length);
   const severity = ["high", "medium", "low"];
-  const groups = /* @__PURE__ */ new Map();
+  const groups2 = /* @__PURE__ */ new Map();
   const roster = members.map((member, i) => {
     const findings = validateFindings({ findings: votes[i] }, input);
     for (const finding of findings) {
       const key = JSON.stringify([finding.path, finding.line, finding.title]);
-      const group = groups.get(key) ?? { finding, attribution: [] };
+      const group = groups2.get(key) ?? { finding, attribution: [] };
       if (severity.indexOf(finding.severity) < severity.indexOf(group.finding.severity))
         group.finding = finding;
       group.attribution.push(`${member.profile} (${finding.severity})`);
-      groups.set(key, group);
+      groups2.set(key, group);
     }
     return `\`${member.profile}\` · ${member.provider} · \`${member.model}\` · ${input.files.length ? `${findings.length} finding${findings.length === 1 ? "" : "s"}` : "skipped"}`;
   });
-  const ranked = [...groups.values()].sort(
+  const ranked = [...groups2.values()].sort(
     (a, b) => severity.indexOf(a.finding.severity) - severity.indexOf(b.finding.severity)
   );
   const shown = ranked.slice(0, 10);

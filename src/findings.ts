@@ -1,3 +1,4 @@
+import { concepts } from "./concepts.ts";
 import { digest, riskyText, type Snapshot, unsafeChar, unsafeGuidance } from "./core.ts";
 
 export type Finding = {
@@ -115,6 +116,10 @@ export function renderComment(
   const fingerprint = (f: Finding) =>
     digest([f.title, f.severity, f.evidence, f.suggestion, f.replacement ?? null]);
   const status = (f: Finding) => history?.get(JSON.stringify([f.path, f.line, fingerprint(f)]));
+  const topic = (f: Finding) => {
+    const terms = concepts(f.title);
+    return terms.length >= 2 ? digest(terms) : undefined;
+  };
   let repeated = 0;
   if (inline) {
     const ranked = ["high", "medium"];
@@ -135,10 +140,23 @@ export function renderComment(
       `Evidence: ${safeText(f.evidence)}`,
       `Suggestion: ${safeText(f.suggestion)}`,
     ];
+    const subject = history && topic(f);
+    if (subject && history && resolved === undefined) {
+      const related = history.get(JSON.stringify([f.path, f.line, "topic", subject]));
+      if (related !== undefined)
+        details.unshift(
+          related
+            ? "Related resolved discussion on this line."
+            : "Related open discussion on this line.",
+        );
+      else if (history.has(JSON.stringify([f.path, "outdated", "topic", subject])))
+        details.unshift("Possibly related to an outdated discussion in this file.");
+    }
     if (resolved) details.unshift("Reported again on a previously resolved thread.");
     if (inline && resolved === undefined && f.severity !== "low" && anchors.has(key(f))) {
       const current = inline.find((c) => c.path === f.path && c.line === f.line);
       if (history) details.push(`<!-- hexybot-finding:${fingerprint(f)} -->`);
+      if (subject) details.push(`<!-- hexybot-topic:${subject} -->`);
       const body = [heading, ...details].join("\n\n");
       if (current)
         current.body += `\n\n<details><summary>${safeText(f.title)} (${f.severity})</summary>\n\n${details.join("\n\n")}\n\n</details>`;

@@ -403,9 +403,9 @@ export class GitHub {
       for (const value of threads.nodes) {
         const t = object(value);
         if (
-          t.isOutdated !== false ||
+          typeof t.isOutdated !== "boolean" ||
           t.diffSide !== "RIGHT" ||
-          !positiveId(t.line) ||
+          (!t.isOutdated && !positiveId(t.line)) ||
           typeof t.path !== "string" ||
           typeof t.isResolved !== "boolean"
         )
@@ -419,6 +419,16 @@ export class GitHub {
           typeof root.body !== "string"
         )
           continue;
+        for (const match of root.body.matchAll(/^<!-- hexybot-topic:([a-f0-9]{64}) -->$/gm)) {
+          const key = JSON.stringify([
+            t.path,
+            t.isOutdated ? "outdated" : t.line,
+            "topic",
+            match[1],
+          ]);
+          history.set(key, t.isResolved && history.get(key) !== false);
+        }
+        if (t.isOutdated) continue;
         for (const match of root.body.matchAll(/^<!-- hexybot-finding:([a-f0-9]{64}) -->$/gm)) {
           const key = JSON.stringify([t.path, t.line, match[1]]);
           history.set(key, t.isResolved && history.get(key) !== false);

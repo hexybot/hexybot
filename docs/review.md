@@ -263,3 +263,8 @@ A failed thread lookup stops publication.
 Inline mode can include an applicable single-line replacement supplied by the
 model. Only the first finding in an inline thread can propose a replacement.
 Review the code before applying it. HexyBot does not execute or test the suggestion.
+
+Automatic reviews also compare normalized title terms, including a small
+local vocabulary of common programming synonyms. A match on the same line
+or in an outdated thread in the same file adds a discussion hint. Similarity
+alone never suppresses a finding or changes a thread.
