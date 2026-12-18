@@ -35,6 +35,7 @@ Run the local calculator with elapsed seconds per billable GitHub job.
 ```sh
 npm run minutes -- 8 41 6
 npm run minutes -- 55
+npm run minutes -- --json 8 41 6
 ```
 
 The first example uses three rounded runner minutes. The second uses one. Both do 55 seconds of work. This is an illustration, not a vendor benchmark. The calculator excludes queue time, credits, runner-specific rates, external invoices and model spend.

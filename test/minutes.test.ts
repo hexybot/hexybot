@@ -19,3 +19,6 @@ test("prints JSON minutes", () => {
   const out = execFileSync(process.execPath, ["scripts/minutes.ts", "--json", "8", "41", "6"]);
   assert.equal(out.toString(), '{"minutes":3}\n');
 });
+test("charges zero minutes when every job is skipped", () => {
+  assert.equal(estimateMinutes([0, 0, 0]), 0);
+});
