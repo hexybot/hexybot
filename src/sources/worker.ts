@@ -23,6 +23,7 @@ type Scope = {
 };
 export type Policy = Repository & {
   paused?: boolean;
+  installation?: string;
   coordination?: Coordination;
   verification?: Suite[];
   trackers?: Record<string, Tracker>;
@@ -90,6 +91,18 @@ export async function reconcile(
   }: Options,
 ) {
   if (c.paused === true) return [{ source: "worker", action: "paused" }];
+  const installation = digest([
+    c.repoId,
+    c.repo,
+    c.installation === undefined ? null : id(c.installation),
+  ]);
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS source_installation(singleton INTEGER PRIMARY KEY CHECK(singleton=1), identity TEXT NOT NULL)",
+  );
+  const bound = () =>
+    db.prepare("SELECT identity FROM source_installation WHERE singleton=1").get()?.identity;
+  const existing = bound();
+  ok(existing === undefined || existing === installation);
   const coordination = c.coordination ?? {};
   setup(db, coordination);
   const namespace = (source: string) => {
@@ -108,6 +121,11 @@ export async function reconcile(
   };
   const api = github(c, secret(env, "HEXYBOT_SOURCE_READ"), request);
   const repo = await api.identity();
+  if (existing === undefined) {
+    ok(current());
+    db.prepare("INSERT OR IGNORE INTO source_installation VALUES(1,?)").run(installation);
+    ok(bound() === installation);
+  }
   // Share list reads within discovery only. Write gates always fetch fresh data.
   const pages = new Map<string, Promise<unknown>>();
   const initialRead = (path: string) => {

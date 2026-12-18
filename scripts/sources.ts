@@ -8,8 +8,11 @@ import { reconcile } from "../src/sources/worker.ts";
 
 process.umask(0o077);
 const [file, path, mode] = process.argv.slice(2);
-ok(file && path && (!mode || mode === "--serve"));
-const db = new DatabaseSync(path, { timeout: 5000 });
+ok(file && path && (!mode || mode === "--serve" || mode === "--observe"));
+const serving = mode === "--serve";
+const port = Number(process.env.HEXYBOT_SOURCE_PORT ?? 8485);
+if (serving) ok(Number.isInteger(port) && port >= 1024 && port <= 65535);
+const db = new DatabaseSync(mode === "--observe" ? ":memory:" : path, { timeout: 5000 });
 let running = false,
   pending = false;
 async function run(scheduled = false) {
@@ -21,7 +24,9 @@ async function run(scheduled = false) {
   try {
     const read = () => readFileSync(file as string, "utf8");
     const raw = read();
-    const summary = await reconcile(JSON.parse(raw), db, {
+    const policy = JSON.parse(raw);
+    if (mode === "--observe") policy.coordination = { ...policy.coordination, mode: "observe" };
+    const summary = await reconcile(policy, db, {
       scheduled,
       env: process.env,
       request: fetch,
@@ -29,7 +34,7 @@ async function run(scheduled = false) {
     });
     console.log(JSON.stringify(summary));
     if (
-      !mode &&
+      !serving &&
       summary.some((x) =>
         [
           "ownership-unavailable",
@@ -50,7 +55,7 @@ async function run(scheduled = false) {
       process.exitCode = 1;
   } catch {
     console.error("Source reconciliation failed. Check policy, state and credentials.");
-    if (!mode) process.exitCode = 1;
+    if (!serving) process.exitCode = 1;
   } finally {
     running = false;
     if (pending) {
@@ -59,7 +64,7 @@ async function run(scheduled = false) {
     }
   }
 }
-if (mode) {
+if (serving) {
   db.exec("CREATE TABLE IF NOT EXISTS wakes(signature TEXT PRIMARY KEY,expires INTEGER)");
   createServer(async (req, res) => {
     try {
@@ -81,8 +86,8 @@ if (mode) {
     } catch {
       res.writeHead(400).end();
     }
-  }).listen(8485, "127.0.0.1");
+  }).listen(port, "127.0.0.1");
   setInterval(() => run(true), 900000);
 }
 await run();
-if (!mode) db.close();
+if (!serving) db.close();

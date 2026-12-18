@@ -3,7 +3,10 @@
 This experimental Node 24 worker runs once per repository and installation.
 Use a dedicated policy, account, working directory, database and service per
 client. Keep all credentials and local settings outside the checkout. Never
-load policy from a PR. GitHub still hosts the code and PRs.
+load policy from a PR. GitHub still hosts the code and PRs. Set a stable
+`installation` identifier per client before the first run. After a successful
+identity read the database binds to this identifier and exact repository.
+On upgrade, verify the existing database belongs to that installation first.
 
 In this repository the issue intake, issue triage and manual GitHub issue draft
 jobs now require the Actions variable `HEXYBOT_GITHUB_ISSUES=true` in addition
@@ -35,12 +38,17 @@ no draft scopes, notification destination or tracker writers.
 After a [frozen install](review.md#build-once), run from a trusted checkout.
 
 ```sh
+node scripts/sources.ts /srv/hexy/sources.json :memory: --observe
 node scripts/sources.ts /srv/hexy/sources.json /srv/hexy/sources.sqlite
 node scripts/sources.ts /srv/hexy/sources.json /srv/hexy/sources.sqlite --serve
 ```
 
+The one-shot `--observe` flag forces observation and uses temporary state
+regardless of the supplied database path. It cannot see existing holds.
+For shadowing with history use the persistent observation policy below.
 The service reconciles immediately and every 15 minutes. Put a rate-limited
 HTTPS proxy in front of loopback port 8485 for optional POST wakeups.
+Set `HEXYBOT_SOURCE_PORT` to a distinct port from 1024 to 65535 per service.
 Use separate random signing keys of at least 32 characters. Linear uses
 `/linear` and `HEXYBOT_LINEAR_SIGNING`. It's a Plan uses project webhooks at
 `/itsaplan` and `HEXYBOT_ITSAPLAN_SIGNING`. A QA bridge can POST to `/qa`

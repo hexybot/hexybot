@@ -1038,3 +1038,25 @@ test("scheduled and manual CI require an explicit workflow binding and yield to 
   assert.deepEqual(await api.ci(12, now, policy), []);
   await assert.rejects(api.ci(12, now, []));
 });
+
+test("installation databases reject client or repository changes before sending credentials", async () => {
+  const db = new DatabaseSync(":memory:");
+  let calls = 0;
+  const run = (policy: Policy) =>
+    reconcile(policy, db, {
+      env,
+      request: async (...args) => {
+        calls++;
+        return fake(item)(...args);
+      },
+      current: () => true,
+    });
+  assert.deepEqual(await run({ ...repo, paused: true }), [{ source: "worker", action: "paused" }]);
+  assert.equal(calls, 0);
+  await run({ ...repo, installation: "client-one" });
+  calls = 0;
+  await assert.rejects(run({ ...repo, installation: "client-two" }));
+  await assert.rejects(run({ ...repo, repoId: 2, installation: "client-one" }));
+  assert.equal(calls, 0);
+  db.close();
+});
