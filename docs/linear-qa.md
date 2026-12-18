@@ -1,0 +1,64 @@
+# GitHub-hosted Linear QA intake
+
+The [opt-in workflow](../examples/linear-qa.yml) accepts a GitHub
+`repository_dispatch` event and creates one issue in a configured private Linear
+team. It checks the event repository and the current GitHub repository ID and
+visibility. It authorizes GitHub's authenticated human sender by numeric user
+ID. GitHub provides the sender outside the dispatch payload. The credential's
+Linear organization and the destination team's ID and privacy must match policy.
+
+## Configure
+
+1. Copy the example into `.github/workflows/` on the default branch of a
+   dedicated private repository containing this source. Restrict access to
+   trusted staff and protect the default branch.
+2. Set the `LINEAR_API_KEY` Actions secret to a personal API key restricted to
+   the intended Linear team, with permission to read and create issues.
+3. Set the `HEXYBOT_LINEAR_QA_POLICY` Actions variable to JSON with the private
+   GitHub repository's numeric `repositoryId`, 1–100 numeric GitHub user IDs
+   in `staffIds`, and lowercase Linear UUIDs in `organizationId` and `teamId`.
+4. Set `HEXYBOT_LINEAR_QA` to `true` to enable the job.
+
+## Dispatch
+
+Send the following JSON as an allowlisted user to
+`POST /repos/{owner}/{repo}/dispatches` on the GitHub API. Confirm the repository
+is private before submitting QA text. GitHub receives the payload before the
+workflow runs, so keep access to the repository and its Actions runs restricted.
+
+```json
+{
+  "event_type": "hexybot-linear-qa",
+  "client_payload": {
+    "request_id": "qa-2026-001",
+    "title": "Review the test checkout flow",
+    "description": "Synthetic QA notes from the staging environment."
+  }
+}
+```
+
+A request ID is 1–64 lowercase ASCII letters, digits, underscores or hyphens
+and starts with a letter or digit. The title is single-line and limited to
+200 UTF-8 bytes. The description is limited to 8,192 UTF-8 bytes. Keep
+credentials and customer data out of dispatch payloads.
+
+The runner derives an issue UUID from the GitHub repository ID, Linear
+organization ID and request ID. A repeat submission with the same IDs resolves
+to the original issue, including archived issues. If create fails or its
+response is lost, the runner revalidates scope and looks up the same UUID.
+If the issue still cannot be confirmed, retry with the same request ID and
+payload. Use a new request ID for a separate QA issue. Changing the configured
+team within the same organization causes a retry to fail if the original issue
+is in the previous team.
+
+The workflow logs only fixed status messages. It reads GitHub repository
+metadata and sends QA content only to Linear's API. Keep the Linear team
+private and review its integrations and automations for downstream sharing.
+GitHub and Linear access settings can change after validation.
+
+## Offline verification
+
+```sh
+node --test test/linear-qa.test.ts
+actionlint examples/linear-qa.yml
+```

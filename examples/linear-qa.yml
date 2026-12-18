@@ -1,0 +1,27 @@
+name: HexyBot Linear QA
+on:
+  repository_dispatch:
+    types: [hexybot-linear-qa]
+
+permissions: {}
+
+jobs:
+  intake:
+    if: vars.HEXYBOT_LINEAR_QA == 'true' && github.event.repository.visibility == 'private'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+      - run: node scripts/linear-qa.ts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEXYBOT_LINEAR_QA: ${{ vars.HEXYBOT_LINEAR_QA }}
+          HEXYBOT_LINEAR_QA_POLICY: ${{ vars.HEXYBOT_LINEAR_QA_POLICY }}
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
