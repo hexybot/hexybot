@@ -11,7 +11,7 @@
 
 ## Future orchestration
 
-[Model profiles and task recovery](docs/orchestration.md) are available. [Council reviews](docs/orchestration.md#council-review) support two or three named profiles. [Named teams](docs/orchestration.md#named-teams-and-task-routing) support a lead and one or two specialists for reviews and approved drafts. Durable sessions for compatible subagents remain open.
+[Model profiles and task recovery](docs/orchestration.md) are available. [Council reviews](docs/orchestration.md#council-review) support two or three named profiles. [Named teams](docs/orchestration.md#named-teams-and-task-routing) support a lead and one or two specialists for reviews and approved drafts. [Named local ACP sessions](docs/acp.md#resume-an-interrupted-review) support retry and restart. Hosted external worker sessions remain open.
 
 GitHub-hosted drafts apply and verify a bounded patch from an explicitly approved issue. Public issue intake can start a scoped draft on owner approval or match a preapproved repair. General task selection and cross-run checkpoints remain roadmap items. Installation policy controls which tasks can proceed automatically. [Documentation approvals and release dispatch](docs/governance.md) are opt-in. Writes are disabled by default. [Private QA submission to Linear](docs/linear-qa.md) has offline coverage.
 

@@ -29,7 +29,7 @@ node dist/cli.js admin restart policy.json tasks.sqlite TASK_ID
 
 `retry` resumes a failed task with its checkpoint. `restart` clears the selected failed draft’s checkpoint and starts a fresh attempt sequence under the same approval and daily budget. It is available before branch publication is attempted. If publication may already have happened, use `retry` to reconcile the task branch and PR. Checkpoints can contain source. Keep the SQLite database private and include it in your retention policy.
 
-Provider API calls produce one response per request. If one stops halfway through generation, the worker can reuse only a previously validated checkpoint. The current ACP integration starts a fresh agent session for each local review.
+Provider API calls produce one response per request. If one stops halfway through generation, the worker can reuse only a previously validated checkpoint. Local ACP review starts fresh by default. [Use a named session](acp.md#resume-an-interrupted-review) to recover interrupted work with a compatible agent.
 
 ## Council review
 

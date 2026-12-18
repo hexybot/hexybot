@@ -4,7 +4,9 @@ import { constants } from "node:fs";
 import { mkdtemp, open, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { digest } from "../core.ts";
 import type { Engine } from "../review.ts";
+import type { Recovery, Session } from "./session.ts";
 
 const replyLimit = 48 * 1024;
 const wireLimit = 256 * 1024;
@@ -41,7 +43,7 @@ async function pinnedExecutable(path: string, sha256: string, signal: AbortSigna
   return executable;
 }
 
-export function acpEngine(config: unknown, env: NodeJS.ProcessEnv): Engine {
+export function acpEngine(config: unknown, env: NodeJS.ProcessEnv, recover?: Recovery): Engine {
   const { executable, sha256, args = [], envAllowlist = [], timeoutMs = 60_000 } = record(config);
   if (typeof executable !== "string" || !isAbsolute(executable) || executable.includes("\0")) {
     throw new Error("ACP executable must be an absolute path.");
@@ -72,6 +74,10 @@ export function acpEngine(config: unknown, env: NodeJS.ProcessEnv): Engine {
       signal.throwIfAborted();
       const path = await pinnedExecutable(executable, sha256, signal);
       signal.throwIfAborted();
+      if (recover)
+        return await recover(digest([1, path, sha256, argv, childEnv, system, data]), (session) =>
+          prompt(path, argv, childEnv, session.cwd, system, data, signal, session),
+        );
       const cwd = await mkdtemp(join(tmpdir(), "hexybot-acp-"));
       try {
         signal.throwIfAborted();
@@ -95,6 +101,7 @@ async function prompt(
   system: string,
   data: string,
   signal: AbortSignal,
+  session?: Session,
 ) {
   signal.throwIfAborted();
   const group = process.platform !== "win32";
@@ -162,15 +169,45 @@ async function prompt(
           case 1:
             if (result.protocolVersion !== 1) return fail("Unsupported ACP protocol version.");
             requestId++;
+            if (session) {
+              const caps = record(result.agentCapabilities ?? {});
+              const resume = record(caps.sessionCapabilities ?? {}).resume;
+              const method =
+                resume && typeof resume === "object" && !Array.isArray(resume)
+                  ? "session/resume"
+                  : caps.loadSession === true
+                    ? "session/load"
+                    : undefined;
+              if (!method) return fail("Agent does not support recovery.");
+              if (session.id) {
+                request(method, { cwd, mcpServers: [], sessionId: session.id });
+                break;
+              }
+            }
             request("session/new", { cwd, mcpServers: [] });
             break;
           case 2:
-            if (typeof result.sessionId !== "string" || !result.sessionId) throw new Error();
-            sessionId = result.sessionId;
+            if (session?.id) {
+              if (result.sessionId !== undefined && result.sessionId !== session.id)
+                throw new Error();
+              sessionId = session.id;
+            } else {
+              if (typeof result.sessionId !== "string" || !result.sessionId) throw new Error();
+              sessionId = result.sessionId;
+              session?.save(sessionId);
+            }
             requestId++;
             request("session/prompt", {
               sessionId,
               prompt: [
+                ...(session?.id
+                  ? [
+                      {
+                        type: "text",
+                        text: "Continue the interrupted review. Return a complete replacement JSON response for the unchanged input below.",
+                      },
+                    ]
+                  : []),
                 { type: "text", text: system },
                 { type: "text", text: data },
               ],

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -10,7 +11,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
@@ -214,3 +216,101 @@ test("settings export rejects unexpected values before printing any variables", 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+for (const method of ["load", "resume"])
+  test(`ACP named session recovers via ${method}, ignores history and resets after validation`, () => {
+    const home = mkdtempSync(join(tmpdir(), "hex-session-"));
+    const cwd = join(home, "repo");
+    mkdirSync(cwd);
+    try {
+      const executable = join(home, "agent");
+      const profile = join(home, "agent.json");
+      const log = join(home, "log");
+      const source = `#!${process.execPath}
+ const fs=require("node:fs");
+ const log=${JSON.stringify(log)};
+ const send=packet=>console.log(JSON.stringify({jsonrpc:"2.0",...packet}));
+ const update=text=>send({method:"session/update",params:{sessionId:"private-id",update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text}}}});
+ require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
+ const {id,method,params}=JSON.parse(line);
+ const result=data=>send({id,result:data});
+ if(method==="initialize")return result({protocolVersion:1,agentCapabilities:{loadSession:true,sessionCapabilities:${method === "resume" ? "{resume:{}}" : "{}"}}});
+ if(method==="session/prompt"){
+ if(fs.existsSync(log+".bad")){update("invalid");return result({stopReason:"end_turn"});}
+ if(!fs.existsSync(log+".ok"))return result({stopReason:"max_turn_requests"});
+ update('{"findings":[]}');return result({stopReason:"end_turn"});
+ }
+ fs.appendFileSync(log,method+" "+process.cwd()+"\\n");
+ if(method==="session/new")return result({sessionId:"private-id"});
+ if(params.sessionId!=="private-id"||method!=="session/${method}")process.exit(3);
+ if(method==="session/load")update("old response");
+ result({});
+ });`;
+      writeFileSync(executable, source, { mode: 0o700 });
+      writeFileSync(
+        profile,
+        JSON.stringify({
+          executable,
+          sha256: createHash("sha256").update(source).digest("hex"),
+          envAllowlist: ["FIXTURE_SCOPE"],
+        }),
+      );
+      const stage = (s: string) => {
+        writeFileSync(join(cwd, "a.ts"), s);
+        execFileSync("git", ["add", "a.ts"], { cwd });
+      };
+      execFileSync("git", ["init", "--quiet"], { cwd });
+      stage("test");
+      const run = (scope: string, ...args: string[]) =>
+        spawnSync(
+          process.execPath,
+          [cli, "review", "--staged", "--acp", profile, "--session", "feature", "--json", ...args],
+          {
+            cwd,
+            encoding: "utf8",
+            env: { HOME: home, PATH: process.env.PATH, FIXTURE_SCOPE: scope },
+          },
+        );
+      assert.equal(run("alpha").status, 1);
+      const first = readFileSync(log, "utf8").trim();
+      assert.match(first, /^session\/new /);
+      const workspace = first.slice("session/new ".length);
+      const lock = new DatabaseSync(join(dirname(workspace), "lock.sqlite"));
+      try {
+        lock.exec("BEGIN IMMEDIATE");
+        assert.equal(run("alpha", "--restart").status, 1);
+      } finally {
+        lock.close();
+      }
+      assert.equal(run("beta").status, 1);
+      stage("changed");
+      assert.equal(run("alpha").status, 1);
+      assert.equal(readFileSync(log, "utf8").trim(), first);
+      stage("test");
+      writeFileSync(`${log}.bad`, "");
+      assert.equal(run("alpha").status, 1);
+      rmSync(`${log}.bad`);
+      writeFileSync(`${log}.ok`, "");
+      const resumed = run("alpha");
+      assert.equal(resumed.status, 0, resumed.stderr);
+      assert.deepEqual(JSON.parse(resumed.stdout).findings, []);
+      assert.doesNotMatch(resumed.stdout + resumed.stderr, /private-id/);
+      assert.equal(
+        readFileSync(log, "utf8").trim().split("\n")[2],
+        first.replace("session/new", `session/${method}`),
+      );
+      rmSync(`${log}.ok`);
+      assert.equal(run("alpha").status, 1);
+      assert.equal(run("beta", "--restart").status, 1);
+      assert.deepEqual(
+        readFileSync(log, "utf8")
+          .trim()
+          .split("\n")
+          .slice(-2)
+          .map((s) => s.split(" ")[0]),
+        ["session/new", "session/new"],
+      );
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });

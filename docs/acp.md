@@ -37,14 +37,43 @@ read user configuration, launch subprocesses or access the network on its own.
 Use an operator-controlled isolated runtime for filesystem, process and network
 restrictions. Review diffs may be sent to the agent's configured model service.
 
+## Resume an interrupted review
+
+Use a named session on a local POSIX machine with a private home directory.
+If the review stops early, repeat the first command to continue. The second
+command discards the local reference and starts over.
+
+```sh
+node dist/cli.js review --staged --acp /path/to/trusted.json --session bug-42
+node dist/cli.js review --staged --acp /path/to/trusted.json --session bug-42 --restart
+```
+
+- The default invocation without a name always starts fresh. Use a different
+  name for each task. Run from the same directory on retries.
+- Named sessions require an agent advertising
+  [session resume or load](https://agentclientprotocol.com/protocol/v1/session-setup).
+  HexyBot prefers resume and ignores replayed history during load. It sends
+  the original review input again and asks for one complete replacement
+  answer. Each retry may incur another provider charge.
+- A private directory under `~/.hexybot/acp/` stores an opaque session ID,
+  workspace identifier and digest. One writer holds a local SQLite lock.
+  The working directory is recreated empty. A changed executable, arguments,
+  allowed environment values, instructions or review input blocks reuse.
+  An unavailable agent session also stops the retry. Use `--restart` to
+  explicitly discard stale state.
+- HexyBot clears the reference after validating the findings. A failed turn
+  retains it. Restart and cleanup leave the external agent's own history
+  subject to its retention settings. Use a dedicated account. Switching
+  accounts inside the same agent home may be invisible to HexyBot.
+
 ## Compatibility
 
 | Agent                  | Invocation                   | Verification                                                                          |
 | ---------------------- | ---------------------------- | ------------------------------------------------------------------------------------- |
 | Synthetic Node fixture | Test executable              | ACP v1 exchange, denied client tools, bounds, deadline, cancellation and digest check |
 | Antigravity            | `agy acp`                    | Target, pending live verification                                                     |
-| Command Code           | `cmd acp`                    | Target, pending live verification                                                     |
-| OpenCode               | `opencode acp`               | Target, pending live verification                                                     |
+| Command Code           | `cmd acp`                    | Version 1.100.0 resumed after interruption before prompt and reported a seeded error  |
+| OpenCode               | `opencode acp`               | Version 1.19.6 reopened a session across processes without inference                  |
 | Codex                  | ACP adapter                  | Target, pending live verification                                                     |
 | Claude Code            | Claude Agent SDK ACP adapter | Target, pending live verification                                                     |
 | DeepSeek Harness       | Harness ACP server           | Target, pending live verification                                                     |

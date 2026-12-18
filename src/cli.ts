@@ -11,7 +11,7 @@ const help = `HexyBot · advisory review
   hexybot review --staged --dry-run [--json]
   hexybot review --staged --provider codex|command-code|openai [--model ID] [--json]
   hexybot login codex | logout codex
-  hexybot review --staged --acp PROFILE.json [--json]
+  hexybot review --staged --acp PROFILE.json [--session NAME [--restart]] [--json]
   hexybot analyze --staged [DIAGNOSTICS.json]
   hexybot map SCOPE.json PATHS.json
   hexybot inspect ci|dependencies|security|security-inbox|code-scanning|upstream-scan CONFIG.json
@@ -33,6 +33,8 @@ function options() {
       allowPositionals: true,
       options: {
         acp: { type: "string" },
+        session: { type: "string" },
+        restart: { type: "boolean" },
         staged: { type: "boolean" },
         "dry-run": { type: "boolean" },
         json: { type: "boolean" },
@@ -185,7 +187,10 @@ async function main() {
   if (command !== "review" || !v.staged || v.github) return invalid();
   const dry = v["dry-run"];
   const provider = v.provider;
-  if (v.acp !== undefined && (!v.acp || !only("staged", "acp", "json"))) return invalid();
+  if ((v.session !== undefined && (!v.acp || !v.session)) || (v.restart && !v.session))
+    return invalid();
+  if (v.acp !== undefined && (!v.acp || !only("staged", "acp", "json", "session", "restart")))
+    return invalid();
   if (!provider && !v.acp && (!dry || v.model)) return invalid();
   if (provider && !Object.hasOwn(defaults, provider) && !isPiProvider(provider)) return invalid();
   if (v.model !== undefined && !/^[\w~][\w./:~-]{0,127}$/.test(v.model)) return invalid();
@@ -217,22 +222,37 @@ async function main() {
     console.error("No eligible changes. Use --dry-run to inspect exclusions.");
     return 1;
   }
-  const engine = v.acp
-    ? (await import("./connectors/acp.ts")).acpEngine(
-        (await import("./commands.ts")).load(v.acp),
-        process.env,
-      )
-    : provider === "codex"
-      ? (await import("./codex.ts")).codex(model ?? defaults.codex)
-      : chat(
-          route(provider ?? "", model),
-          (provider === "command-code"
-            ? process.env.CMD_API_KEY
-            : provider === "openai"
-              ? process.env.OPENAI_API_KEY
-              : process.env.HEXYBOT_PI_API_KEY) ?? "",
+  const findings = await runReview();
+  async function runReview() {
+    if (v.acp) {
+      const config = (await import("./commands.ts")).load(v.acp);
+      const { acpEngine } = await import("./connectors/acp.ts");
+      if (!v.session) return review(input, acpEngine(config, process.env));
+      try {
+        const { withSession } = await import("./connectors/session.ts");
+        return await withSession(v.session, !!v.restart, (invoke) =>
+          review(input, acpEngine(config, process.env, invoke)),
         );
-  const findings = await review(input, engine);
+      } catch {
+        console.error(
+          "ACP session unavailable or incomplete. Retry with unchanged inputs or use --restart for a new session.",
+        );
+        throw new Error();
+      }
+    }
+    const engine =
+      provider === "codex"
+        ? (await import("./codex.ts")).codex(model ?? defaults.codex)
+        : chat(
+            route(provider ?? "", model),
+            (provider === "command-code"
+              ? process.env.CMD_API_KEY
+              : provider === "openai"
+                ? process.env.OPENAI_API_KEY
+                : process.env.HEXYBOT_PI_API_KEY) ?? "",
+          );
+    return review(input, engine);
+  }
   console.log(
     v.json
       ? JSON.stringify({
