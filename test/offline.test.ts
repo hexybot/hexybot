@@ -51,7 +51,10 @@ test("self-review reads committed changes, hides source and credentials and pins
       out = join(cwd, "summary");
     writeFileSync(event, JSON.stringify({ before: base }));
     const bundle = new URL("../dist/action/index.js", import.meta.url);
-    execFileSync(process.execPath, [bundle.pathname], {
+    // A consumer using the Action has no HexyBot node_modules next to the bundle.
+    const isolated = join(cwd, "action.mjs");
+    writeFileSync(isolated, readFileSync(bundle));
+    execFileSync(process.execPath, [isolated], {
       cwd,
       env: {
         PATH: process.env.PATH,

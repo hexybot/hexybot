@@ -19,7 +19,6 @@ __export(pi_exports, {
   piCatalog: () => piCatalog,
   piChat: () => piChat
 });
-import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 function piCatalog(provider) {
   return models.getModels(provider).map((model) => model.id).sort();
 }
@@ -46,10 +45,11 @@ function piChat(provider, id, key) {
     }
   };
 }
-var models;
+var builtinModels, models;
 var init_pi = __esm({
-  "src/pi.ts"() {
+  async "src/pi.ts"() {
     "use strict";
+    ({ builtinModels } = await import("@earendil-works/pi-ai/providers/all"));
     models = builtinModels();
   }
 });
@@ -460,7 +460,7 @@ async function review(input, engine) {
 function chat(config, key, request = fetch) {
   if (!key.trim()) throw new Error("Missing model key.");
   if (isPiProvider(config.provider)) {
-    return async (system2, data, signal) => (await Promise.resolve().then(() => (init_pi(), pi_exports))).piChat(config.provider.slice(3), config.model, key)(
+    return async (system2, data, signal) => (await init_pi().then(() => pi_exports)).piChat(config.provider.slice(3), config.model, key)(
       system2,
       data,
       signal

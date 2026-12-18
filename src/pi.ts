@@ -1,4 +1,5 @@
-import { builtinModels } from "@earendil-works/pi-ai/providers/all";
+const { builtinModels } = await import("@earendil-works/pi-ai/providers/all");
+
 import type { Engine } from "./review.ts";
 
 const models = builtinModels();
