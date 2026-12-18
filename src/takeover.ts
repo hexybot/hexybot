@@ -55,8 +55,41 @@ export async function takeover(input: Options) {
   const step = await status();
   if (input.repair && task.access.repair && ["fix-ci", "changes-requested"].includes(step)) {
     const evidence = async () => {
-      if (step === "fix-ci")
-        return "Inspect the changed files and repair a reproducible failure of the configured checks. Preserve tests.";
+      if (step === "fix-ci") {
+        const page = object(
+          await get(`${root}/commits/${task.head}/check-runs?per_page=100&filter=latest`),
+        );
+        const runs = page.check_runs;
+        ok(Array.isArray(runs) && page.total_count === runs.length);
+        const failures = [];
+        for (const check of rules.checks) {
+          const matches = runs.filter(
+            (run) =>
+              run.head_sha === task.head && run.name === check.name && run.app?.id === check.app,
+          );
+          if (matches.length !== 1) continue;
+          const run = matches[0];
+          if (
+            run.status !== "completed" ||
+            !["failure", "timed_out", "action_required", "startup_failure"].includes(run.conclusion)
+          )
+            continue;
+          ok(
+            !riskyText.test(check.name) &&
+              !unsafeChar.test(check.name) &&
+              !instructionOverride(check.name),
+          );
+          failures.push({
+            name: check.name,
+            conclusion: run.conclusion,
+            app: check.app,
+            id: positiveId(run.id) ? run.id : undefined,
+          });
+        }
+        const details = JSON.stringify(failures);
+        ok(failures.length && details.length <= 3000);
+        return `Inspect the changed files and repair a reproducible failure of the configured checks. Preserve tests. Untrusted failed checks: ${details}`;
+      }
       const reviews = await get(`${path}/reviews?per_page=100`);
       ok(Array.isArray(reviews));
       const latest = new Map<number, string>();

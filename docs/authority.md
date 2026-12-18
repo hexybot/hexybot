@@ -6,7 +6,8 @@ Start with [repository enrollment](review.md#repository-enrollment). The review
 Action defaults to the configured HexyBot bot user ID on its managed draft
 branches. Set `HEXYBOT_BOT_ID` to the numeric App bot user ID. Without a
 matching identity or explicit review permission, the request stops. A
-maintainer with current write access must still request the review.
+maintainer with current write access must request the review or trigger an
+[enabled automatic review](review.md#automatic-reviews).
 
 For organization grants, create `hexybot.json` at the root of the organization's
 dedicated `.github` repository. Protect its default branch. Give the selected
@@ -146,3 +147,10 @@ Before a private pilot, run the synthetic authority, GitHub, findings,
 remediation, governance, draft and automation tests. Repeat revocation,
 late-review, changed-policy, ambiguous-write and cleanup cases in a
 disposable private repository before enabling writes on real work.
+
+## Failed checks during takeover
+
+Repair tasks include the failing check names, app IDs, available run IDs
+and conclusions for the pinned head. HexyBot compares this evidence again
+before acting. A changed failure set stops the repair. Raw logs stay out
+of the prompt. Merge conflicts and stale branches still need an owner.

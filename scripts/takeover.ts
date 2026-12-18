@@ -120,6 +120,8 @@ async function run() {
               paths: p.paths,
               check: p.check,
               repairBaseline: p.repairBaseline,
+              revisions: p.revisions,
+              contextPaths: p.contextPaths,
               image: p.image,
               goal,
               signal: AbortSignal.timeout(480000),

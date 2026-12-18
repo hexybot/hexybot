@@ -209,7 +209,8 @@ test("takeover waits without writing and only merges a green protected approved 
           if (mode === "revoked") f.state.role = "read";
           return "write";
         },
-        repair: async (_task, authorize) => {
+        repair: async (_task, authorize, goal) => {
+          assert.match(goal, /CI.*failure/);
           await authorize();
           repairs++;
           return "draft";
