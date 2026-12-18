@@ -108,7 +108,7 @@ var riskyText = /(?:gh[pousr]_|github_pat_|sk-[a-z-]*|xox[baprs]-)[\w-]{16,}|(?:
 var hidden = /(?:^|\/)(?:\.env(?:\..*)?|\.git|\.ssh|\.aws|\.npmrc|\.netrc|\.pypirc|id_(?:rsa|dsa|ed25519|ecdsa).*|(?:.*[-_.])?(?:credentials?|secrets?|auth|service[-_]?account)(?:[.-].*)?|.*\.(?:pem|key|p12|pfx|jks|keystore))(?=\/|$)/i;
 var unsafeChar = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFFFD]/u;
 function controlPath(path) {
-  return /(?:^|\/)(?:\.hexybot|\.?hexybot(?:[.-][\w-]+)*\.(?:jsonc?|ya?ml|toml)|codeowners|agents\.md|claude\.md|gemini\.md)$/i.test(
+  return /(?:^|\/)(?:\.hexybot|\.?hexybot(?:[.-][\w-]+(?:\.[\w-]+)*)?\.(?:jsonc?|ya?ml|toml)|codeowners|agents\.md|claude\.md|gemini\.md)$/i.test(
     path
   ) || /(?:^|\/)\.hexybot\//i.test(path) || /^\.github\/workflows\/(?:hexybot[\w-]*|follow|remediation|issue-intake|governance|hosted-draft|takeover)\.ya?ml$/i.test(
     path
@@ -1487,9 +1487,9 @@ import { execFileSync } from "node:child_process";
 function committedFiles(cwd, base, head) {
   if (![base, head].every((revision) => /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(revision)))
     throw new Error("Invalid commit range.");
-  return collect(cwd, [base, head]);
+  return collect(cwd, [base, head], 1e3);
 }
-function collect(cwd, revisions) {
+function collect(cwd, revisions, fileLimit = 100) {
   const diff = (args, limit4 = 4 * 1024 * 1024) => execFileSync(
     "git",
     [
@@ -1519,7 +1519,7 @@ function collect(cwd, revisions) {
   const names = diff(["--raw", "-z", "--"]).toString("utf8").split("\0");
   const result = [];
   for (let i = 0; i < names.length && names[i]; ) {
-    if (result.length >= 100) throw new Error("Review limit exceeded (100 files).");
+    if (result.length >= fileLimit) throw new Error(`Review limit exceeded (${fileLimit} files).`);
     const meta = names[i++] ?? "";
     const first = names[i++] ?? "";
     const renamed = / R\d+$/.test(meta);
@@ -1776,17 +1776,27 @@ async function offline(cwd, eventName, event, head) {
 Skipped because the push has no previous revision.`;
   const raw = committedFiles(cwd, base, head);
   const source = raw.filter((file) => /\.[cm]?[jt]sx?$/.test(file.path));
-  const { findings, coverage: c } = await analyze(source);
+  const findings = [];
+  let reviewedFiles = 0, scannedLines = 0, skipped = 0, diagnosticsOmitted = 0;
+  for (const file of source) {
+    const result = await analyze([file]);
+    const selected = result.findings.slice(0, 50 - findings.length);
+    findings.push(...selected);
+    reviewedFiles += result.coverage.reviewedFiles;
+    scannedLines += result.coverage.scannedLines;
+    skipped += result.coverage.skipped.length;
+    diagnosticsOmitted += result.coverage.diagnosticsOmitted + result.findings.length - selected.length;
+  }
   const lines = [
     title,
     "",
     `\`${base.slice(0, 12)}\` → \`${head.slice(0, 12)}\` · JavaScript and TypeScript · No model calls`,
     "",
-    `${c.reviewedFiles} files reviewed · ${c.scannedLines} added lines · ${findings.length} findings`,
+    `${reviewedFiles} files reviewed · ${scannedLines} added lines · ${findings.length} findings`,
     "",
-    `${raw.length - source.length} files outside scope · ${c.skipped.length} files skipped · ${c.diagnosticsOmitted} findings omitted`
+    `${raw.length - source.length} files outside scope · ${skipped} files skipped · ${diagnosticsOmitted} findings omitted`
   ];
-  if (c.skipped.length || c.diagnosticsOmitted) lines.push("", "**Coverage is incomplete.**");
+  if (skipped || diagnosticsOmitted) lines.push("", "**Coverage is incomplete.**");
   for (const f of findings) {
     const path = /^[\w./ -]+$/.test(f.path) ? f.path : "[hidden]";
     lines.push("", `- \`${path}:${f.line}\` — ${f.title}. ${f.suggestion}`);

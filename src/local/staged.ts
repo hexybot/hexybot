@@ -9,10 +9,10 @@ export function stagedFiles(cwd: string): RawFile[] {
 export function committedFiles(cwd: string, base: string, head: string) {
   if (![base, head].every((revision) => /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(revision)))
     throw new Error("Invalid commit range.");
-  return collect(cwd, [base, head]);
+  return collect(cwd, [base, head], 1000);
 }
 
-function collect(cwd: string, revisions: string[]): RawFile[] {
+function collect(cwd: string, revisions: string[], fileLimit = 100): RawFile[] {
   const diff = (args: string[], limit = 4 * 1024 * 1024) =>
     execFileSync(
       "git",
@@ -43,7 +43,7 @@ function collect(cwd: string, revisions: string[]): RawFile[] {
   const names = diff(["--raw", "-z", "--"]).toString("utf8").split("\0");
   const result: RawFile[] = [];
   for (let i = 0; i < names.length && names[i]; ) {
-    if (result.length >= 100) throw new Error("Review limit exceeded (100 files).");
+    if (result.length >= fileLimit) throw new Error(`Review limit exceeded (${fileLimit} files).`);
     const meta = names[i++] ?? "";
     const first = names[i++] ?? "";
     const renamed = / R\d+$/.test(meta);
