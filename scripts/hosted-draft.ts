@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { policy } from "../src/automation/policy.ts";
+import { type Recovery, resume } from "../src/drafts/recovery.ts";
 import { mintAppToken, revokeAppToken } from "../src/github/app.ts";
 import { acknowledge } from "../src/github/reactions.ts";
 import { hostedDraft } from "../src/hosted-draft.ts";
@@ -33,6 +34,10 @@ async function pullImage(image: string) {
 async function main() {
   const kind = required("GITHUB_EVENT_NAME");
   const event = JSON.parse(readFileSync(required("GITHUB_EVENT_PATH"), "utf8"));
+  const attempt = Number(required("GITHUB_RUN_ATTEMPT"));
+  const restoreKey = process.env.HEXYBOT_CHECKPOINT_KEY;
+  if (attempt !== 1 && (!restoreKey || attempt > 3 || kind === "issues"))
+    throw new Error("Run cannot resume");
   const comment =
     kind === "issue_comment" &&
     event.action === "created" &&
@@ -44,14 +49,14 @@ async function main() {
     kind !== "workflow_dispatch" &&
     ((!comment && !repair) ||
       event.issue.pull_request ||
-      event.issue.number !== Number(required("HEXYBOT_ISSUE")) ||
-      required("GITHUB_RUN_ATTEMPT") !== "1")
+      event.issue.number !== Number(required("HEXYBOT_ISSUE")))
   )
     throw new Error("Unexpected event.");
   const settings: unknown = JSON.parse(required("HEXYBOT_DRAFT_POLICY"));
   const p = policy(settings);
   const team = process.env.HEXYBOT_ORCHESTRATION ? setup(process.env).draft : undefined;
   const gitWriteToken = process.env.HEXYBOT_GIT_WRITE_TOKEN;
+  let recovery: Recovery | undefined;
   let token: string | undefined;
   let feedback: string | undefined;
   let finish: ((ok: boolean) => Promise<void>) | undefined;
@@ -60,6 +65,26 @@ async function main() {
   try {
     const result = await hostedDraft({
       quorum,
+      recovery:
+        restoreKey && !repair
+          ? (approval) => {
+              const dir = required("RUNNER_TEMP");
+              const path = join(dir, "hexybot-next.bin");
+              const old = join(dir, "hexybot-previous", "hexybot-next.bin");
+              if (attempt > 1 && statSync(old).size > 400000) throw new Error();
+              recovery = resume(
+                restoreKey,
+                { approval, run: required("GITHUB_RUN_ID"), repoId: p.repoId },
+                attempt,
+                attempt === 1 ? undefined : readFileSync(old),
+                (bytes) => {
+                  writeFileSync(`${path}.tmp`, bytes, { mode: 0o600, flag: "wx" });
+                  renameSync(`${path}.tmp`, path);
+                },
+              );
+              return recovery;
+            }
+          : undefined,
       team,
       started: async () => {
         if (!comment || process.env.HEXYBOT_REACTIONS === "false") return;
@@ -104,6 +129,7 @@ async function main() {
               (m) =>
                 chat(m, required(m.secret.replace("HEXYBOT_MODEL_KEY", "HEXYBOT_DRAFT_MODEL_KEY"))),
               "draft",
+              recovery?.steps,
             )(system, data, signal)
           : chat(p.routes.draft, required("HEXYBOT_DRAFT_MODEL_KEY"))(system, data, signal),
       prepareImage: pullImage,

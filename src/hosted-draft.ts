@@ -1,6 +1,7 @@
 import { policy } from "./automation/policy.ts";
 import { digest, riskyText, unsafeChar } from "./core.ts";
 import { draft } from "./drafts/index.ts";
+import type { Recovery } from "./drafts/recovery.ts";
 import { verifyCodeOwner } from "./github/codeowners.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "./github/rest.ts";
 import { confirmedBug, type Repair } from "./intake.ts";
@@ -26,6 +27,7 @@ type Request = {
   token: () => Promise<string>;
   prepareImage: (image: string) => Promise<void>;
   team?: Plan;
+  recovery?: (approval: string) => Recovery;
   engine: Engine;
   publish?: typeof draft;
 };
@@ -202,6 +204,7 @@ export async function hostedDraft(input: Request) {
     const current = await live();
     ok(!current.waiting && current.approval === approved.approval);
   };
+  const recovery = input.recovery?.(approved.approval);
   await input.started?.();
   await input.prepareImage(config.image);
   await authorize();
@@ -221,6 +224,7 @@ export async function hostedDraft(input: Request) {
     authorize,
     request,
     engine: input.engine,
+    checkpoint: recovery?.checkpoint,
   });
   return { ...preview, ...result };
 }
