@@ -36,7 +36,7 @@ test("auto repair needs both a recognized report and pinned bad source", () => {
     undefined,
   );
   assert.equal(
-    confirmedBug({ ...bug, body: bug.body + " Please add a new option" }, rule, rule.blob),
+    confirmedBug({ ...bug, body: `${bug.body} Please add a new option` }, rule, rule.blob),
     undefined,
   );
 });

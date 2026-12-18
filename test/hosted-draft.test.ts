@@ -5,13 +5,21 @@ import type { Repair } from "../src/intake.ts";
 
 const owner = { id: 9, login: "maintainer", type: "User" };
 const base = "a".repeat(40);
-function fixture() {
-  const state = { goal: "", permission: "write", body: "Fix minimum", base, writes: 0 };
+function fixture(quorum = 1) {
+  const state = {
+    vote: "@hexybot approve",
+    second: false,
+    goal: "",
+    permission: "write",
+    body: "Fix minimum",
+    base,
+    writes: 0,
+  };
   const policy = {
     repo: "example/repo",
     repoId: 7,
     installation: 3,
-    owners: [9],
+    owners: [9, 10],
     mode: "approval",
     maxCalls: 1,
     enabled: true,
@@ -21,10 +29,23 @@ function fixture() {
   };
   const request: typeof fetch = async (url) => {
     const path = new URL(String(url)).pathname;
+    const other = { ...owner, id: 10, login: "another" };
+    if (path.endsWith("/another/permission"))
+      return Response.json({ permission: "write", user: other });
+    if (path.endsWith("/issues/5/comments"))
+      return Response.json(
+        [owner, state.second ? other : owner].map((user, i) => ({
+          id: 22 + i,
+          body: state.vote,
+          user,
+          created_at: "now",
+          updated_at: "now",
+        })),
+      );
     if (path.endsWith("/issues/comments/22"))
       return Response.json({
         id: 22,
-        body: "@hexybot approve",
+        body: state.vote,
         user: owner,
         issue_url: "https://api.github.com/repos/example/repo/issues/5",
         created_at: "now",
@@ -61,6 +82,7 @@ function fixture() {
       issue: 5,
       approval,
       decision,
+      quorum,
       repair,
       policy,
       readToken: "read",
@@ -118,4 +140,18 @@ test("public reports can trigger only the trusted repair of a pinned bad blob", 
   assert.equal(f.state.writes, 0);
   assert.ok((await f.run(undefined, undefined, { base, rule })).url);
   assert.equal(f.state.goal, rule.goal);
+});
+
+test("quorum binds distinct owners to the same preview and blocks manual bypass", async () => {
+  const f = fixture(2);
+  const preview = await f.run();
+  await assert.rejects(f.run(preview.approval));
+  const decision = { base, title: "Update minimum", body: "Fix minimum", comment: 22 };
+  f.state.vote = `@hexybot approve ${preview.approval}`;
+  assert.equal((await f.run(undefined, decision)).url, undefined);
+  assert.equal(f.state.writes, 0);
+  f.state.second = true;
+  assert.ok((await f.run(undefined, decision)).url);
+  f.state.body = "another goal";
+  await assert.rejects(f.run(undefined, { ...decision, body: f.state.body }));
 });

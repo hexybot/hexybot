@@ -14,6 +14,8 @@ type Request = {
   triggeringActor: string;
   issue: number;
   approval?: string;
+  quorum?: number;
+  started?: () => Promise<void>;
   decision?: { base: string; title: string; body: string | null; comment: number };
   repair?: { base: string; rule: Repair };
   policy: unknown;
@@ -38,13 +40,18 @@ export async function hostedDraft(input: Request) {
       actor.toLowerCase() === triggeringActor.toLowerCase() &&
       /^[a-z\d-]+$/i.test(actor),
   );
+  const quorum = input.quorum ?? 1;
+  ok(positiveId(quorum) && quorum <= Math.min(5, new Set(config.owners).size));
+  if (quorum > 1) ok(!input.repair && !input.approval);
   const rest = new Rest(input.readToken, request);
   const get = async (path: string) => object((await rest.json(`/repos/${repo}${path}`)).data);
-  const verifyActor = async () => {
-    const access = await get(`/collaborators/${actor}/permission`);
+  const verifyActor = async (login = actor, expected?: number) => {
+    ok(/^[a-z\d-]+$/i.test(login));
+    const access = await get(`/collaborators/${login}/permission`);
     const user = object(access.user);
     ok(
-      sameName(user.login, actor) &&
+      sameName(user.login, login) &&
+        (expected === undefined || user.id === expected) &&
         user.type === "User" &&
         positiveId(user.id) &&
         config.owners.includes(user.id) &&
@@ -76,6 +83,7 @@ export async function hostedDraft(input: Request) {
         typeof issue.title === "string" &&
         (typeof issue.body === "string" || issue.body === null),
     );
+    let command: unknown;
     if (input.decision) {
       const d = input.decision;
       ok(
@@ -87,9 +95,10 @@ export async function hostedDraft(input: Request) {
       );
       const comment = await get(`/issues/comments/${d.comment}`);
       const user = object(comment.user);
+      command = comment.body;
       ok(
         comment.id === d.comment &&
-          comment.body === "@hexybot approve" &&
+          (quorum > 1 || comment.body === "@hexybot approve") &&
           comment.issue_url === `https://api.github.com/repos/${repo}/issues/${input.issue}` &&
           comment.created_at === comment.updated_at &&
           user.type === "User" &&
@@ -123,7 +132,11 @@ export async function hostedDraft(input: Request) {
       goal = trusted;
     }
     const approval = digest([
-      input.decision ? "hexybot-comment-draft-v1" : "hexybot-hosted-draft-v1",
+      quorum > 1
+        ? ["quorum-v1", quorum]
+        : input.decision
+          ? "hexybot-comment-draft-v1"
+          : "hexybot-hosted-draft-v1",
       config.tenant,
       config.revision,
       repo,
@@ -132,7 +145,36 @@ export async function hostedDraft(input: Request) {
       base,
       goal,
     ]);
-    return { base, goal, approval };
+    if (quorum > 1 && input.decision) {
+      ok(command === `@hexybot approve ${approval}`);
+      const page = await rest.json(`/repos/${repo}/issues/${input.issue}/comments?per_page=100`);
+      ok(!page.next && Array.isArray(page.data));
+      const votes = new Map<number, string>();
+      for (const item of page.data) {
+        const c = object(item);
+        if (c.body !== command || typeof c.created_at !== "string" || c.created_at !== c.updated_at)
+          continue;
+        const u = object(c.user);
+        if (
+          u.type === "User" &&
+          positiveId(u.id) &&
+          config.owners.includes(u.id) &&
+          typeof u.login === "string"
+        )
+          votes.set(u.id, u.login);
+      }
+      if (votes.size < quorum) return { base, goal, approval, waiting: true };
+      for (const [id, login] of [...votes].slice(0, quorum)) {
+        await verifyActor(login, id);
+        if (config.codeOwners)
+          verifyCodeOwner(
+            await get(`/contents/.github/CODEOWNERS?ref=${base}`),
+            config.paths,
+            login,
+          );
+      }
+    }
+    return { base, goal, approval, waiting: false };
   };
   const approved = await live();
   const preview = {
@@ -143,11 +185,14 @@ export async function hostedDraft(input: Request) {
     provider: config.routes.draft.provider,
     model: config.routes.draft.model,
   };
-  if (!input.approval && !input.decision && !input.repair) return { ...preview, url: undefined };
+  if (approved.waiting || (!input.approval && !input.decision && !input.repair))
+    return { ...preview, url: undefined };
   if (!input.decision && !input.repair) ok(input.approval === approved.approval);
   const authorize = async () => {
-    ok((await live()).approval === approved.approval);
+    const current = await live();
+    ok(!current.waiting && current.approval === approved.approval);
   };
+  await input.started?.();
   await input.prepareImage(config.image);
   await authorize();
   const result = await (input.publish ?? draft)({

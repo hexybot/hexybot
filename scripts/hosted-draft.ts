@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { policy } from "../src/automation/policy.ts";
 import { mintAppToken, revokeAppToken } from "../src/github/app.ts";
+import { acknowledge } from "../src/github/reactions.ts";
 import { hostedDraft } from "../src/hosted-draft.ts";
 import { chat } from "../src/review.ts";
 
@@ -34,7 +35,7 @@ async function main() {
   const comment =
     kind === "issue_comment" &&
     event.action === "created" &&
-    event.comment.body === "@hexybot approve" &&
+    /^@hexybot approve(?: [a-f0-9]{64})?$/.test(event.comment.body) &&
     event.comment.user.type === "User";
   const repair =
     kind === "issues" && event.action === "opened" && process.env.HEXYBOT_AUTO_BUGS !== "false";
@@ -50,8 +51,28 @@ async function main() {
   const p = policy(settings);
   const gitWriteToken = process.env.HEXYBOT_GIT_WRITE_TOKEN;
   let token: string | undefined;
+  let feedback: string | undefined;
+  let finish: ((ok: boolean) => Promise<void>) | undefined;
+  let success = false;
+  const quorum = Number(process.env.HEXYBOT_APPROVALS || 1);
   try {
     const result = await hostedDraft({
+      quorum,
+      started: async () => {
+        if (!comment || process.env.HEXYBOT_REACTIONS === "false") return;
+        try {
+          feedback = await mintAppToken(
+            Number(required("HEXYBOT_APP_ID")),
+            p.installation,
+            p.repoId,
+            required("HEXYBOT_APP_PRIVATE_KEY"),
+            { issues: "write" },
+          );
+          finish = await acknowledge(p.repo, event.comment.id, feedback);
+        } catch {
+          console.warn("Issue reactions unavailable.");
+        }
+      },
       repo: required("GITHUB_REPOSITORY"),
       repoId: Number(required("GITHUB_REPOSITORY_ID")),
       ref: required("GITHUB_REF"),
@@ -87,11 +108,17 @@ async function main() {
         return token;
       },
     });
+    success = Boolean(result.url);
     appendFileSync(
       required("GITHUB_STEP_SUMMARY"),
-      `## HexyBot draft\n\nIssue #${result.issue} · base \`${result.base}\`\n\nProvider \`${result.provider} / ${result.model}\`\n\nEditable files: ${result.paths.map((path) => `\`${path}\``).join(", ")}\n\n${result.url ? `[Verified draft](${result.url})` : `Approval digest \`${result.approval}\`\n\nCopy the digest into a second dispatch after reviewing the issue and policy.`}\n`,
+      `## HexyBot draft\n\nIssue #${result.issue} · base \`${result.base}\`\n\nProvider \`${result.provider} / ${result.model}\`\n\nEditable files: ${result.paths.map((path) => `\`${path}\``).join(", ")}\n\n${result.url ? `[Verified draft](${result.url})` : quorum > 1 ? `Require ${quorum} distinct owners. Each must comment \`@hexybot approve ${result.approval}\` on this issue.` : `Approval digest \`${result.approval}\`\n\nCopy the digest into a second dispatch after reviewing the issue and policy.`}\n`,
     );
   } finally {
+    await finish?.(success);
+    if (feedback)
+      await revokeAppToken(feedback).catch(() =>
+        console.warn("Feedback token revocation unconfirmed."),
+      );
     if (token)
       await revokeAppToken(token).catch(() =>
         console.warn("App token revocation could not be confirmed."),

@@ -1,5 +1,6 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { mintAppToken, revokeAppToken } from "./github/app.ts";
+import { acknowledge } from "./github/reactions.ts";
 import { GitHubStatusError, object } from "./github/rest.ts";
 import { GitHub } from "./github.ts";
 import { hostedTriage } from "./hosted.ts";
@@ -48,6 +49,19 @@ async function main() {
     throw new Error();
   if (step === "triage") {
     let appToken: string | undefined;
+    const write = async () => {
+      if (!appId) return { token: required("INPUT_GITHUB-TOKEN") };
+      appToken ??= await mintAppToken(
+        Number(appId),
+        Number(required("HEXYBOT_INSTALLATION_ID")),
+        Number(required("GITHUB_REPOSITORY_ID")),
+        required("HEXYBOT_APP_PRIVATE_KEY"),
+        { issues: "write" },
+      );
+      return { token: appToken };
+    };
+    let finish: ((ok: boolean) => Promise<void>) | undefined;
+    let success = false;
     try {
       await hostedTriage({
         actor: required("GITHUB_ACTOR"),
@@ -57,24 +71,23 @@ async function main() {
         eventName: required("GITHUB_EVENT_NAME"),
         readToken: required("INPUT_GITHUB-TOKEN"),
         appId: appId ? Number(appId) : undefined,
-        engine: (system, data, signal) =>
-          chat(
+        engine: async (system, data, signal) => {
+          if (process.env.HEXYBOT_REACTIONS !== "false")
+            finish = await acknowledge(
+              required("GITHUB_REPOSITORY"),
+              event.comment.id,
+              (await write()).token,
+            );
+          return chat(
             route(required("INPUT_PROVIDER"), process.env.INPUT_MODEL),
             process.env.HEXYBOT_REASON_KEY ?? required("INPUT_MODEL-KEY"),
-          )(system, data, signal),
-        write: async () => {
-          if (!appId) return { token: required("INPUT_GITHUB-TOKEN") };
-          appToken = await mintAppToken(
-            Number(appId),
-            Number(required("HEXYBOT_INSTALLATION_ID")),
-            Number(required("GITHUB_REPOSITORY_ID")),
-            required("HEXYBOT_APP_PRIVATE_KEY"),
-            { issues: "write" },
-          );
-          return { token: appToken };
+          )(system, data, signal);
         },
+        write,
       });
+      success = true;
     } finally {
+      await finish?.(success);
       if (appToken)
         await revokeAppToken(appToken).catch(() =>
           console.warn("App token revocation could not be confirmed."),

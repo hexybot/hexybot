@@ -228,6 +228,38 @@ async function revokeAppToken(token, request = fetch) {
   requireValue(response.status === 204);
 }
 
+// src/github/reactions.ts
+async function acknowledge(repo, comment, token, request = fetch) {
+  const url = `https://api.github.com/repos/${repo}/issues/comments/${comment}/reactions`;
+  const send = async (content) => {
+    try {
+      if (!positiveId(comment) || !/^[-\w]+\/[-\w.]+$/.test(repo) || !token) return;
+      const remove = typeof content === "number";
+      const response = await request(remove ? `${url}/${content}` : url, {
+        method: remove ? "DELETE" : "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(5e3),
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          Accept: "application/vnd.github+json"
+        },
+        body: remove ? void 0 : JSON.stringify({ content })
+      });
+      if (!remove && response.ok && content === "eyes") {
+        const result = await response.json();
+        if (result.content === "eyes" && positiveId(result.id)) return result.id;
+      } else await response.body?.cancel();
+    } catch {
+    }
+  };
+  const eyes = await send("eyes");
+  return async (ok) => {
+    if (eyes) await send(eyes);
+    await send(ok ? "+1" : "confused");
+  };
+}
+
 // src/review.ts
 import { randomUUID } from "node:crypto";
 
@@ -1191,6 +1223,19 @@ async function main() {
     throw new Error();
   if (step === "triage") {
     let appToken;
+    const write = async () => {
+      if (!appId) return { token: required("INPUT_GITHUB-TOKEN") };
+      appToken ??= await mintAppToken(
+        Number(appId),
+        Number(required("HEXYBOT_INSTALLATION_ID")),
+        Number(required("GITHUB_REPOSITORY_ID")),
+        required("HEXYBOT_APP_PRIVATE_KEY"),
+        { issues: "write" }
+      );
+      return { token: appToken };
+    };
+    let finish;
+    let success = false;
     try {
       await hostedTriage({
         actor: required("GITHUB_ACTOR"),
@@ -1200,23 +1245,23 @@ async function main() {
         eventName: required("GITHUB_EVENT_NAME"),
         readToken: required("INPUT_GITHUB-TOKEN"),
         appId: appId ? Number(appId) : void 0,
-        engine: (system2, data, signal) => chat(
-          route(required("INPUT_PROVIDER"), process.env.INPUT_MODEL),
-          process.env.HEXYBOT_REASON_KEY ?? required("INPUT_MODEL-KEY")
-        )(system2, data, signal),
-        write: async () => {
-          if (!appId) return { token: required("INPUT_GITHUB-TOKEN") };
-          appToken = await mintAppToken(
-            Number(appId),
-            Number(required("HEXYBOT_INSTALLATION_ID")),
-            Number(required("GITHUB_REPOSITORY_ID")),
-            required("HEXYBOT_APP_PRIVATE_KEY"),
-            { issues: "write" }
-          );
-          return { token: appToken };
-        }
+        engine: async (system2, data, signal) => {
+          if (process.env.HEXYBOT_REACTIONS !== "false")
+            finish = await acknowledge(
+              required("GITHUB_REPOSITORY"),
+              event.comment.id,
+              (await write()).token
+            );
+          return chat(
+            route(required("INPUT_PROVIDER"), process.env.INPUT_MODEL),
+            process.env.HEXYBOT_REASON_KEY ?? required("INPUT_MODEL-KEY")
+          )(system2, data, signal);
+        },
+        write
       });
+      success = true;
     } finally {
+      await finish?.(success);
       if (appToken)
         await revokeAppToken(appToken).catch(
           () => console.warn("App token revocation could not be confirmed.")

@@ -1,0 +1,143 @@
+import { object, requireValue as ok, positiveId, Rest } from "./github/rest.ts";
+
+type Signal = Record<string, unknown>;
+type Pull = {
+  sha: string;
+  author: number;
+  state: string;
+  draft: boolean;
+  conflict: boolean;
+  reviews: Signal[];
+  comments: Signal[];
+  checks: Signal[];
+};
+type Rules = {
+  owners: number[];
+  reviewers: number[];
+  approvals: number;
+  checks: { app: number; name: string }[];
+};
+export function nextStep(pr: Pull, rules: Rules) {
+  const { owners, reviewers, approvals, checks } = rules;
+  ok(
+    [owners, reviewers].every(
+      (ids) => Array.isArray(ids) && ids.length <= 100 && ids.every(positiveId),
+    ),
+  );
+  ok(Number.isInteger(approvals) && approvals >= 0 && approvals <= new Set(owners).size);
+  ok(
+    Array.isArray(checks) &&
+      checks.length &&
+      checks.length <= 20 &&
+      checks.every((c) => positiveId(c.app) && typeof c.name === "string" && c.name.trim()),
+  );
+  ok(/^[0-9a-f]{40}$/.test(pr.sha) && positiveId(pr.author));
+  if (pr.state !== "open") return "closed";
+  if (pr.conflict) return "resolve-conflict";
+  const statuses = checks.map((required) => {
+    const matches = pr.checks.filter(
+      (c) => c.head_sha === pr.sha && c.name === required.name && object(c.app).id === required.app,
+    );
+    const check = matches.length === 1 ? matches[0] : undefined;
+    return check?.status === "completed" ? check.conclusion : "pending";
+  });
+  if (
+    statuses.some((state) =>
+      ["failure", "timed_out", "action_required", "startup_failure"].includes(String(state)),
+    )
+  )
+    return "fix-ci";
+  if (statuses.some((state) => state !== "success")) return "wait-ci";
+  const external = new Set<number>();
+  const people = new Set<number>();
+  const blocked = new Set<number>();
+  let feedback = false;
+  for (const r of pr.reviews) {
+    if (r.commit_id !== pr.sha) continue;
+    const u = object(r.user);
+    if (!positiveId(u.id) || u.id === pr.author) continue;
+    const bot = u.type === "Bot" && reviewers.includes(u.id);
+    if (!bot && !(u.type === "User" && owners.includes(u.id))) continue;
+    const votes = bot ? external : people;
+    if (r.state === "COMMENTED") {
+      if (bot) feedback = true;
+      continue;
+    }
+    votes.delete(u.id);
+    blocked.delete(u.id);
+    if (r.state === "CHANGES_REQUESTED") blocked.add(u.id);
+    if (r.state === "APPROVED") votes.add(u.id);
+  }
+  if (blocked.size) return "changes-requested";
+  if (
+    feedback ||
+    pr.comments.some((c) => {
+      if (c.commit_id !== pr.sha || !c.user) return false;
+      const u = object(c.user);
+      return u.type === "Bot" && positiveId(u.id) && reviewers.includes(u.id);
+    })
+  )
+    return "inspect-feedback";
+  if (reviewers.some((id) => !external.has(id))) return "wait-review";
+  if (people.size < approvals) return "wait-owners";
+  return pr.draft ? "draft-ready" : "ready-for-human";
+}
+
+export async function follow(
+  repo: string,
+  number: number,
+  token: string,
+  rules: Rules,
+  request: typeof fetch = fetch,
+) {
+  ok(/^[-\w]+\/[-\w.]+$/.test(repo) && positiveId(number));
+  const api = new Rest(token, request);
+  const get = async (path: string) => {
+    const page = await api.json(`/repos/${repo}/${path}`);
+    ok(!page.next);
+    return page.data;
+  };
+  const path = `pulls/${number}`;
+  const pull = object(await get(path));
+  const sha = object(pull.head).sha;
+  const author = object(pull.user).id;
+  ok(
+    typeof sha === "string" &&
+      /^[0-9a-f]{40}$/.test(sha) &&
+      positiveId(author) &&
+      pull.number === number,
+  );
+  const reviews = await get(`${path}/reviews?per_page=100`);
+  const comments = await get(`${path}/comments?per_page=100`);
+  const page = object(await get(`commits/${sha}/check-runs?per_page=100&filter=latest`));
+  const checks = page.check_runs;
+  ok(
+    Array.isArray(reviews) &&
+      Array.isArray(comments) &&
+      Array.isArray(checks) &&
+      page.total_count === checks.length,
+  );
+  const current = object(await get(path));
+  ok(
+    object(current.head).sha === sha &&
+      object(current.base).sha === object(pull.base).sha &&
+      typeof current.draft === "boolean" &&
+      typeof current.state === "string",
+  );
+  return {
+    sha,
+    step: nextStep(
+      {
+        sha,
+        author,
+        draft: current.draft,
+        state: current.state,
+        conflict: current.mergeable === false,
+        reviews: reviews.map(object),
+        comments: comments.map(object),
+        checks: checks.map(object),
+      },
+      rules,
+    ),
+  };
+}
