@@ -1,36 +1,81 @@
 /*!
-HexyBot Attribution License 1.0
+HexyBot Community License 1.0
 
 Copyright (c) 2026 HexyBot contributors
 
-Permission
+1. Scope and permission
 
-Anyone may use, copy, change, combine, publish, distribute, sublicense
-and sell this software and its accompanying documentation (the Software),
-free of charge, and may allow others to do the same, subject to the
-following conditions.
+This license covers the HexyBot code, documentation and artwork distributed
+with it (the "Software"), including copies, forks, modified versions and
+substantial portions of that material. Third-party materials remain under
+their own licenses.
 
-1. Preserve this copyright notice and the full text of this license in
-   every copy or substantial portion of the Software.
+Each copyright holder grants you a worldwide, royalty-free, non-exclusive
+license to use, run, self-host, copy, modify and distribute the Software,
+subject to the following conditions. You may share the Software for free
+and offer free hosted access. Recipients receive the same permissions
+directly from the copyright holders. Pass on this license and all copyright
+notices with each copy or substantial portion. You may not grant others
+broader rights to the Software than you have received.
 
-2. If you make a modified version of the Software publicly available or
-   use a modified version commercially, including as a hosted service,
-   give visible credit to the original project. Include the following
-   statement in the README or principal documentation and in a location
-   readily accessible to users, such as an About page, CLI help, product
-   website or service listing.
+2. Your own work
 
-   Based on HexyBot — https://github.com/hexybot/hexybot
+Individuals and organizations of any size may use the Software for their
+own work, including commercial work, private repositories and work for
+clients. You may run an internal service for your employees and contractors
+acting on your behalf. You may charge for products you build or maintain
+using the Software and for your professional work, including installation,
+training and support for someone else's own deployment, subject to section 3.
 
-   A clickable link to that URL may replace the printed URL. Do not imply
-   that the original project endorses your version.
+These terms do not apply to code reviewed by HexyBot or to its output merely
+because you used HexyBot. They apply to any substantial portion of the
+Software itself that you include in that code or output.
 
-Running or configuring the unmodified Software does not trigger condition
-2. Projects reviewed or maintained with the Software, and outputs that
-do not contain substantial portions of the Software, do not acquire
-attribution obligations merely because the Software was used.
+3. No resale or paid access
 
-Disclaimer
+Unless you have separate written permission from the relevant rights
+holders, you may not sell, rent or license the Software for a fee or other
+consideration. You may not provide third parties with paid access to the
+Software or its functionality, directly or indirectly, including through a
+hosted service, API, integration, managed deployment or white-label product.
+
+This includes making the Software or any of its features available to
+customers as part of a paid product, subscription or service, even if you
+charge no separate fee for that feature. The restriction applies to forks
+and modified versions as well. Using the Software internally to produce or
+maintain something for a customer is permitted when you do not supply the
+Software or give the customer access to its functionality as part of the
+paid offering.
+
+4. Attribution and branding
+
+Keep the HexyBot name, logo, attribution and project links visible wherever
+they appear in the Software, including in forks, internal deployments,
+documentation and user interfaces. You may adapt their layout or size for
+the medium while preserving their visibility and legibility. You may add
+your own branding alongside them.
+
+If you share a modified version or make one available to other users,
+identify it as modified, name its maintainer and display this credit in
+its README or principal documentation and in a readily accessible place
+such as an About screen, CLI help or service information page.
+
+    Based on HexyBot — https://github.com/hexybot/hexybot
+
+A clickable HexyBot link to that address may replace the printed URL.
+Keep the original HexyBot logo alongside the credit where graphics are
+supported. Text-only interfaces may use the credit alone.
+
+You may use the HexyBot name and artwork to comply with these terms and
+identify the original project. Do not present a fork as official, claim
+endorsement or imply that the HexyBot project operates your service. No
+other trademark rights are granted.
+
+5. Termination and disclaimer
+
+Your rights under this license end if you violate its conditions. If this
+is your first violation and you correct it within 30 days after learning
+of it, your rights are automatically reinstated upon correction.
 
 The Software is provided as is, without express or implied warranties,
 including warranties of merchantability, fitness for a particular purpose
@@ -108,7 +153,7 @@ var riskyText = /(?:gh[pousr]_|github_pat_|sk-[a-z-]*|xox[baprs]-)[\w-]{16,}|(?:
 var hidden = /(?:^|\/)(?:\.env(?:\..*)?|\.git|\.ssh|\.aws|\.npmrc|\.netrc|\.pypirc|id_(?:rsa|dsa|ed25519|ecdsa).*|(?:.*[-_.])?(?:credentials?|secrets?|auth|service[-_]?account)(?:[.-].*)?|.*\.(?:pem|key|p12|pfx|jks|keystore))(?=\/|$)/i;
 var unsafeChar = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFFFD]/u;
 function controlPath(path) {
-  return /(?:^|\/)(?:\.hexybot|\.?hexybot(?:[.-][\w-]+(?:\.[\w-]+)*)?\.(?:jsonc?|ya?ml|toml)|codeowners|agents\.md|claude\.md|gemini\.md)$/i.test(
+  return /(?:^|\/)(?:\.hexybot|\.?hexybot(?:[.-][\w-]+(?:\.[\w-]+)*)?\.(?:jsonc?|ya?ml|toml)|codeowners|(?:agents|claude|gemini|qwen)\.md)$/i.test(
     path
   ) || /(?:^|\/)\.hexybot\//i.test(path) || /^\.github\/workflows\/(?:hexybot[\w-]*|follow|remediation|issue-intake|governance|hosted-draft|takeover)\.ya?ml$/i.test(
     path

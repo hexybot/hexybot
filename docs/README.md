@@ -44,6 +44,6 @@ GitHub automation is in preview. Read [pilot evidence and remaining checks](read
 
 ## Contribute and explore the design
 
-Read the [contribution guide](../CONTRIBUTING.md), [security policy](../SECURITY.md) and [roadmap](../ROADMAP.md). The [implementation plan](implementation-plan.md) records the original design and acceptance criteria.
+Read the [contribution guide](../CONTRIBUTING.md), [license and fork examples](licensing.md), [security policy](../SECURITY.md) and [roadmap](../ROADMAP.md). The [implementation plan](implementation-plan.md) records the original design and acceptance criteria.
 
 The [proposed settings](configuration.md), [automation cookbook](examples.md) and [engineering playbooks](playbooks.md) include commands and formats that the CLI does not accept. The design notes on [issue decisions](issues.md), [integrations](integrations.md) and [runtime compatibility](runtime.md) also cover future work. Use the guides above for installation.

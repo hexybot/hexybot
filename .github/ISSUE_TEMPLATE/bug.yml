@@ -1,25 +1,34 @@
 name: Bug report
-description: Show a reproducible failure in a shipped feature or development tool.
+description: Report a failure, a missed bug, a false alarm or incorrect instructions.
 title: "[Bug] "
 body:
   - type: markdown
     attributes:
-      value: For vulnerabilities, use the private reporting link. Remove credentials and private data.
+      value: |
+        [Report vulnerabilities privately](https://github.com/hexybot/hexybot/security/advisories/new).
+        Use synthetic examples. Leave out credentials, private code, prompts and raw logs.
   - type: textarea
     id: reproduction
     attributes:
       label: Smallest reproduction
-      description: List the steps, command and minimal synthetic input.
+      description: Give the command or workflow, the steps and the smallest input that shows the problem. For a docs issue, link the step that failed.
+      placeholder: |
+        1. Stage scores.js containing const scores = [2, 10].sort()
+        2. Run node "$HEXYBOT" analyze --staged
     validations:
       required: true
   - type: textarea
     id: outcome
     attributes:
       label: Expected and actual behavior
-      description: Include the observed error and what it prevented you from doing.
+      description: What should have happened? What did you see instead? Include the failing stage and a sanitized error or finding if relevant.
+      placeholder: |
+        Expected a warning about numeric sorting on line 1.
+        The offline analyzer reported no findings.
     validations:
       required: true
   - type: input
     id: version
     attributes:
-      label: Version or commit, OS and Node version
+      label: Environment
+      description: Include the HexyBot commit or Action pin, OS or runner and Node version if known.

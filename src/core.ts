@@ -35,7 +35,7 @@ export const unsafeChar = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFFFD]/u;
 // These files may be proposed in a PR. They cannot supply instructions to a review.
 export function controlPath(path: string) {
   return (
-    /(?:^|\/)(?:\.hexybot|\.?hexybot(?:[.-][\w-]+(?:\.[\w-]+)*)?\.(?:jsonc?|ya?ml|toml)|codeowners|agents\.md|claude\.md|gemini\.md)$/i.test(
+    /(?:^|\/)(?:\.hexybot|\.?hexybot(?:[.-][\w-]+(?:\.[\w-]+)*)?\.(?:jsonc?|ya?ml|toml)|codeowners|(?:agents|claude|gemini|qwen)\.md)$/i.test(
       path,
     ) ||
     /(?:^|\/)\.hexybot\//i.test(path) ||

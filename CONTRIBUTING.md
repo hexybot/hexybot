@@ -1,10 +1,23 @@
 # Contributing to HexyBot
 
-Read the [roadmap](ROADMAP.md) before starting a large change. Use the [issue forms](https://github.com/hexybot/hexybot/issues/new/choose) for reproducible problems and feature proposals. For sensitive reports use [private disclosure](SECURITY.md). Contributions are offered under the [HexyBot Attribution License](LICENSE). Please discuss substantial code contributions with a maintainer before submitting them.
+New here? Try the [offline example](README.md#try-it-offline), correct a confusing step in a guide or [write a test for a missed bug](#reproduce-an-offline-finding). Small fixes can go straight to a pull request.
+
+For larger changes, check the [roadmap](ROADMAP.md) and [open issues](https://github.com/hexybot/hexybot/issues) first. Use the [issue forms](https://github.com/hexybot/hexybot/issues/new/choose) to agree on the outcome with a maintainer before you start. If someone is already working on it, ask where you can help. [Report vulnerabilities privately](SECURITY.md).
+
+Contributions are offered under the [HexyBot Community License 1.0](LICENSE). Review the [rules for forks, attribution and paid access](docs/licensing.md).
 
 ## Set up once
 
-Use Node 24, Git, a checkout with symbolic links enabled and [Bun, pnpm or npm](docs/review.md#build-once). The workflow linter is [actionlint](https://github.com/rhysd/actionlint). Start with `bun install --frozen-lockfile --ignore-scripts` or the matching frozen install for your package manager. Run `bun run check`, `pnpm run check` or `npm run check`. These commands build the CLI and standalone Action and exercise the generated output. Commit changes to `dist/action` with their sources. Keep all three lockfiles current when changing dependencies. There are no model keys or accounts to configure for development.
+Use Node 24 and Git with symbolic links enabled. If you don't have write access, [fork HexyBot](https://github.com/hexybot/hexybot/fork) and clone your fork. Start a topic branch from the latest upstream `main`.
+
+From the checkout, run the following commands or use the [Bun or pnpm equivalents](docs/review.md#build-once). No provider account or model key is needed.
+
+```sh
+npm ci --ignore-scripts
+npm run check
+```
+
+The check builds and tests the CLI and standalone Action. Edit [AGENTS.md](AGENTS.md) to change the shared agent instructions. `CLAUDE.md`, `GEMINI.md` and `QWEN.md` are relative symlinks to it.
 
 ## Reproduce an offline finding
 
@@ -18,11 +31,18 @@ For a guide change, start with `npm run docs`. Add new guides to the [documentat
 
 ## Make one change
 
-1. Name the user outcome, exclusions and test that will prove it. Decide which boundary changes, if any, including credentials, network access, repository writes and spending. For small documentation corrections, a PR description is enough.
-2. Start a topic branch from current main. For a bug, reproduce it in a deterministic failing test. Use synthetic inputs, temporary Git repositories and fake connectors.
-3. Implement the smallest complete change. Update the relevant guide and examples. Keep unshipped commands labeled as proposals. Add negative tests for stale input and missing permission whenever introducing side effects.
-4. Run `npm run format` and inspect the diff. Stage new files for the tracked-file link checker. Run `npm run check` and `git diff --check`. Run `actionlint` for workflow changes. Do not use real tenant data or provider secrets in tests.
-5. Open a focused PR using the template. Describe the result, verification gaps and rollback. Ask a maintainer to review permission, workflow and dependency changes. Resolve feedback and rerun affected checks before merging.
+1. For a behavior change, start with a failing test. Use synthetic inputs, temporary Git repositories and fake connectors. Keep credentials, private prompts, raw logs and customer data out of commits and public discussions.
+2. Implement one outcome and update the guide and examples. Label proposals clearly. If the change introduces a side effect, test what happens with stale input or missing permission.
+3. Run `npm run format` and inspect the diff. Stage new files so the link checker sees them. Run `npm run check`. For workflow changes, also run [actionlint](https://github.com/rhysd/actionlint).
+4. Include any rebuilt `dist/action` changes with their sources. For dependency updates, keep `bun.lock`, `package-lock.json` and `pnpm-lock.yaml` in sync. Review `git diff --cached` and run `git diff --cached --check` before committing.
+
+## Commits and pull requests
+
+Keep each commit focused. Use a short imperative summary for commits and PR titles, such as `Skip renamed instruction files during review`. A prefix like `fix(review):` is optional. Use the body to explain why the change matters when the diff alone leaves that unclear.
+
+Open a pull request against `main` using the [PR template](.github/pull_request_template.md). Link related public issues with `Refs #123`. Include the checks you ran, any gaps and how to roll back changes that affect operators. Ask a maintainer to review permission, workflow and dependency changes.
+
+In review, point to the code or a reproducible example. Explain the impact, distinguish blockers from suggestions and give the author room to respond. Rerun affected checks after revisions.
 
 ## Local commands
 

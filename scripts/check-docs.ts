@@ -54,7 +54,7 @@ if (import.meta.main) {
       parse(readFileSync(file, "utf8"));
     }
   }
-  for (const link of ["GEMINI.md", "CLAUDE.md"]) {
+  for (const link of ["GEMINI.md", "CLAUDE.md", "QWEN.md"]) {
     if (readlinkSync(link) !== "AGENTS.md") failures.push(`${link} should link to AGENTS.md`);
   }
   if (failures.length) {

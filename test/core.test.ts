@@ -49,6 +49,9 @@ test("review packets exclude proposed policy, authority and renamed control file
     ".github/workflows/hexybot.yml",
     "AGENTS.md",
     "subdir/CLAUDE.md",
+    "GEMINI.md",
+    "QWEN.md",
+    "subdir/qwen.md",
   ]) {
     for (const file of [
       { path, patch },
