@@ -140,3 +140,27 @@ Node 24 and 26 are supported for the CLI. Use Node 24 for release builds and
 the JavaScript Action. CI also verifies a frozen npm install, full checks and
 the generated Action on Node 26. The build target and Node types stay at 24
 so both runtimes can execute the same distribution.
+
+## Disposable GitHub API pilot
+
+Use a dedicated private sandbox with no open issues or PRs, no other users
+making changes, and no automatic workflows that can spend money or deploy.
+Use a dedicated user token in `GH_TOKEN` restricted to that sandbox. Run
+`node scripts/pilot.ts /private/scope.json /private/new.jsonl --create-and-close`
+from trusted source. This explicitly creates a real issue or draft and tests
+readback and cleanup. It does not invoke a model or verify review quality.
+
+Use a trusted local JSON object with `repo` (owner/name), numeric `repoId`,
+numeric authenticated user ID `actor` and `kind` set to `issue` or `pr`.
+For a draft, also supply an existing synthetic branch `branch` such as
+`test/hexybot-1234` and its exact 40-character commit SHA in `head`.
+The branch is left untouched.
+
+Keep the private receipt outside the checkout. It records the random run ID,
+artifact identity and outcome. Cleanup runs even after failed verification.
+It only considers the artifact created by this invocation. Unexpected comments,
+reviews, assignments or identity changes stop cleanup. A final read checks
+closure and an empty open inventory. Inspect the receipt and live state after
+any incomplete run, including process termination or a lost creation response.
+Never close work based on a title alone. GitHub reads and writes are separate
+operations, so concurrent changes cannot be excluded by the API check alone.
