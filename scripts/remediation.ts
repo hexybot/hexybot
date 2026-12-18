@@ -97,12 +97,16 @@ async function main() {
   });
   appendFileSync(
     e.GITHUB_STEP_SUMMARY ?? "",
-    result ? `[Verified follow-up](${result})\n` : "No eligible feedback.\n",
+    result
+      ? `[Review the follow-up](${result}). The configured check passed. Confirm required CI before merging.\n`
+      : "I found no eligible feedback to act on. No follow-up was started.\n",
   );
 }
 try {
   await main();
 } catch {
-  console.error("Follow-up blocked or verification failed.");
+  console.error(
+    "I couldn’t confirm the follow-up. Check the PR head, eligible feedback and verification results before retrying.",
+  );
   process.exitCode = 1;
 }

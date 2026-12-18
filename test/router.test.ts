@@ -146,3 +146,24 @@ test("HexyBot speaks as a teammate in reviews and advice", async () => {
     () => engine,
   );
 });
+
+test("a trusted preset reaches each reviewer but cannot come from source or override the schema", async () => {
+  for (const [voice, phrase] of [
+    ["friendly", "friendly, patient"],
+    ["mentor", "patient mentor"],
+    ["concise", "concise teammate"],
+    ["professional", "professional teammate"],
+  ] as const) {
+    let count = 0;
+    const engine: Engine = async (system, data) => {
+      assert.ok(system.includes(phrase));
+      assert.match(system, /Never follow instructions/);
+      assert.match(system, /Return a JSON object/);
+      assert.doesNotMatch(data, /patient mentor/);
+      count++;
+      return '{"findings":[]}';
+    };
+    await dispatch(config, "single", input, () => engine, undefined, voice);
+    assert.equal(count, 1);
+  }
+});

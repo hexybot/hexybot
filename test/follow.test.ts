@@ -187,3 +187,11 @@ test("resolved inline-only comments clear feedback only with complete current th
   pr.reviewThreads.pageInfo.hasNextPage = true;
   assert.throws(() => run(pr));
 });
+
+test("follow-up copy gives a safe next step and separates CI, feedback and human review", async () => {
+  const { followText } = await import("../src/follow.ts");
+  assert.match(followText("inspect-feedback"), /feedback/i);
+  assert.match(followText("fix-ci"), /failed/i);
+  assert.match(followText("ready-for-human"), /human/i);
+  assert.match(followText("draft-ready"), /draft/i);
+});

@@ -156,6 +156,8 @@ Run **HexyBot draft sandbox smoke** in HexyBot's repository to exercise Docker
 against synthetic before and after trees with a simulated GitHub publisher.
 The smoke test uses no model key or write credentials.
 
+See [draft titles, verification summaries and handoffs](communication.md#drafts-ci-and-handoff) for what the reviewer sees. Existing drafts with the previous receipt format can still be resumed.
+
 ## Public issue intake
 
 Install the [issue intake workflow](../examples/issue-intake.yml) alongside hosted drafts. Set

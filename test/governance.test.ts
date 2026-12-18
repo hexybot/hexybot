@@ -26,7 +26,10 @@ function fixture() {
     if (init?.method === "POST") {
       state.writes.push(String(path));
       if (path === "/git/refs") return json({}, ++state.claims > 1 ? 422 : 201);
-      if (path === "/pulls/5/reviews") return json({ state: "APPROVED", commit_id: sha }, 200);
+      if (path === "/pulls/5/reviews") {
+        assert.match(JSON.parse(String(init.body)).body, /Approved under the documentation policy/);
+        return json({ state: "APPROVED", commit_id: sha }, 200);
+      }
       if (path === "/actions/workflows/99/dispatches") return new Response(null, { status: 204 });
       return assert.fail("unexpected write");
     }

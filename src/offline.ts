@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { object, requireValue as ok } from "./github/rest.ts";
 import { committedFiles } from "./local/staged.ts";
+import { count } from "./presentation.ts";
 import { analyze } from "./quality/index.ts";
 
 export async function offline(cwd: string, eventName: string, event: unknown, head: string) {
@@ -59,10 +60,12 @@ export async function offline(cwd: string, eventName: string, event: unknown, he
     "",
     `\`${base.slice(0, 12)}\` → \`${head.slice(0, 12)}\` · JavaScript and TypeScript · No model calls`,
     "",
-    `${reviewedFiles} files reviewed · ${scannedLines} added lines · ${findings.length} findings`,
+    `${count(reviewedFiles, "file")} reviewed · ${count(scannedLines, "added line")} · ${count(findings.length, "finding")}`,
     "",
-    `${raw.length - source.length} files outside scope · ${skipped} files skipped · ${diagnosticsOmitted} findings omitted`,
+    `${count(raw.length - source.length, "file")} outside scope · ${count(skipped, "file")} skipped · ${count(diagnosticsOmitted, "finding")} omitted`,
   ];
+  if (!reviewedFiles)
+    lines.push("", "**Review skipped.** No eligible JavaScript or TypeScript files were analyzed.");
   if (skipped || diagnosticsOmitted) lines.push("", "**Coverage is incomplete.**");
   for (const f of findings) {
     const path = /^[\w./ -]+$/.test(f.path) ? f.path : "[hidden]";

@@ -135,9 +135,18 @@ export async function command(args: string[], staged: boolean) {
   ok(serve ? args.length === 3 : name === "admin" && args.length >= 4 && args.length <= 5);
   const config = serve ? a : b,
     file = serve ? b : c;
-  const p = policy(load(config));
   ok(file);
   process.umask(0o077);
+  if (serve && config && statSync(config).isDirectory()) {
+    const { multiGateway } = await import("./automation/multi-gateway.ts");
+    const group = multiGateway(config, file, process.env);
+    try {
+      return await group.run();
+    } finally {
+      await group.close();
+    }
+  }
+  const p = policy(load(config));
   const { Queue } = await import("./automation/queue.ts");
   const q = new Queue(file, p, process.env.HEXYBOT_STATE_SECRET ?? "");
   try {

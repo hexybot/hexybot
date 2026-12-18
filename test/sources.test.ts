@@ -1106,3 +1106,157 @@ test("unscoped security alerts escalate privately and repeat only after the conf
   assert.match(sent[0] ?? "", /private-review/);
   db.close();
 });
+
+test("only a verified workflow handoff claims QA readiness", async () => {
+  const { handoffText } = await import("../src/sources/worker.ts");
+  const url = "https://github.com/org/product/pull/3";
+  assert.match(handoffText(url, true), /Required checks passed.*Ready for QA/);
+  assert.doesNotMatch(handoffText(url, false), /ready for QA/i);
+  assert.match(handoffText(url, false), /confirm.*CI/i);
+});
+
+test("Plan keeps one status comment through retries, timestamp changes and replay", async () => {
+  const db = new DatabaseSync(":memory:");
+  const binding: Tracker = {
+    ...config,
+    kind: "itsaplan",
+    tenant: "APP",
+    project: "42",
+    state: "7",
+    label: "3",
+    ignore: "4",
+    route: "5",
+    statusComment: true,
+    writeEnv: "WRITE",
+  };
+  const row = {
+    ...item,
+    id: 5,
+    projectId: 42,
+    sequenceNumber: 13,
+    columnId: 7,
+    archivedAt: null,
+    shareToken: null,
+    labelIds: [3, 5],
+    assigneeUserId: null,
+    delegateUserId: null,
+  };
+  const writes: string[] = [];
+  let calls = 0,
+    now = Date.now();
+  const run = (mode: "observe" | "enforce" = "enforce") =>
+    reconcile(
+      { ...settings, trackers: { qa: binding }, coordination: { graceMinutes: 0, mode } },
+      db,
+      {
+        env: { ...env, WRITE: "writer" },
+        current: () => true,
+        now: () => now,
+        request: fake(item, true, (url, init) => {
+          const h = new Headers(init?.headers);
+          if (url.includes("/branches?") || url.includes("/pulls?")) return [];
+          if (!url.startsWith(binding.endpoint as string)) return;
+          assert.equal(h.get("authorization"), null);
+          if (init?.method === "GET") {
+            assert.equal(h.get("x-api-key"), "fake-read");
+            return url.includes("/projects/") ? [{ id: 5 }] : row;
+          }
+          assert.equal(h.get("x-api-key"), "writer");
+          assert.equal(init?.method, writes.length ? "PATCH" : "POST");
+          assert.ok(url.endsWith(writes.length ? "/comments/88" : "/issues/5/comments"));
+          writes.push(JSON.parse(String(init?.body)).body);
+          row.updatedAt = String(writes.length);
+          return { id: 88, issueId: 5, kind: "comment" };
+        }),
+        publish: async (options) => {
+          calls++;
+          await options.authorize();
+          if (calls === 1) throw Error("sensitive failure");
+          return { url: "https://github.com/org/product/pull/12", tree: head };
+        },
+      },
+    );
+  await run("observe");
+  assert.equal(writes.length, 0);
+  await run();
+  now += 1800001;
+  await run();
+  await run();
+  assert.equal(calls, 2);
+  assert.equal(writes.length, 4);
+  assert.match(writes[0] ?? "", /started/i);
+  assert.match(writes[1] ?? "", /blocked/i);
+  assert.match(writes[3] ?? "", /pull[/]12/);
+  assert.doesNotMatch(writes.join(""), /Incorrect result|sensitive failure/);
+  db.close();
+});
+
+import { updateStatus } from "../src/sources/status.ts";
+
+test("Linear uses the returned comment receipt, skips identical checks and retries failed edits", async () => {
+  const db = new DatabaseSync(":memory:");
+  const calls: string[] = [];
+  let fail = false;
+  const linear = tracker(
+    "queue",
+    { ...config, kind: "linear", statusComment: true, writeEnv: "WRITE" },
+    { ...env, WRITE: "writer" },
+    async (_, init) => {
+      const { query, variables } = JSON.parse(String(init?.body));
+      const method = query.includes("commentCreate") ? "commentCreate" : "commentUpdate";
+      calls.push(method);
+      assert.equal(new Headers(init?.headers).get("authorization"), "writer");
+      if (method === "commentCreate") assert.equal(variables.issue, "abc");
+      else assert.equal(variables.comment, "xyz");
+      if (fail) return Response.json({ errors: [{}] });
+      return Response.json({
+        data: { [method]: { success: true, comment: { id: "xyz", issue: { id: "abc" } } } },
+      });
+    },
+  );
+  const post = (body: string) =>
+    updateStatus(
+      db,
+      "key",
+      body,
+      0,
+      async () => {},
+      (comment) => linear.status("abc", body, comment),
+    );
+  await post("Started");
+  await post("Waiting");
+  await post("Waiting");
+  fail = true;
+  await assert.rejects(post("Passed"));
+  fail = false;
+  await post("Passed");
+  await post("Passed");
+  assert.deepEqual(calls, ["commentCreate", "commentUpdate", "commentUpdate", "commentUpdate"]);
+  db.close();
+});
+
+test("a missing comment receipt cannot produce a duplicate after restart", async () => {
+  const db = new DatabaseSync(":memory:");
+  let writes = 0;
+  const send = async () => {
+    writes++;
+    throw Error("lost acknowledgement");
+  };
+  await assert.rejects(
+    updateStatus(
+      db,
+      "k",
+      "started",
+      0,
+      async () => {
+        throw Error("revoked");
+      },
+      send,
+    ),
+  );
+  assert.equal(writes, 0);
+  await assert.rejects(updateStatus(db, "k", "started", 1, async () => {}, send));
+  await assert.rejects(updateStatus(db, "k", "ready", 90000, async () => {}, send));
+  assert.equal(writes, 1);
+  db.close();
+});

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { codexPanel } from "../src/automation/codex-panel.ts";
+import { proxyPanel } from "../src/automation/proxy-panel.ts";
 
 test("Codex panel scopes sign-in to an authenticated browser and gates synthetic tests", async (t) => {
   const password = "z".repeat(36);
@@ -10,6 +12,15 @@ test("Codex panel scopes sign-in to an authenticated browser and gates synthetic
     tests = 0;
   let received = false;
   let finish!: () => void;
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const env: NodeJS.ProcessEnv = {
+    HEXYBOT_STATE_SECRET: password,
+    HEXYBOT_DASHBOARD_PROXIES: "true",
+    HEXYBOT_OPENAI_HTTP_PROXY: "http://locked.invalid",
+  };
+  const scope = { db, tenant: "1/2", repo: "test/demo" };
+  const providers = ["pi/deepseek", "openai", "acp/fast"];
   const panel = codexPanel(
     password,
     [
@@ -50,6 +61,8 @@ test("Codex panel scopes sign-in to an authenticated browser and gates synthetic
       },
     ],
     () => true,
+    false,
+    proxyPanel(providers, env, scope),
   );
   const server = createServer(panel.handle);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -63,6 +76,7 @@ test("Codex panel scopes sign-in to an authenticated browser and gates synthetic
   const url = `${origin}/operator/codex`;
   assert.equal((await fetch(url)).status, 401);
   const page = await fetch(url, { headers: { authorization } });
+  assert.equal(page.headers.get("referrer-policy"), "same-origin");
   const cookie = page.headers.get("set-cookie")?.split(";")[0];
   assert.ok(cookie);
   const html = await page.text();
@@ -81,10 +95,43 @@ test("Codex panel scopes sign-in to an authenticated browser and gates synthetic
       body: new URLSearchParams({ action, token, name, ...fields }),
       redirect: "manual",
     });
+  assert.match(html, /test\/demo\/settings\/secrets\/actions/);
+  assert.match(html, /secrets.HEXYBOT_PI_DEEPSEEK_HTTPS_PROXY/);
+  assert.doesNotMatch(html, /locked.invalid/);
+  const fields = { HTTPS_PROXY: "http://user:fakepassword@proxy.invalid", NO_PROXY: "localhost" };
+  for (const target of ["openai", "unknown"])
+    assert.equal((await post("save-proxy", origin, target, fields)).status, 403);
+  assert.equal((await post("save-proxy", "https://evil.invalid", "acp/fast", fields)).status, 403);
+  assert.equal((await post("save-proxy", origin, "acp/fast", fields)).status, 303);
+  assert.equal(env.HEXYBOT_ACP_FAST_HTTPS_PROXY, fields.HTTPS_PROXY);
+  assert.equal(
+    (await post("save-proxy", origin, "acp/fast", { HTTP_PROXY: "file:///tmp" })).status,
+    403,
+  );
+  assert.doesNotMatch(await get(), /fakepassword|proxy.invalid/);
+  const fresh = {
+    HEXYBOT_STATE_SECRET: password,
+    HEXYBOT_DASHBOARD_PROXIES: "true",
+  } as NodeJS.ProcessEnv;
+  proxyPanel(providers, fresh, { ...scope, tenant: "2/2" });
+  assert.equal(fresh.HEXYBOT_ACP_FAST_HTTPS_PROXY, undefined);
+  proxyPanel(providers, fresh, scope);
+  assert.equal(fresh.HEXYBOT_ACP_FAST_HTTPS_PROXY, fields.HTTPS_PROXY);
+  assert.equal((await post("clear-proxy", origin, "acp/fast")).status, 303);
+  assert.equal(env.HEXYBOT_ACP_FAST_HTTPS_PROXY, undefined);
   assert.equal((await post("connect", "https://example.invalid")).status, 403);
+  assert.equal((await post("connect", "null")).status, 403);
+  const stale = await post("connect", origin, "work", { token: "expired" });
+  assert.equal(stale.status, 403);
+  assert.match(await stale.text(), /href="\/operator\/codex"/);
   assert.equal((await post("connect", origin, "unknown")).status, 403);
   assert.equal((await post("connect")).status, 303);
-  assert.match(await get(), /AAAA-BBBBB/);
+  const pending = await get();
+  assert.match(pending, /AAAA-BBBBB/);
+  assert.match(pending, /Copy code and open/);
+  assert.match(pending, /navigator.clipboard.writeText/);
+  assert.match(pending, /href="https:\/\/auth.openai.com\/codex\/device"/);
+  assert.doesNotMatch(pending, /href="[^"]*AAAA-BBBBB/);
   assert.doesNotMatch(
     await (await fetch(url, { headers: { authorization } })).text(),
     /AAAA-BBBBB/,

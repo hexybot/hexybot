@@ -25,6 +25,7 @@ type Input = {
       | "repo"
       | "base"
       | "goal"
+      | "style"
       | "parent"
       | "taskId"
       | "paths"
@@ -158,6 +159,7 @@ export async function remedy(input: Input) {
     repo,
     base: head,
     goal: original.goal,
+    style: p.personality,
     parent: { pr, branch: original.branch, ...(input.update ? { update: true } : {}) },
     taskId: original.taskId,
     paths: p.paths,

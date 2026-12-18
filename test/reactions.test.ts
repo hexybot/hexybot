@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { acknowledge } from "../src/github/reactions.ts";
 
-test("replace only the returned eyes reaction, even on a failed task", async () => {
+test("remove only the returned eyes reaction, even on a failed task", async () => {
   const seen: string[] = [];
   const request: typeof fetch = async (url, init) => {
     assert.equal(init?.redirect, "error");
@@ -13,8 +13,8 @@ test("replace only the returned eyes reaction, even on a failed task", async () 
       : new Response(null, { status: 204 });
   };
   const finish = await acknowledge("org/repo", 123, "token", request);
-  await finish(false);
-  assert.deepEqual(seen, ["eyes", "/repos/org/repo/issues/comments/123/reactions/91", "confused"]);
+  await finish();
+  assert.deepEqual(seen, ["eyes", "/repos/org/repo/issues/comments/123/reactions/91"]);
 });
 test("a denied reaction cannot fail the actual task", async () => {
   const finish = await acknowledge(
@@ -23,5 +23,16 @@ test("a denied reaction cannot fail the actual task", async () => {
     "test",
     async () => new Response(null, { status: 403 }),
   );
-  await finish(true);
+  await finish();
+});
+
+test("a pre-existing eyes reaction is left alone", async () => {
+  let calls = 0;
+  const finish = await acknowledge("org/repo", 123, "token", async (_url, init) => {
+    calls++;
+    assert.equal(init?.method, "POST");
+    return Response.json({ id: 91, content: "eyes" });
+  });
+  await finish();
+  assert.equal(calls, 1);
 });

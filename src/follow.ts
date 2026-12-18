@@ -216,7 +216,7 @@ export async function follow(
       },
       rules,
     ),
-  };
+  } as const;
 }
 
 export function openFeedback(
@@ -267,4 +267,24 @@ export function openFeedback(
         active.some((c) => c.pull_request_review_id === r.id),
     ),
   };
+}
+
+export function followText(step: ReturnType<typeof nextStep>) {
+  const messages = {
+    closed: "This PR is closed. No follow-up is needed.",
+    "resolve-conflict": "Resolve the merge conflict before reviewing this revision.",
+    "fix-ci": "A required check failed or needs attention. Inspect the first failing job.",
+    "wait-ci": "Required checks haven’t all passed. Check their status before proceeding.",
+    "changes-requested": "A reviewer requested changes. Review the blocking comments first.",
+    "inspect-feedback":
+      "Feedback needs a look. Review the current comments before deciding what to change.",
+    "wait-review": "Waiting for the configured reviews on this revision.",
+    "wait-owners": "Waiting for the required owner approvals on this revision.",
+    "wait-mergeability": "GitHub hasn’t confirmed whether this revision can merge cleanly.",
+    "draft-ready":
+      "The configured checks and review requirements are met. An owner can decide whether to mark the draft ready.",
+    "ready-for-human":
+      "The configured checks and review requirements are met. A human can make the merge decision.",
+  };
+  return messages[step];
 }

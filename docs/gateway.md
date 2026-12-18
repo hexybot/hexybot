@@ -2,9 +2,9 @@
 
 For GitHub issue drafts and follow-ups, start with [GitHub Actions](self-hosting.md).
 The optional Cloudflare or Docker relay serves multiple installations. The
-stateful Node service below runs separately for each repository.
+stateful Node service can [host several repositories](#host-multiple-repositories-in-one-container) in one container.
 
-Use the [review Action](review.md) for PR reviews alone. Add this optional Node 24 service when you want issue conversations, durable decisions or draft pull requests. One process serves one GitHub installation and repository. Run it on a trusted host with a local disk. No Kubernetes cluster or hosted HexyBot account is required.
+Use the [review Action](review.md) for PR reviews alone. Add this optional Node 24 service when you want issue conversations, durable decisions or draft pull requests. Each repository has a separate policy and queue. Run it on a trusted host with a local disk. No Kubernetes cluster or hosted HexyBot account is required.
 
 This is an experimental implementation tested against synthetic webhooks, GitHub responses and verifier commands. Start with a disposable repository and triage only. The live installation and Docker pilot remain opt-in.
 
@@ -13,7 +13,7 @@ See [provider setup](providers.md) for ordered credentials, Codex device login, 
 ## Connect a repository
 
 1. [Register a GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) for your account or organization. Install it on the selected repository. Grant metadata read, contents read and issues write. Subscribe to issues and issue comments. Installation removal and suspension stop the queue. The App name can differ from the literal command prefix `@hexybot`.
-2. Copy [the disabled example](../examples/installation.json) outside the checkout. Set the exact `repo`, numeric repository ID, installation ID and numeric owner user IDs. The installation ID appears in the installation settings URL. GitHub's repository and user API responses include `id`. Keep the policy, database and exports in a private directory on an encrypted volume. Assign each installation its own credentials, directory and port.
+2. Copy [the disabled example](../examples/installation.json) outside the checkout. Set the exact `repo`, numeric repository ID, installation ID and numeric owner user IDs. The installation ID appears in the installation settings URL. GitHub's repository and user API responses include `id`. Keep the policy, database and exports in a private directory on an encrypted volume. Assign each repository its own credentials and state.
 3. Inject `HEXYBOT_APP_ID`, `HEXYBOT_PRIVATE_KEY` (multiline RSA PEM), `HEXYBOT_WEBHOOK_SECRET` and `HEXYBOT_STATE_SECRET` from your secret manager. Generate two independent random secrets of at least 32 characters. Set the first as the App webhook secret. Keep the second stable across restarts. Set `CMD_API_KEY` for Command Code or configure `"provider": "openai"` with `OPENAI_API_KEY`. An optional `model` overrides the provider default. Never use secrets from an issue or a PR checkout.
 4. From a [trusted build](review.md#build-once), check the effective policy. Set `enabled` to true when ready and run the gateway. Point an HTTPS reverse proxy at `127.0.0.1:8484/github`. Configure the public URL as the App webhook. Preserve the exact request bytes and GitHub headers, limit traffic and reject bodies over 1 MiB. Set `HEXYBOT_PORT` to change the listener.
 
@@ -30,7 +30,7 @@ For one repository, a single Node container runs the App webhook, durable
 queue, job processing, operator dashboard and model sign-in. You can omit
 the relay. The Cloudflare Worker in [self-hosting](self-hosting.md) handles
 relay traffic only. It cannot run this SQLite and subprocess service.
-Use one private data volume and hostname per repository. The base image
+Use a private data volume and a distinct dashboard hostname per repository. The base image
 supports triage. Draft verification still needs a separate isolated Docker
 environment. Keep the host Docker socket out of the gateway. Native agent
 profiles require installing and pinning their clients separately.
@@ -53,6 +53,58 @@ docker run --name hexybot --restart unless-stopped \
   hexybot-gateway
 ```
 
+## Host multiple repositories in one container
+
+Use one trusted GitHub App, one webhook URL ending in `/github`, one port
+and a persistent volume. Put one complete [policy](../examples/installation.json)
+per repository in a read-only directory. For example, use `alpha.json` and
+`beta.json`. Names start with a lowercase letter and contain up to 31 lowercase
+letters or digits. The gateway loads up to 100 JSON files. Duplicate repository
+IDs, names and dashboard hosts fail startup. Different installations of the
+same App can share this gateway.
+
+Pass the App ID, private key, webhook secret, GitHub client ID and client secret
+as in the single-repository example. For each policy, prefix its other environment
+variables with `HEXYBOT_REPO_`, the uppercase filename stem and two underscores.
+For example, set these names in the secret manager for `alpha.json`, then repeat
+with `BETA` and separate values for `beta.json`.
+
+| Setting                                        | Purpose                                              |
+| ---------------------------------------------- | ---------------------------------------------------- |
+| `HEXYBOT_REPO_ALPHA__HEXYBOT_STATE_SECRET`     | Dedicated queue signing secret                       |
+| `HEXYBOT_REPO_ALPHA__HEXYBOT_CODEX_SECRET`     | Dedicated subscription encryption secret             |
+| `HEXYBOT_REPO_ALPHA__CMD_API_KEY`              | Command Code key if selected                         |
+| `HEXYBOT_REPO_ALPHA__HEXYBOT_DASHBOARD_ORIGIN` | Dedicated origin such as `https://alpha.example.org` |
+| `HEXYBOT_REPO_ALPHA__HEXYBOT_DASHBOARD_ADMIN`  | Set to `true` to enable controls                     |
+
+Build the image as above. Inject the settings at runtime. The example assumes
+a private environment file for the shared and prefixed settings, with the
+multiline private key supplied separately.
+
+```sh
+docker run --name hexybot --restart unless-stopped \
+  -p 127.0.0.1:8484:8484 \
+  -v /srv/hexy/policies:/config:ro -v hexybot-data:/data \
+  --env-file /srv/hexy/gateway.env -e HEXYBOT_PRIVATE_KEY \
+  hexybot-gateway gateway /config /data
+```
+
+Outside Docker run `node dist/cli.js gateway /srv/hexy/policies /srv/hexy/data`.
+Register a callback for each dashboard hostname and route them to the same
+port preserving Host and Origin. The dashboard requires GitHub sign-in.
+Omit the origin to disable that repository's dashboard. The hostname selects
+the dashboard, while the signed installation and repository IDs select webhook
+work. Removing a repository pauses its queue. Suspending an installation
+pauses all its queues.
+
+Each queue uses `<installation>-<repoId>.sqlite` in the data directory.
+When migrating, stop the old gateway and back up its state first. Preserve
+the original signing and encryption secrets and login directory. Move the
+closed database and any WAL and SHM sidecars to the new names before starting
+the new gateway. Restart after adding or changing policies. Budgets and worker
+counts apply per repository. All share a process and App key, so use separate
+deployments for mutually untrusted operators.
+
 ## GitHub sign-in for repository administrators
 
 1. In the same GitHub App, register the [user authorization callback](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/about-the-user-authorization-callback-url) at `https://bot.example.org/operator/callback`. Substitute your dedicated hostname. Set `HEXYBOT_DASHBOARD_ORIGIN=https://bot.example.org` with no trailing slash. Inject the App client ID and a separate client secret as `HEXYBOT_GITHUB_CLIENT_ID` and `HEXYBOT_GITHUB_CLIENT_SECRET`. Leave `HEXYBOT_DASHBOARD_PASSWORD` unset.
@@ -65,7 +117,9 @@ docker run --name hexybot --restart unless-stopped \
 Start on a regular open issue. Post one command as the entire comment from a configured human owner with current write access. The gateway re-reads the comment and issue from GitHub. Requests on pull requests and bot-authored issues are ignored.
 
 - `@hexybot triage`, `@hexybot fix` and `@hexybot implement` start with a recommendation. In `triage` mode there are no code writes. Set `publicIntake` to true to process opened, edited or reopened issues without an owner command. This sends eligible issue titles and descriptions to your configured provider and posts responses on the issue. Review the disclosure risk first. Pattern checks cannot identify every secret.
-- HexyBot can accept, narrow, decline or ask for clarification. Copy the entire signed reference from the reply. Send `@hexybot answer REF additional details` to resume a clarification. An owner can use `@hexybot approve REF` to proceed in a write-enabled mode, including overriding a recommendation to decline. `@hexybot reject REF` or `@hexybot cancel REF` closes a pending decision. Use the admin command to cancel a queued or running job.
+- Choose an optional installation [personality](communication.md). Copy the full signed `REF` from each reply. Use `@hexybot answer REF additional details` to answer a clarification.
+- In a write-enabled mode, `@hexybot approve REF` starts a draft only for an accepted request. When HexyBot recommends narrowing or declining, edit the issue to the intended scope and request `@hexybot triage` again. To intentionally override that advice and authorize the full original request, use `@hexybot approve-original REF`. The model’s alternative never becomes approved scope.
+- `@hexybot reject REF` or `@hexybot cancel REF` closes the pending proposal and leaves the issue open. Use the admin command to cancel a queued or running job.
 - `@hexybot ci` attaches failed run metadata and requires Actions read. `@hexybot dependencies` attaches blocked Dependabot PR metadata and requires pull requests read. Include the failure and reproduction in the issue. Neither command downloads logs. Partial, empty or changed evidence blocks the draft.
 - `@hexybot upstream-port` reads a small public upstream patch without sending downstream credentials. Set `upstream` to an object with `repo` and immutable 40-character `base` and `head` commit SHAs from the upstream repository. Specify the behavior to preserve in the downstream issue. The model receives the upstream diff and selected downstream files. HexyBot never merges upstream branches. Review licensing and attribution first.
 
@@ -488,6 +542,12 @@ an open same-repository PR targeting the default branch. Configure
 files at the PR head and keeps the last three exchanges for that owner,
 PR version and head. It checks both revisions again before posting. Forks,
 inline replies and implementation commands on PRs are excluded.
+
+On a bot-authored PR, the live issue and PR must identify the same bot on
+a managed `hexybot/draft-` branch with a 32-character hexadecimal ID. The
+App must match this installation’s App ID. When GitHub omits App attribution,
+set `HEXYBOT_BOT_ID` to the trusted numeric bot account ID for that App.
+Only a human owner with live permission can ask. Bot comments are ignored.
 
 ### Operator controls and estimates
 

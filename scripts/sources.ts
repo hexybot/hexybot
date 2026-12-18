@@ -48,6 +48,7 @@ async function run(scheduled = false) {
           "report-failed",
           "report-pending",
           "report-blocked",
+          "status-unconfirmed",
           "attempt-limit",
         ].includes(x.action),
       )

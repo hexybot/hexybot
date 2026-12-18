@@ -4,6 +4,8 @@
 
 Start with an offline preview to see which files, hunks and added lines HexyBot selects. A live review asks a model for regressions in that selection. HexyBot rejects findings outside the added lines. A review leaves your code unchanged and never approves a PR. [Verified drafts](drafts.md) have a separate workflow and permissions.
 
+Choose a [voice for reviews and triage](communication.md) with `HEXYBOT_PERSONALITY`. Friendly is the default. A skipped review names the omission, and a runtime-only check leaves the rest of the diff explicitly unreviewed.
+
 ## Build once
 
 Use Node.js 24 and Git. Clone [HexyBot](https://github.com/hexybot/hexybot) and choose one package manager. All three commands build the same CLI and standalone Action. No global package or cloud account is required.

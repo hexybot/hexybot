@@ -45,6 +45,14 @@ Use the endpoint region and key issued for your plan. Check that your account pe
 
 ## Per-provider proxies
 
+### Choose where the job runs
+
+- **Gateway** · Open **Manage model connections → Provider proxies**. Each provider or agent profile shows its source and configured field names. Host settings lock the whole provider. To let trusted administrators redirect model traffic, set `HEXYBOT_DASHBOARD_PROXIES=true` alongside `HEXYBOT_DASHBOARD_ADMIN=true` and restart. Grant this only to admins you trust with network access. Save replaces all four fields for future requests and agent launches. Clear removes the override. Values are never shown again. The gateway encrypts overrides in its queue database using a key derived from `HEXYBOT_STATE_SECRET` and the installation, repository and provider. Disabling the proxy flag ignores stored settings until re-enabled. Removing host settings can reactivate a saved override.
+- **GitHub Actions** · The panel links to the repository’s Actions secrets and shows the workflow environment mapping. Store the values on GitHub at repository scope, or grant selected repositories access to an organization secret. Map only the fields you use on the trusted model step. The panel cannot read GitHub secret values or change them. Gateway settings do not propagate to Actions.
+- **Local sign-in panel** · Overrides last until the panel closes and apply to its own sign-in and test requests. Use environment variables for CLI runs.
+
+### Host environment
+
 Set proxy variables in the environment that runs HexyBot. Leave them unset to keep existing network behavior. Each provider uses its own settings, including when a job switches providers. Keep proxy credentials in a secret manager and restart the gateway after changes.
 
 ```sh

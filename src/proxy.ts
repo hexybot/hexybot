@@ -1,11 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Dispatcher } from "undici";
 
-const keys = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"] as const;
+export const proxyKeys = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"] as const;
 export function proxySettings(provider: string, env: NodeJS.ProcessEnv) {
-  const prefix = `HEXYBOT_${provider.toUpperCase().replace(/[-/]/g, "_")}_`;
+  const prefix = proxyPrefix(provider);
   const settings: NodeJS.ProcessEnv = {};
-  for (const name of keys) {
+  for (const name of proxyKeys) {
     const value = env[prefix + name];
     if (value !== undefined) settings[name] = value;
   }
@@ -33,14 +33,7 @@ export async function providerNetwork<T>(
     try {
       for (const value of [httpProxy, httpsProxy]) {
         if (!value) continue;
-        const url = new URL(value);
-        if (
-          !["http:", "https:"].includes(url.protocol) ||
-          url.pathname !== "/" ||
-          url.search ||
-          url.hash
-        )
-          throw Error();
+        validateProxy(value);
       }
       const { EnvHttpProxyAgent, getGlobalDispatcher, setGlobalDispatcher } = await import(
         "undici"
@@ -62,4 +55,13 @@ export async function providerNetwork<T>(
     }
   }
   return scope.run(agent, work);
+}
+
+export function proxyPrefix(provider: string) {
+  return `HEXYBOT_${provider.toUpperCase().replace(/[-/]/g, "_")}_`;
+}
+export function validateProxy(value: string) {
+  const url = new URL(value);
+  if (!["http:", "https:"].includes(url.protocol) || url.pathname !== "/" || url.search || url.hash)
+    throw Error();
 }

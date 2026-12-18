@@ -1,6 +1,6 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { object, requireValue as ok, positiveId, Rest } from "../src/github/rest.ts";
-import { confirmedBug, intake } from "../src/intake.ts";
+import { confirmedBug, intake, intakeQuestion } from "../src/intake.ts";
 
 const env = process.env;
 const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH ?? "", "utf8"));
@@ -52,12 +52,10 @@ if (result.clarify && event.action === "opened") {
     Array.isArray(comments.data) &&
     !comments.data.some((c) => c.user?.login === "github-actions[bot]" && c.body?.endsWith(marker))
   ) {
-    const ask =
-      result.label === "bug"
-        ? "Please include the smallest reproduction, expected result and actual behavior."
-        : "Please describe your use case and one concrete example of success.";
+    const ask = intakeQuestion(event.issue);
+    ok(ask);
     await write("POST", "/comments", {
-      body: `${ask} An owner can approve a scoped draft once the request is clear.\n\n${marker}`,
+      body: `${ask}\n\nPlease update the issue so the details stay with the request.\n\n${marker}`,
     });
   }
 }

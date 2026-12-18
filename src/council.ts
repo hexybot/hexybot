@@ -1,6 +1,8 @@
 import type { Snapshot } from "./core.ts";
 import { type Finding, type InlineComment, renderComment, validateFindings } from "./findings.ts";
 import { requireValue as ok } from "./github/rest.ts";
+import type { Personality } from "./personality.ts";
+import { details } from "./presentation.ts";
 import { type Profile, select } from "./profiles.ts";
 import { type Engine, review } from "./review.ts";
 
@@ -23,13 +25,18 @@ export async function collect(
   input: Snapshot,
   members: Profile[],
   worker: (member: Profile) => Engine,
+  style?: Personality,
 ) {
   ok(members.length >= 2 && members.length <= briefs.length);
   if (!input.files.length) return members.map(() => []);
   const engines = members.map(worker);
   return Promise.all(
     engines.map((engine, i) =>
-      review(input, (system, data, signal) => engine(`${system} ${briefs[i]}`, data, signal)),
+      review(
+        input,
+        (system, data, signal) => engine(`${system} ${briefs[i]}`, data, signal),
+        style,
+      ),
     ),
   );
 }
@@ -40,6 +47,7 @@ export function summarize(
   votes: unknown,
   inline?: InlineComment[],
   history?: ReadonlyMap<string, boolean>,
+  display?: { style?: Personality; trace?: string },
 ) {
   ok(Array.isArray(votes) && votes.length === members.length);
   const severity = ["high", "medium", "low"];
@@ -56,23 +64,18 @@ export function summarize(
     }
     return `\`${member.profile}\` · ${member.provider} · \`${member.model}\` · ${input.files.length ? `${findings.length} finding${findings.length === 1 ? "" : "s"}` : "skipped"}`;
   });
-  const ranked = [...groups.values()].sort(
-    (a, b) => severity.indexOf(a.finding.severity) - severity.indexOf(b.finding.severity),
-  );
-  const shown = ranked.slice(0, 10);
+  const all = [...groups.values()];
   const body = renderComment(
     input,
-    shown.map((g) => g.finding),
-    shown.map((g) => g.attribution.join(", ")),
+    all.map((g) => g.finding),
+    all.map((g) => g.attribution.join(", ")),
     inline,
     history,
+    display,
   );
+  if (!input.files.length) return body;
   return [
     body,
-    "### Council",
-    ...roster,
-    ranked.length > 10 ? `Showing 10 of ${ranked.length} distinct findings.` : "",
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+    details("Council and review details", ...roster, ...(display?.trace ? [display.trace] : [])),
+  ].join("\n\n");
 }

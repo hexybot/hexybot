@@ -150,3 +150,32 @@ test("related findings stay actionable when wording changes or a previous thread
     assert.match(next[0]?.body ?? "", anchor === 4 ? /Related open/ : /outdated/);
   }
 });
+
+test("partial coverage counts safe omissions without reporting paths or arbitrary reasons", () => {
+  const body = renderComment(
+    { ...snapshot, skipped: [{ path: "secret-name", reason: "@untrusted" }] },
+    [],
+  );
+  assert.match(body, /1 file skipped/);
+  assert.match(body, /incomplete/i);
+  assert.doesNotMatch(body, /secret-name|untrusted/);
+  const ordered = renderComment(snapshot, [
+    { ...finding, severity: "low", title: "Cosmetic" },
+    { ...finding, severity: "high", title: "Data loss" },
+  ]);
+  assert.match(ordered, /Data loss[\s\S]*Cosmetic/);
+});
+
+test("inline-only summaries lead with the top concern and explain safe coverage gaps", () => {
+  const body = renderComment(
+    { ...snapshot, skipped: [{ path: "hidden-path", reason: "no text patch" }] },
+    [finding],
+    undefined,
+    [],
+  );
+  assert.match(body, /Null dereference/);
+  assert.match(body, /1 of 2 files/);
+  assert.equal(body.match(/high/g)?.length, 1);
+  assert.match(body, /no text patch/i);
+  assert.doesNotMatch(body, /hidden-path|Value may be null/);
+});

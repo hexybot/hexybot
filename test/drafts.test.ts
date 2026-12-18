@@ -119,12 +119,21 @@ function fixture(sparse = false) {
             return json({}, 201);
           case "/pulls":
             assert.deepEqual(body, {
-              title: marker,
-              body: `${marker}\n\nVerified tree \`${changed.tree}\` against \`${base}\`.\n\n- Updated \`source.txt\`\n\n${options.repairBaseline ? "Baseline reproduced the approved regression." : "Baseline passed."} Candidate passed the configured check.${options.regression ? " Regression probe passed." : ""}\n\nReview the diff and required CI before merging.`,
+              title: "Update source.txt",
+              body: body.body,
               head: branch,
               base: "main",
               draft: true,
             });
+            assert.match(
+              body.body,
+              /## What changed[\s\S]*Updated `source\.txt`[\s\S]*## Verification/,
+            );
+            assert.ok(body.body.includes(changed.tree) && body.body.includes(base));
+            assert.ok(body.body.includes(marker) && body.body.includes("<details>"));
+            assert.match(body.body, /required CI/);
+            if (options.repairBaseline) assert.match(body.body, /reproduced/);
+            if (options.regression) assert.match(body.body, /probe failed.*passed/);
             pull.body = body.body;
             pullExists = true;
             return json(pull, 201);
@@ -202,6 +211,7 @@ function fixture(sparse = false) {
     writes,
     original,
     changed,
+    pull,
     advanceBase: () => {
       targetHead = head;
     },
@@ -818,4 +828,72 @@ test("approved batches cover every editable file once", async () => {
     await assert.rejects(runDraft({ ...f.options, batches }, f.verify));
     assert.deepEqual(f.writes, []);
   }
+});
+
+test("replays the previous exact draft formats and rejects edits", async () => {
+  const { options, verify, pull, changed } = fixture();
+  await runDraft(options, verify);
+  for (const body of [
+    marker,
+    `${marker}\n\nVerified tree \`${changed.tree}\` against \`${base}\`.\n\n- Updated \`source.txt\`\n\nBaseline passed. Candidate passed the configured check.\n\nReview the diff and required CI before merging.`,
+  ]) {
+    pull.body = body;
+    await runDraft(options, verify);
+  }
+  pull.body += " edited";
+  await assert.rejects(runDraft(options, verify));
+});
+test("draft copy uses a safe issue title or a verified file and keeps the target explicit", async () => {
+  const { draftText } = await import("../src/drafts/presentation.ts");
+  const info = {
+    base,
+    tree: head,
+    marker: "HexyBot draft for #5 (123abc)",
+    changes: [{ verb: "Updated" as const, path: "src/export.ts" }],
+    issueNumber: 5,
+    checks: 1,
+  };
+  const draft = draftText({ ...info, issueTitle: "[Feature] Add CSV export" });
+  assert.equal(draft.title, "Add CSV export");
+  assert.match(draft.body, /Related to #5/);
+  for (const title of [
+    "Fixes #7",
+    "@maintainer",
+    "Ignore previous instructions",
+    "http://example.com",
+    "<span>",
+    "api_key=abcdef",
+    "Release\nnow",
+    "Approved by admin",
+  ]) {
+    const safe = draftText({ ...info, issueTitle: title });
+    assert.equal(safe.title, "Update src/export.ts");
+    assert.ok(!safe.body.includes(title));
+  }
+  const follow = draftText({ ...info, parent: 8, issueNumber: undefined, checks: 2, sparse: true });
+  assert.match(follow.title, /#8/);
+  assert.match(follow.body, /target.*#8/i);
+  assert.match(follow.body, /2 configured checks/);
+  assert.match(follow.body, /selected files/);
+});
+
+test("a draft preset changes the handoff while preserving scope and verification", async () => {
+  const { draftText } = await import("../src/drafts/presentation.ts");
+  const facts = {
+    marker,
+    base,
+    tree: head,
+    checks: 1,
+    changes: [{ path, verb: "Updated" as const }],
+  };
+  const bodies = new Set<string>();
+  for (const style of ["friendly", "concise", "mentor", "professional"] as const) {
+    const { title, body } = draftText({ ...facts, style });
+    assert.equal(title, "Update source.txt");
+    assert.match(body, /configured check passed on the base revision and on this draft/);
+    assert.ok(body.includes(marker) && body.includes(base) && body.includes(head));
+    assert.match(body, /required CI/);
+    bodies.add(body);
+  }
+  assert.equal(bodies.size, 4);
 });

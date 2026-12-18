@@ -3,23 +3,28 @@ import { object, requireValue as ok, positiveId } from "../github/rest.ts";
 import { checkTransientStatus, TransientRequestError } from "../transient.ts";
 import type { Job, Queue } from "./queue.ts";
 
-const events = [
-  "waiting",
-  "done",
-  "draft",
-  "rejected",
-  "failed",
-  "blocked",
-  "pending",
-  "merged",
-  "completed",
-  "checks_failed",
-  "checks_passed",
-  "step_merged",
-  "changes_requested",
-  "started",
-  "cancelled",
-];
+const descriptions = {
+  waiting: "Waiting for an owner to reply or decide",
+  done: "Task stage complete",
+  draft: "Draft ready for review. Confirm required CI before merging",
+  rejected: "Proposal closed. No draft will start from it",
+  failed: "Task stopped. Check the run before retrying",
+  blocked: "A prerequisite needs attention",
+  pending: "Waiting on linked work",
+  merged: "Linked work merged",
+  completed: "Linked plan complete",
+  checks_failed: "A check failed. Inspect the failing job",
+  checks_passed: "Configured checks passed",
+  step_merged: "Linked step merged",
+  changes_requested: "A reviewer requested changes",
+  started: "Work started",
+  cancelled: "Task cancelled",
+};
+export function statusText(status: string) {
+  ok(Object.hasOwn(descriptions, status));
+  return descriptions[status as keyof typeof descriptions];
+}
+const events = Object.keys(descriptions);
 export function destinations(input: unknown) {
   ok(Array.isArray(input) && input.length <= 8);
   const seen = new Set();
@@ -55,7 +60,7 @@ export async function deliver(q: Queue, job: Job, env: NodeJS.ProcessEnv, reques
   const url = new URL(env[`HEXYBOT_NOTIFY_${route.id}`] ?? "");
   ok(url.protocol === "https:" && !url.username && !url.password && !url.hash);
   const headers = new Headers({ "Content-Type": "application/json", "Idempotency-Key": job.id });
-  const text = `HexyBot issue #${issue} · task ${task} · ${status}${step ? ` · ${step}` : ""}`;
+  const text = `${statusText(status)} · HexyBot #${issue} · task ${task}${step ? ` · ${step}` : ""}`;
   let body = JSON.stringify({ text });
   if (route.type === "slack") ok(url.origin === "https://hooks.slack.com");
   if (route.type === "itsaplan") {

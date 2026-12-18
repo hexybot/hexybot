@@ -1,5 +1,5 @@
 import { appendFileSync, readFileSync } from "node:fs";
-import { follow } from "../src/follow.ts";
+import { follow, followText } from "../src/follow.ts";
 
 const env = process.env;
 const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH ?? "", "utf8"));
@@ -34,6 +34,6 @@ const result = await follow(
 );
 appendFileSync(
   env.GITHUB_STEP_SUMMARY ?? "",
-  `### HexyBot · PR #${number}\n\n**${result.step}** at \`${result.sha}\`. Advisory only.\n`,
+  `### HexyBot · PR #${number}\n\n${followText(result.step)}\n\nAdvisory · revision \`${result.sha.slice(0, 12)}\`\n`,
 );
 console.log(result.step);

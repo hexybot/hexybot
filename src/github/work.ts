@@ -75,7 +75,12 @@ export async function scanWork({
       local &&
       issueNumber &&
       ref.startsWith("hexybot/draft-") &&
-      p.title === `HexyBot draft for #${issueNumber} (${ref.slice(14)})`
+      (p.title === `HexyBot draft for #${issueNumber} (${ref.slice(14)})` ||
+        (/^[a-f0-9]{1,64}$/.test(ref.slice(14)) &&
+          typeof p.body === "string" &&
+          p.body.endsWith(
+            `\n\n\`HexyBot draft for #${issueNumber} (${ref.slice(14)})\`\n\n</details>`,
+          )))
     )
       tracked.add(p.number);
     if (tracked.has(p.number) || (local && (ref === linkedBranch || match.test(ref)))) {

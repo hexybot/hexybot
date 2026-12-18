@@ -12,6 +12,8 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
     vote: "@hexybot approve",
     second: false,
     goal: "",
+    style: undefined as string | undefined,
+    subject: undefined as string | undefined,
     suites: undefined as string[][] | undefined,
     permission: "write",
     body: "Fix minimum",
@@ -125,6 +127,8 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
       engine: async () => assert.fail("mock publisher decides when to call engine"),
       publish: async (opts) => {
         state.goal = opts.goal;
+        state.style = opts.style;
+        state.subject = opts.issueTitle;
         state.suites = opts.additionalChecks;
         state.beforeWrite();
         await opts.authorize();
@@ -172,6 +176,7 @@ test("public reports can trigger only the trusted repair of a pinned bad blob", 
   assert.equal(f.state.writes, 0);
   assert.ok((await f.run(undefined, undefined, { base, rule })).url);
   assert.equal(f.state.goal, rule.goal);
+  assert.equal(f.state.subject, undefined);
 });
 
 test("quorum binds distinct owners to the same preview and blocks manual bypass", async () => {
@@ -324,6 +329,7 @@ test("parallel private trackers isolate credentials, approvals and revisions", a
     const preview = await run(name);
     assert.ok((await run(name, preview.approval)).url);
     assert.equal(f.state.goal, "Update minimum\nFix minimum");
+    assert.equal(f.state.subject, undefined);
   }
   status = "done";
   await assert.rejects(run("linear", a.approval));
@@ -431,4 +437,16 @@ test("hosted dispatch binds extra suites to the approval and passes them to veri
   const next = await run();
   await run(next.approval);
   assert.deepEqual(state.suites, checks);
+});
+
+test("a draft uses the approved policy voice and only a GitHub issue can supply its title", async () => {
+  const { run, state, policy } = fixture();
+  const before = await run();
+  Object.assign(policy, { personality: "mentor" });
+  const preview = await run();
+  assert.notEqual(preview.approval, before.approval);
+  await assert.rejects(run(before.approval));
+  await run(preview.approval);
+  assert.equal(state.style, "mentor");
+  assert.equal(state.subject, "Update minimum");
 });

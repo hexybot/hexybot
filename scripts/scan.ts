@@ -27,6 +27,6 @@ const failed =
   );
 appendFileSync(
   summary,
-  `### HexyBot scanning · ${report.coverage}\n\n[Open the restricted report](https://github.com/${repo}/security/code-scanning) for \`${sha.slice(0, 12)}\`.\n`,
+  `### Scan coverage is ${report.coverage}\n\n[Open the restricted report](https://github.com/${repo}/security/code-scanning) for \`${sha.slice(0, 12)}\`.\n`,
 );
 if (threshold !== "report" && failed) process.exitCode = 1;

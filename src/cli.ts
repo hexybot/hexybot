@@ -5,6 +5,8 @@ import { parseArgs } from "node:util";
 import { riskyText, snapshot } from "./core.ts";
 import { renderComment } from "./findings.ts";
 import { stagedFiles } from "./local/staged.ts";
+import { readPersonality } from "./personality.ts";
+import { count } from "./presentation.ts";
 import { chat, defaults, isPiProvider, review, route } from "./review.ts";
 
 const help = `HexyBot · advisory review
@@ -24,13 +26,14 @@ const help = `HexyBot · advisory review
   hexybot inspect ci|dependencies|security|security-inbox|code-scanning|upstream-scan CONFIG.json
   hexybot connect ticket|webhook|mcp CONFIG.json INPUT.json
   hexybot gateway POLICY.json STATE.sqlite
+  hexybot gateway POLICY_DIRECTORY DATA_DIRECTORY
   hexybot admin pilot|track|linked|prerequisite|deliveries|health|redact|config|status|cost|pending|cancel|retry|restart|pause|resume|export|rollback|delete POLICY.json STATE.sqlite [ID]
   hexybot orchestration SETTINGS.json [--github]
   hexybot models pi/PROVIDER
   hexybot preflight
   hexybot doctor
   hexybot init --github [--dry-run]
-Dry runs stay offline. Live reviews send selected patches to the named provider.`;
+Choose friendly (default), concise, professional or mentor with HEXYBOT_PERSONALITY.\nDry runs stay offline. Live reviews send selected patches to the named provider.`;
 function invalid() {
   console.error(help);
   return 2;
@@ -116,6 +119,7 @@ async function main() {
           input,
           (p) => chat(p, process.env[p.secret] ?? ""),
           (p) => !!process.env[p.secret]?.trim(),
+          readPersonality(process.env.HEXYBOT_PERSONALITY || undefined),
         ),
       ),
     );
@@ -358,7 +362,9 @@ async function main() {
         `HexyBot · offline preview · ${input.bytes} bytes · ${provider ? `${provider}/${model}` : "no destination selected"}`,
       );
       for (const f of input.files)
-        console.log(`\n${f.path} · ${f.lines.length} added lines\n${f.patch.replaceAll("\r", "")}`);
+        console.log(
+          `\n${f.path} · ${count(f.lines.length, "added line")}\n${f.patch.replaceAll("\r", "")}`,
+        );
       if (input.callers) console.log(JSON.stringify(input.callers));
       for (const s of input.skipped) console.log(`Skipped ${s.path} (${s.reason})`);
       if (!input.files.length) console.log("No eligible staged changes.");
@@ -369,16 +375,17 @@ async function main() {
     console.error("No eligible changes. Use --dry-run to inspect exclusions.");
     return 1;
   }
+  const style = readPersonality(process.env.HEXYBOT_PERSONALITY || undefined);
   const findings = await runReview();
   async function runReview() {
     if (v.acp) {
       const config = (await import("./commands.ts")).load(v.acp);
       const { acpEngine } = await import("./connectors/acp.ts");
-      if (!v.session) return review(input, acpEngine(config, process.env));
+      if (!v.session) return review(input, acpEngine(config, process.env), style);
       try {
         const { withSession } = await import("./connectors/session.ts");
         return await withSession(v.session, !!v.restart, (invoke) =>
-          review(input, acpEngine(config, process.env, invoke)),
+          review(input, acpEngine(config, process.env, invoke), style),
         );
       } catch {
         console.error(
@@ -395,6 +402,7 @@ async function main() {
           model ?? defaults.codex,
           names?.map((name) => vault("local", name, process.env.HEXYBOT_CODEX_SECRET ?? "")),
         ),
+        style,
       );
     }
     const engine = chat(
@@ -405,7 +413,7 @@ async function main() {
           ? process.env.OPENAI_API_KEY
           : process.env.HEXYBOT_PI_API_KEY) ?? "",
     );
-    return review(input, engine);
+    return review(input, engine, style);
   }
   console.log(
     v.json
@@ -416,7 +424,7 @@ async function main() {
           digest: input.digest,
           skipped: input.skipped,
         })
-      : renderComment(input, findings),
+      : renderComment(input, findings, undefined, undefined, undefined, { style }),
   );
   return 0;
 }
@@ -425,7 +433,7 @@ try {
   process.exitCode = await main();
 } catch {
   console.error(
-    "HexyBot stopped. Check the Git index, destination files, provider login, model and response format. No review result was accepted.",
+    "HexyBot stopped. Check the command inputs and configuration. For a live review, check your provider login and model settings.",
   );
   process.exitCode = 1;
 }

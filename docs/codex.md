@@ -8,7 +8,7 @@ For a local trial on a Mac or Linux host with Node 24 and [frozen dependencies](
 
 For a private gateway, first configure the [named accounts](providers.md#enroll-codex-on-a-private-gateway) and their encryption secret. Enable [GitHub sign-in](gateway.md#github-sign-in-for-repository-administrators) and `HEXYBOT_DASHBOARD_ADMIN=true`. Open **Manage model connections** at `/operator`. For a loopback-only process you can also use a [local password](gateway.md#monitor-the-queue) over an SSH tunnel with the same port on both ends. The gateway offers only names from configured routes and team profiles. If several profiles use a name, check the displayed test model before testing.
 
-1. Choose **Connect Codex** or **Reconnect Codex**. Open **Open Codex sign-in** and enter the displayed code. Complete approval within ten minutes. Keep the original page open. Only the requesting browser session sees the code. **Cancel** stops waiting and preserves the previous login.
+1. Choose **Connect Codex** or **Reconnect Codex**. Choose **Copy code and open Codex sign-in** and paste the code into OpenAI’s page. If clipboard access is unavailable, select the displayed code and copy it manually. The [Codex device flow](https://developers.openai.com/codex/auth/) supplies a separate code and URL. HexyBot keeps the code out of that URL. Complete approval within ten minutes. Keep the original page open. Only the requesting browser session sees the code. **Cancel** stops waiting and preserves the previous login.
 2. Wait for **Sign-in complete**. The page refreshes while a request is pending. If the code expires, start a new request. Refresh the page before submitting a stale form.
 3. Select **Test connection · 1 call** to send a fixed synthetic prompt using only that account. A pass confirms the selected model returned the expected text. This consumes quota. The gateway requires an enabled, unpaused queue and charges a daily call reservation even if the test fails. No repository files or GitHub writes are involved.
 4. To remove a login, expand **Disconnect** and select **Remove saved login**. This affects every listed profile using that account. Revoke access separately at the provider. Keep password-based operator routes on loopback.
@@ -72,6 +72,8 @@ The unnamed local file is plaintext at `~/.hexybot/codex.json` with mode `0600`.
    ```
 
 4. From the trusted build, run `node "$HEXYBOT" admin config /srv/hexy/policy.json /srv/hexy/tasks.sqlite` and verify the effective routes. Start the configured service with `node "$HEXYBOT" gateway /srv/hexy/policy.json /srv/hexy/tasks.sqlite` or restart it after changing policy. Verify a single authorized triage request on a disposable installation. This can post a GitHub comment. Check `admin status` and `admin cost` with the same policy and database paths. The local review test below cannot verify a gateway login.
+
+If the panel denies a form submission, reopen the original panel URL in the same browser to load a fresh token. Keep cookies enabled for the loopback address. The panel requires the exact origin and rejects submissions from other sites or opaque origins.
 
 ## Test a local login with a synthetic patch
 
