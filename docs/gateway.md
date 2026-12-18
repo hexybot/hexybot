@@ -10,6 +10,18 @@ This is an experimental implementation tested against synthetic webhooks, GitHub
 
 See [provider setup](providers.md) for ordered credentials, Codex device login, ACP agents and task-specific models.
 
+## Guided setup
+
+From a trusted checkout with [frozen dependencies](review.md#build-once) on macOS or Linux, run `npm run setup`. Optionally append `-- OWNER/REPO` to prefill IDs using your authenticated GitHub CLI. This reads the named repository and current user from github.com. If lookup fails, enter the IDs manually. The setup server listens on loopback. Open the printed URL as `operator` and read the password from the printed file.
+
+- **On this computer** shows the offline review commands and links to local model sign-in and tests. Local logins persist. Temporary proxy settings and the panel password expire when the server closes.
+- **GitHub Actions** generates enrollment variables, settings links and a review checklist. Use a built CLI and inspect the workflow before installing it. The wizard does not push or activate workflows.
+- **App gateway** creates a disabled, triage-only policy with Command Code or OpenAI, a daily call limit and optional hours. Download it to private storage. Keep credentials on the host. The next section explains activation and the [dashboard login](#github-sign-in-for-repository-administrators).
+
+The wizard stops after 30 minutes or Ctrl+C. It only asks for non-secret settings. These can appear in local browser history. The server removes its temporary password on normal exit. Downloaded files remain.
+
+On a running gateway, open `/operator` to check queue health, remaining calls, effective routing, time windows, fallbacks, spending and job history. Edit the trusted policy on the host for routing changes. Administrators can manage connections, [provider proxies](providers.md#per-provider-proxies) and optional [GitHub Actions secrets](#save-to-github-actions). Each dashboard is scoped to its repository.
+
 ## Connect a repository
 
 1. [Register a GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) for your account or organization. Install it on the selected repository. Grant metadata read, contents read and issues write. Subscribe to issues and issue comments. Installation removal and suspension stop the queue. The App name can differ from the literal command prefix `@hexybot`.
@@ -752,6 +764,6 @@ or dismisses the alert.
 
 - **Repository** requires repository Secrets write and repository admin access. Use this for a private repository on GitHub Free. This also works for a personal repository.
 - **Organization** requires organization Secrets write, Members read and an active organization owner who administers this repository. Only the current repository receives access by default. To share one value, set `HEXYBOT_ACTIONS_ORG_REPOSITORIES=701,702` to up to 100 approved numeric IDs including this repository. Use the same list on each participating gateway. The panel refuses to rotate existing secrets with different grants. Manage grant changes in GitHub. [GitHub Free excludes private repositories from organization secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets).
-- **Protected environments** remain the recommended home for sensitive review credentials. A repository or organization secret can be used outside the protected job. Use GitHub’s environment settings for branch restrictions. A same-name environment secret overrides a repository secret, which in turn overrides an organization secret.
+- **Protected environments** remain the recommended home for sensitive review credentials. A repository or organization secret can be used outside the protected job. Private repositories on GitHub Free also [lack environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments). Use gateway-side credentials for a private Free organization if workflow-level isolation is required. Use GitHub’s environment settings for branch restrictions. A same-name environment secret overrides a repository secret, which in turn overrides an organization secret.
 
 Choose a destination and a configured model key or provider proxy. Enter a new value. The panel rechecks access and encrypts it with GitHub’s public key before sending it under your GitHub session. Saving replaces that secret, leaves gateway credentials unchanged and shows the workflow mapping. Check the trusted workflow before use. Never put the App private key or gateway state secret in this form. Basic password and local sessions have no publishing access.

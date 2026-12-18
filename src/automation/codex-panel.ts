@@ -10,6 +10,7 @@ import {
 } from "../codex.ts";
 import { requireValue as ok } from "../github/rest.ts";
 import { defaults, type Engine } from "../review.ts";
+import { adminNav, adminStyle } from "./admin-ui.ts";
 import { authenticated } from "./dashboard.ts";
 import { proxyPanel } from "./proxy-panel.ts";
 import { type Subscription, subscriptions } from "./subscriptions.ts";
@@ -371,13 +372,15 @@ export function codexPanel(
         .writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
         .end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${refresh ? '<meta http-equiv="refresh" content="3">' : ""}
    <title>Model connections · HexyBot</title><style>
-   body{font:16px/1.5 system-ui;background:#f4f6f5;color:#1b3034;max-width:64rem;margin:4vh auto;padding:1rem}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,26rem),1fr));gap:1rem}article,details{background:white;border:1px solid #d4deda;border-radius:14px;padding:1.4rem;overflow-wrap:anywhere}article{display:flex;flex-direction:column;align-items:start}form{width:100%;margin-top:auto}h2{margin:.25rem 0}small,label{color:#52647a}span{background:#ecf0f4;border-radius:1rem;padding:.2rem .7rem;font-size:.88rem}.ready{background:#d6f4e2;color:#12563e}button,select,input{border-radius:8px;padding:.7rem;font:inherit}button{background:#155244;color:white;border:0;cursor:pointer;margin:.8rem .5rem 0 0}button:hover{background:#0a3c32}button+button{background:#ebf2ef;color:#155244}select,input{width:100%;box-sizing:border-box;border:1px solid #9fb4ad;background:white;color:inherit}strong{font:700 1.6rem monospace;letter-spacing:.1em}a{color:#155244}details{margin-top:1rem}summary{cursor:pointer;font-weight:600}details a{display:inline-block;margin:.5rem 1rem .5rem 0}
+   ${adminStyle}
+   main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,26rem),1fr));gap:1rem}article,details{background:white;border:1px solid #d4deda;border-radius:14px;padding:1.4rem;overflow-wrap:anywhere}article{display:flex;flex-direction:column;align-items:start}form{width:100%;margin-top:auto}h2{margin:.25rem 0}small,label{color:#52647a}span{background:#ecf0f4;border-radius:1rem;padding:.2rem .7rem;font-size:.88rem}.ready{background:#d6f4e2;color:#12563e}button,select,input{border-radius:8px;padding:.7rem;font:inherit}button{background:#155244;color:white;border:0;cursor:pointer;margin:.8rem .5rem 0 0}button:hover{background:#0a3c32}button+button{background:#ebf2ef;color:#155244}select,input{width:100%;box-sizing:border-box;border:1px solid #9fb4ad;background:white;color:inherit}strong{font:700 1.6rem monospace;letter-spacing:.1em}a{color:#155244}details{margin-top:1rem}summary{cursor:pointer;font-weight:600}details a{display:inline-block;margin:.5rem 1rem .5rem 0}
    </style>
-   <small>HexyBot / ${local ? "Local operator" : '<a href="/operator">Operations</a>'}</small><h1>Model connections</h1>
+   ${adminNav(local, true)}
+   <span class="tag">${local ? "Local session" : "App gateway"}</span><h1>Model connections</h1>
+   ${session?.secrets?.html(tokenFor(owner)) ?? ""}
    <p>${local ? "Local logins persist in private plaintext files under ~/.hexybot. Only Codex shares its login with the CLI." : "Each login is encrypted for this installation."} Reconnecting replaces the saved login after approval.</p>
    <p>Each test sends one synthetic prompt and uses quota. No repository data is sent. Model access depends on your plan. Tests leave task routing unchanged.</p>
    <main>${cards.join("") || "<article>To enable subscription sign-in, configure a subscription route, credential names and HEXYBOT_CODEX_SECRET on the gateway.</article>"}</main>
-   ${session?.secrets?.html(tokenFor(owner)) ?? ""}
    <section id="proxies">${proxies?.html(tokenFor(owner)) ?? ""}</section>
    <details><summary>API keys and coding plans</summary><p>Store keys in your gateway secret manager. Choose a provider to open its setup page.</p>
    <a href="https://commandcode.ai/docs/studio">Command Code ↗</a><a href="https://z.ai/manage-apikey/apikey-list">GLM Coding ↗</a><a href="https://opencode.ai/console">OpenCode Go ↗</a><a href="https://api-docs.deepseek.com/">DeepSeek ↗</a><a href="https://platform.minimax.io/user-center/basic-information/interface-key">MiniMax Coding ↗</a><a href="https://platform.openai.com/api-keys">OpenAI API ↗</a><a href="https://platform.claude.com/settings/keys">Claude API ↗</a></details>
