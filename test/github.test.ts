@@ -21,7 +21,7 @@ const ctx = {
   triggeringActor: user.login,
   event: {
     action: "created",
-    repository: { full_name: repo, id: 12 },
+    repository: { full_name: repo, id: 12, owner: { id: 41 }, default_branch: "main" },
     issue: { number: 7, pull_request: {} },
     comment: command,
     sender: user,
@@ -222,6 +222,12 @@ if (process.env.TEST_DIST)
         process.env = {
           GITHUB_EVENT_NAME: "issue_comment",
           GITHUB_REPOSITORY: repo,
+          GITHUB_REPOSITORY_ID: "12",
+          GITHUB_REPOSITORY_OWNER_ID: "41",
+          GITHUB_SHA: base,
+          GITHUB_WORKFLOW_SHA: base,
+          GITHUB_REF: "refs/heads/main",
+          ...(step === "reason" ? {} : { HEXYBOT_ORG_READ_TOKEN: "org-policy" }),
           GITHUB_RUN_ID: "6",
           GITHUB_RUN_ATTEMPT: "1",
           GITHUB_ACTOR: ctx.actor,
@@ -246,12 +252,34 @@ if (process.env.TEST_DIST)
         const authHeader = new Headers(init?.headers).get("authorization");
         const stage = process.env.INPUT_PHASE;
         const target = new URL(String(url));
+        if (authHeader === "Bearer org-policy") {
+          assert.notEqual(stage, "reason");
+          assert.equal(target.hostname, "api.github.com");
+          if (target.pathname === "/repos/example/.github")
+            return Response.json({
+              full_name: "example/.github",
+              owner: { id: 41 },
+              default_branch: "main",
+            });
+          if (target.pathname === "/repos/example/.github/commits/main")
+            return Response.json({ sha: base });
+          assert.equal(target.pathname, "/repos/example/.github/contents/hexybot.json");
+          assert.equal(target.searchParams.get("ref"), base);
+          return Response.json({
+            type: "file",
+            encoding: "base64",
+            content: Buffer.from(
+              JSON.stringify({ ownerId: 41, repositories: { "12": { review: true } } }),
+            ).toString("base64"),
+          });
+        }
         if (
           stage === "reason" &&
           target.hostname === "api.commandcode.ai" &&
           authHeader === "Bearer model"
         ) {
           billed++;
+          assert.doesNotMatch(String(init?.body), /org-policy|proposed-instructions/);
           if (activeCommand.body.includes("council")) {
             assert.match(String(init?.body), /callFeature/);
             assert.doesNotMatch(String(init?.body), /repo_prefix|linux|blobs/);
@@ -286,14 +314,28 @@ if (process.env.TEST_DIST)
           if (target.pathname.endsWith("/permission"))
             return Response.json({ user, permission: "write" });
           if (target.pathname.endsWith("/issues/comments/23")) return Response.json(activeCommand);
-          if (target.pathname.endsWith("/pulls/7")) return Response.json(pull);
+          if (target.pathname.endsWith("/pulls/7"))
+            return Response.json({
+              ...pull,
+              user,
+              changed_files: activeCommand.body.includes("council") ? 1 : 2,
+            });
           if (target.pathname.endsWith("/files") && activeCommand.body.includes("council"))
             return Response.json([
               { filename: "a.ts", patch: "@@ -1 +1 @@\n-old\n+new", additions: 1, deletions: 1 },
             ]);
           if (target.pathname.includes("/compare/") && stage === "prepare")
             return Response.json({ merge_base_commit: { commit: { tree: { sha: base } } } });
-          if (target.pathname.endsWith("/files")) return Response.json(fixture().state.files);
+          if (target.pathname.endsWith("/files"))
+            return Response.json([
+              ...fixture().state.files,
+              {
+                filename: "hexybot.json",
+                additions: 1,
+                deletions: 0,
+                patch: "@@ -0,0 +1 @@\n+proposed-instructions",
+              },
+            ]);
           if (target.pathname.endsWith("/comments")) {
             if (init?.method === "GET") return Response.json([]);
             if (stage === "publish") {
