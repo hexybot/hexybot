@@ -1,6 +1,7 @@
 import { json } from "../connectors/http.ts";
 import { digest } from "../core.ts";
 import { github, type Repository } from "../sources/github.ts";
+import { isDraftMessage } from "./repository-style.ts";
 import { object, requireValue as ok, positiveId, sameName } from "./rest.ts";
 import { scanWork } from "./work.ts";
 
@@ -84,8 +85,8 @@ export function issueGuard(
         !Array.isArray(row.parents) ||
         row.parents.length !== 1 ||
         object(row.parents[0]).sha !== target.head ||
-        ![`HexyBot draft for #${number} (${taskId})`, `HexyBot draft ${taskId}`].includes(
-          String(row.message),
+        ![`HexyBot draft for #${number} (${taskId})`, `HexyBot draft ${taskId}`].some((marker) =>
+          isDraftMessage(row.message, marker),
         )
       )
         return false;

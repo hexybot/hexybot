@@ -3,6 +3,7 @@ import { follow } from "../follow.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "../github/rest.ts";
 import { dispatch, issueVersion } from "./dispatch.ts";
 import { designNode } from "./figma.ts";
+import { prerequisiteText } from "./issue-style.ts";
 import { type Limits, limits } from "./limits.ts";
 import type { Queue } from "./queue.ts";
 
@@ -554,15 +555,17 @@ export async function prerequisite(
       typeof issue.updated_at === "string",
   );
   const path = `/repos/${n.repo}`;
-  const target = object((await new Rest(reader(env, n.repoId), request).json(path)).data);
+  const destination = new Rest(reader(env, n.repoId), request);
+  const target = object((await destination.json(path)).data);
   ok(target.id === n.repoId && sameName(target.full_name, n.repo));
   if (n.backlink) ok(source.visibility === "public" && target.visibility === "public");
+  const formatted = await prerequisiteText(n.create, path, target.default_branch, destination);
   const create = n.backlink
     ? {
-        ...n.create,
-        body: `${n.create.body}\n\nBlocks https://github.com/${p.repo}/issues/${plan.issue}`,
+        ...formatted,
+        body: `${formatted.body}\n\nBlocks https://github.com/${p.repo}/issues/${plan.issue}`,
       }
-    : n.create;
+    : formatted;
   const preview = {
     parent: plan.issue,
     revision: issue.updated_at,

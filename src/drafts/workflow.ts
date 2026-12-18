@@ -2,12 +2,13 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { controlPath, digest, riskyText, unsafeChar, unsafeGuidance } from "../core.ts";
+import { draftFormat, isDraftMessage } from "../github/repository-style.ts";
 import { hasNext, object, requireValue, sameName } from "../github/rest.ts";
 import type { Personality } from "../personality.ts";
 import type { Engine } from "../review.ts";
 import { checkTransientStatus } from "../transient.ts";
 import { inspectContext, selectContext } from "./context.ts";
-import { draftText } from "./presentation.ts";
+import { draftKind, draftText } from "./presentation.ts";
 import { BuildFailure, RegressionObserved, type Verify } from "./sandbox.ts";
 import { isLock, type Solver, solve } from "./solver.ts";
 import {
@@ -85,7 +86,7 @@ function github({
   request = fetch,
   authorize,
 }: Pick<Options, "repo" | "token" | "gitWriteToken" | "signal" | "request" | "authorize">) {
-  return async (path: string, body?: object, missing?: 404 | 422): Promise<unknown> => {
+  return async (path: string, body?: object, mode?: 404 | 422 | "sample"): Promise<unknown> => {
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
     deadline.throwIfAborted();
     if (body) await authorize();
@@ -104,11 +105,11 @@ function github({
     });
     try {
       if (!body) checkTransientStatus(response.status);
-      if (missing !== undefined && response.status === missing) return undefined;
+      if (response.status === mode) return undefined;
       requireValue(
         response.status === (body ? 201 : 200) &&
           response.body &&
-          !hasNext(response.headers.get("link")),
+          (mode === "sample" || !hasNext(response.headers.get("link"))),
       );
       const reader = response.body.getReader();
       const parts: Uint8Array[] = [];
@@ -213,7 +214,7 @@ async function commitTree(api: Api, commit: string, parent?: string, marker?: st
   const data = object(await api(`/git/commits/${commit}`));
   const { sha } = object(data.tree);
   requireValue(data.sha === commit && typeof sha === "string" && shaPattern.test(sha));
-  if (marker !== undefined) requireValue(data.message === marker);
+  if (marker !== undefined) requireValue(isDraftMessage(data.message, marker));
   if (parent !== undefined) {
     requireValue(
       Array.isArray(data.parents) &&
@@ -221,7 +222,7 @@ async function commitTree(api: Api, commit: string, parent?: string, marker?: st
         object(data.parents[0]).sha === parent,
     );
   }
-  return sha;
+  return { tree: sha, message: data.message };
 }
 
 export function checkCredentials(text: string, token: string) {
@@ -437,7 +438,7 @@ async function publishCommit(
   baseTree: string,
   tree: string,
   { edits, deleted }: ReturnType<typeof changes>,
-  marker: string,
+  message: string,
 ) {
   const entries: object[] = deleted.map(({ path, mode }) => ({
     path,
@@ -455,13 +456,11 @@ async function publishCommit(
   requireValue(
     object(await api("/git/trees", { base_tree: baseTree, tree: entries })).sha === tree,
   );
-  const commit = object(await api("/git/commits", { message: marker, tree, parents: [base] }));
+  const commit = object(await api("/git/commits", { message, tree, parents: [base] }));
   const { sha } = commit;
-  requireValue(
-    typeof sha === "string" &&
-      shaPattern.test(sha) &&
-      (await commitTree(api, sha, base, marker)) === tree,
-  );
+  requireValue(typeof sha === "string" && shaPattern.test(sha));
+  const created = await commitTree(api, sha, base);
+  requireValue(created.tree === tree && created.message === message);
   return sha;
 }
 
@@ -483,7 +482,10 @@ function pullUrl(
   requireValue(
     base.ref === target &&
       sameName(object(base.repo).full_name, repo) &&
-      (pull.body === copy.body || pull.body === copy.legacy || pull.body === marker),
+      (pull.body === copy.body ||
+        pull.body === copy.previous ||
+        pull.body === copy.legacy ||
+        pull.body === marker),
   );
   requireValue(
     typeof pull.number === "number" && Number.isSafeInteger(pull.number) && pull.number > 0,
@@ -611,7 +613,7 @@ export async function prepareDraft(input: Options, verify: Verify) {
       target !== branch,
   );
   await requireFresh(api, target, base, primary);
-  const baseTree = await commitTree(api, base);
+  const { tree: baseTree } = await commitTree(api, base);
   if (options.buildPaths) {
     requireValue(!options.createPaths?.length && !options.deletePaths?.length);
     for (const path of [...allowed, ...(options.contextPaths ?? [])])
@@ -733,13 +735,10 @@ export async function prepareDraft(input: Options, verify: Verify) {
     }
     return { answer: JSON.stringify(answers), candidate, data: "" };
   }
-  let attempt = existing
+  const resumed = existing ? await commitTree(api, existing, base, marker) : undefined;
+  let attempt = resumed
     ? {
-        candidate: await loadTree(
-          api,
-          await commitTree(api, existing, base, marker),
-          options.buildPaths,
-        ),
+        candidate: await loadTree(api, resumed.tree, options.buildPaths),
         answer: "",
         data: "",
       }
@@ -832,6 +831,58 @@ export async function prepareDraft(input: Options, verify: Verify) {
     for (const f of candidate.values())
       if (!f.excluded) requireValue(gitHash("blob", f.bytes) === f.sha);
 
+    const facts = {
+      base,
+      tree,
+      marker,
+      issueNumber: options.issueNumber,
+      issueTitle: options.issueTitle,
+      style: options.style,
+      parent: options.parent?.pr,
+      changes: [
+        ...patch.edits.map(({ path }) => ({
+          path,
+          verb: baseline.has(path) ? ("Updated" as const) : ("Created" as const),
+        })),
+        ...patch.deleted.map(({ path }) => ({ path, verb: "Removed" as const })),
+      ],
+      checks: options.additionalChecks.length + 1,
+      sparse: !!options.buildPaths,
+      repair: options.repairBaseline,
+      probe: !!options.regression,
+    };
+    const files = new Map<string, string>();
+    for (const file of baseline.values()) {
+      if (
+        !file.excluded &&
+        file.mode !== "120000" &&
+        file.bytes.length <= 32768 &&
+        /(?:^|\/)(?:contributing\.md|agents\.md|copilot-instructions\.md|hexybot-style\.json|\.gitmessage(?:\.txt)?|commit_template(?:\.md|\.txt)?|\.commitlintrc(?:\.\w+)?|commitlint\.config\.\w+|package\.json|pull_request_template(?:\.md|\/[\w.-]+\.md))$/i.test(
+          file.path,
+        )
+      )
+        files.set(file.path, file.bytes.toString("utf8"));
+    }
+    const format = await draftFormat(
+      files,
+      async (surface) => {
+        const path =
+          surface === "commit"
+            ? `/commits?sha=${base}&per_page=12`
+            : `/pulls?state=closed&base=${encodeURIComponent(primary)}&per_page=12`;
+        try {
+          return await api(path, undefined, "sample");
+        } catch {
+          signal.throwIfAborted();
+          return [];
+        }
+      },
+      draftKind(facts),
+      options.parent?.update,
+    );
+    const copy = draftText({ ...facts, format });
+    const message = `${copy.headline}\n\n${marker}`;
+    if (resumed) requireValue(resumed.message === marker || resumed.message === message);
     await requireFresh(api, target, base, primary);
     options.progress?.("publishing");
     if (options.parent?.update) {
@@ -844,7 +895,7 @@ export async function prepareDraft(input: Options, verify: Verify) {
       const input = {
         branch: { repositoryNameWithOwner: repo, branchName: target },
         expectedHeadOid: base,
-        message: { headline: marker },
+        message: { headline: copy.headline, body: marker },
         fileChanges: {
           additions: patch.edits.map((file) => ({
             path: file.path,
@@ -875,7 +926,7 @@ export async function prepareDraft(input: Options, verify: Verify) {
     }
     let commit = existing;
     if (!commit) {
-      commit = await publishCommit(api, base, baseTree, tree, patch, marker);
+      commit = await publishCommit(api, base, baseTree, tree, patch, message);
       await requireFresh(api, target, base, primary);
       await authorize();
       options.recordCommit?.(commit);
@@ -883,31 +934,13 @@ export async function prepareDraft(input: Options, verify: Verify) {
       const created = await api("/git/refs", { ref: `refs/heads/${branch}`, sha: commit }, 422);
       if (!created) {
         const winner = await readRef(api, branch);
-        requireValue(winner && (await commitTree(api, winner, base, marker)) === tree);
+        requireValue(winner);
+        const won = await commitTree(api, winner, base);
+        requireValue(won.tree === tree && won.message === message);
         commit = winner;
       }
     }
     requireValue((await readRef(api, branch)) === commit);
-    const copy = draftText({
-      base,
-      tree,
-      marker,
-      issueNumber: options.issueNumber,
-      issueTitle: options.issueTitle,
-      style: options.style,
-      parent: options.parent?.pr,
-      changes: [
-        ...patch.edits.map(({ path }) => ({
-          path,
-          verb: baseline.has(path) ? ("Updated" as const) : ("Created" as const),
-        })),
-        ...patch.deleted.map(({ path }) => ({ path, verb: "Removed" as const })),
-      ],
-      checks: options.additionalChecks.length + 1,
-      sparse: !!options.buildPaths,
-      repair: options.repairBaseline,
-      probe: !!options.regression,
-    });
     const url = await publishPull(api, repo, branch, target, commit, marker, base, primary, copy);
     return { url, tree };
   };
@@ -933,7 +966,7 @@ export async function targetPasses(
       ),
   );
   const api = github(options);
-  const files = await loadTree(api, await commitTree(api, options.base), options.buildPaths);
+  const files = await loadTree(api, (await commitTree(api, options.base)).tree, options.buildPaths);
   await readFiles(api, files);
   const dir = await mkdtemp(join(await realpath(tmpdir()), "hexybot-target-"));
   try {

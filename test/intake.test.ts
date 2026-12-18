@@ -25,12 +25,16 @@ test("the required fields in each GitHub issue form are enough for intake", () =
     }
     const title = "Review of staged changes";
     const issue = { title: form.title + title, body: answers.join("\n\n") };
-    assert.deepEqual(intake(issue), { title, label, clarify: false });
+    assert.deepEqual(intake(issue), { title: form.title + title, label, clarify: false });
   }
 });
 
 test("tidy public submissions without granting authority to labels or issue text", () => {
-  assert.deepEqual(intake(bug), { title: "Rounding fails for zero", label: "bug", clarify: false });
+  assert.deepEqual(intake(bug), {
+    title: "[Bug] Rounding fails for zero",
+    label: "bug",
+    clarify: false,
+  });
   assert.equal(
     intake({ ...bug, title: "[Bug] Add support for monthly billing" }).label,
     "enhancement",

@@ -523,7 +523,11 @@ Add its ID to the relevant `needs` or `gates` list.
 }
 ```
 
-Review the target and text for the receiving audience. Run the preview with
+Review the target and text for the receiving audience. HexyBot applies the
+[destination repository’s style](communication.md#repository-style) before
+signing the preview. Use the preview’s `content` value for peer dispatch.
+If a form or style change alters the text, preview again before approving.
+Run the preview with
 both read tokens. Inject a target-only issues write token in
 `HEXYBOT_ISSUES_1` for the second command. Substitute the signed approval
 from the preview. Only a trusted local operator should have this access.
