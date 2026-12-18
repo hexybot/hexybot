@@ -1,5 +1,7 @@
 import { appendFileSync, readFileSync } from "node:fs";
+import { digest } from "./core.ts";
 import { mintAppToken, revokeAppToken } from "./github/app.ts";
+import { authority, canReview } from "./github/authority.ts";
 import { acknowledge } from "./github/reactions.ts";
 import { GitHubStatusError, object } from "./github/rest.ts";
 import { GitHub } from "./github.ts";
@@ -116,6 +118,30 @@ async function main() {
   if (inlineBotId !== undefined && (!Number.isSafeInteger(inlineBotId) || inlineBotId <= 0))
     throw new Error();
   const ctx = {
+    access: async (pull: Record<string, unknown>) => {
+      const repoId = Number(required("GITHUB_REPOSITORY_ID"));
+      const ownerId = Number(required("GITHUB_REPOSITORY_OWNER_ID"));
+      if (
+        event.repository.id !== repoId ||
+        event.repository.owner.id !== ownerId ||
+        object(pull.base).sha !== required("GITHUB_SHA") ||
+        required("GITHUB_REF") !== `refs/heads/${event.repository.default_branch}` ||
+        required("GITHUB_WORKFLOW_SHA") !== required("GITHUB_SHA")
+      )
+        throw Error("Stale review workflow.");
+      const access = await authority(
+        {
+          repo: required("GITHUB_REPOSITORY"),
+          repoId,
+          ownerId,
+          bot: Number(process.env.HEXYBOT_BOT_ID || 0),
+        },
+        process.env.HEXYBOT_ORG_READ_TOKEN ?? "",
+        JSON.parse(process.env.HEXYBOT_DISABLE || "[]"),
+      );
+      if (!canReview(pull, access)) throw Error("Outside configured review scope.");
+      return digest(access);
+    },
     inlineBotId,
     profile,
     handle: object(event.comment).body === "@hexybot handle",

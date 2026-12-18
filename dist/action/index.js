@@ -98,224 +98,10 @@ var init_pi = __esm({
 // src/action.ts
 import { appendFileSync, readFileSync } from "node:fs";
 
-// src/github/app.ts
-import { sign } from "node:crypto";
-
-// src/connectors/http.ts
-var limit = 262144;
-function parse(value) {
-  try {
-    return JSON.parse(value);
-  } catch {
-    throw new Error("Invalid connector JSON");
-  }
-}
-async function* chunks(response) {
-  const reader = response.body?.getReader();
-  if (!reader) return;
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let bytes = 0;
-  try {
-    for (; ; ) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      bytes += value.byteLength;
-      if (bytes > limit) throw new Error();
-      yield decoder.decode(value, { stream: true });
-    }
-    yield decoder.decode();
-  } catch {
-    throw new Error("Connector response exceeded limits or could not be read");
-  } finally {
-    void reader.cancel().catch(() => {
-    });
-    reader.releaseLock();
-  }
-}
-async function json(response) {
-  let body = "";
-  for await (const chunk of chunks(response)) body += chunk;
-  return parse(body);
-}
-
-// src/transient.ts
-var TransientRequestError = class extends Error {
-};
-function checkTransientStatus(status) {
-  if ([408, 429, 500, 502, 503, 504].includes(status)) {
-    throw new TransientRequestError("A service is temporarily unavailable.");
-  }
-}
-
-// src/github/rest.ts
-var origin = "https://api.github.com";
-var maxBytes = 16 * 1024 * 1024;
-function requireValue(condition) {
-  if (!condition) throw new Error("GitHub response or request was rejected.");
-}
-function object(value) {
-  requireValue(value && typeof value === "object" && !Array.isArray(value));
-  return value;
-}
-function positiveId(value) {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-}
-function sameName(value, name) {
-  return typeof value === "string" && value.toLowerCase() === name.toLowerCase();
-}
-function hasNext(link) {
-  return /;\s*rel\s*=\s*"next"/i.test(link ?? "");
-}
-var GitHubStatusError = class extends Error {
-  status;
-  constructor(status, operation = "API read") {
-    super(`GitHub ${operation} returned HTTP ${status}.`);
-    this.status = status;
-  }
-};
-var Rest = class {
-  token;
-  request;
-  constructor(token, request) {
-    this.token = token;
-    this.request = request;
-  }
-  async json(path, body) {
-    try {
-      const response = await this.request(origin + path, {
-        method: body ? "POST" : "GET",
-        redirect: "error",
-        signal: AbortSignal.timeout(15e3),
-        headers: {
-          Accept: "application/vnd.github+json",
-          Authorization: `Bearer ${this.token}`,
-          "X-GitHub-Api-Version": "2022-11-28",
-          ...body && { "Content-Type": "application/json" }
-        },
-        body: body && JSON.stringify(body)
-      });
-      if (!body) checkTransientStatus(response.status);
-      if (response.status !== (body && !body.event ? 201 : 200)) {
-        await response.body?.cancel().catch(() => {
-        });
-        throw new GitHubStatusError(response.status, body ? "comment POST" : "API read");
-      }
-      requireValue(response.body);
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder("utf-8", { fatal: true });
-      const parts = [];
-      let size = 0;
-      try {
-        for (; ; ) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          size += value.byteLength;
-          requireValue(size <= maxBytes);
-          parts.push(decoder.decode(value, { stream: true }));
-        }
-        parts.push(decoder.decode());
-      } finally {
-        void reader.cancel().catch(() => {
-        });
-        reader.releaseLock();
-      }
-      const link = response.headers.get("link");
-      const next = hasNext(link);
-      const target = link?.match(/<([^<>]+)>;\s*rel\s*=\s*"next"/i)?.[1];
-      const cursor = target && next ? new URL(target, origin).searchParams.get("after") : null;
-      return {
-        data: JSON.parse(parts.join("")),
-        next,
-        ...cursor && cursor.length <= 1024 ? { cursor } : {}
-      };
-    } catch (error) {
-      if (error instanceof TransientRequestError || error instanceof GitHubStatusError) throw error;
-      throw new Error("GitHub API request failed.");
-    }
-  }
-};
-
-// src/github/app.ts
-async function mintAppToken(appId, installation, repoId, pem, permissions, request = fetch) {
-  requireValue(positiveId(appId) && positiveId(installation) && positiveId(repoId) && pem.length > 0);
-  const now = Math.floor(Date.now() / 1e3);
-  const encode2 = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
-  const unsigned = encode2({ alg: "RS256", typ: "JWT" }) + "." + encode2({ iat: now - 60, exp: now + 480, iss: String(appId) });
-  const jwt = `${unsigned}.${sign("RSA-SHA256", Buffer.from(unsigned), pem).toString("base64url")}`;
-  const response = await request(
-    `https://api.github.com/app/installations/${installation}/access_tokens`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${jwt}`,
-        Accept: "application/vnd.github+json",
-        "Content-Type": "application/json",
-        "X-GitHub-Api-Version": "2022-11-28"
-      },
-      body: JSON.stringify({ repository_ids: [repoId], permissions }),
-      redirect: "error",
-      signal: AbortSignal.timeout(15e3)
-    }
-  );
-  if (response.status !== 201) throw new GitHubStatusError(response.status, "App token mint");
-  const result = object(await json(response));
-  requireValue(typeof result.token === "string" && result.token.length > 0);
-  return result.token;
-}
-async function revokeAppToken(token, request = fetch) {
-  const response = await request("https://api.github.com/installation/token", {
-    method: "DELETE",
-    redirect: "error",
-    signal: AbortSignal.timeout(1e4),
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2022-11-28"
-    }
-  });
-  await response.body?.cancel();
-  requireValue(response.status === 204);
-}
-
-// src/github/reactions.ts
-async function acknowledge(repo, comment, token, request = fetch) {
-  const url = `https://api.github.com/repos/${repo}/issues/comments/${comment}/reactions`;
-  const send = async (content) => {
-    try {
-      if (!positiveId(comment) || !/^[-\w]+\/[-\w.]+$/.test(repo) || !token) return;
-      const remove = typeof content === "number";
-      const response = await request(remove ? `${url}/${content}` : url, {
-        method: remove ? "DELETE" : "POST",
-        redirect: "error",
-        signal: AbortSignal.timeout(5e3),
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-          Accept: "application/vnd.github+json"
-        },
-        body: remove ? void 0 : JSON.stringify({ content })
-      });
-      if (!remove && response.ok && content === "eyes") {
-        const result = await response.json();
-        if (result.content === "eyes" && positiveId(result.id)) return result.id;
-      } else await response.body?.cancel();
-    } catch {
-    }
-  };
-  const eyes = await send("eyes");
-  return async (ok) => {
-    if (eyes) await send(eyes);
-    await send(ok ? "+1" : "confused");
-  };
-}
-
-// src/review.ts
-import { randomUUID } from "node:crypto";
-
 // src/core.ts
 import { createHash } from "node:crypto";
 var digest = (data) => createHash("sha256").update(JSON.stringify(data)).digest("hex");
-var maxBytes2 = 48 * 1024;
+var maxBytes = 48 * 1024;
 var riskyText = /(?:gh[pousr]_|github_pat_|sk-[a-z-]*|xox[baprs]-)[\w-]{16,}|(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:api[-_]?key|secret|token|password|passwd|authorization)["']?\s*[:=]\s*["'`]?[^\s"']{4,}|:\/\/[^/\s]+:[^/\s]+@/i;
 var hidden = /(?:^|\/)(?:\.env(?:\..*)?|\.git|\.ssh|\.aws|\.npmrc|\.netrc|\.pypirc|id_(?:rsa|dsa|ed25519|ecdsa).*|(?:.*[-_.])?(?:credentials?|secrets?|auth|service[-_]?account)(?:[.-].*)?|.*\.(?:pem|key|p12|pfx|jks|keystore))(?=\/|$)/i;
 var unsafeChar = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFFFD]/u;
@@ -386,7 +172,7 @@ function snapshot(raw) {
       continue;
     }
     const patch = file.patch;
-    if (Buffer.byteLength(patch) > maxBytes2) {
+    if (Buffer.byteLength(patch) > maxBytes) {
       omit("patch too large");
       continue;
     }
@@ -401,7 +187,7 @@ function snapshot(raw) {
     }
     const selected = { path, patch, lines };
     const size = Buffer.byteLength(JSON.stringify(selected));
-    if (bytes + size > maxBytes2) {
+    if (bytes + size > maxBytes) {
       omit("review byte limit");
       continue;
     }
@@ -413,6 +199,292 @@ function snapshot(raw) {
 function escapeMessage(text) {
   return text.replace(/[\\!*_~#|]/g, (character) => `\\${character}`);
 }
+
+// src/github/app.ts
+import { sign } from "node:crypto";
+
+// src/connectors/http.ts
+var limit = 262144;
+function parse(value) {
+  try {
+    return JSON.parse(value);
+  } catch {
+    throw new Error("Invalid connector JSON");
+  }
+}
+async function* chunks(response) {
+  const reader2 = response.body?.getReader();
+  if (!reader2) return;
+  const decoder2 = new TextDecoder("utf-8", { fatal: true });
+  let bytes = 0;
+  try {
+    for (; ; ) {
+      const { value, done } = await reader2.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > limit) throw new Error();
+      yield decoder2.decode(value, { stream: true });
+    }
+    yield decoder2.decode();
+  } catch {
+    throw new Error("Connector response exceeded limits or could not be read");
+  } finally {
+    void reader2.cancel().catch(() => {
+    });
+    reader2.releaseLock();
+  }
+}
+async function json(response) {
+  let body = "";
+  for await (const chunk of chunks(response)) body += chunk;
+  return parse(body);
+}
+
+// src/transient.ts
+var TransientRequestError = class extends Error {
+};
+function checkTransientStatus(status) {
+  if ([408, 429, 500, 502, 503, 504].includes(status)) {
+    throw new TransientRequestError("A service is temporarily unavailable.");
+  }
+}
+
+// src/github/rest.ts
+var origin = "https://api.github.com";
+var maxBytes2 = 16 * 1024 * 1024;
+function requireValue(condition) {
+  if (!condition) throw new Error("GitHub response or request was rejected.");
+}
+function object(value) {
+  requireValue(value && typeof value === "object" && !Array.isArray(value));
+  return value;
+}
+function positiveId(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+function sameName(value, name) {
+  return typeof value === "string" && value.toLowerCase() === name.toLowerCase();
+}
+function hasNext(link) {
+  return /;\s*rel\s*=\s*"next"/i.test(link ?? "");
+}
+var GitHubStatusError = class extends Error {
+  status;
+  constructor(status, operation = "API read") {
+    super(`GitHub ${operation} returned HTTP ${status}.`);
+    this.status = status;
+  }
+};
+var Rest = class {
+  token;
+  request;
+  constructor(token, request) {
+    this.token = token;
+    this.request = request;
+  }
+  async json(path, body) {
+    try {
+      const response = await this.request(origin + path, {
+        method: body ? "POST" : "GET",
+        redirect: "error",
+        signal: AbortSignal.timeout(15e3),
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: `Bearer ${this.token}`,
+          "X-GitHub-Api-Version": "2022-11-28",
+          ...body && { "Content-Type": "application/json" }
+        },
+        body: body && JSON.stringify(body)
+      });
+      if (!body) checkTransientStatus(response.status);
+      if (response.status !== (body && !body.event ? 201 : 200)) {
+        await response.body?.cancel().catch(() => {
+        });
+        throw new GitHubStatusError(response.status, body ? "comment POST" : "API read");
+      }
+      requireValue(response.body);
+      const reader2 = response.body.getReader();
+      const decoder2 = new TextDecoder("utf-8", { fatal: true });
+      const parts = [];
+      let size = 0;
+      try {
+        for (; ; ) {
+          const { done, value } = await reader2.read();
+          if (done) break;
+          size += value.byteLength;
+          requireValue(size <= maxBytes2);
+          parts.push(decoder2.decode(value, { stream: true }));
+        }
+        parts.push(decoder2.decode());
+      } finally {
+        void reader2.cancel().catch(() => {
+        });
+        reader2.releaseLock();
+      }
+      const link = response.headers.get("link");
+      const next = hasNext(link);
+      const target = link?.match(/<([^<>]+)>;\s*rel\s*=\s*"next"/i)?.[1];
+      const cursor = target && next ? new URL(target, origin).searchParams.get("after") : null;
+      return {
+        data: JSON.parse(parts.join("")),
+        next,
+        ...cursor && cursor.length <= 1024 ? { cursor } : {}
+      };
+    } catch (error) {
+      if (error instanceof TransientRequestError || error instanceof GitHubStatusError) throw error;
+      throw new Error("GitHub API request failed.");
+    }
+  }
+};
+
+// src/github/app.ts
+async function mintAppToken(appId, installation, repoId, pem, permissions, request = fetch) {
+  requireValue(positiveId(appId) && positiveId(installation) && positiveId(repoId) && pem.length > 0);
+  const now = Math.floor(Date.now() / 1e3);
+  const encode2 = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const unsigned = encode2({ alg: "RS256", typ: "JWT" }) + "." + encode2({ iat: now - 60, exp: now + 480, iss: String(appId) });
+  const jwt = `${unsigned}.${sign("RSA-SHA256", Buffer.from(unsigned), pem).toString("base64url")}`;
+  const response = await request(
+    `https://api.github.com/app/installations/${installation}/access_tokens`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${jwt}`,
+        Accept: "application/vnd.github+json",
+        "Content-Type": "application/json",
+        "X-GitHub-Api-Version": "2022-11-28"
+      },
+      body: JSON.stringify({ repository_ids: [repoId], permissions }),
+      redirect: "error",
+      signal: AbortSignal.timeout(15e3)
+    }
+  );
+  if (response.status !== 201) throw new GitHubStatusError(response.status, "App token mint");
+  const result = object(await json(response));
+  requireValue(typeof result.token === "string" && result.token.length > 0);
+  return result.token;
+}
+async function revokeAppToken(token, request = fetch) {
+  const response = await request("https://api.github.com/installation/token", {
+    method: "DELETE",
+    redirect: "error",
+    signal: AbortSignal.timeout(1e4),
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28"
+    }
+  });
+  await response.body?.cancel();
+  requireValue(response.status === 204);
+}
+
+// src/drafts/tree.ts
+var maxFile = 2 * 1024 * 1024;
+var maxTree = 8 * 1024 * 1024;
+var decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+// src/github/authority.ts
+var capabilities = ["review", "takeover", "merge", "deploy", "own"];
+var sha = /^[a-f0-9]{40}$/;
+function reader(repo, token, request) {
+  const api = new Rest(token, request);
+  return async (path) => {
+    const page = await api.json(`/repos/${repo}${path}`);
+    requireValue(!page.next);
+    return page.data;
+  };
+}
+async function trustedTip(get, name, ownerId, repoId) {
+  const r = object(await get(""));
+  const branch = r.default_branch;
+  requireValue(
+    sameName(r.full_name, name) && object(r.owner).id === ownerId && (!repoId || r.id === repoId) && typeof branch === "string" && /^[\w/-]+$/.test(branch) && !branch.includes("..")
+  );
+  const tip = object(await get(`/commits/${encodeURIComponent(branch)}`)).sha;
+  requireValue(typeof tip === "string" && sha.test(tip));
+  return { branch, tip };
+}
+async function authority(scope, token, disabled, request = fetch) {
+  const { repo, repoId, ownerId, bot } = scope;
+  requireValue(
+    /^[\w-]+\/[\w.-]+$/.test(repo) && !repo.includes("..") && positiveId(ownerId) && positiveId(repoId)
+  );
+  requireValue(
+    Array.isArray(disabled) && disabled.every((v) => typeof v === "string" && capabilities.includes(v))
+  );
+  let grant = {};
+  let revision = "";
+  if (token) {
+    const root = `${repo.split("/")[0]}/.github`;
+    const get = reader(root, token, request);
+    revision = (await trustedTip(get, root, ownerId)).tip;
+    const file = object(await get(`/contents/hexybot.json?ref=${revision}`));
+    requireValue(
+      file.type === "file" && file.encoding === "base64" && typeof file.content === "string" && file.content.length <= 1e5
+    );
+    const policy = object(
+      JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(file.content, "base64"))
+      )
+    );
+    requireValue(policy.ownerId === ownerId);
+    grant = object(object(policy.repositories)[String(repoId)]);
+    requireValue(Object.entries(grant).every(([k, v]) => capabilities.includes(k) && typeof v === "boolean"));
+  }
+  const allow = (key) => grant[key] === true && !disabled.includes(key);
+  const takeover = allow("takeover");
+  const merge = takeover && allow("merge");
+  return {
+    revision,
+    bot,
+    own: grant.own !== false && !disabled.includes("own"),
+    review: allow("review"),
+    takeover,
+    merge,
+    deploy: merge && allow("deploy")
+  };
+}
+function canReview(pr, permissions) {
+  if (permissions.review) return true;
+  const user = object(pr.user), ref = object(pr.head).ref;
+  return permissions.own && positiveId(permissions.bot) && user.id === permissions.bot && user.type === "Bot" && typeof ref === "string" && /^hexybot\/draft-[a-f0-9]{32}$/.test(ref);
+}
+
+// src/github/reactions.ts
+async function acknowledge(repo, comment, token, request = fetch) {
+  const url = `https://api.github.com/repos/${repo}/issues/comments/${comment}/reactions`;
+  const send = async (content) => {
+    try {
+      if (!positiveId(comment) || !/^[-\w]+\/[-\w.]+$/.test(repo) || !token) return;
+      const remove = typeof content === "number";
+      const response = await request(remove ? `${url}/${content}` : url, {
+        method: remove ? "DELETE" : "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(5e3),
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          Accept: "application/vnd.github+json"
+        },
+        body: remove ? void 0 : JSON.stringify({ content })
+      });
+      if (!remove && response.ok && content === "eyes") {
+        const result = await response.json();
+        if (result.content === "eyes" && positiveId(result.id)) return result.id;
+      } else await response.body?.cancel();
+    } catch {
+    }
+  };
+  const eyes = await send("eyes");
+  return async (ok) => {
+    if (eyes) await send(eyes);
+    await send(ok ? "+1" : "confused");
+  };
+}
+
+// src/review.ts
+import { randomUUID } from "node:crypto";
 
 // src/findings.ts
 var fail = () => {
@@ -784,7 +856,7 @@ async function selectHints(input, raw, profile, map, base) {
     const key = JSON.stringify(hint);
     if (seen.has(key)) continue;
     seen.add(key);
-    if (Buffer.byteLength(JSON.stringify([...hints, hint])) > Math.min(2048, maxBytes2 - input.bytes - 32))
+    if (Buffer.byteLength(JSON.stringify([...hints, hint])) > Math.min(2048, maxBytes - input.bytes - 32))
       break;
     hints.push(hint);
     if (hints.length === 8) break;
@@ -806,9 +878,9 @@ function human(user, login) {
   return user.type === "User" && sameName(user.login, login) && positiveId(user.id);
 }
 function sameAuthorization(first, second) {
-  return first.number === second.number && first.commentId === second.commentId && first.head === second.head && first.base === second.base;
+  return first.authority === second.authority && first.number === second.number && first.commentId === second.commentId && first.head === second.head && first.base === second.base;
 }
-function sha(value) {
+function sha2(value) {
   return typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 }
 function count(value) {
@@ -864,7 +936,13 @@ var GitHub = class {
         current.id === comment.id && current.body === comment.body && current.created_at === comment.created_at && current.updated_at === comment.created_at && human(currentAuthor, ctx.actor) && currentAuthor.id === author.id && sameName(current.issue_url, `https://api.github.com${path}/issues/${issue.number}`)
       );
       const pull = await this.pull(ctx, issue.number);
-      return { number: issue.number, commentId: comment.id, head: pull.head, base: pull.base };
+      return {
+        number: issue.number,
+        commentId: comment.id,
+        head: pull.head,
+        base: pull.base,
+        ...ctx.access ? { authority: await ctx.access(pull.raw) } : {}
+      };
     } catch (error) {
       if (error instanceof GitHubStatusError)
         throw new GitHubStatusError(error.status, "authorization read");
@@ -881,9 +959,9 @@ var GitHub = class {
     const baseRepo = object(base.repo);
     const repoId = object(object(ctx.event).repository).id;
     requireValue(
-      positiveId(repoId) && pull.number === number && pull.state === "open" && headRepo.id === repoId && baseRepo.id === repoId && sameName(headRepo.full_name, ctx.repo) && sameName(baseRepo.full_name, ctx.repo) && typeof baseRepo.default_branch === "string" && baseRepo.default_branch.length > 0 && base.ref === baseRepo.default_branch && sha(head.sha) && sha(base.sha) && count(pull.changed_files)
+      positiveId(repoId) && pull.number === number && pull.state === "open" && headRepo.id === repoId && baseRepo.id === repoId && sameName(headRepo.full_name, ctx.repo) && sameName(baseRepo.full_name, ctx.repo) && typeof baseRepo.default_branch === "string" && baseRepo.default_branch.length > 0 && base.ref === baseRepo.default_branch && sha2(head.sha) && sha2(base.sha) && count(pull.changed_files)
     );
-    return { head: head.sha, base: base.sha, count: pull.changed_files };
+    return { head: head.sha, base: base.sha, count: pull.changed_files, raw: pull };
   }
   async files(ctx, auth) {
     const before = await this.pull(ctx, auth.number);
@@ -909,7 +987,7 @@ var GitHub = class {
     const read = async (path) => object((await this.rest.json(root + path)).data);
     let map = config.map;
     if (config.blob !== void 0) {
-      requireValue(sha(config.blob));
+      requireValue(sha2(config.blob));
       const response = await read(`/git/blobs/${config.blob}`);
       requireValue(
         response.sha === config.blob && response.encoding === "base64" && typeof response.content === "string" && response.content.length <= 15e5
@@ -919,7 +997,7 @@ var GitHub = class {
     return selectHints(input, raw, profile, map, async () => {
       const comparison = await read(`/compare/${auth.base}...${auth.head}?per_page=1`);
       const tree = object(object(object(comparison.merge_base_commit).commit).tree).sha;
-      requireValue(sha(tree));
+      requireValue(sha2(tree));
       if (tree === object(config.scope).tree) return { tree };
       const response = await read(`/git/trees/${tree}?recursive=1`);
       requireValue(
@@ -928,7 +1006,7 @@ var GitHub = class {
       const blobs = /* @__PURE__ */ new Map();
       for (const entry of response.tree) {
         const item = object(entry);
-        if (item.type === "blob" && (item.mode === "100644" || item.mode === "100755") && sha(item.sha) && typeof item.path === "string")
+        if (item.type === "blob" && (item.mode === "100644" || item.mode === "100755") && sha2(item.sha) && typeof item.path === "string")
           blobs.set(item.path, item.sha);
       }
       return { tree, blobs };
@@ -1392,12 +1470,12 @@ async function analyze(files, input) {
 
 // src/offline.ts
 async function offline(cwd, eventName, event, head) {
-  const sha2 = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/;
-  requireValue(sha2.test(head));
+  const sha3 = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/;
+  requireValue(sha3.test(head));
   let base;
   if (eventName === "pull_request") {
     const reportedBase = object(object(object(event).pull_request).base).sha;
-    requireValue(typeof reportedBase === "string" && sha2.test(reportedBase));
+    requireValue(typeof reportedBase === "string" && sha3.test(reportedBase));
     const commit = execFileSync2("git", ["cat-file", "commit", head], {
       cwd,
       encoding: "utf8",
@@ -1414,7 +1492,7 @@ async function offline(cwd, eventName, event, head) {
       stdio: "pipe"
     }).trim();
   else throw new Error("Unsupported offline event.");
-  requireValue(typeof base === "string" && sha2.test(base));
+  requireValue(typeof base === "string" && sha3.test(base));
   const title = "## HexyBot offline review";
   if (/^0+$/.test(base)) return `${title}
 
@@ -1814,6 +1892,24 @@ async function main() {
   if (inlineBotId !== void 0 && (!Number.isSafeInteger(inlineBotId) || inlineBotId <= 0))
     throw new Error();
   const ctx = {
+    access: async (pull) => {
+      const repoId = Number(required("GITHUB_REPOSITORY_ID"));
+      const ownerId = Number(required("GITHUB_REPOSITORY_OWNER_ID"));
+      if (event.repository.id !== repoId || event.repository.owner.id !== ownerId || object(pull.base).sha !== required("GITHUB_SHA") || required("GITHUB_REF") !== `refs/heads/${event.repository.default_branch}` || required("GITHUB_WORKFLOW_SHA") !== required("GITHUB_SHA"))
+        throw Error("Stale review workflow.");
+      const access = await authority(
+        {
+          repo: required("GITHUB_REPOSITORY"),
+          repoId,
+          ownerId,
+          bot: Number(process.env.HEXYBOT_BOT_ID || 0)
+        },
+        process.env.HEXYBOT_ORG_READ_TOKEN ?? "",
+        JSON.parse(process.env.HEXYBOT_DISABLE || "[]")
+      );
+      if (!canReview(pull, access)) throw Error("Outside configured review scope.");
+      return digest(access);
+    },
     inlineBotId,
     profile,
     handle: object(event.comment).body === "@hexybot handle",

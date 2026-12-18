@@ -12,6 +12,7 @@ import { reviewName } from "./profiles.ts";
 import { selectHints } from "./quality/hints.ts";
 
 export type Context = {
+  access?: (pull: Record<string, unknown>) => Promise<string>;
   profile?: string;
   inlineBotId?: number;
   handle?: boolean;
@@ -20,7 +21,13 @@ export type Context = {
   triggeringActor: string;
   event: unknown;
 };
-export type Authorization = { number: number; head: string; base: string; commentId: number };
+export type Authorization = {
+  authority?: string;
+  number: number;
+  head: string;
+  base: string;
+  commentId: number;
+};
 
 const maxFiles = 100;
 const pageSize = 100;
@@ -39,6 +46,7 @@ function human(user: Record<string, unknown>, login: string): boolean {
 
 function sameAuthorization(first: Authorization, second: Authorization): boolean {
   return (
+    first.authority === second.authority &&
     first.number === second.number &&
     first.commentId === second.commentId &&
     first.head === second.head &&
@@ -138,7 +146,13 @@ export class GitHub {
           sameName(current.issue_url, `https://api.github.com${path}/issues/${issue.number}`),
       );
       const pull = await this.pull(ctx, issue.number);
-      return { number: issue.number, commentId: comment.id, head: pull.head, base: pull.base };
+      return {
+        number: issue.number,
+        commentId: comment.id,
+        head: pull.head,
+        base: pull.base,
+        ...(ctx.access ? { authority: await ctx.access(pull.raw) } : {}),
+      };
     } catch (error) {
       if (error instanceof GitHubStatusError)
         throw new GitHubStatusError(error.status, "authorization read");
@@ -170,7 +184,7 @@ export class GitHub {
         sha(base.sha) &&
         count(pull.changed_files),
     );
-    return { head: head.sha, base: base.sha, count: pull.changed_files };
+    return { head: head.sha, base: base.sha, count: pull.changed_files, raw: pull };
   }
 
   async files(ctx: Context, auth: Authorization): Promise<RawFile[]> {

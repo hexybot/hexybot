@@ -377,3 +377,13 @@ test("inline review stops before posting on a changed head", async () => {
   );
   assert.equal(state.reviewWrites.length, 0);
 });
+
+test("authority changes invalidate a review before publication", async () => {
+  const f = fixture();
+  let revision = "old";
+  const guarded = { ...ctx, access: async () => revision };
+  const approved = await f.client.authorize(guarded);
+  revision = "new";
+  await assert.rejects(f.client.publish(guarded, approved, "review"));
+  assert.equal(f.posts(), 0);
+});

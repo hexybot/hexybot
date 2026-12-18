@@ -22,6 +22,9 @@ HexyBot reviews staged changes and GitHub pull requests. Preview exactly which l
 
 ## Before enabling automation
 
+[Configure PR authority](docs/authority.md) before testing reviews. Other people’s PRs
+require an explicit organization review grant.
+
 [Enroll each repository](docs/review.md#repository-enrollment) before installing
 or updating any automation workflow. The new templates skip unlisted owner
 and repository ID pairs. Existing workflow copies need an update to enforce

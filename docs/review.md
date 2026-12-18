@@ -112,6 +112,9 @@ In HexyBot’s repository, run **HexyBot App credentials** from the default bran
 
 ### Repository enrollment
 
+[Configure PR authority](authority.md) before testing reviews. Other people’s PRs
+require an explicit organization review grant.
+
 The updated automation workflows require the Actions variable
 `HEXYBOT_REPOSITORIES`. Set it to a JSON array of quoted numeric owner and
 repository ID pairs, for example `["12/42","12/57"]`. Use the IDs returned by
