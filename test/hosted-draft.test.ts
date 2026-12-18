@@ -5,7 +5,7 @@ import type { Repair } from "../src/intake.ts";
 
 const owner = { id: 9, login: "maintainer", type: "User" };
 const base = "a".repeat(40);
-function fixture(quorum = 1) {
+function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1) {
   const state = {
     vote: "@hexybot approve",
     second: false,
@@ -21,7 +21,7 @@ function fixture(quorum = 1) {
     installation: 3,
     owners: [9, 10],
     mode: "approval",
-    maxCalls: 1,
+    maxCalls,
     enabled: true,
     paths: ["src/math.js"],
     image: `node@sha256:${"b".repeat(64)}`,
@@ -85,6 +85,7 @@ function fixture(quorum = 1) {
       quorum,
       repair,
       policy,
+      team,
       readToken: "read",
       request,
       token: async () => {
@@ -154,4 +155,23 @@ test("quorum binds distinct owners to the same preview and blocks manual bypass"
   assert.ok((await f.run(undefined, decision)).url);
   f.state.body = "another goal";
   await assert.rejects(f.run(undefined, { ...decision, body: f.state.body }));
+});
+test("team cost and roster bind to approval before minting", async () => {
+  const profile = {
+    profile: "default",
+    provider: "command-code" as const,
+    model: "mock",
+    secret: "HEXYBOT_MODEL_KEY",
+  };
+  const team = {
+    name: "team",
+    mode: "team" as const,
+    calls: 3,
+    members: [profile, { ...profile, profile: "edge" }],
+  };
+  await assert.rejects(fixture(1, team).run());
+  const first = await fixture(1, team, 3).run();
+  const changed = fixture(1, { ...team, members: [profile, { ...profile, profile: "second" }] }, 3);
+  await assert.rejects(changed.run(first.approval));
+  assert.equal(changed.state.writes, 0);
 });

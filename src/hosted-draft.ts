@@ -5,6 +5,7 @@ import { verifyCodeOwner } from "./github/codeowners.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "./github/rest.ts";
 import { confirmedBug, type Repair } from "./intake.ts";
 import type { Engine } from "./review.ts";
+import type { Plan } from "./teams.ts";
 
 type Request = {
   repo: string;
@@ -24,12 +25,19 @@ type Request = {
   request?: typeof fetch;
   token: () => Promise<string>;
   prepareImage: (image: string) => Promise<void>;
+  team?: Plan;
   engine: Engine;
   publish?: typeof draft;
 };
 
 export async function hostedDraft(input: Request) {
   const config = policy(input.policy);
+  if (input.team)
+    ok(
+      input.team.mode === "team" &&
+        input.team.calls === input.team.members.length + 1 &&
+        input.team.calls <= config.maxCalls,
+    );
   const { repo, repoId, actor, triggeringActor, request = fetch } = input;
   ok(
     config.enabled &&
@@ -139,6 +147,7 @@ export async function hostedDraft(input: Request) {
           : "hexybot-hosted-draft-v1",
       config.tenant,
       config.revision,
+      ...(input.team ? [input.team] : []),
       repo,
       input.repair ? "repair" : issue.id,
       input.repair ? [input.repair.rule.blob, input.repair.rule.probe] : input.issue,
@@ -182,8 +191,8 @@ export async function hostedDraft(input: Request) {
     base: approved.base,
     issue: input.issue,
     paths: config.paths,
-    provider: config.routes.draft.provider,
-    model: config.routes.draft.model,
+    provider: input.team?.members[0]?.provider ?? config.routes.draft.provider,
+    model: input.team?.members[0]?.model ?? config.routes.draft.model,
   };
   if (approved.waiting || (!input.approval && !input.decision && !input.repair))
     return { ...preview, url: undefined };

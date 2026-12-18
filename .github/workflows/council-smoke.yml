@@ -1,6 +1,11 @@
 name: HexyBot council smoke
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [council, team]
+        default: council
 permissions:
   contents: read
 jobs:
@@ -17,4 +22,5 @@ jobs:
           node-version-file: .node-version
       - run: node scripts/council-smoke.ts
         env:
+          MODE: ${{ inputs.mode }}
           HEXYBOT_MODEL_KEY: ${{ secrets.HEXYBOT_MODEL_KEY }}

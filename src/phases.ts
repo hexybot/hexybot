@@ -4,6 +4,7 @@ import { type Finding, renderComment, validateFindings } from "./findings.ts";
 import type { Context, GitHub } from "./github.ts";
 import type { Profile } from "./profiles.ts";
 import { type Engine, type Route, review } from "./review.ts";
+import { teamEngine } from "./teams.ts";
 
 type Client = Pick<GitHub, "authorize" | "files" | "publish"> & Partial<Pick<GitHub, "nodeMajor">>;
 function newerNodeTypes(input: Snapshot) {
@@ -35,7 +36,7 @@ function compatibility(input: Snapshot, node: unknown): Finding | undefined {
     suggestion: `Close or revise this types-only PR. Keep @types/node on major ${node} until the runtime migration is verified.`,
   };
 }
-type Action = { id: string; ctx: Context; config: Route; members?: Profile[] } & (
+type Action = { id: string; ctx: Context; config: Route; members?: Profile[]; team?: string } & (
   | { step: "prepare"; api: Client }
   | { step: "reason"; packet: string; engine: Engine; worker?: (member: Profile) => Engine }
   | { step: "publish"; report: string; api: Client }
@@ -54,18 +55,32 @@ function decode(value: string) {
 
 export async function phase(task: Action): Promise<string> {
   const { ctx, id, config } = task;
-  const run = digest({ repo: ctx.repo, id, actor: ctx.actor, config, members: task.members });
+  const run = digest({
+    repo: ctx.repo,
+    id,
+    actor: ctx.actor,
+    config,
+    members: task.members,
+    team: task.team,
+  });
   if (task.step === "reason") {
     const { job, auth, files, hash, node } = decode(task.packet);
     if (job !== run || !Array.isArray(files)) throw new Error("Stale input.");
     const input = snapshot(files);
     if (hash !== digest({ run, auth, files: input.files, node }) || input.skipped.length)
       throw new Error("Invalid input.");
-    if (task.members) {
-      if (!task.worker || ctx.handle) throw new Error("Invalid council configuration.");
+    const incompatible = ctx.handle ? compatibility(input, node) : undefined;
+    if (task.members && !incompatible) {
+      if (!task.worker) throw new Error("Missing worker.");
+      if (task.team)
+        return encode({
+          hash,
+          findings: input.files.length
+            ? await review(input, teamEngine(task.members, task.worker))
+            : [],
+        });
       return encode({ hash, votes: await collect(input, task.members, task.worker) });
     }
-    const incompatible = ctx.handle ? compatibility(input, node) : undefined;
     const findings = incompatible
       ? [incompatible]
       : input.files.length
@@ -83,20 +98,21 @@ export async function phase(task: Action): Promise<string> {
   // Reconstruct the line map from GitHub. Only the findings cross the model boundary.
   const report = decode(task.report);
   if (hash !== report.hash) throw new Error("Stale review.");
-  if (task.members) {
+  const expected = ctx.handle ? compatibility(input, node) : undefined;
+  if (task.members && !task.team && !expected) {
     const body = summarize(input, task.members, report.votes);
     await task.api.publish(ctx, auth, `${body}\n\nCommit ${auth.head.slice(0, 12)}`);
     return "published";
   }
   const findings = validateFindings({ findings: report.findings }, input);
-  const expected = ctx.handle ? compatibility(input, node) : undefined;
   if (expected && digest(findings) !== digest([expected]))
     throw new Error("Invalid runtime compatibility report.");
   const body = renderComment(input, findings);
-  await task.api.publish(
-    ctx,
-    auth,
-    `${body}\n\nCommit ${auth.head.slice(0, 12)} · ${config.provider} · \`${config.model}\``,
-  );
+  const by = expected
+    ? "Runtime compatibility check"
+    : task.team
+      ? `Team ${task.team} · ${task.members?.map((m) => `${m.profile} (${m.provider}/${m.model})`).join(" · ")}`
+      : `${config.provider} · \`${config.model}\``;
+  await task.api.publish(ctx, auth, `${body}\n\nCommit ${auth.head.slice(0, 12)} · ${by}`);
   return "published";
 }

@@ -155,3 +155,17 @@ test("offline analysis, cache and admin commands use explicit inputs", () => {
     rmSync(cwd, { recursive: true, force: true });
   }
 });
+
+test("offline orchestration check lists destinations and maximum calls", () => {
+  const output = execFileSync(
+    process.execPath,
+    [cli, "orchestration", "examples/orchestration.json"],
+    { encoding: "utf8" },
+  );
+  const plan = JSON.parse(output);
+  assert.equal(plan.review.mode, "solo");
+  assert.equal(plan.handle.mode, "council");
+  assert.equal(plan.draft.mode, "team");
+  assert.equal(plan.draft.calls, 3);
+  assert.doesNotMatch(output, /Bearer/);
+});

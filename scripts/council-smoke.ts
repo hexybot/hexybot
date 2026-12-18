@@ -9,7 +9,9 @@ const members = council(catalog(config, { edge: { ...config, secret: "HEXYBOT_MO
   "default",
   "edge",
 ]);
+const team = process.env.MODE === "team" ? "team" : undefined;
 const run = {
+  team,
   id: "synthetic",
   config,
   members,
@@ -18,7 +20,7 @@ const run = {
     actor: "tester",
     triggeringActor: "tester",
     event: {},
-    profile: "council",
+    profile: team ?? "council",
   },
 };
 let published = false;
@@ -33,7 +35,7 @@ const api = {
   ],
   publish: async (_ctx: unknown, _auth: unknown, body: string) => {
     published =
-      body.includes("### Council") &&
+      body.includes(team ? "Team team" : "### Council") &&
       body.includes("math\\.ts:1") &&
       body.includes("default") &&
       body.includes("edge");
@@ -50,8 +52,8 @@ try {
   });
   await phase({ ...run, step: "publish", report, api });
   assert.ok(published);
-  console.log("Two independent responses validated. The council flagged the synthetic regression.");
+  console.log("Reviewers flagged the synthetic regression.");
 } catch {
-  console.error("Council pilot failed to validate the synthetic regression.");
+  console.error("Review pilot failed to validate the synthetic regression.");
   process.exitCode = 1;
 }

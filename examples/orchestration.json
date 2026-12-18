@@ -1,0 +1,15 @@
+{
+  "provider": "command-code",
+  "profiles": {
+    "edge": {
+      "provider": "command-code",
+      "model": "deepseek/deepseek-v4-flash",
+      "secret": "HEXYBOT_MODEL_KEY"
+    }
+  },
+  "council": ["default", "edge"],
+  "orchestration": {
+    "teams": { "team": { "lead": "default", "workers": ["edge"] } },
+    "routes": { "review": "default", "handle": "council", "draft": "team" }
+  }
+}

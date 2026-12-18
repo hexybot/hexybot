@@ -18,6 +18,7 @@ const help = `HexyBot · advisory review
   hexybot connect ticket|webhook|mcp CONFIG.json INPUT.json
   hexybot gateway POLICY.json STATE.sqlite
   hexybot admin config|status|cost|pending|cancel|retry|restart|pause|resume|export|rollback|delete POLICY.json STATE.sqlite [ID]
+  hexybot orchestration SETTINGS.json
   hexybot models pi/PROVIDER
   hexybot doctor
   hexybot init --github [--dry-run]
@@ -77,6 +78,46 @@ async function main() {
     } catch {
       console.error(
         "HexyBot command failed. Check input, policy, credentials and state permissions.",
+      );
+      return 1;
+    }
+  }
+  if (command === "orchestration" && args.length === 2 && args[1] && only()) {
+    try {
+      const settings = JSON.parse(readFileSync(args[1], "utf8"));
+      if (
+        !settings ||
+        Object.keys(settings).some(
+          (k) => !["provider", "model", "profiles", "council", "orchestration"].includes(k),
+        )
+      )
+        throw new Error();
+      const variables = {
+        HEXYBOT_PROVIDER: settings.provider,
+        HEXYBOT_MODEL: settings.model,
+        HEXYBOT_REVIEW_PROFILES: JSON.stringify(settings.profiles),
+        HEXYBOT_COUNCIL: JSON.stringify(settings.council),
+        HEXYBOT_ORCHESTRATION: JSON.stringify(settings.orchestration),
+      };
+      const { setup } = await import("./teams.ts");
+      const plan = setup(variables);
+      console.log(
+        JSON.stringify(
+          {
+            review: plan.resolve("review"),
+            handle: plan.resolve("handle"),
+            draft: plan.draft ?? "Use the draft policy",
+            teams: plan.teams,
+            variables,
+          },
+          null,
+          2,
+        ),
+      );
+      return 0;
+    } catch {
+      console.error(
+        "Invalid orchestration settings. Check profile names, teams, routes and credential references.",
       );
       return 1;
     }

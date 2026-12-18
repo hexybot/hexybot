@@ -9,6 +9,7 @@ import { mintAppToken, revokeAppToken } from "../src/github/app.ts";
 import { acknowledge } from "../src/github/reactions.ts";
 import { hostedDraft } from "../src/hosted-draft.ts";
 import { chat } from "../src/review.ts";
+import { setup, teamEngine } from "../src/teams.ts";
 
 function required(name: string) {
   const value = process.env[name];
@@ -49,6 +50,7 @@ async function main() {
     throw new Error("Unexpected event.");
   const settings: unknown = JSON.parse(required("HEXYBOT_DRAFT_POLICY"));
   const p = policy(settings);
+  const team = process.env.HEXYBOT_ORCHESTRATION ? setup(process.env).draft : undefined;
   const gitWriteToken = process.env.HEXYBOT_GIT_WRITE_TOKEN;
   let token: string | undefined;
   let feedback: string | undefined;
@@ -58,6 +60,7 @@ async function main() {
   try {
     const result = await hostedDraft({
       quorum,
+      team,
       started: async () => {
         if (!comment || process.env.HEXYBOT_REACTIONS === "false") return;
         try {
@@ -95,7 +98,14 @@ async function main() {
       gitWriteToken,
       readToken: required("GH_TOKEN"),
       engine: (system, data, signal) =>
-        chat(p.routes.draft, required("HEXYBOT_DRAFT_MODEL_KEY"))(system, data, signal),
+        team
+          ? teamEngine(
+              team.members,
+              (m) =>
+                chat(m, required(m.secret.replace("HEXYBOT_MODEL_KEY", "HEXYBOT_DRAFT_MODEL_KEY"))),
+              "draft",
+            )(system, data, signal)
+          : chat(p.routes.draft, required("HEXYBOT_DRAFT_MODEL_KEY"))(system, data, signal),
       prepareImage: pullImage,
       token: async () => {
         token = await mintAppToken(
@@ -111,7 +121,7 @@ async function main() {
     success = Boolean(result.url);
     appendFileSync(
       required("GITHUB_STEP_SUMMARY"),
-      `## HexyBot draft\n\nIssue #${result.issue} · base \`${result.base}\`\n\nProvider \`${result.provider} / ${result.model}\`\n\nEditable files: ${result.paths.map((path) => `\`${path}\``).join(", ")}\n\n${result.url ? `[Verified draft](${result.url})` : quorum > 1 ? `Require ${quorum} distinct owners. Each must comment \`@hexybot approve ${result.approval}\` on this issue.` : `Approval digest \`${result.approval}\`\n\nCopy the digest into a second dispatch after reviewing the issue and policy.`}\n`,
+      `## HexyBot draft\n${team ? `Team ${team.name} · ${team.members.map((m) => `${m.profile} (${m.provider}/${m.model})`).join(", ")} · up to ${team.calls} calls` : ""}\n\nIssue #${result.issue} · base \`${result.base}\`\n\nProvider \`${result.provider} / ${result.model}\`\n\nEditable files: ${result.paths.map((path) => `\`${path}\``).join(", ")}\n\n${result.url ? `[Verified draft](${result.url})` : quorum > 1 ? `Require ${quorum} distinct owners. Each must comment \`@hexybot approve ${result.approval}\` on this issue.` : `Approval digest \`${result.approval}\`\n\nCopy the digest into a second dispatch after reviewing the issue and policy.`}\n`,
     );
   } finally {
     await finish?.(success);
