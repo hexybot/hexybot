@@ -161,7 +161,7 @@ branch. Review and merge that follow-up before its parent. The [manual update op
 Set `HEXYBOT_AUTO_REVIEW_FIXES=true` to accept a formal change request from
 an allowlisted reviewer through the follow-up workflow. Feedback is untrusted.
 A changed head, superseded review, pagination, CODEOWNERS requirement or
-multiple-owner policy blocks this single-round mode. Leave automatic remediation
+multiple-owner policy blocks this mode. Leave automatic remediation
 off for projects requiring human approval of each change.
 
 ## Check repository size before enrollment
@@ -209,4 +209,29 @@ candidate before committing regular non-executable file changes through
 GitHub's expected-head mutation. It checks the returned tree against the
 verified tree. Inspect the branch after a lost response or mismatch before
 retrying. Dispatch CI separately if the workflow token suppresses new runs.
-Automatic feedback still opens a separate follow-up draft.
+Automatic feedback opens a separate follow-up draft by default.
+
+### Bounded automatic updates
+
+To opt into repeated commits on a managed draft, set both `update` to true
+and `rounds` to an integer from 1 through 3 in `HEXYBOT_REMEDIATION`.
+Grant the App contents write and pull requests read for this mode.
+The current PR commit count, including human changes, must be at most
+`rounds` before each attempt. A PR starting with one commit can receive
+up to that many additional commits while its history stays intact.
+Protect the managed namespace against force pushes. This limit counts
+commits rather than model calls. Budget separately for failed runs.
+
+- For review feedback, also enable `HEXYBOT_AUTO_REVIEW_FIXES` and list
+  trusted reviewer bot IDs. Each round requires a new change request
+  against the current head and a passing baseline.
+- For CI, set `ciWorkflow` to the numeric ID of the trusted Checks workflow
+  and set `repairBaseline` in the draft policy. Match the workflow name in
+  the template if yours differs. The worker rechecks the failed PR run,
+  attempt, repository, branch and revision. Its offline verifier must
+  reproduce the regression with exit 42. A failing Actions run alone
+  cannot authorize a patch.
+
+Remove `rounds` to stop new automatic commits. Cancel in-flight jobs if
+necessary. Review the final diff, CI results and branch protections before
+merging. This mode has synthetic coverage only.
