@@ -358,3 +358,86 @@ test("only pre-connection failures are retryable and oversized errors cannot tri
   await assert.rejects(engine("", "", AbortSignal.timeout(1000)), /Provider request failed/);
   assert.equal(cancelled, true);
 });
+
+test("gateway saves the last request, waits at zero and restores the primary after reset", async (t) => {
+  const { gatewayEngine } = await import("../src/automation/gateway.ts");
+  const { TransientRequestError } = await import("../src/transient.ts");
+  t.mock.timers.enable({ apis: ["Date"], now: 100000 });
+  const seen: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    seen.push(JSON.parse(String(init.body)).model);
+    return Response.json(
+      { choices: [{ finish_reason: "stop", message: { content: "ok" } }] },
+      {
+        headers: {
+          "x-ratelimit-remaining-requests": seen.length === 1 ? "1" : "0",
+          "x-ratelimit-reset-requests": "1m30s",
+        },
+      },
+    );
+  });
+  const raw = { ...base, provider: "openai", model: "primary", backupModel: "backup" };
+  const p = policy(raw);
+  assert.notEqual(p.revision, policy({ ...raw, backupModel: "other" }).revision);
+  assert.throws(() => policy({ ...raw, backupModel: "primary" }));
+  const engine = gatewayEngine(p.routes.triage, p.tenant, { OPENAI_API_KEY: "fixture" });
+  const run = () => engine("", "", AbortSignal.timeout(3000));
+  for (let i = 0; i < 3; i++) assert.equal(await run(), "ok");
+  await assert.rejects(run(), (e) => e instanceof TransientRequestError && e.retryAt === 190000);
+  t.mock.timers.tick(90000);
+  await run();
+  assert.deepEqual(seen, ["primary", "backup", "primary", "primary"]);
+});
+
+test("throttling delays the queue without rotating accounts", async () => {
+  const { withQuota, ordered } = await import("../src/credentials.ts");
+  const { TransientRequestError } = await import("../src/transient.ts");
+  const engine = ordered([
+    withQuota(
+      (request) => async () => {
+        await request("https://example.invalid");
+        return "";
+      },
+      async () => new Response("", { status: 429, headers: { "Retry-After": "120" } }),
+    ),
+    async () => assert.fail(),
+  ]);
+  const start = Date.now();
+  await assert.rejects(
+    engine("", "", AbortSignal.timeout(3000)),
+    (e) => e instanceof TransientRequestError && (e.retryAt ?? 0) >= start + 120000,
+  );
+});
+
+test("token hints require a valid reset and stay local to one gateway engine", async (t) => {
+  const { gatewayEngine } = await import("../src/automation/gateway.ts");
+  const seen: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    seen.push(JSON.parse(String(init.body)).model);
+    return Response.json(
+      {
+        choices: [{ finish_reason: "stop", message: { content: "ok" } }],
+      },
+      {
+        headers: {
+          "x-ratelimit-remaining-tokens": "512",
+          "x-ratelimit-reset-tokens": seen.length === 1 ? "invalid" : "30s",
+        },
+      },
+    );
+  });
+  const p = policy({
+    ...config,
+    profiles: { ...config.profiles, fast: { ...config.profiles.fast, backupModel: "spare" } },
+  });
+  const profile = p.routes.ci;
+  assert.ok(profile);
+  const create = (tenant: string) =>
+    gatewayEngine(profile, tenant, { HEXYBOT_MODEL_KEY_FAST: "fixture" });
+  const first = create("first");
+  for (const engine of [first, first, create("second"), first]) {
+    await engine("", "", AbortSignal.timeout(3000));
+  }
+  assert.deepEqual(seen, ["test", "test", "test", "spare"]);
+  assert.throws(() => policy({ ...config, backupModel: "spare" }));
+});

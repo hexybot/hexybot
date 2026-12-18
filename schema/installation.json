@@ -125,6 +125,7 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9_~][A-Za-z0-9_./:~-]{0,127}$"
     },
+    "backupModel": { "$ref": "#/properties/model" },
     "notify": {
       "enum": ["none", "slack", "mattermost", "webhook"],
       "default": "none"
@@ -197,6 +198,7 @@
           "model": {
             "$ref": "#/properties/model"
           },
+          "backupModel": { "$ref": "#/properties/model" },
           "secret": {
             "type": "string",
             "pattern": "^HEXYBOT_MODEL_KEY(?:_[A-Z][A-Z0-9_]{0,39})?$"
@@ -211,7 +213,12 @@
             "$ref": "#/$defs/agent"
           }
         },
-        "maxProperties": 3,
+        "if": { "required": ["backupModel"] },
+        "then": {
+          "maxProperties": 4,
+          "properties": { "provider": { "not": { "enum": ["codex", "acp"] } } }
+        },
+        "else": { "maxProperties": 3 },
         "oneOf": [
           {
             "properties": {
@@ -297,6 +304,10 @@
     }
   },
   "allOf": [
+    {
+      "if": { "required": ["backupModel"] },
+      "then": { "properties": { "provider": { "not": { "enum": ["codex", "acp"] } } } }
+    },
     {
       "if": {
         "properties": {

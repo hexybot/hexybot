@@ -40,6 +40,7 @@ export function policy(input: unknown) {
     "provider",
     "credentials",
     "secrets",
+    "backupModel",
     "agent",
     "model",
     "paths",

@@ -522,7 +522,9 @@ test("transient failure uses delayed retry, respects attempt limit and preserves
   const job = q.claim();
   assert.ok(job);
   q.save(job, "hash", "candidate");
-  q.transient(job);
+  const reset = Date.now() + 120000;
+  q.transient(job, reset);
+  assert.equal(q.db.prepare("SELECT until FROM work WHERE id=?").get(id)?.until, reset);
   assert.equal(q.claim(), undefined);
   assert.equal(q.get(id)?.status, "queued");
   q.db.prepare("UPDATE work SET until=0 WHERE id=?").run(id);

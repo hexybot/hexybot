@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { codex, vault } from "../codex.ts";
 import { acpEngine } from "../connectors/acp.ts";
 import type { Recovery } from "../connectors/session.ts";
-import { ordered, withQuota } from "../credentials.ts";
+import { metered, ordered } from "../credentials.ts";
 import { mintAppToken } from "../github/app.ts";
 import { requireValue as ok, positiveId } from "../github/rest.ts";
 import { chat } from "../review.ts";
@@ -241,7 +241,7 @@ export function gatewayEngine(
             : env.HEXYBOT_PI_API_KEY
         : env[name];
     ok(key?.trim() && key);
-    return withQuota((request) => chat(profile, key, request), fetch, profile.provider);
+    return metered(profile, (model, request) => chat({ ...profile, model }, key, request));
   });
   return ordered(engines);
 }

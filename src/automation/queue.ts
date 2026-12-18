@@ -531,13 +531,13 @@ export class Queue {
         .run(this.p.tenant, job.id);
     });
   }
-  transient(job: Job) {
+  transient(job: Job, retryAt = 0) {
     this.tx(() => {
       this.guard(job);
       const retry = job.attempt < this.p.maxAttempts;
       if (!retry && ["triage", "draft", "question"].includes(job.kind))
         this.alert(job.id, job.payload.number, "failed");
-      const after = retry ? Date.now() + 15_000 * 2 ** (job.attempt - 1) : 0;
+      const after = retry ? Math.max(retryAt, Date.now() + 15_000 * 2 ** (job.attempt - 1)) : 0;
       this.db
         .prepare("UPDATE work SET status=?,until=?,lease='' WHERE tenant=? AND id=?")
         .run(retry ? "queued" : "failed", after, this.p.tenant, job.id);

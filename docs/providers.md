@@ -50,6 +50,14 @@ For Codex use an ordered `credentials` array at the top level or inside a profil
 
 The gateway can retry a job after HTTP 408, ordinary 429 throttling, 500, 502, 503 or 504, including those statuses during Codex refresh. It also retries model connections refused before sending data, temporary DNS failures and connection timeouts. The queue waits 15 seconds before the first retry and doubles the delay up to the configured attempt limit. Each new attempt starts at the first credential and still consumes budget. A connection reset after sending data has an uncertain outcome and stops the job.
 
+### Rate limits and backup models
+
+Set `"backupModel": "your-approved-model-id"` beside `model` at the top level or in a named gateway API profile. Choose a different model that accepts the same input and output format on the same provider and key. Check its price and access first. Codex and ACP profiles do not accept this option.
+
+On successful API calls the gateway reads paired `x-ratelimit-remaining-requests` and `x-ratelimit-reset-requests` headers, and their `tokens` equivalents. With one request or at most 1,024 tokens left it prefers a healthier model for the next call. If both are low it prefers the primary. Zero blocks that model until reset. If both are blocked, or the only model is blocked, the queue waits for the earliest reset. Reset durations such as `1m30s` must be positive and at most 24 hours. Missing or invalid pairs give no guidance.
+
+HTTP 429 throttling with `Retry-After` (seconds or GMT date) delays a queued retry by up to 24 hours, subject to the usual backoff and attempt limit. Confirmed credit exhaustion still follows the credential order above. A queued retry time persists in SQLite. Model hints stay in memory per engine and key and disappear on restart. Other workers and concurrent calls can consume the same allowance. Providers may share limits across models. These hints measure throughput, not prepaid balance. No balance probes run. Gateway call reservations still apply even when a local limit prevents dispatch.
+
 The gateway inspects at most 16 KiB of an error response for quota codes and discards the body before the model SDK processes it. A malformed or oversized quota response cannot authorize another account. For a failed job, inspect the gateway status and budget, check the provider account, and use the [gateway administration commands](gateway.md) after correcting the problem. Cancellation discards late replies and cancels queued waits for a Codex login. If an ACP agent offers a model configuration option, it must confirm the requested selection before receiving task input.
 
 ## Enroll Codex on a private gateway

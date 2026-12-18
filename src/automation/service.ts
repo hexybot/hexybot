@@ -652,7 +652,7 @@ export async function work(q: Queue, deps: Deps | ((job: Job) => Deps)) {
     await execute(q, job, typeof deps === "function" ? deps(job) : deps);
   } catch (error) {
     try {
-      if (error instanceof TransientRequestError) q.transient(job);
+      if (error instanceof TransientRequestError) q.transient(job, error.retryAt);
       else q.finish(job, "failed", job.payload);
     } catch {
       /* The lease expired or the operator stopped this task. */

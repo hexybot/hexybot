@@ -71,9 +71,11 @@ export function withQuota(
   factory: (request: typeof fetch) => Engine,
   request: typeof fetch = fetch,
   provider = "",
+  observe?: (headers: Headers) => void,
 ): Engine {
   return async (system, data, signal) => {
     let status = 0;
+    let retryAt: number | undefined;
     let exhausted = false;
     let connectionFailed = false;
     const engine = factory(async (input, init) => {
@@ -99,7 +101,11 @@ export function withQuota(
         throw Error("Provider connection failed.");
       }
       status = response.status;
-      if (response.ok) return response;
+      if (response.ok) {
+        observe?.(response.headers);
+        return response;
+      }
+      if (status === 429) retryAt = retryTime(response.headers);
       try {
         exhausted = await quotaError(response, provider);
       } finally {
@@ -117,7 +123,79 @@ export function withQuota(
       signal.throwIfAborted();
       if (exhausted) throw new Exhausted();
       if (connectionFailed) throw new TransientRequestError("Provider connection unavailable.");
+      if (status === 429 && retryAt)
+        throw new TransientRequestError("Provider throttled.", retryAt);
       checkTransientStatus(status);
+      throw error;
+    }
+  };
+}
+
+const maxDelay = 24 * 60 * 60 * 1000;
+function retryTime(headers: Headers) {
+  const value = headers.get("retry-after");
+  if (!value) return;
+  const now = Date.now();
+  const delay = /^\d{1,10}$/.test(value)
+    ? Number(value) * 1000
+    : value.endsWith(" GMT")
+      ? Date.parse(value) - now
+      : 0;
+  if (delay > 0) return now + Math.min(delay, maxDelay);
+}
+
+function capacity(headers: Headers) {
+  let blocked = 0;
+  let low = 0;
+  const now = Date.now();
+  for (const unit of ["requests", "tokens"]) {
+    const left = headers.get(`x-ratelimit-remaining-${unit}`);
+    const reset = headers.get(`x-ratelimit-reset-${unit}`);
+    if (!left || !/^\d+$/.test(left) || !reset) continue;
+    const parts = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?(?:(\d+)ms)?$/.exec(reset);
+    if (!parts) continue;
+    const [, hours = "0", minutes = "0", seconds = "0", ms = "0"] = parts;
+    const delay = +hours * 3600000 + +minutes * 60000 + +seconds * 1000 + +ms;
+    if (!(delay > 0 && delay <= maxDelay)) continue;
+    const until = now + Math.ceil(delay);
+    if (+left === 0) blocked = Math.max(blocked, until);
+    else if (+left <= (unit === "requests" ? 1 : 1024)) low = Math.max(low, until);
+  }
+  return { blocked, low };
+}
+
+// Keep hints local to one gateway engine and credential. Never replay a completed call.
+export function metered(
+  profile: { provider: string; model: string; backupModel?: string },
+  factory: (model: string, request: typeof fetch) => Engine,
+): Engine {
+  const models = [profile.model, ...(profile.backupModel ? [profile.backupModel] : [])].map(
+    (model) => {
+      const state = { blocked: 0, low: 0 };
+      const engine = withQuota(
+        (request) => factory(model, request),
+        fetch,
+        profile.provider,
+        (headers) => Object.assign(state, capacity(headers)),
+      );
+      return { state, engine };
+    },
+  );
+  return async (system, data, signal) => {
+    signal.throwIfAborted();
+    const now = Date.now();
+    const ready = models.filter((m) => m.state.blocked <= now);
+    const chosen = ready.find((m) => m.state.low <= now) ?? ready[0];
+    if (!chosen)
+      throw new TransientRequestError(
+        "Model capacity unavailable.",
+        Math.min(...models.map((m) => m.state.blocked)),
+      );
+    try {
+      return await chosen.engine(system, data, signal);
+    } catch (error) {
+      if (error instanceof TransientRequestError && error.retryAt)
+        chosen.state.blocked = error.retryAt;
       throw error;
     }
   };

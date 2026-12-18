@@ -17,7 +17,7 @@ export function isTask(value: unknown): value is Task {
   return tasks.some((task) => task === value);
 }
 export type GatewayProfile =
-  | (Profile & { credentials?: never; secrets?: string[] })
+  | (Profile & { backupModel?: string; credentials?: never; secrets?: string[] })
   | {
       provider: "codex";
       model: string;
@@ -42,7 +42,7 @@ export function gatewayModels(
   const profiles = new Map<string, GatewayProfile>();
   const secrets = new Map<string, string>();
   function add(name: string, data: Record<string, unknown>) {
-    const { provider, model, credentials, secret } = data;
+    const { provider, model, credentials, secret, backupModel } = data;
     const base = name === "default";
     ok(
       /^[a-z][a-z0-9-]{0,30}$/.test(name) &&
@@ -50,6 +50,14 @@ export function gatewayModels(
         typeof provider === "string" &&
         ((base && model === undefined) || (typeof model === "string" && model.length)),
     );
+    if (backupModel !== undefined) {
+      ok(
+        typeof backupModel === "string" &&
+          backupModel.length &&
+          backupModel !== route(provider, model).model,
+      );
+      route(provider, backupModel);
+    }
     if (provider === "acp") {
       ok(credentials === undefined && data.secrets === undefined);
       const agent = object(data.agent);
@@ -93,6 +101,7 @@ export function gatewayModels(
     }
     const config = {
       ...route(provider, model),
+      ...(backupModel !== undefined ? { backupModel } : {}),
       ...(data.secrets === undefined ? {} : { secrets: keys as string[] }),
     };
     profiles.set(name, { ...config, profile: name, secret: keys[0] });
@@ -103,6 +112,7 @@ export function gatewayModels(
     model,
     agent: c.agent,
     secrets: c.secrets,
+    backupModel: c.backupModel,
     credentials: c.credentials,
     secret: "HEXYBOT_MODEL_KEY",
   });
@@ -110,7 +120,7 @@ export function gatewayModels(
   ok(entries.length <= 16);
   for (const [name, value] of entries) {
     const data = object(value);
-    ok(Object.keys(data).length === 3);
+    ok(Object.keys(data).length === (data.backupModel === undefined ? 3 : 4));
     add(name, data);
   }
   return { base, profiles };

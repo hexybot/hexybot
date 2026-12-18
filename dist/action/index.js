@@ -245,6 +245,11 @@ async function json(response) {
 
 // src/transient.ts
 var TransientRequestError = class extends Error {
+  retryAt;
+  constructor(message, retryAt) {
+    super(message);
+    this.retryAt = retryAt;
+  }
 };
 function checkTransientStatus(status) {
   if ([408, 429, 500, 502, 503, 504].includes(status)) {
