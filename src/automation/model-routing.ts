@@ -1,6 +1,7 @@
 import { digest } from "../core.ts";
 import { capacity, Exhausted } from "../credentials.ts";
 import { requireValue as ok } from "../github/rest.ts";
+import { providerNetwork } from "../proxy.ts";
 import type { Engine, Usage } from "../review.ts";
 import { TransientRequestError } from "../transient.ts";
 import { Deferred, nextOpen } from "./capacity.ts";
@@ -41,13 +42,22 @@ function save(q: Queue, slot: string, model: string, h: Hints) {
     );
 }
 
-export async function balance(key: string, signal: AbortSignal) {
+export async function balance(
+  key: string,
+  signal: AbortSignal,
+  env: NodeJS.ProcessEnv = process.env,
+) {
   try {
-    const response = await fetch("https://api.deepseek.com/user/balance", {
-      headers: { Authorization: `Bearer ${key}` },
-      redirect: "error",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]),
-    });
+    const response = await providerNetwork(
+      "pi/deepseek",
+      () =>
+        fetch("https://api.deepseek.com/user/balance", {
+          headers: { Authorization: `Bearer ${key}` },
+          redirect: "error",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]),
+        }),
+      env,
+    );
     if (!response.ok || !response.body) {
       await response.body?.cancel();
       return;
@@ -184,7 +194,7 @@ export function dispatchEngine(
             ) {
               const token = env[v.secret === "HEXYBOT_MODEL_KEY" ? "HEXYBOT_PI_API_KEY" : v.secret];
               ok(token);
-              const check = await balance(token, signal);
+              const check = await balance(token, signal, env);
               h.checked = now;
               h.balance = check?.value;
               if (check?.available === false) h.exhausted = now + 5 * minute;

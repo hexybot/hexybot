@@ -81,6 +81,7 @@ export function codexEntry(
   reserve: () => void,
   models = [model],
   label = name,
+  env: NodeJS.ProcessEnv = process.env,
 ): Entry {
   return {
     name,
@@ -96,9 +97,9 @@ export function codexEntry(
       await account("logout", scope, current);
     },
     connect: (show, signal, current, manual, verify) =>
-      deviceLogin(scope, show, signal, current, manual, verify),
+      deviceLogin(scope, show, signal, current, manual, verify, env),
     async test(signal, selected) {
-      const engine = codex(selected, [scope]);
+      const engine = codex(selected, [scope], undefined, undefined, env);
       await testConnection(engine, reserve, signal);
     },
   };

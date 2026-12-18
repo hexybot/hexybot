@@ -146,3 +146,28 @@ test("ACP requires confirmation of the requested model when using config options
     { configOptions: [{ id: "model", category: "model", currentValue: "other" }] },
   );
 });
+
+test("ACP receives only the four proxy variables for its selected profile", async () => {
+  await fixture(
+    `
+ if(msg.method==="session/prompt"){
+   for(const key of ["HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","NO_PROXY"])assert.equal(process.env[key],"selected-"+key);
+   assert.equal(process.env.HEXYBOT_ACP_FAST_HTTP_PROXY,undefined);
+   assert.equal(process.env.HEXYBOT_MODEL_KEY,undefined);
+   update("ok");
+   result(msg.id,{stopReason:"end_turn"});
+ }
+ `,
+    async (config) => {
+      const env: NodeJS.ProcessEnv = {
+        HTTP_PROXY: "ambient",
+        HEXYBOT_MODEL_KEY: "private",
+        HEXYBOT_ACP_OTHER_HTTP_PROXY: "other",
+      };
+      for (const name of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"])
+        env[`HEXYBOT_ACP_FAST_${name}`] = `selected-${name}`;
+      const run = acpEngine({ ...config, proxyProfile: "fast" }, env);
+      assert.equal(await run("", "", AbortSignal.timeout(3000)), "ok");
+    },
+  );
+});

@@ -43,6 +43,25 @@ For GitHub Copilot, Kimi Coding, Meta Muse, ChatGPT and Grok, use the [subscript
 
 Use the endpoint region and key issued for your plan. Check that your account permits the intended client and automation. For Pi routes supply an exact model ID from `node dist/cli.js models pi/opencode-go`, substituting the provider you want. The installed catalog and synthetic HTTP tests establish routing. Live plan access, quota formats and model availability still need verification.
 
+## Per-provider proxies
+
+Set proxy variables in the environment that runs HexyBot. Leave them unset to keep existing network behavior. Each provider uses its own settings, including when a job switches providers. Keep proxy credentials in a secret manager and restart the gateway after changes.
+
+```sh
+export HEXYBOT_PI_DEEPSEEK_HTTPS_PROXY=http://proxy.example:8080
+export HEXYBOT_OPENAI_HTTPS_PROXY=https://other.example:8443
+export HEXYBOT_CODEX_ALL_PROXY=http://proxy.example:8080
+export HEXYBOT_ACP_FAST_HTTP_PROXY=http://agent.example:8080
+export HEXYBOT_ACP_FAST_HTTPS_PROXY=http://agent.example:8080
+export HEXYBOT_ACP_FAST_ALL_PROXY=http://agent.example:8080
+export HEXYBOT_ACP_FAST_NO_PROXY=localhost,127.0.0.1,.internal.example
+```
+
+For HTTP clients use `HEXYBOT_<PROVIDER>_<VARIABLE>`. Uppercase the provider ID and replace slashes and hyphens with underscores. For example, `pi/deepseek` becomes `PI_DEEPSEEK`, `command-code` becomes `COMMAND_CODE` and `oauth/github-copilot` becomes `OAUTH_GITHUB_COPILOT`. The OpenAI API, Codex and `oauth/openai` have separate settings. Shadow evaluations use `JEV`, `PI_DEEPSEEK` and `OPENAI` for Jev, Flash and Luna respectively.
+
+- HexyBot uses HTTP or HTTPS proxy URLs for provider requests, Pi login and refresh traffic, and optional DeepSeek balance checks. Browser sign-in uses the browser's own network settings. For HTTPS requests the order is `HTTPS_PROXY`, `ALL_PROXY`, then `HTTP_PROXY`. For HTTP requests it is `HTTP_PROXY`, then `ALL_PROXY`. Use `NO_PROXY` for comma-separated hosts to bypass. A failed proxy connection does not cause a direct retry. GitHub and webhook traffic keep their existing settings.
+- For gateway agents use `HEXYBOT_ACP_<PROFILE>_<VARIABLE>` or `HEXYBOT_CLAUDE_CODE_<PROFILE>_<VARIABLE>`. Use `DEFAULT` for the top-level agent. A profile named `fast` receives the four example settings as `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` at launch. Only configured values are passed. The launcher must preserve them and the agent decides which proxy schemes and bypass rules it supports. Use network controls if direct access must be prohibited.
+
 ## Ordered credentials
 
 For API profiles use `"secret": "HEXYBOT_MODEL_KEY_FAST"` or an ordered `secrets` array of environment variable names. The top-level provider also accepts `secrets`. Inject the values through a secret manager. The unsuffixed `HEXYBOT_MODEL_KEY` selects the default key in the table. Never reuse a key across providers.
@@ -115,7 +134,7 @@ For [local reviews](review.md#local-codex-login), omit the policy path during en
 
 The `claude-code` gateway adapter calls the unmodified [Claude Code CLI](https://code.claude.com/docs/en/authentication) in print mode. The account owner signs in through the client on the agent host with `claude auth login --claudeai`. Check `claude auth status` in the same isolated environment. The gateway never imports the Claude token. See [Anthropic’s conditions for native client access](https://code.claude.com/docs/en/legal-and-compliance). For API billing use `pi/anthropic`.
 
-Install the client separately and use a dedicated OS user or isolated container per trust boundary. Pin a read-only launcher that sets up the signed-in user’s home, forwards arguments and standard input unchanged and runs the trusted binary. The launcher starts with an empty environment. Keep gateway secrets, host keychains, repository files and the Docker socket inaccessible. Verify the client and launcher again after upgrades. A digest check is not a sandbox.
+Install the client separately and use a dedicated OS user or isolated container per trust boundary. Pin a read-only launcher that sets up the signed-in user’s home, forwards arguments and standard input unchanged and runs the trusted binary. The launcher receives only its configured [proxy variables](#per-provider-proxies). Keep gateway secrets, host keychains, repository files and the Docker socket inaccessible. Verify the client and launcher again after upgrades. A digest check is not a sandbox.
 
 ```json
 {
@@ -132,7 +151,7 @@ Replace the example digest. In **Manage model connections**, find the configured
 
 ## Pin an isolated ACP agent
 
-Use [Antigravity CLI](https://antigravity.google/docs/cli/acp/) for Gemini or [Muse Code](https://meta-models.github.io/muse-code-sdk/next/guides/editors-acp/) for Muse. Enroll the agent in its isolated environment. Set the executable to a trusted, read-only launcher that runs the signed-in agent there, with no access to gateway files, process secrets or Docker. Replace the placeholder digest with its verified SHA-256. The gateway passes the argument `acp` and an empty environment. The launcher must provide its own restricted home and dependencies. A separate launcher can select each agent identity.
+Use [Antigravity CLI](https://antigravity.google/docs/cli/acp/) for Gemini or [Muse Code](https://meta-models.github.io/muse-code-sdk/next/guides/editors-acp/) for Muse. Enroll the agent in its isolated environment. Set the executable to a trusted, read-only launcher that runs the signed-in agent there, with no access to gateway files, process secrets or Docker. Replace the placeholder digest with its verified SHA-256. The gateway passes the argument `acp` and only the configured [proxy variables](#per-provider-proxies). The launcher must provide its own restricted home and dependencies. A separate launcher can select each agent identity.
 
 ```json
 {

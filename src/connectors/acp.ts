@@ -5,6 +5,7 @@ import { mkdtemp, open, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { digest } from "../core.ts";
+import { proxySettings } from "../proxy.ts";
 import type { Engine } from "../review.ts";
 import type { Recovery, Session } from "./session.ts";
 
@@ -50,6 +51,7 @@ export function acpEngine(config: unknown, env: NodeJS.ProcessEnv, recover?: Rec
     sha256,
     args = [],
     envAllowlist = [],
+    proxyProfile,
     timeoutMs = 60_000,
   } = record(config);
   if (typeof executable !== "string" || !isAbsolute(executable) || executable.includes("\0")) {
@@ -76,6 +78,11 @@ export function acpEngine(config: unknown, env: NodeJS.ProcessEnv, recover?: Rec
     if (Object.hasOwn(env, key)) childEnv[key] = env[key];
   }
 
+  if (proxyProfile !== undefined) {
+    if (typeof proxyProfile !== "string" || !/^[a-z][a-z0-9-]{0,30}$/.test(proxyProfile))
+      throw Error("Invalid ACP proxy profile.");
+    Object.assign(childEnv, proxySettings(`acp/${proxyProfile}`, env));
+  }
   return async (system, data, caller) => {
     const deadline = AbortSignal.timeout(timeoutMs);
     const signal = AbortSignal.any([caller, deadline]);

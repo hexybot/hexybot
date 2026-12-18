@@ -17,6 +17,8 @@ test("Claude Code uses a pinned headless client with no shell, tools or gateway 
  const args=process.argv.slice(2);
  assert.equal(process.env.HEXYBOT_STATE_SECRET,undefined);
  assert.equal(process.env.HOME,undefined);
+ assert.equal(process.env.HTTPS_PROXY,"http://proxy.invalid");
+ assert.equal(process.env.HTTP_PROXY,undefined);
  for(const key of ["--safe-mode","--no-session-persistence","--strict-mcp-config","--print"])assert.ok(args.includes(key));
  assert.equal(args[args.indexOf("--tools")+1],"");
  assert.equal(args[args.indexOf("--model")+1],"sonnet");
@@ -28,7 +30,11 @@ test("Claude Code uses a pinned headless client with no shell, tools or gateway 
   const { profiles } = gatewayModels("claude-code", "sonnet", { agent });
   const profile = profiles.get("default");
   assert.ok(profile);
-  const engine = gatewayEngine(profile, "1/2", { HEXYBOT_STATE_SECRET: "fake" });
+  const engine = gatewayEngine(profile, "1/2", {
+    HEXYBOT_STATE_SECRET: "fake",
+    HEXYBOT_CLAUDE_CODE_DEFAULT_HTTPS_PROXY: "http://proxy.invalid",
+    HTTP_PROXY: "ambient",
+  });
   assert.equal(await engine("system", "synthetic input", AbortSignal.timeout(4000)), "mock");
   writeFileSync(executable, "changed");
   await assert.rejects(engine("system", "data", AbortSignal.timeout(4000)), /digest mismatch/);

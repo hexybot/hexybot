@@ -187,6 +187,7 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
               },
               [profile.model],
               label,
+              env,
             ),
           );
       }
@@ -338,11 +339,17 @@ export function gatewayEngine(
       profile.credentials.map((name) => vault(tenant, name, secret, profile.provider)),
       observe,
       (input, output) => record?.(profile, input, output),
+      env,
     );
   }
-  if (profile.provider === "claude-code") return claudeCode(profile.agent, profile.model);
+  if (profile.provider === "claude-code")
+    return claudeCode(profile.agent, profile.model, profile.profile, env);
   if ("agent" in profile)
-    return acpEngine({ ...profile.agent, args: ["acp"], model: profile.model }, {}, recovery);
+    return acpEngine(
+      { ...profile.agent, args: ["acp"], model: profile.model, proxyProfile: profile.profile },
+      env,
+      recovery,
+    );
   const engines = (profile.secrets ?? [profile.secret]).map((name) => {
     const key =
       name === "HEXYBOT_MODEL_KEY"
@@ -355,12 +362,14 @@ export function gatewayEngine(
     ok(key?.trim() && key);
     if (observe)
       return withQuota(
-        (request) => chat(profile, key, request, record),
+        (request) => chat(profile, key, request, record, env),
         fetch,
         profile.provider,
         observe,
       );
-    return metered(profile, (model, request) => chat({ ...profile, model }, key, request, record));
+    return metered(profile, (model, request) =>
+      chat({ ...profile, model }, key, request, record, env),
+    );
   });
   return ordered(engines);
 }

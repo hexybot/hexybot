@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Snapshot } from "./core.ts";
 import { validateFindings } from "./findings.ts";
 import { personality } from "./personality.ts";
+import { providerNetwork } from "./proxy.ts";
 import { checkTransientStatus, TransientRequestError } from "./transient.ts";
 
 export type Engine = (
@@ -75,9 +76,12 @@ export type Usage = (
 export function chat(
   config: Route,
   key: string,
-  request: typeof fetch = fetch,
+  transport: typeof fetch = fetch,
   record?: Usage,
+  env: NodeJS.ProcessEnv = process.env,
 ): Engine {
+  const request: typeof fetch = (input, init) =>
+    providerNetwork(config.provider, () => transport(input, init), env);
   if (!key.trim()) throw new Error("Missing model key.");
   if (isPiProvider(config.provider)) {
     return async (system, data, signal) =>

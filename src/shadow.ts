@@ -1,6 +1,7 @@
 import { maxBytes, riskyText, unsafeChar } from "./core.ts";
 import { object, requireValue as ok } from "./github/rest.ts";
 import { intake } from "./intake.ts";
+import { providerNetwork } from "./proxy.ts";
 
 function choice(instructions: string, options: string) {
   return {
@@ -170,13 +171,17 @@ export async function shadow(
         ],
       };
   const start = performance.now();
-  const response = await request(url, {
-    method: "POST",
-    redirect: "error",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(30000),
-  });
+  const response = await providerNetwork(
+    provider === "luna" ? "openai" : provider === "flash" ? "pi/deepseek" : "jev",
+    () =>
+      request(url, {
+        method: "POST",
+        redirect: "error",
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(30000),
+      }),
+  );
   ok(response.ok && response.body);
   const chunks: Uint8Array[] = [];
   let bytes = 0;

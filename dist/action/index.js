@@ -418,8 +418,8 @@ async function trustedTip(get, name, ownerId, repoId) {
   requireValue(typeof tip === "string" && sha.test(tip));
   return { branch, tip };
 }
-async function authority(scope, token, disabled, request = fetch) {
-  const { repo, repoId, ownerId, bot } = scope;
+async function authority(scope2, token, disabled, request = fetch) {
+  const { repo, repoId, ownerId, bot } = scope2;
   requireValue(
     /^[\w-]+\/[\w.-]+$/.test(repo) && !repo.includes("..") && positiveId(ownerId) && positiveId(repoId)
   );
@@ -674,6 +674,57 @@ var personality = {
   advice: `${voice} Make the next step concrete when relevant.`
 };
 
+// src/proxy.ts
+import { AsyncLocalStorage } from "node:async_hooks";
+var keys = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"];
+function proxySettings(provider, env) {
+  const prefix = `HEXYBOT_${provider.toUpperCase().replace(/[-/]/g, "_")}_`;
+  const settings = {};
+  for (const name of keys) {
+    const value = env[prefix + name];
+    if (value !== void 0) settings[name] = value;
+  }
+  return settings;
+}
+var scope = new AsyncLocalStorage();
+var agents = /* @__PURE__ */ new Map();
+var installed = false;
+async function providerNetwork(provider, work, env = process.env) {
+  const settings = proxySettings(provider, env);
+  const httpProxy = settings.HTTP_PROXY ?? settings.ALL_PROXY ?? "";
+  const httpsProxy = settings.HTTPS_PROXY ?? settings.ALL_PROXY ?? httpProxy;
+  const noProxy = settings.NO_PROXY ?? "";
+  if (!httpProxy && !httpsProxy) return work();
+  const key = JSON.stringify([httpProxy, httpsProxy, noProxy]);
+  let agent = agents.get(key);
+  if (!agent) {
+    try {
+      for (const value of [httpProxy, httpsProxy]) {
+        if (!value) continue;
+        const url = new URL(value);
+        if (!["http:", "https:"].includes(url.protocol) || url.pathname !== "/" || url.search || url.hash)
+          throw Error();
+      }
+      const { EnvHttpProxyAgent, getGlobalDispatcher, setGlobalDispatcher } = await import("undici");
+      if (!installed) {
+        const original = getGlobalDispatcher();
+        setGlobalDispatcher(
+          original.compose((dispatch) => (options, handler) => {
+            const selected = scope.getStore();
+            return selected ? selected.dispatch(options, handler) : dispatch(options, handler);
+          })
+        );
+        installed = true;
+      }
+      agent = agents.get(key) ?? new EnvHttpProxyAgent({ httpProxy, httpsProxy, noProxy });
+      agents.set(key, agent);
+    } catch {
+      throw Error("Invalid or unavailable provider proxy.");
+    }
+  }
+  return scope.run(agent, work);
+}
+
 // src/review.ts
 var piProviders = [
   "anthropic",
@@ -725,7 +776,8 @@ async function review(input, engine) {
     throw new Error("The model returned invalid or ungrounded findings.");
   }
 }
-function chat(config, key, request = fetch, record) {
+function chat(config, key, transport = fetch, record, env = process.env) {
+  const request = (input, init) => providerNetwork(config.provider, () => transport(input, init), env);
   if (!key.trim()) throw new Error("Missing model key.");
   if (isPiProvider(config.provider)) {
     return async (system2, data, signal) => (await init_pi().then(() => pi_exports)).piChat(
@@ -841,9 +893,9 @@ function keyFor({ repository, tree, policy }) {
     throw new Error("Invalid trusted map scope");
   return digest(["hexy-path-map-v1", repository, tree, policy]);
 }
-function buildRepositoryMap(scope, paths) {
+function buildRepositoryMap(scope2, paths) {
   if (paths.length > 2e3) throw new Error("Too many map paths");
-  const key = keyFor(scope);
+  const key = keyFor(scope2);
   const unique = [...new Set(paths)].sort();
   for (let offset = 0; offset < unique.length; offset += 100) {
     const files = unique.slice(offset, offset + 100).map((path) => ({ path }));
@@ -883,9 +935,9 @@ function checkEdge(row, nodes) {
     Number.isSafeInteger(row.from) && Number.isSafeInteger(row.to) && source && nodes[row.to] && positiveId(row.line) && row.line >= source.start && row.line <= source.end
   );
 }
-function readGraph(scope, contents) {
+function readGraph(scope2, contents) {
   requireValue(typeof contents === "string" && Buffer.byteLength(contents) <= limit3);
-  const { key, approved } = context(scope);
+  const { key, approved } = context(scope2);
   const graph = object(JSON.parse(contents));
   requireValue(
     graph.key === key && Array.isArray(graph.nodes) && graph.nodes.length <= 2e3 && Array.isArray(graph.edges) && graph.edges.length <= 4e3
@@ -920,19 +972,19 @@ function touches(lines, start, end) {
   return (lines[i] ?? Infinity) <= end;
 }
 async function selectHints(input, raw, profile, map, base) {
-  const { scope, checksum } = object(profile);
+  const { scope: scope2, checksum } = object(profile);
   const { contents } = object(map);
   requireValue(
     typeof contents === "string" && Buffer.byteLength(contents) <= 440 * 1024 && createHash3("sha256").update(contents).digest("hex") === checksum
   );
   const record = object(JSON.parse(contents));
-  const { tree, approved } = context(scope);
+  const { tree, approved } = context(scope2);
   const paths = [...approved].sort();
   const ids = record.blobs;
   requireValue(
     record.tree === tree && Array.isArray(ids) && ids.length === paths.length && typeof record.graph === "string"
   );
-  const { nodes, edges } = readGraph(scope, record.graph);
+  const { nodes, edges } = readGraph(scope2, record.graph);
   const changed = new Set(raw.flatMap((f) => [f.path, f.previousPath]));
   const renamed = new Set(raw.filter((f) => f.previousPath).map((f) => f.path));
   const ranges = new Map(

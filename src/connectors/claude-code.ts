@@ -2,12 +2,19 @@ import { execFile } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { proxySettings } from "../proxy.ts";
 import type { Engine } from "../review.ts";
 import { pinnedExecutable } from "./acp.ts";
 
 // The launcher supplies a dedicated, already authenticated Claude Code home.
 // Keep the gateway environment, issue text and private prompts out of argv.
-export function claudeCode(agent: { executable: string; sha256: string }, model: string): Engine {
+export function claudeCode(
+  agent: { executable: string; sha256: string },
+  model: string,
+  profile: string,
+  env: NodeJS.ProcessEnv,
+): Engine {
+  const childEnv = proxySettings(`claude-code/${profile}`, env);
   return async (system, data, caller) => {
     const signal = AbortSignal.any([caller, AbortSignal.timeout(90000)]);
     const path = await pinnedExecutable(agent.executable, agent.sha256, signal);
@@ -33,7 +40,14 @@ export function claudeCode(agent: { executable: string; sha256: string }, model:
         const child = execFile(
           path,
           args,
-          { cwd, env: {}, signal, killSignal: "SIGKILL", maxBuffer: 262144, encoding: "utf8" },
+          {
+            cwd,
+            env: childEnv,
+            signal,
+            killSignal: "SIGKILL",
+            maxBuffer: 262144,
+            encoding: "utf8",
+          },
           (error, result) => {
             if (error) reject(Error("Claude Code request failed. Check sign-in, model and quota."));
             else resolve(result);

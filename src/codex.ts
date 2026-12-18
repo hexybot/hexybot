@@ -15,6 +15,7 @@ import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { credentialNames } from "./automation/models.ts";
 import { type Subscription, subscriptions } from "./automation/subscriptions.ts";
 import { ordered, withQuota } from "./credentials.ts";
+import { providerNetwork } from "./proxy.ts";
 import type { Engine } from "./review.ts";
 import { checkTransientStatus } from "./transient.ts";
 
@@ -182,47 +183,53 @@ export async function deviceLogin(
   current = () => true,
   manual?: (signal: AbortSignal) => Promise<string>,
   verify?: () => Promise<void>,
+  env: NodeJS.ProcessEnv = process.env,
 ) {
   return withAccount(
     scope,
     async (_, save) => {
       const store = new InMemoryCredentialStore();
       const { id: provider, hosts } = subscriptions[scope?.kind ?? "codex"];
-      await modelsFor(store, provider).login(provider, "oauth", {
-        signal,
-        async prompt(p) {
-          if (p.type === "select" && p.options.some((o) => o.id === "device_code"))
-            return "device_code";
-          if (provider === "github-copilot" && p.type === "text") return "";
-          if (provider === "openai" && p.type === "manual_code" && manual)
-            return manual(p.signal ?? signal);
-          throw new Error("Unexpected prompt.");
-        },
-        notify(event) {
-          if (event.type !== "device_code" && event.type !== "auth_url") return;
-          const url = new URL(event.type === "device_code" ? event.verificationUri : event.url);
-          if (
-            url.protocol !== "https:" ||
-            !hosts.includes(url.host) ||
-            url.username ||
-            url.password
-          )
-            throw Error("Invalid sign-in origin.");
-          if (event.type === "auth_url") {
-            if (provider !== "openai" || url.pathname !== "/api/accounts/authorize")
-              throw Error("Unexpected browser login.");
-            show("", url.href);
-          } else {
-            if (
-              (provider === "openai-codex" &&
-                url.href !== "https://auth.openai.com/codex/device") ||
-              !/^[a-zA-Z0-9-]{4,32}$/.test(event.userCode)
-            )
-              throw Error("Invalid sign-in prompt.");
-            show(event.userCode, url.href);
-          }
-        },
-      });
+      await providerNetwork(
+        scope?.kind ?? "codex",
+        () =>
+          modelsFor(store, provider).login(provider, "oauth", {
+            signal,
+            async prompt(p) {
+              if (p.type === "select" && p.options.some((o) => o.id === "device_code"))
+                return "device_code";
+              if (provider === "github-copilot" && p.type === "text") return "";
+              if (provider === "openai" && p.type === "manual_code" && manual)
+                return manual(p.signal ?? signal);
+              throw new Error("Unexpected prompt.");
+            },
+            notify(event) {
+              if (event.type !== "device_code" && event.type !== "auth_url") return;
+              const url = new URL(event.type === "device_code" ? event.verificationUri : event.url);
+              if (
+                url.protocol !== "https:" ||
+                !hosts.includes(url.host) ||
+                url.username ||
+                url.password
+              )
+                throw Error("Invalid sign-in origin.");
+              if (event.type === "auth_url") {
+                if (provider !== "openai" || url.pathname !== "/api/accounts/authorize")
+                  throw Error("Unexpected browser login.");
+                show("", url.href);
+              } else {
+                if (
+                  (provider === "openai-codex" &&
+                    url.href !== "https://auth.openai.com/codex/device") ||
+                  !/^[a-zA-Z0-9-]{4,32}$/.test(event.userCode)
+                )
+                  throw Error("Invalid sign-in prompt.");
+                show(event.userCode, url.href);
+              }
+            },
+          }),
+        env,
+      );
       const value = await store.read(provider);
       if (value?.type !== "oauth") throw Error("No credential.");
       await verify?.();
@@ -239,6 +246,7 @@ export function codex(
   scopes: (Vault | undefined)[] = [undefined],
   observe?: (headers: Headers) => void,
   report?: (input: number, output: number) => void,
+  env: NodeJS.ProcessEnv = process.env,
 ): Engine {
   const kind = scopes[0]?.kind ?? "codex";
   if (!scopes.length || scopes.some((s) => (s?.kind ?? "codex") !== kind))
@@ -261,7 +269,7 @@ export function codex(
                 const oauth = models.getProvider(provider)?.auth.oauth;
                 if (!oauth) throw Error("OAuth unavailable.");
                 try {
-                  login = await oauth.refresh(login, signal);
+                  login = await providerNetwork(kind, () => oauth.refresh(login, signal), env);
                 } catch (error) {
                   signal.throwIfAborted();
                   const match =
@@ -279,23 +287,28 @@ export function codex(
               const store = new InMemoryCredentialStore();
               await store.modify(provider, async () => login);
               let status = 0;
-              const response = await modelsFor(store, provider).completeSimple(
-                model,
-                {
-                  systemPrompt: system,
-                  messages: [{ role: "user", content: data, timestamp: Date.now() }],
-                },
-                {
-                  fetch: request,
-                  transport: "sse",
-                  signal,
-                  maxTokens: 4096,
-                  maxRetries: 0,
-                  timeoutMs: 85000,
-                  onResponse(r) {
-                    status = r.status;
-                  },
-                },
+              const response = await providerNetwork(
+                kind,
+                () =>
+                  modelsFor(store, provider).completeSimple(
+                    model,
+                    {
+                      systemPrompt: system,
+                      messages: [{ role: "user", content: data, timestamp: Date.now() }],
+                    },
+                    {
+                      fetch: request,
+                      transport: "sse",
+                      signal,
+                      maxTokens: 4096,
+                      maxRetries: 0,
+                      timeoutMs: 85000,
+                      onResponse(r) {
+                        status = r.status;
+                      },
+                    },
+                  ),
+                env,
               );
               const updated = await store.read(provider);
               if (
