@@ -193,17 +193,50 @@ test("approved prerequisite survives a replay without a duplicate issue", async 
       ],
     },
   });
-  let writes = 0;
+  let writes = 0,
+    field = "Acceptance criteria";
   const request: typeof fetch = async (url, init) => {
     if (init?.method === "POST") {
       writes++;
+      assert.deepEqual(JSON.parse(String(init.body)), {
+        title: "[Feature] Add estimates",
+        body: "### Summary\n\nExpose an optional estimate.\n\n### Acceptance criteria\n\n_No response_",
+      });
       return Response.json({ number: 17 }, { status: 201 });
     }
     if (String(url).endsWith("issues/5"))
       return Response.json({ number: 5, state: "open", updated_at: "v1" });
+    if (String(url).endsWith("/api/git/trees/main?recursive=1"))
+      return Response.json({
+        sha,
+        truncated: false,
+        tree: [
+          {
+            type: "blob",
+            mode: "100644",
+            size: 200,
+            sha,
+            path: ".github/ISSUE_TEMPLATE/feature.yml",
+          },
+        ],
+      });
+    if (String(url).endsWith(`/api/git/blobs/${sha}`))
+      return Response.json({
+        sha,
+        encoding: "base64",
+        content: Buffer.from(`title: "[Feature] "
+body:
+  - type: textarea
+    attributes:
+      label: Summary
+  - type: textarea
+    attributes:
+      label: ${field}
+`).toString("base64"),
+      });
     return Response.json(
       String(url).endsWith("/api")
-        ? { id: 1, full_name: "org/api" }
+        ? { id: 1, full_name: "org/api", default_branch: "main" }
         : { id: 2, full_name: "org/web" },
     );
   };
@@ -211,6 +244,11 @@ test("approved prerequisite survives a replay without a duplicate issue", async 
   const preview = await prerequisite(fixture.q, "backend", undefined, tokens, request);
   assert.equal(writes, 0);
   assert.ok(preview.approval);
+  assert.match(JSON.stringify(preview.preview), /\[Feature\] Add estimates/);
+  field = "Environment";
+  await assert.rejects(prerequisite(fixture.q, "backend", preview.approval, tokens, request));
+  assert.equal(writes, 0);
+  field = "Acceptance criteria";
   await assert.rejects(prerequisite(fixture.q, "backend", "wrong", tokens, request));
   for (let i = 0; i < 2; i++)
     assert.equal(

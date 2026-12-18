@@ -48,7 +48,9 @@ function assess(issue: Report) {
             ? "What did you expect to happen, and what happened instead?"
             : undefined
         : "What would you like help with? A small example will help me understand the request.";
-  return { title: valid ? title : issue.title, label, question };
+  // The form prefix belongs to the repository. Strip it only for classification.
+  const tidy = issue.title.trim().replace(/\s+/g, " ");
+  return { title: valid ? tidy : issue.title, label, question };
 }
 
 export function intake(issue: Report) {
