@@ -1,4 +1,4 @@
-import type { RawFile } from "./core.ts";
+import type { RawFile, Snapshot } from "./core.ts";
 import type { InlineComment } from "./findings.ts";
 import {
   GitHubStatusError,
@@ -9,6 +9,7 @@ import {
   sameName,
 } from "./github/rest.ts";
 import { reviewName } from "./profiles.ts";
+import { selectHints } from "./quality/hints.ts";
 
 export type Context = {
   profile?: string;
@@ -187,6 +188,54 @@ export class GitHub {
       after.head === auth.head && after.base === auth.base && after.count === before.count,
     );
     return files;
+  }
+
+  async reviewHints(
+    ctx: Context,
+    auth: Authorization,
+    raw: RawFile[],
+    input: Snapshot,
+    profile: unknown,
+  ) {
+    const config = object(profile);
+    const repoId = object(object(ctx.event).repository).id;
+    requireValue(positiveId(repoId) && config.repositoryId === repoId && config.repo === ctx.repo);
+    const root = repositoryPath(ctx.repo);
+    const read = async (path: string) => object((await this.rest.json(root + path)).data);
+    let map = config.map;
+    if (config.blob !== undefined) {
+      requireValue(sha(config.blob));
+      const response = await read(`/git/blobs/${config.blob}`);
+      requireValue(
+        response.sha === config.blob &&
+          response.encoding === "base64" &&
+          typeof response.content === "string" &&
+          response.content.length <= 1500000,
+      );
+      map = JSON.parse(Buffer.from(response.content, "base64").toString("utf8"));
+    }
+    return selectHints(input, raw, profile, map, async () => {
+      const comparison = await read(`/compare/${auth.base}...${auth.head}?per_page=1`);
+      const tree = object(object(object(comparison.merge_base_commit).commit).tree).sha;
+      requireValue(sha(tree));
+      if (tree === object(config.scope).tree) return { tree };
+      const response = await read(`/git/trees/${tree}?recursive=1`);
+      requireValue(
+        response.sha === tree && response.truncated === false && Array.isArray(response.tree),
+      );
+      const blobs = new Map<string, string>();
+      for (const entry of response.tree) {
+        const item = object(entry);
+        if (
+          item.type === "blob" &&
+          (item.mode === "100644" || item.mode === "100755") &&
+          sha(item.sha) &&
+          typeof item.path === "string"
+        )
+          blobs.set(item.path, item.sha);
+      }
+      return { tree, blobs };
+    });
   }
 
   async nodeMajor(ctx: Context, auth: Authorization): Promise<number | undefined> {

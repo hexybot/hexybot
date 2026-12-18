@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { riskyText, snapshot } from "./core.ts";
@@ -8,7 +8,7 @@ import { stagedFiles } from "./local/staged.ts";
 import { chat, defaults, isPiProvider, review, route } from "./review.ts";
 
 const help = `HexyBot · advisory review
-  hexybot review --staged --dry-run [--json]
+  hexybot review --staged --dry-run [--graph PROFILE.json] [--json]
   hexybot review --staged --provider codex|command-code|openai [--model ID] [--json]
   hexybot login codex | logout codex
   hexybot review --staged --acp PROFILE.json [--session NAME [--restart]] [--json]
@@ -34,6 +34,7 @@ function options() {
     return parseArgs({
       allowPositionals: true,
       options: {
+        graph: { type: "string" },
         acp: { type: "string" },
         session: { type: "string" },
         restart: { type: "boolean" },
@@ -195,14 +196,51 @@ async function main() {
   const provider = v.provider;
   if ((v.session !== undefined && (!v.acp || !v.session)) || (v.restart && !v.session))
     return invalid();
-  if (v.acp !== undefined && (!v.acp || !only("staged", "acp", "json", "session", "restart")))
+  if (
+    v.acp !== undefined &&
+    (!v.acp || !only("staged", "graph", "acp", "json", "session", "restart"))
+  )
     return invalid();
   if (!provider && !v.acp && (!dry || v.model)) return invalid();
   if (provider && !Object.hasOwn(defaults, provider) && !isPiProvider(provider)) return invalid();
   if (v.model !== undefined && !/^[\w~][\w./:~-]{0,127}$/.test(v.model)) return invalid();
   if (provider && isPiProvider(provider) && !v.model) return invalid();
   const model = v.model ?? (provider ? defaults[provider as keyof typeof defaults] : undefined);
-  const input = snapshot(stagedFiles(process.cwd()));
+  const raw = stagedFiles(process.cwd());
+  const input = snapshot(raw);
+  if (v.graph) {
+    try {
+      const { load } = await import("./commands.ts");
+      const profile = load(v.graph) as {
+        root: string;
+        scope: unknown;
+        map: string;
+        manifest?: string;
+      };
+      if (
+        !profile.root.startsWith("/") ||
+        realpathSync(profile.root) !== process.cwd() ||
+        typeof profile.map !== "string" ||
+        !profile.map.startsWith("/")
+      )
+        throw new Error();
+      const { reviewBase } = await import("./quality/git-graph.ts");
+      const { selectHints } = await import("./quality/hints.ts");
+      const settings = profile.manifest
+        ? { ...profile, ...readManifest(profile.manifest) }
+        : profile;
+      function readManifest(file: string) {
+        if (!file.startsWith("/")) throw new Error();
+        const { checksum, tree } = load(file) as { checksum: string; tree: string };
+        return { checksum, scope: { ...(profile.scope as object), tree } };
+      }
+      input.callers = await selectHints(input, raw, settings, load(profile.map), async () =>
+        reviewBase(settings.scope),
+      );
+    } catch {
+      console.error("Caller map unavailable. Reviewing the staged diff alone.");
+    }
+  }
   if (dry) {
     if (v.json)
       console.log(
@@ -219,6 +257,7 @@ async function main() {
       );
       for (const f of input.files)
         console.log(`\n${f.path} · ${f.lines.length} added lines\n${f.patch.replaceAll("\r", "")}`);
+      if (input.callers) console.log(JSON.stringify(input.callers));
       for (const s of input.skipped) console.log(`Skipped ${s.path} (${s.reason})`);
       if (!input.files.length) console.log("No eligible staged changes.");
     }

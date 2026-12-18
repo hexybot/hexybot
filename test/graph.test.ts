@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { snapshot } from "../src/core.ts";
+import { GitHub } from "../src/github.ts";
 import { buildGraph, callers } from "../src/quality/graph.ts";
 
 const scope = {
@@ -96,7 +99,9 @@ test("CLI rejects dirty, renamed and untracked graph inputs and falls back on st
   const dir = mkdtempSync(join(tmpdir(), "hex-graph-"));
   const cwd = join(dir, "repo");
   mkdirSync(cwd);
-  const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+  const cli = fileURLToPath(
+    new URL(process.env.TEST_DIST ? "../dist/cli.js" : "../src/cli.ts", import.meta.url),
+  );
   const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
   const invoke = (...args: string[]) =>
     spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8" });
@@ -129,6 +134,36 @@ test("CLI rejects dirty, renamed and untracked graph inputs and falls back on st
         invoke("callers", "../scope", "../map", JSON.parse(map.stdout).checksum, "minimum").stdout,
       );
     assert.equal(query().hit, true);
+    const profile = join(dir, "profile");
+    const config = {
+      root: cwd,
+      scope: trusted,
+      checksum: JSON.parse(map.stdout).checksum,
+      map: join(dir, "map"),
+    };
+    writeFileSync(profile, JSON.stringify(config));
+    const preview = () =>
+      JSON.parse(invoke("review", "--staged", "--dry-run", "--json", "--graph", profile).stdout)
+        .snapshot;
+    writeFileSync(join(cwd, "lib.ts"), "export function minimum() { return 1; }");
+    git("add", "lib.ts");
+    assert.deepEqual(preview().callers, [
+      {
+        path: "lib.ts",
+        symbol: "minimum",
+        caller: "testMinimum",
+        callerPath: "lib.test.ts",
+        line: 2,
+      },
+    ]);
+    writeFileSync(profile, JSON.stringify({ ...config, checksum: "0".repeat(64) }));
+    assert.equal(preview().callers, undefined);
+    writeFileSync(profile, JSON.stringify({ ...config, root: dir }));
+    assert.equal(preview().callers, undefined);
+    writeFileSync(profile, JSON.stringify(config));
+    git("rm", "-q", "lib.test.ts");
+    assert.equal(preview().callers, undefined);
+    git("restore", "--staged", "--worktree", "--", "lib.ts", "lib.test.ts");
     const external = () =>
       JSON.parse(invoke("callers", "../scope", "../cached", "@../manifest", "minimum").stdout);
     writeFileSync(join(dir, "cached"), map.stdout);
@@ -214,4 +249,64 @@ test("CLI rejects dirty, renamed and untracked graph inputs and falls back on st
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("hosted map uses the merge base, verifies changed trees and never reads another tenant", async () => {
+  const raw = [{ path: "lib.ts", patch: "@@ -1 +1 @@\n-old\n+new" }];
+  const input = snapshot(raw);
+  const graph = buildGraph(scope, data);
+  const blobs = ["1".repeat(40), "2".repeat(40)];
+  const contents = JSON.stringify({ tree: scope.tree, blobs, graph: graph.contents });
+  const config = {
+    repo: "org/repo",
+    repositoryId: 45,
+    scope,
+    checksum: createHash("sha256").update(contents).digest("hex"),
+    blob: "9".repeat(40),
+  };
+  const auth = { number: 1, base: "4".repeat(40), head: "5".repeat(40), commentId: 6 };
+  const ctx = {
+    repo: config.repo,
+    event: { repository: { id: 45 } },
+    actor: "user",
+    triggeringActor: "user",
+  };
+  let count = 0;
+  let tree = scope.tree;
+  let truncated = false;
+  const api = new GitHub("fake", async (url) => {
+    count++;
+    const path = new URL(String(url)).pathname;
+    if (path.endsWith(`/git/blobs/${config.blob}`))
+      return Response.json({
+        sha: config.blob,
+        encoding: "base64",
+        content: Buffer.from(JSON.stringify({ contents })).toString("base64"),
+      });
+    if (path.endsWith(`/compare/${auth.base}...${auth.head}`))
+      return Response.json({ merge_base_commit: { commit: { tree: { sha: tree } } } });
+    if (path.endsWith(`/git/trees/${tree}`))
+      return Response.json({
+        sha: tree,
+        truncated,
+        tree: [...scope.paths]
+          .sort()
+          .map((path, i) => ({ type: "blob", mode: "100644", path, sha: blobs[i] })),
+      });
+    throw Error();
+  });
+  const read = () => api.reviewHints(ctx, auth, raw, input, config);
+  await assert.rejects(api.reviewHints(ctx, auth, raw, input, { ...config, repositoryId: 46 }));
+  assert.equal(count, 0);
+  assert.equal((await read())?.[0]?.caller, "testMinimum");
+  assert.equal(count, 2);
+  tree = "6".repeat(40);
+  assert.equal((await read())?.[0]?.caller, "testMinimum");
+  assert.equal(count, 5);
+  blobs[0] = "8".repeat(40);
+  assert.equal(await read(), undefined);
+  truncated = true;
+  await assert.rejects(read());
+  const adjacent = snapshot([{ path: "lib.ts", patch: "@@ -1,2 +1,2 @@\n first\n-old\n+new" }]);
+  assert.equal(await api.reviewHints(ctx, auth, raw, adjacent, config), undefined);
 });

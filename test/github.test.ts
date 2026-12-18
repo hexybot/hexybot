@@ -185,6 +185,35 @@ if (process.env.TEST_DIST)
     const original = globalThis.fetch;
     const originalEnv = process.env;
     const posted: string[] = [];
+    const scope = {
+      repository: "12/example",
+      prefix: "repo",
+      platform: "linux",
+      paths: ["a.ts", "caller.ts"],
+      tree: base,
+      policy: "c".repeat(64),
+      engine: "d".repeat(64),
+      parser: "e".repeat(64),
+    };
+    const { context } = await import("../src/quality/graph.ts");
+    const { createHash } = await import("node:crypto");
+    const graph = JSON.stringify({
+      key: context(scope).key,
+      nodes: [
+        { path: "a.ts", name: "feature", start: 1, end: 1 },
+        { path: "caller.ts", name: "callFeature", start: 1, end: 3 },
+      ],
+      edges: [{ from: 1, to: 0, line: 2 }],
+    });
+    const contents = JSON.stringify({ tree: base, blobs: [base, head], graph });
+    const mapSettings = JSON.stringify({
+      scope,
+      repo,
+      repositoryId: 12,
+      checksum: createHash("sha256").update(contents).digest("hex"),
+      map: { contents },
+    });
+
     let billed = 0;
     let activeCommand = command;
     const errors: string[] = [];
@@ -223,6 +252,10 @@ if (process.env.TEST_DIST)
           authHeader === "Bearer model"
         ) {
           billed++;
+          if (activeCommand.body.includes("council")) {
+            assert.match(String(init?.body), /callFeature/);
+            assert.doesNotMatch(String(init?.body), /repo_prefix|linux|blobs/);
+          }
           return Response.json({
             choices: [
               {
@@ -254,6 +287,12 @@ if (process.env.TEST_DIST)
             return Response.json({ user, permission: "write" });
           if (target.pathname.endsWith("/issues/comments/23")) return Response.json(activeCommand);
           if (target.pathname.endsWith("/pulls/7")) return Response.json(pull);
+          if (target.pathname.endsWith("/files") && activeCommand.body.includes("council"))
+            return Response.json([
+              { filename: "a.ts", patch: "@@ -1 +1 @@\n-old\n+new", additions: 1, deletions: 1 },
+            ]);
+          if (target.pathname.includes("/compare/") && stage === "prepare")
+            return Response.json({ merge_base_commit: { commit: { tree: { sha: base } } } });
           if (target.pathname.endsWith("/files")) return Response.json(fixture().state.files);
           if (target.pathname.endsWith("/comments")) {
             if (init?.method === "GET") return Response.json([]);
@@ -280,7 +319,11 @@ if (process.env.TEST_DIST)
           edge: { provider: "command-code", model: "alt", secret: "HEXYBOT_MODEL_KEY_FAST" },
         }),
       };
-      const evidence = await run("prepare", { ...settings, "INPUT_GITHUB-TOKEN": "prepare" });
+      const evidence = await run("prepare", {
+        ...settings,
+        HEXYBOT_REVIEW_GRAPH: mapSettings,
+        "INPUT_GITHUB-TOKEN": "prepare",
+      });
       const votes = await run("reason", {
         ...settings,
         HEXYBOT_MODEL_KEY: "model",

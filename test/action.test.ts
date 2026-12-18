@@ -156,3 +156,47 @@ test("council binds independent briefs and validates all votes before one public
   assert.match(posted, /second/);
   await assert.rejects(phase({ ...reason, worker: () => async () => "invalid" }));
 });
+
+test("caller hints reach the reviewer without adding finding anchors or git data", async () => {
+  const callers = [
+    { path: "file", symbol: "load", caller: "testLoad", callerPath: "test.ts", line: 2 },
+  ];
+  const packet = await phase({ ...run, step: "prepare", api, context: async () => callers });
+  const engine = async (system: string, data: string) => {
+    assert.match(system, /caller/i);
+    assert.deepEqual(JSON.parse(data).callers, callers);
+    return JSON.stringify({ findings: [] });
+  };
+  const report = await phase({ ...run, step: "reason", packet, engine });
+  assert.doesNotMatch(Buffer.from(report, "base64").toString(), /testLoad/);
+  await phase({ ...run, step: "publish", api, report });
+  await assert.rejects(
+    phase({
+      ...run,
+      step: "reason",
+      packet,
+      engine: async () =>
+        JSON.stringify({
+          findings: [
+            {
+              path: "test.ts",
+              line: 2,
+              title: "Error",
+              severity: "low",
+              evidence: "testLoad",
+              suggestion: "Check",
+            },
+          ],
+        }),
+    }),
+  );
+  const fallback = await phase({
+    ...run,
+    step: "prepare",
+    api,
+    context: async () => {
+      throw Error();
+    },
+  });
+  assert.equal(fallback, await phase({ ...run, step: "prepare", api }));
+});

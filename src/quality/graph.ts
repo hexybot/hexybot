@@ -121,6 +121,23 @@ export function buildGraph(scope: unknown, raw: unknown) {
   return { key, checksum: checksum(contents), contents };
 }
 
+export function readGraph(scope: unknown, contents: string) {
+  ok(typeof contents === "string" && Buffer.byteLength(contents) <= limit);
+  const { key, approved } = context(scope);
+  const graph = object(JSON.parse(contents));
+  ok(
+    graph.key === key &&
+      Array.isArray(graph.nodes) &&
+      graph.nodes.length <= 2000 &&
+      Array.isArray(graph.edges) &&
+      graph.edges.length <= 4000,
+  );
+  const nodes = graph.nodes as SymbolRange[];
+  for (const node of nodes) checkRange(node, approved);
+  const edges = graph.edges as Edge[];
+  for (const edge of edges) checkEdge(edge, nodes);
+  return { nodes, edges };
+}
 export function callers(scope: unknown, trustedChecksum: string, contents: string, name: string) {
   try {
     identifier(name);
@@ -129,20 +146,9 @@ export function callers(scope: unknown, trustedChecksum: string, contents: strin
         Buffer.byteLength(contents) <= limit &&
         checksum(contents) === trustedChecksum,
     );
-    const { key, approved } = context(scope);
-    const graph = object(JSON.parse(contents));
-    ok(
-      graph.key === key &&
-        Array.isArray(graph.nodes) &&
-        graph.nodes.length <= 2000 &&
-        Array.isArray(graph.edges) &&
-        graph.edges.length <= 4000,
-    );
-    const nodes = graph.nodes as SymbolRange[];
-    for (const node of nodes) checkRange(node, approved);
+    const { nodes, edges } = readGraph(scope, contents);
     const results = [];
-    for (const edge of graph.edges as Edge[]) {
-      checkEdge(edge, nodes);
+    for (const edge of edges) {
       const source = nodes[edge.from],
         target = nodes[edge.to];
       if (source && target?.name === name)

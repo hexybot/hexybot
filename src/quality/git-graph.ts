@@ -27,12 +27,7 @@ function inventory(scope: unknown) {
   const head = git(["rev-parse", "HEAD^{tree}"]).trim();
   const paths = [...approved].sort();
   ok(!git(["status", "--porcelain=v1", "-z", "--untracked-files=normal", "--", ...paths]));
-  const blobs = new Map<string, string>();
-  for (const entry of git(["ls-tree", "-r", "-z", head, "--", ...paths]).split("\0")) {
-    if (!entry) continue;
-    const [, sha, path] = /^100(?:644|755) blob ([a-f0-9]{40,64})\t(.+)$/.exec(entry) ?? [];
-    if (path && sha && approved.has(path)) blobs.set(path, sha);
-  }
+  const blobs = treeBlobs(head, approved);
   return { paths, tree, head, blobs };
 }
 
@@ -166,4 +161,22 @@ export function lookupGraph(scope: unknown, load: () => unknown, trusted: string
   } catch {
     return { hit: false, mode: "unavailable", matches: [], candidates: [] };
   }
+}
+
+export function reviewBase(scope: unknown) {
+  const { approved, tree } = context(scope);
+  ok(!git(["rev-parse", "--show-prefix"]).trim());
+  const head = git(["rev-parse", "HEAD^{tree}"]).trim();
+  if (head === tree) return { tree: head };
+  return { tree: head, blobs: treeBlobs(head, approved) };
+}
+function treeBlobs(head: string, approved: Set<string>) {
+  const blobs = new Map<string, string>();
+  for (const entry of git(["ls-tree", "-r", "-z", head, "--", ...[...approved].sort()]).split(
+    "\0",
+  )) {
+    const [, sha, path] = /^100(?:644|755) blob ([a-f0-9]{40,64})\t(.+)$/.exec(entry) ?? [];
+    if (path && sha && approved.has(path)) blobs.set(path, sha);
+  }
+  return blobs;
 }

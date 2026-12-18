@@ -1,7 +1,7 @@
-import { digest, type Snapshot, snapshot } from "./core.ts";
+import { type CallerHint, digest, type RawFile, type Snapshot, snapshot } from "./core.ts";
 import { collect, summarize } from "./council.ts";
 import { type Finding, type InlineComment, renderComment, validateFindings } from "./findings.ts";
-import type { Context, GitHub } from "./github.ts";
+import type { Authorization, Context, GitHub } from "./github.ts";
 import type { Profile } from "./profiles.ts";
 import { type Engine, type Route, review } from "./review.ts";
 import { teamEngine } from "./teams.ts";
@@ -37,7 +37,15 @@ function compatibility(input: Snapshot, node: unknown): Finding | undefined {
   };
 }
 type Action = { id: string; ctx: Context; config: Route; members?: Profile[]; team?: string } & (
-  | { step: "prepare"; api: Client }
+  | {
+      step: "prepare";
+      api: Client;
+      context?: (
+        auth: Authorization,
+        raw: RawFile[],
+        input: Snapshot,
+      ) => Promise<CallerHint[] | undefined>;
+    }
   | { step: "reason"; packet: string; engine: Engine; worker?: (member: Profile) => Engine }
   | { step: "publish"; report: string; api: Client }
 );
@@ -65,11 +73,21 @@ export async function phase(task: Action): Promise<string> {
     inlineBotId: ctx.inlineBotId,
   });
   if (task.step === "reason") {
-    const { job, auth, files, hash, node } = decode(task.packet);
+    const { job, auth, files, hash, node, callers, contextHash } = decode(task.packet);
     if (job !== run || !Array.isArray(files)) throw new Error("Stale input.");
     const input = snapshot(files);
     if (hash !== digest({ run, auth, files: input.files, node }) || input.skipped.length)
       throw new Error("Invalid input.");
+    if (callers !== undefined) {
+      if (
+        !Array.isArray(callers) ||
+        callers.length > 8 ||
+        Buffer.byteLength(JSON.stringify(callers)) > 2048 ||
+        digest({ hash, callers }) !== contextHash
+      )
+        throw new Error("Invalid caller hints.");
+      input.callers = callers;
+    }
     const incompatible = ctx.handle ? compatibility(input, node) : undefined;
     if (task.members && !incompatible) {
       if (!task.worker) throw new Error("Missing worker.");
@@ -90,11 +108,24 @@ export async function phase(task: Action): Promise<string> {
     return encode({ hash, findings });
   }
   const auth = await task.api.authorize(ctx);
-  const input = snapshot(await task.api.files(ctx, auth));
+  const raw = await task.api.files(ctx, auth);
+  const input = snapshot(raw);
   const node =
     ctx.handle && newerNodeTypes(input) ? await task.api.nodeMajor?.(ctx, auth) : undefined;
   const hash = digest({ run, auth, files: input.files, node });
-  if (task.step === "prepare") return encode({ job: run, auth, files: input.files, hash, node });
+  if (task.step === "prepare") {
+    const packet = { job: run, auth, files: input.files, hash, node };
+    if (task.context && input.files.length) {
+      try {
+        const callers = await task.context(auth, raw, input);
+        if (callers?.length)
+          return encode({ ...packet, callers, contextHash: digest({ hash, callers }) });
+      } catch {
+        /* A failed lookup or oversized packet costs no review coverage. */
+      }
+    }
+    return encode(packet);
+  }
 
   // Reconstruct the line map from GitHub. Only the findings cross the model boundary.
   const report = decode(task.report);

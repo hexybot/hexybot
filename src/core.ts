@@ -8,7 +8,15 @@ export type RawFile = {
   additions?: number;
   deletions?: number;
 };
+export type CallerHint = {
+  path: string;
+  symbol: string;
+  caller: string;
+  callerPath: string;
+  line: number;
+};
 export type Snapshot = {
+  callers?: CallerHint[];
   files: { path: string; patch: string; lines: number[] }[];
   skipped: { path: string; reason: string }[];
   bytes: number;

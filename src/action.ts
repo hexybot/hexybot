@@ -157,7 +157,15 @@ async function main() {
         : undefined;
     const api = new GitHub(required("INPUT_GITHUB-TOKEN"), fetch, app);
     if (step === "prepare") {
-      const packet = await phase({ ...run, step, api });
+      const graph = process.env.HEXYBOT_REVIEW_GRAPH;
+      const packet = await phase({
+        ...run,
+        step,
+        api,
+        context: graph
+          ? (auth, raw, input) => api.reviewHints(ctx, auth, raw, input, JSON.parse(graph))
+          : undefined,
+      });
       appendFileSync(
         required("GITHUB_OUTPUT"),
         `key=${config.secret}\nkeys=${JSON.stringify(members?.map((m) => m.secret) ?? [])}\nprovider=${members?.find((m) => m.provider.startsWith("pi/"))?.provider ?? config.provider}\npacket=${packet}\n`,

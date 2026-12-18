@@ -2,6 +2,14 @@
 
 The preview runs from source or as a pinned GitHub Action. Both paths select bounded text changes, ask for concrete regressions and reject findings that cite anything outside the added lines. They cannot approve a PR, edit files, invoke tools or run project tests.
 
+## Optional caller context
+
+[Connect a portable Gortex map](quality.md#automatic-caller-selection) to include
+up to eight caller hints in a review. Preview the selected metadata locally
+with `review --staged --dry-run --graph /trusted/review.json --json`. All
+selected reviewers may receive this metadata. Leave the setting unset for
+diff-only review.
+
 ## Inline GitHub reviews
 
 The default is one PR conversation comment. With an installed GitHub App that has pull request write access, set the repository variable `HEXYBOT_INLINE_BOT_ID` to the numeric user ID of your App bot. For example, run `gh api 'users/hexybot%5Bbot%5D' --jq .id` for the HexyBot App. Substitute your own App slug for a private installation. The App ID and installation ID are different numbers.

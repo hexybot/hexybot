@@ -144,5 +144,55 @@ A negative lookup never proves the absence of callers. New or renamed
 paths outside the inventory require a refreshed scope. The current importer
 accepts complete Gortex AST-resolved call exports with simple identifiers,
 up to 2,000 nodes, 4,000 edges and 8 MiB of Git object output. It rejects
-unresolved calls, unsupported aliases and truncated queries. HexyBot does
-not send this metadata to model providers automatically.
+unresolved calls, unsupported aliases and truncated queries. Use the opt-in review settings below to include caller metadata.
+
+### Automatic caller selection
+
+Enable this only for metadata approved for all selected model providers.
+Without configuration reviews use the diff alone. When enabled, HexyBot
+looks for edits overlapping indexed symbol ranges on the old side of the
+patch. It can add up to eight hints within 2 KiB and the review byte budget.
+Each hint identifies the changed symbol and its file plus a caller name,
+relative path and call-site line. No caller source, raw graph or absolute
+path is included. Hints describe the previous revision. A finding still
+requires an added line in the reviewed diff.
+
+For a staged review, create a trusted profile outside the checkout.
+Use absolute paths. The manifest can be refreshed by an independent job.
+Alternatively use a fixed `checksum` instead of `manifest` with the matching
+tree in the scope.
+
+```sh
+jq -n --slurpfile scope "$out/scope.json" --arg root "$(pwd -P)" \
+  --arg map "$out/map.json" --arg manifest "/trusted/manifest.json" \
+  '{root:$root, map:$map, manifest:$manifest, scope:$scope[0]}' > "$out/profile.json"
+node "$HEXYBOT_CLI" review --staged --dry-run --graph "$out/profile.json" --json
+```
+
+Use the same `--graph` option with a provider or ACP profile. The CLI
+compares the map with HEAD. It ignores unstaged edits and omits callers
+changed in the index. The dry run shows selected hints in `snapshot.callers`.
+
+For GitHub, have the trusted publisher prepare a repository-specific
+Actions variable named `HEXYBOT_REVIEW_GRAPH`. For a small map, generate
+the variable value at publication time from the original trusted outputs.
+
+```sh
+jq -cn --slurpfile scope "$out/scope.json" --slurpfile map "$out/map.json" \
+  --arg repo "$GITHUB_REPOSITORY" --argjson repositoryId "$GITHUB_REPOSITORY_ID" \
+  '{repo:$repo, repositoryId:$repositoryId, scope:$scope[0],
+    checksum:$map[0].checksum, map:$map[0]}' > "$out/review-variable.json"
+```
+
+For larger maps, replace the `map` field with `blob` set to the immutable
+Git blob SHA of the map JSON in the same repository. Only store metadata
+suitable for that repository's readers. Keep the trusted checksum and scope
+in the variable. Update the variable only after a successful refresh.
+
+The prepare job checks the repository name and numeric ID and uses the PR
+merge base. When the indexed tree differs, both the caller and target blobs
+must still match. Changed callers, renamed targets and unresolved revisions
+drop out. An unavailable map, truncated tree, failed GitHub read or oversized
+context falls back to ordinary diff review. The workflow sends selected
+hints to solo, council and team reviews without another inference request.
+Remove the variable to disable the integration.
