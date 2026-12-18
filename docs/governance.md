@@ -64,3 +64,15 @@ history before manual recovery. Deleting the ref permits another dispatch.
 
 The approval job requires confirmed mergeability, including on its final
 read before approval. Unknown mergeability requires a new check.
+
+## Reconcile a release
+
+Use a read-only GitHub token in `GH_TOKEN` and run
+`node scripts/release-evidence.ts /private/receipt.json`. Supply a trusted
+JSON object with repo, numeric repository id, sha, numeric workflow ID in
+workflow, workflow file path in path and numeric run ID in run. Check the
+actor and dispatch provenance separately before trusting this run ID.
+The command checks the reservation, repository, default branch, workflow,
+event and revision. Reruns fail closed. Exit 0 confirms workflow success,
+2 means pending or unsuccessful, and 1 means missing or inconsistent evidence.
+This does not dispatch again or establish deployment health.

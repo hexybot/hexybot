@@ -52,7 +52,19 @@ function api(c: Context) {
       body: JSON.stringify(body),
     });
   }
-  return { get, branch, post };
+  async function tip(name: string) {
+    ok(/^[\w/-]+$/.test(name) && !name.includes(".."));
+    const ref = object(await get(`/git/ref/heads/${name}`));
+    const target = object(ref.object);
+    ok(
+      ref.ref === `refs/heads/${name}` &&
+        target.type === "commit" &&
+        typeof target.sha === "string" &&
+        /^[a-f0-9]{40}$/.test(target.sha),
+    );
+    return target.sha;
+  }
+  return { get, branch, post, tip };
 }
 
 export async function approveReview(
@@ -65,7 +77,7 @@ export async function approveReview(
     approvals: number;
   },
 ) {
-  const { get, branch, post } = api(c);
+  const { get, branch, post, tip } = api(c);
   ok(
     positiveId(c.pr) &&
       positiveId(c.bot) &&
@@ -92,7 +104,7 @@ export async function approveReview(
         head.sha === c.sha &&
         object(base.repo).id === c.id &&
         base.ref === main &&
-        base.sha === object(await get(`/commits/${encodeURIComponent(main)}`)).sha,
+        base.sha === (await tip(main)),
     );
     ok(positiveId(pr.changed_files) && pr.changed_files <= c.paths.length);
     return { sha: base.sha, count: pr.changed_files };
@@ -125,7 +137,7 @@ export async function approveReview(
 }
 
 export async function release(c: Context & { workflow: number; path: string }) {
-  const { get, branch, post } = api(c);
+  const { get, branch, post, tip } = api(c);
   ok(
     positiveId(c.workflow) &&
       /^\.github\/workflows\/[\w-]+\.ya?ml$/.test(c.path) &&
@@ -145,10 +157,7 @@ export async function release(c: Context & { workflow: number; path: string }) {
       );
       ok(list.length === 1 && list[0].status === "completed" && list[0].conclusion === "success");
     }
-    ok(
-      (await branch()) === main &&
-        object(await get(`/commits/${encodeURIComponent(main)}`)).sha === c.sha,
-    );
+    ok((await branch()) === main && (await tip(main)) === c.sha);
   };
   await verify();
   if (!c.enabled) return "eligible";
@@ -166,4 +175,51 @@ export async function release(c: Context & { workflow: number; path: string }) {
   await response.body?.cancel();
   ok(response.status === 204 || response.status === 200);
   return "dispatched";
+}
+
+export async function releaseEvidence(
+  input: unknown,
+  token: string,
+  request: typeof fetch = fetch,
+) {
+  const { repo, id, sha, workflow, path, run } = object(input);
+  ok(
+    typeof repo === "string" &&
+      positiveId(id) &&
+      typeof sha === "string" &&
+      positiveId(workflow) &&
+      positiveId(run) &&
+      typeof path === "string" &&
+      /^\.github\/workflows\/[\w-]+\.ya?ml$/.test(path),
+  );
+  const { get, branch, tip } = api({
+    repo,
+    id,
+    sha,
+    token,
+    request,
+    enabled: false,
+    checks: [],
+    write: async () => {
+      throw Error();
+    },
+  });
+  const name = await branch();
+  ok((await tip(`hexybot/release-${workflow}-${sha}`)) === sha);
+  const observed = object(await get(`/actions/runs/${run}`));
+  ok(
+    observed.id === run &&
+      object(observed.repository).id === id &&
+      observed.workflow_id === workflow &&
+      observed.path === path &&
+      observed.event === "workflow_dispatch" &&
+      observed.run_attempt === 1 &&
+      observed.head_branch === name &&
+      observed.head_sha === sha,
+  );
+  return observed.status !== "completed"
+    ? "pending"
+    : observed.conclusion === "success"
+      ? "success"
+      : "unsuccessful";
 }
