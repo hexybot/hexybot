@@ -58,16 +58,18 @@ test("empty snapshots skip billing and report omissions", async () => {
       },
     },
   });
-  assert.match(posted, /incomplete/i);
+  assert.match(posted, /review skipped/i);
+  assert.doesNotMatch(posted, /regression|reviewed 0|command-code|mock|\.env/i);
 });
 
-test("handle recommends closing an incompatible Node typings update without inference", async () => {
+test("handle explains an incompatible Node typings update without claiming a full review", async () => {
   const handle = { ...run, ctx: { ...ctx, handle: true } };
   let posted = "";
   const client = {
     ...api,
     nodeMajor: async () => 24,
     files: async () => [
+      ...raw,
       {
         path: "package.json",
         patch: '@@ -3 +3 @@\n-  "@types/node": "24.19.5",\n+  "@types/node": "26.6.12",',
@@ -85,7 +87,10 @@ test("handle recommends closing an incompatible Node typings update without infe
     engine: async () => assert.fail("deterministic check should not bill"),
   });
   await phase({ ...handle, step: "publish", report, api: client });
-  assert.match(posted, /Close or revise/);
+  assert.match(posted, /runtime check only/i);
+  assert.match(posted, /@hexybot review/);
+  assert.doesNotMatch(posted, /types-only|reviewed 2/i);
+  assert.match(posted, /didn’t review the rest/);
   assert.match(posted, /package\\\.json:3/);
 });
 
@@ -372,4 +377,69 @@ test("hosted quality routes retain Flash by default and support a five-call mixe
   });
   assert.match(posted, /Team extended/);
   assert.match(posted, /quality → extended/);
+});
+
+test("automatic council repeats never consume the ten visible slots", async () => {
+  const { summarize } = await import("../src/council.ts");
+  const { snapshot, digest } = await import("../src/core.ts");
+  const members = council(
+    catalog(config, { edge: { ...config, model: "second", secret: "HEXYBOT_MODEL_KEY_EDGE" } }),
+    ["default", "edge"],
+  );
+  const old = Array.from({ length: 10 }, (_, i) => ({
+    path: "file",
+    line: 1,
+    severity: "high",
+    title: `Previous ${i}`,
+    evidence: `Example ${i}`,
+    suggestion: "Fix it",
+  }));
+  const history = new Map(
+    old.map((f) => [
+      JSON.stringify([
+        f.path,
+        f.line,
+        digest([f.title, f.severity, f.evidence, f.suggestion, null]),
+      ]),
+      false,
+    ]),
+  );
+  const inline: import("../src/findings.ts").InlineComment[] = [];
+  const body = summarize(
+    snapshot(raw),
+    members,
+    [old, [{ ...old[0], title: "New issue", evidence: "New consequence" }]],
+    inline,
+    history,
+  );
+  assert.match(inline[0]?.body ?? "", /New issue/);
+  assert.match(body, /10 .*already open/);
+  assert.doesNotMatch(body, /Showing 10 of 11/);
+  const overflow = summarize(snapshot(raw), members, [old, [{ ...old[0], title: "Other issue" }]]);
+  assert.match(overflow, /Showing 10 of 11/);
+});
+
+test("trusted voice binds the Action phases and cannot be changed at publication", async () => {
+  const job = { ...run, style: "mentor" as const };
+  const packet = await phase({ ...job, step: "prepare", api });
+  const report = await phase({
+    ...job,
+    step: "reason",
+    packet,
+    engine: async (system) => {
+      assert.match(system, /patient mentor/);
+      return '{"findings":[]}';
+    },
+  });
+  const publisher = {
+    ...api,
+    publish: async (_ctx: unknown, _auth: unknown, body: string) => {
+      assert.match(body, /representative input/);
+      assert.ok(body.indexOf("I didn’t run tests") < body.indexOf("<details>"));
+    },
+  };
+  await assert.rejects(
+    phase({ ...job, style: "concise", step: "publish", report, api: publisher }),
+  );
+  await phase({ ...job, step: "publish", report, api: publisher });
 });

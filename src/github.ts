@@ -487,7 +487,7 @@ export class GitHub {
         return;
     }
     requireValue(sameAuthorization(await this.authorize(ctx), auth));
-    const markedBody = `${body}${ctx.since ? `\n\nLimited to PR files changed since ${ctx.since.slice(0, 12)}.` : ""}\n\n${marker}`;
+    const markedBody = `${ctx.since ? `Limited to PR files changed since ${ctx.since.slice(0, 12)}.\n\n` : ""}${body}\n\n${marker}`;
     requireValue(Buffer.byteLength(markedBody, "utf8") <= 65_536);
     const writer = this.app ? new Rest(await this.app.token(), this.request) : this.rest;
     try {

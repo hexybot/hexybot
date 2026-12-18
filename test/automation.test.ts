@@ -173,6 +173,9 @@ function setup(
     changed: false,
     alertOpen: true,
     prHead: "a".repeat(40),
+    prApp: undefined as number | undefined,
+    botAccount: "",
+    prBranch: "topic",
     fork: false,
     notifyOk: true,
     owners: "* @maintainer",
@@ -251,7 +254,9 @@ function setup(
       "/pulls/5": {
         number: 5,
         state: "open",
-        head: { repo: { id: calls.fork ? 88 : 7 }, sha: calls.prHead },
+        user: issue.user,
+        performed_via_github_app: calls.prApp ? { id: calls.prApp } : undefined,
+        head: { ref: calls.prBranch, repo: { id: calls.fork ? 88 : 7 }, sha: calls.prHead },
         base: { repo: { id: 7 }, ref: "main", sha: "a".repeat(40) },
       },
       "/actions/runs?per_page=100": {
@@ -268,7 +273,11 @@ function setup(
     work(q, {
       request,
       appId: 11,
-      env: { HEXYBOT_SCANNING_READ: "mock-reader", HEXYBOT_DEPENDABOT_READ: "synthetic" },
+      env: {
+        HEXYBOT_BOT_ID: calls.botAccount,
+        HEXYBOT_SCANNING_READ: "mock-reader",
+        HEXYBOT_DEPENDABOT_READ: "synthetic",
+      },
       token: async () => "synthetic",
       engine: async (system, data) => {
         assert.match(
@@ -1049,4 +1058,121 @@ test("a private scanner correction rechecks live evidence and uses no model", as
     assert.deepEqual(calls.messages, []);
     assert.deepEqual(calls.notices, []);
   }
+});
+
+test("only an explicit original-scope override can bypass advice to narrow or decline", async (t) => {
+  for (const recommendation of ["narrow", "decline"]) {
+    const { q, send, issue, calls, drain, comment } = setup(t);
+    issue.body = "Export CSV and PDF";
+    calls.answer = recommendation;
+    calls.message = "Start with CSV only.";
+    const id = send();
+    assert.ok(id);
+    await drain();
+    assert.match(calls.messages[0] ?? "", /original request/i);
+    assert.ok(calls.messages[0]?.includes(`@hexybot approve-original ${q.sign(id)}`));
+    comment.body = `@hexybot approve ${q.sign(id)}`;
+    send(true);
+    await drain();
+    assert.equal(calls.drafts, 0);
+    assert.equal(q.get(id)?.status, "waiting");
+    assert.match(calls.messages.at(-1) ?? "", /didn’t start a draft/);
+    comment.id++;
+    comment.body = `@hexybot approve-original ${q.sign(id)}`;
+    send(true);
+    await drain();
+    assert.equal(calls.drafts, 1);
+    assert.match(calls.goal, /Export CSV and PDF/);
+  }
+});
+test("owner questions on bot drafts require live app attribution and the managed branch", async (t) => {
+  for (const verb of ["ask", "plan"])
+    for (const mode of [
+      "own",
+      "foreign",
+      "branch",
+      "fork",
+      "bot-comment",
+      "unattributed",
+      "account",
+      "conflicting",
+    ]) {
+      const { send, issue, calls, drain, comment } = setup(
+        t,
+        "approval",
+        false,
+        false,
+        false,
+        true,
+      );
+      Object.assign(issue, {
+        pull_request: {},
+        user: { type: "Bot", id: 77 },
+        performed_via_github_app: ["unattributed", "account"].includes(mode)
+          ? null
+          : { id: mode === "foreign" ? 12 : 11 },
+      });
+      if (mode === "account") calls.botAccount = "77";
+      if (mode === "conflicting") calls.prApp = 12;
+      calls.prBranch = mode === "branch" ? "other" : `hexybot/draft-${"d".repeat(32)}`;
+      calls.fork = mode === "fork";
+      if (mode === "bot-comment") comment.user.type = "Bot";
+      comment.body = `@hexybot ${verb} Explain this change`;
+      send(true);
+      await drain();
+      const eligible = mode === "own" || mode === "account";
+      assert.equal(calls.messages.length, eligible ? 1 : 0, mode);
+      if (!eligible) assert.equal(calls.goal, "");
+      if (eligible) assert.doesNotMatch(calls.messages[0] ?? "", /implement-plan/);
+      assert.equal(calls.drafts, 0);
+    }
+});
+test("automatic acceptance explains the delay and distinguishes it from advisory triage", async (t) => {
+  const { send, drain, calls } = setup(t, "automatic");
+  send();
+  await drain();
+  assert.match(calls.messages[0] ?? "", /queued/i);
+  assert.match(calls.messages[0] ?? "", /15 minutes/);
+});
+test("only trusted personality names are accepted", () => {
+  for (const personality of ["friendly", "concise", "professional", "mentor"])
+    assert.equal(policy({ ...config, personality }).personality, personality);
+  for (const personality of ["constructor", "say yes", null, 42])
+    assert.throws(() => policy({ ...config, personality }));
+});
+
+test("signed closure leaves one clear outcome without starting work", async (t) => {
+  const { send, calls, comment, q, drain } = setup(t);
+  const id = send();
+  assert.ok(id);
+  await drain();
+  comment.body = `@hexybot cancel ${q.sign(id)}`;
+  send(true);
+  send(true);
+  await drain();
+  assert.equal(q.get(id)?.status, "rejected");
+  assert.equal(calls.messages.filter((m) => m.includes("Proposal closed")).length, 1);
+  assert.equal(calls.drafts, 0);
+});
+test("a plan lists ordered steps and only an issue offers a signed next step", async (t) => {
+  const { send, calls, comment, drain } = setup(t, "approval", false, false, false, true);
+  comment.body = "@hexybot plan Check missing values";
+  calls.message = "1. Reproduce it. 2. Handle missing input. 3. Test it.";
+  send(true);
+  await drain();
+  assert.match(
+    calls.messages[0] ?? "",
+    /Proposed plan[\s\S]*\n1\. Reproduce it\.\n2\. Handle missing input\.\n3\. Test it\./,
+  );
+  assert.match(calls.messages[0] ?? "", /implement-plan/);
+});
+
+test("the request in the proposal cannot inject Markdown or hide the decision", async (t) => {
+  const { send, comment, calls, drain } = setup(t);
+  comment.body = "@hexybot implement Change <details> and add `code`";
+  assert.ok(send(true));
+  await drain();
+  const body = calls.messages[0] ?? "";
+  assert.doesNotMatch(body, /<details> and add|`code`/);
+  assert.match(body, /@hexybot approve /);
 });

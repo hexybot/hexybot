@@ -65,7 +65,9 @@ docker run --name hexybot --restart unless-stopped \
 Start on a regular open issue. Post one command as the entire comment from a configured human owner with current write access. The gateway re-reads the comment and issue from GitHub. Requests on pull requests and bot-authored issues are ignored.
 
 - `@hexybot triage`, `@hexybot fix` and `@hexybot implement` start with a recommendation. In `triage` mode there are no code writes. Set `publicIntake` to true to process opened, edited or reopened issues without an owner command. This sends eligible issue titles and descriptions to your configured provider and posts responses on the issue. Review the disclosure risk first. Pattern checks cannot identify every secret.
-- HexyBot can accept, narrow, decline or ask for clarification. Copy the entire signed reference from the reply. Send `@hexybot answer REF additional details` to resume a clarification. An owner can use `@hexybot approve REF` to proceed in a write-enabled mode, including overriding a recommendation to decline. `@hexybot reject REF` or `@hexybot cancel REF` closes a pending decision. Use the admin command to cancel a queued or running job.
+- Choose an optional installation [personality](communication.md). Copy the full signed `REF` from each reply. Use `@hexybot answer REF additional details` to answer a clarification.
+- In a write-enabled mode, `@hexybot approve REF` starts a draft only for an accepted request. When HexyBot recommends narrowing or declining, edit the issue to the intended scope and request `@hexybot triage` again. To intentionally override that advice and authorize the full original request, use `@hexybot approve-original REF`. The model’s alternative never becomes approved scope.
+- `@hexybot reject REF` or `@hexybot cancel REF` closes the pending proposal and leaves the issue open. Use the admin command to cancel a queued or running job.
 - `@hexybot ci` attaches failed run metadata and requires Actions read. `@hexybot dependencies` attaches blocked Dependabot PR metadata and requires pull requests read. Include the failure and reproduction in the issue. Neither command downloads logs. Partial, empty or changed evidence blocks the draft.
 - `@hexybot upstream-port` reads a small public upstream patch without sending downstream credentials. Set `upstream` to an object with `repo` and immutable 40-character `base` and `head` commit SHAs from the upstream repository. Specify the behavior to preserve in the downstream issue. The model receives the upstream diff and selected downstream files. HexyBot never merges upstream branches. Review licensing and attribution first.
 
@@ -488,6 +490,12 @@ an open same-repository PR targeting the default branch. Configure
 files at the PR head and keeps the last three exchanges for that owner,
 PR version and head. It checks both revisions again before posting. Forks,
 inline replies and implementation commands on PRs are excluded.
+
+On a bot-authored PR, the live issue and PR must identify the same bot on
+a managed `hexybot/draft-` branch with a 32-character hexadecimal ID. The
+App must match this installation’s App ID. When GitHub omits App attribution,
+set `HEXYBOT_BOT_ID` to the trusted numeric bot account ID for that App.
+Only a human owner with live permission can ask. Bot comments are ignored.
 
 ### Operator controls and estimates
 

@@ -80,7 +80,7 @@ test("scheduled checks reuse a single comment, ask after a day and never release
   data.linked = false;
   await run();
   await run();
-  assert.match(String(data.comments[0]?.body), /verify the fix/);
+  assert.match(String(data.comments[0]?.body), /still need a draft/);
   issue.labels.push({ name: "hexybot:stop" });
   data.linked = true;
   await run();
@@ -131,4 +131,32 @@ test("only a configured owner can release the watch label", async () => {
   id = 7;
   await check();
   assert.equal(marked, 1);
+});
+
+test("ownership still detects new draft titles from matching local branch receipts", async () => {
+  const { scanWork } = await import("../src/github/work.ts");
+  const key = "d".repeat(32),
+    marker = `HexyBot draft for #42 (${key})`;
+  for (const mode of ["current", "legacy", "other"]) {
+    const pull = {
+      number: 7,
+      state: "open",
+      base: { ref: "main" },
+      head: { ref: `hexybot/draft-${key}`, repo: { id: 10 }, sha: head },
+      title: mode === "legacy" ? marker : "Add CSV support",
+      body: mode === "current" ? `## Details\n\n\`${marker}\`\n\n</details>` : "",
+    };
+    const result = await scanWork({
+      get: async (path) => (path.startsWith("/pulls") ? [pull] : []),
+      read: async () => assert.fail(),
+      repoId: 10,
+      target: { branch: "main", head },
+      own: "unrelated",
+      match: /issue-42/,
+      paths: [],
+      previous: [],
+      issueNumber: 42,
+    });
+    assert.deepEqual(result.pulls, mode === "other" ? [] : [7]);
+  }
 });

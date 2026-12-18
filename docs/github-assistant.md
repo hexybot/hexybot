@@ -4,16 +4,16 @@
 
 Choose the actions maintainers can request in each repository. Start with an advisory review. [Enroll the repository](review.md#repository-enrollment) and [choose which PRs qualify](authority.md). Each organization supplies its own credentials, permissions, billing and runner policies. Use separate App installations and secrets.
 
-| Situation                                           | What HexyBot can do today                                                                                      | Default authority                                                          |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Review an open PR                                   | Apply scoped analysis to changed lines. Use a named provider profile for an explicit second pass.              | Advisory comment requested by a maintainer                                 |
-| Handle a PR                                         | Run the review workflow and check Node typings against the base branch runtime when applicable.                | Advisory comment. A runtime mismatch recommends closing or revising the PR |
-| Handle a feature request or bug                     | Triage an issue, challenge weak evidence or ask a focused question.                                            | Maintainer request with issue triage enabled                               |
-| Update a dependency                                 | Create PRs through GitHub Dependabot. The repository policy can squash an eligible, green, exact patch update. | Report only unless explicitly enabled                                      |
-| Inspect failed CI, dependencies or upstream changes | Run the read-only CLI reports. A configured gateway can attach their evidence to a draft task.                 | Read-only report by default                                                |
-| Plan and implement                                  | A GitHub Actions dispatch or the gateway can verify both trees and open a draft.                               | Scoped paths and tests, with owner approval by default                     |
-| Assist a release or deployment                      | [Dispatch a protected release workflow](governance.md#release-handoff) and check the receipt.                  | Deployment disabled                                                        |
-| Review with another agent                           | Use local Codex through Pi or a pinned ACP review agent.                                                       | Advisory review                                                            |
+| Situation                                           | What HexyBot can do today                                                                                      | Default authority                                          |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Review an open PR                                   | Apply scoped analysis to changed lines. Use a named provider profile for an explicit second pass.              | Advisory comment requested by a maintainer                 |
+| Handle a PR                                         | Run the review workflow and check Node typings against the base branch runtime when applicable.                | Advisory comment. A mismatch produces a runtime check only |
+| Handle a feature request or bug                     | Triage an issue, challenge weak evidence or ask a focused question.                                            | Maintainer request with issue triage enabled               |
+| Update a dependency                                 | Create PRs through GitHub Dependabot. The repository policy can squash an eligible, green, exact patch update. | Report only unless explicitly enabled                      |
+| Inspect failed CI, dependencies or upstream changes | Run the read-only CLI reports. A configured gateway can attach their evidence to a draft task.                 | Read-only report by default                                |
+| Plan and implement                                  | A GitHub Actions dispatch or the gateway can verify both trees and open a draft.                               | Scoped paths and tests, with owner approval by default     |
+| Assist a release or deployment                      | [Dispatch a protected release workflow](governance.md#release-handoff) and check the receipt.                  | Deployment disabled                                        |
+| Review with another agent                           | Use local Codex through Pi or a pinned ACP review agent.                                                       | Advisory review                                            |
 
 ## How HexyBot sounds
 
@@ -29,10 +29,9 @@ she can tell from the evidence and helps you decide what to do next.
   needs checking. “The handler retries once. I can’t see the client timeout
   here, so I’d check that setting next.”
 
-These are examples. Models can vary their wording. The shared default and
-task-specific guidance live in [personality.ts](../src/personality.ts).
-Changing them requires a rebuild. Issue text and PR comments cannot configure
-the default. Review criteria, permissions and approval rules stay separate.
+Choose [Friendly, Concise, Professional or Mentor](communication.md) for your repository.
+The default is Friendly. A preset guides the prose. Review criteria, permissions
+and approval rules stay separate.
 
 ## Agent pilot status
 

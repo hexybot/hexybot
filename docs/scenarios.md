@@ -42,9 +42,9 @@ disable unattended repairs and direct manual publication. The default of one
 allows a preapproved repair to proceed without another human. Disable that
 exception with `HEXYBOT_AUTO_BUGS=false`.
 
-On hosted issue approvals and triage, 👀 means work started, 👍 means the
-requested operation completed and 😕 means the operation stopped. A thumbs-up
-does not approve a merge. Set `HEXYBOT_REACTIONS=false` for silent operation.
+On hosted issue approvals and triage, 👀 means work started. HexyBot removes
+her own temporary reaction when the operation ends. Read the reply or run
+summary for the outcome. Set `HEXYBOT_REACTIONS=false` for silent operation.
 Reactions are best effort. Runner cancellation can leave a stale reaction.
 
 ## Follow another reviewer

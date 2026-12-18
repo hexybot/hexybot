@@ -2,7 +2,9 @@ import { type CallerHint, digest, type RawFile, type Snapshot, snapshot } from "
 import { collect, summarize } from "./council.ts";
 import { type Finding, type InlineComment, renderComment, validateFindings } from "./findings.ts";
 import type { Authorization, Context, GitHub } from "./github.ts";
+import type { Personality } from "./personality.ts";
 import { type Adaptive, choose } from "./planner.ts";
+import { details } from "./presentation.ts";
 import type { Profile } from "./profiles.ts";
 import { type Engine, type Route, review } from "./review.ts";
 import { teamEngine } from "./teams.ts";
@@ -35,10 +37,11 @@ function compatibility(input: Snapshot, node: unknown): Finding | undefined {
     severity: "high",
     title: "Node typings exceed the pinned runtime",
     evidence: `The base pins Node ${node}. The proposed Node ${update.major} typings can allow APIs unavailable in that runtime.`,
-    suggestion: `Close or revise this types-only PR. Keep @types/node on major ${node} until the runtime migration is verified.`,
+    suggestion: `Keep @types/node on major ${node} until the runtime migration is verified.`,
   };
 }
 type Action = {
+  style?: Personality;
   id: string;
   ctx: Context;
   config: Route;
@@ -77,11 +80,12 @@ function decode(value: string) {
 }
 
 export async function phase(task: Action): Promise<string> {
-  const { ctx, id, config } = task;
+  const { ctx, id, config, style } = task;
   const run = digest({
     repo: ctx.repo,
     id,
     actor: ctx.actor,
+    style,
     config,
     members: task.members,
     team: task.team,
@@ -108,7 +112,10 @@ export async function phase(task: Action): Promise<string> {
     if (incompatible) return encode({ hash, findings: [incompatible] });
     if (task.router && !input.files.length) return encode({ hash, findings: [] });
     if (!task.members && !task.router)
-      return encode({ hash, findings: input.files.length ? await review(input, task.engine) : [] });
+      return encode({
+        hash,
+        findings: input.files.length ? await review(input, task.engine, style) : [],
+      });
     const { worker, available } = task;
     if (!worker) throw new Error("Missing worker.");
     const selected = task.router
@@ -128,12 +135,12 @@ export async function phase(task: Action): Promise<string> {
     const scenario = selected?.name;
     const kind = selected?.mode ?? (task.team ? "team" : "council");
     if (kind === "council")
-      return encode({ hash, scenario, votes: await collect(input, members, worker) });
+      return encode({ hash, scenario, votes: await collect(input, members, worker, style) });
     return encode({
       hash,
       scenario,
       findings: input.files.length
-        ? await review(input, kind === "team" ? teamEngine(members, worker) : worker(first))
+        ? await review(input, kind === "team" ? teamEngine(members, worker) : worker(first), style)
         : [],
     });
   }
@@ -167,21 +174,23 @@ export async function phase(task: Action): Promise<string> {
   const selected = routed ? task.router?.plans.find((p) => p.name === report.scenario) : undefined;
   if (routed ? !selected : report.scenario !== undefined) throw new Error("Invalid review route.");
   const members = selected?.members ?? task.members;
+  const commit = `Commit ${auth.head.slice(0, 12)}`;
   const attribution = selected ? ` · ${task.router?.mode} → ${selected.name}` : "";
   if (members && !expected && (selected ? selected.mode === "council" : !task.team)) {
-    const body = summarize(input, members, report.votes, inline, history);
-    await task.api.publish(
-      ctx,
-      auth,
-      `${body}\n\nCommit ${auth.head.slice(0, 12)}${attribution}`,
-      inline,
-    );
+    const body = summarize(input, members, report.votes, inline, history, {
+      style,
+      trace: commit + attribution,
+    });
+    await task.api.publish(ctx, auth, input.files.length ? body : `${body}\n\n${commit}`, inline);
     return "published";
   }
   const findings = validateFindings({ findings: report.findings }, input);
   if (expected && digest(findings) !== digest([expected]))
     throw new Error("Invalid runtime compatibility report.");
-  const body = renderComment(input, findings, undefined, inline, history);
+  const body = renderComment(input, findings, undefined, inline, history, {
+    style,
+    runtimeOnly: !!expected,
+  });
   const team = selected?.mode === "team" ? selected.name : task.team;
   const lead = selected?.members[0] ?? config;
   const by = expected
@@ -192,7 +201,10 @@ export async function phase(task: Action): Promise<string> {
   await task.api.publish(
     ctx,
     auth,
-    `${body}\n\nCommit ${auth.head.slice(0, 12)} · ${by}${attribution}`,
+    [
+      body,
+      input.files.length ? details("Review details", `${commit} · ${by}${attribution}`) : commit,
+    ].join("\n\n"),
     inline,
   );
   return "published";

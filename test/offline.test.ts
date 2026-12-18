@@ -41,6 +41,7 @@ test("self-review reads committed changes, hides source and credentials and pins
   );
   assert.match(summary, /Condition assigns a value/);
   assert.match(summary, /a.ts:1/);
+  assert.match(summary, /1 file reviewed.*1 added line .*1 finding\b/);
   assert.doesNotMatch(summary, /count|staged|private|\.env/);
   assert.equal(await offline(cwd, "push", { before: base }, head), summary);
   assert.equal(await offline(cwd, "workflow_dispatch", {}, head), summary);

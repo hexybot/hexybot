@@ -116,6 +116,7 @@
   },
   "required": ["repo", "repoId", "installation", "owners", "mode", "enabled", "maxCalls"],
   "properties": {
+    "personality": { "enum": ["friendly", "concise", "professional", "mentor"] },
     "repo": {
       "$ref": "#/$defs/repo"
     },

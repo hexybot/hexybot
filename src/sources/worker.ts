@@ -53,6 +53,11 @@ type Options = {
   now?: () => number;
   scheduled?: boolean;
 };
+export function handoffText(url: string, verified: boolean) {
+  return verified
+    ? `Required checks passed. Ready for QA. ${url}`
+    : `The draft passed its configured check. Please confirm required CI before QA. ${url}`;
+}
 export async function reconcile(
   c: Policy,
   db: DatabaseSync,
@@ -330,13 +335,7 @@ export async function reconcile(
             await eligible();
             await ownership();
           });
-        } else
-          await feed.report(
-            issue,
-            verified
-              ? `Required checks passed. Ready for QA: ${url}`
-              : `Verified draft ready for QA: ${url}`,
-          );
+        } else await feed.report(issue, handoffText(url, verified));
         db.prepare("UPDATE published_trees SET reported=1 WHERE key=?").run(key);
       } catch {
         db.prepare("UPDATE deliveries SET until_ms=? WHERE key=?").run(

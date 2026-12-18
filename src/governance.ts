@@ -128,7 +128,7 @@ export async function approveReview(
   const response = await post(`${path}/reviews`, {
     commit_id: c.sha,
     event: "APPROVE",
-    body: "HexyBot verified the configured documentation scope, independent review and checks.",
+    body: "Approved under the documentation policy. I verified the allowed files, required reviews and checks for this revision.",
   });
   ok(response.status === 200);
   const review = object(await response.json());

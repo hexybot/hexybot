@@ -65,3 +65,21 @@ test("a trusted reproducer can replace a known bad blob but never an empty probe
   );
   assert.throws(() => confirmedBug(bug, { signature, path, goal, probe: [] }, rule.blob));
 });
+
+test("staging commands in a bug reproduction do not ask for a feature description", () => {
+  const body = bug.body.replace("Run minutes", "Run git add . then run minutes");
+  assert.deepEqual(intake({ ...bug, body }), intake(bug));
+  assert.equal(intake({ ...bug, body: `${body} Please add CSV export.` }).label, "enhancement");
+  assert.equal(
+    confirmedBug({ ...bug, body: `${body} Add a new option` }, rule, rule.blob),
+    undefined,
+  );
+});
+
+test("intake asks for just the first missing detail", async () => {
+  const { intakeQuestion } = await import("../src/intake.ts");
+  const question = intakeQuestion({ ...bug, body: bug.body.split("### Expected")[0] ?? "" });
+  assert.match(question ?? "", /expect/i);
+  assert.doesNotMatch(question ?? "", /reproduc/i);
+  assert.equal(intakeQuestion(bug), undefined);
+});

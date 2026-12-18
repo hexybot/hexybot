@@ -11,6 +11,7 @@ import { mintAppToken, revokeAppToken } from "../src/github/app.ts";
 import { OwnershipHold } from "../src/github/ownership.ts";
 import { acknowledge } from "../src/github/reactions.ts";
 import { hostedDraft } from "../src/hosted-draft.ts";
+import { details } from "../src/presentation.ts";
 import { chat, route } from "../src/review.ts";
 import { setup, teamEngine } from "../src/teams.ts";
 
@@ -61,8 +62,8 @@ async function main() {
   let recovery: Recovery | undefined;
   let token: string | undefined;
   let feedback: string | undefined;
-  let finish: ((ok: boolean) => Promise<void>) | undefined;
-  let success = false;
+  let finish: (() => Promise<void>) | undefined;
+
   const quorum = Number(process.env.HEXYBOT_APPROVALS || 1);
   try {
     const result = await hostedDraft({
@@ -152,13 +153,37 @@ async function main() {
         return token;
       },
     });
-    success = Boolean(result.url);
+
+    const next = result.url
+      ? `[Review the draft](${result.url}). The configured checks passed. Please confirm required CI before merging.`
+      : quorum > 1
+        ? `${quorum} distinct owners must each comment \`@hexybot approve ${result.approval}\` on the issue.`
+        : `After reviewing the request and file scope, copy this approval digest into a second dispatch.\n\n\`${result.approval}\``;
+    const list = (paths?: string[]) => paths?.map((p) => `\`${p}\``).join(", ") || "none";
     appendFileSync(
       required("GITHUB_STEP_SUMMARY"),
-      `## HexyBot draft\n${team ? `Team ${team.name} · ${team.members.map((m) => `${m.profile} (${m.provider}/${m.model})`).join(", ")} · up to ${team.calls} calls` : ""}\n\n${typeof result.issue === "number" ? "Issue #" : ""}${result.issue} · base \`${result.base}\`\n\nProvider \`${result.provider} / ${result.model}\`\n\nEditable files: ${result.paths.map((path) => `\`${path}\``).join(", ")}\n\nRead-only context: ${result.contextPaths?.join(", ") ?? "none"} · Allowed removals: ${result.deletePaths?.join(", ") ?? "none"}\n\n${result.url ? `[Verified draft](${result.url})` : quorum > 1 ? `Require ${quorum} distinct owners. Each must comment \`@hexybot approve ${result.approval}\` on this issue.` : `Approval digest \`${result.approval}\`\n\nCopy the digest into a second dispatch after reviewing the issue and policy.`}\n`,
+      `${[
+        `## ${result.url ? "Draft ready for review" : "Draft awaiting approval"} · ${typeof result.issue === "number" ? "Issue #" : ""}${result.issue}`,
+        `**Editable files** · ${list(result.paths)}`,
+        ...(result.createPaths?.length
+          ? [`**Allowed creations** · ${list(result.createPaths)}`]
+          : []),
+        ...(result.deletePaths?.length
+          ? [`**Allowed removals** · ${list(result.deletePaths)}`]
+          : []),
+        next,
+        details(
+          "Draft details",
+          `Base \`${result.base}\``,
+          `Read-only context · ${list(result.contextPaths)}`,
+          team
+            ? `Team ${team.name} · ${team.members.map((m) => `${m.profile} (${m.provider}/${m.model})`).join(", ")} · up to ${team.calls} calls`
+            : `Provider \`${result.provider} / ${result.model}\``,
+        ),
+      ].join("\n\n")}\n`,
     );
   } finally {
-    await finish?.(success);
+    await finish?.();
     if (feedback)
       await revokeAppToken(feedback).catch(() =>
         console.warn("Feedback token revocation unconfirmed."),
@@ -185,7 +210,7 @@ try {
       : undefined;
   if (location) console.error(location.slice(0, 4).join(" "));
   console.error(
-    "Hosted draft stopped. Check the approver, default branch, issue revision, safety policy, model, verifier and App permissions.",
+    "I couldn’t confirm draft publication. Check for an existing draft first, then verify the approval, current base and configured checks before retrying.",
   );
   process.exitCode = 1;
 }

@@ -232,6 +232,7 @@ export async function hostedDraft(input: Request) {
     issue: label,
     paths: config.paths,
     ...(config.deletePaths ? { deletePaths: config.deletePaths } : {}),
+    ...(config.createPaths?.length ? { createPaths: config.createPaths } : {}),
     ...(contextPaths ? { contextPaths } : {}),
     provider: input.team?.members[0]?.provider ?? config.routes.draft.provider,
     model: input.team?.members[0]?.model ?? config.routes.draft.model,
@@ -271,6 +272,13 @@ export async function hostedDraft(input: Request) {
     repo,
     base: approved.base,
     issueNumber: !input.repair && typeof input.issue === "number" ? input.issue : undefined,
+    issueTitle:
+      !input.repair &&
+      typeof input.issue === "number" &&
+      approved.raw &&
+      typeof approved.raw.title === "string"
+        ? approved.raw.title
+        : undefined,
     taskId,
     recordCommit: ownership.receipt,
     goal: approved.goal,

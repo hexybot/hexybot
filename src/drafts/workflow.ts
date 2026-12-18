@@ -6,6 +6,7 @@ import { hasNext, object, requireValue, sameName } from "../github/rest.ts";
 import type { Engine } from "../review.ts";
 import { checkTransientStatus } from "../transient.ts";
 import { inspectContext, selectContext } from "./context.ts";
+import { draftText } from "./presentation.ts";
 import { BuildFailure, RegressionObserved, type Verify } from "./sandbox.ts";
 import { isLock, type Solver, solve } from "./solver.ts";
 import {
@@ -40,6 +41,7 @@ export type Options = {
   base: string;
   taskId: string;
   issueNumber?: number;
+  issueTitle?: string;
   parent?: { branch: string; pr: number; update?: boolean; takeover?: () => Promise<void> };
   regression?: string[];
   goal: string;
@@ -468,7 +470,7 @@ function pullUrl(
   target: string,
   commit: string,
   marker: string,
-  body: string,
+  copy: ReturnType<typeof draftText>,
 ) {
   const pull = object(raw);
   const head = object(pull.head);
@@ -479,7 +481,7 @@ function pullUrl(
   requireValue(
     base.ref === target &&
       sameName(object(base.repo).full_name, repo) &&
-      (pull.body === body || pull.body === marker),
+      (pull.body === copy.body || pull.body === copy.legacy || pull.body === marker),
   );
   requireValue(
     typeof pull.number === "number" && Number.isSafeInteger(pull.number) && pull.number > 0,
@@ -498,7 +500,7 @@ async function publishPull(
   marker: string,
   base: string,
   primary: string,
-  body: string,
+  copy: ReturnType<typeof draftText>,
 ) {
   const [owner] = repo.split("/");
   const query = new URLSearchParams({ state: "all", head: `${owner}:${branch}`, per_page: "2" });
@@ -513,13 +515,13 @@ async function publishPull(
     requireValue((await readRef(api, branch)) === commit);
     pull = await api(
       "/pulls",
-      { title: marker, body, head: branch, base: target, draft: true },
+      { title: copy.title, body: copy.body, head: branch, base: target, draft: true },
       422,
     );
     if (pull !== undefined) requireValue(object(pull).draft === true);
     else pull = await find();
   }
-  return pullUrl(pull, repo, branch, target, commit, marker, body);
+  return pullUrl(pull, repo, branch, target, commit, marker, copy);
 }
 
 export async function runDraft(
@@ -884,19 +886,26 @@ export async function prepareDraft(input: Options, verify: Verify) {
       }
     }
     requireValue((await readRef(api, branch)) === commit);
-    const summary = [
-      ...patch.edits.map(
-        (file) => `- ${baseline.has(file.path) ? "Updated" : "Created"} \`${file.path}\``,
-      ),
-      ...patch.deleted.map((file) => `- Removed \`${file.path}\``),
-    ]
-      .sort()
-      .join("\n");
-    const before = options.repairBaseline
-      ? "Baseline reproduced the approved regression."
-      : "Baseline passed.";
-    const body = `${marker}\n\nVerified tree \`${tree}\` against \`${base}\`.\n\n${summary}\n\n${before} Candidate passed the configured check.${options.regression ? " Regression probe passed." : ""}\n\nReview the diff and required CI before merging.`;
-    const url = await publishPull(api, repo, branch, target, commit, marker, base, primary, body);
+    const copy = draftText({
+      base,
+      tree,
+      marker,
+      issueNumber: options.issueNumber,
+      issueTitle: options.issueTitle,
+      parent: options.parent?.pr,
+      changes: [
+        ...patch.edits.map(({ path }) => ({
+          path,
+          verb: baseline.has(path) ? ("Updated" as const) : ("Created" as const),
+        })),
+        ...patch.deleted.map(({ path }) => ({ path, verb: "Removed" as const })),
+      ],
+      checks: options.additionalChecks.length + 1,
+      sparse: !!options.buildPaths,
+      repair: options.repairBaseline,
+      probe: !!options.regression,
+    });
+    const url = await publishPull(api, repo, branch, target, commit, marker, base, primary, copy);
     return { url, tree };
   };
   return { tree, files: candidate as ReadonlyMap<string, File>, publish };

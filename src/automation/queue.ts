@@ -403,6 +403,7 @@ export class Queue {
     ref: string,
     decision: "approve" | "reject" | "answer",
     extra: Record<string, unknown>,
+    closure?: Record<string, unknown>,
   ) {
     this.tx(() => {
       this.guard(job);
@@ -412,7 +413,10 @@ export class Queue {
       this.db
         .prepare("UPDATE work SET status=? WHERE tenant=? AND id=?")
         .run(decision === "reject" ? "rejected" : "done", this.p.tenant, id);
-      if (decision === "reject") this.alert(id, proposal.payload.number, "rejected");
+      if (decision === "reject") {
+        this.alert(id, proposal.payload.number, "rejected");
+        if (closure) this.insert("comment", closure, job.id);
+      }
       if (decision !== "reject")
         this.insert(
           decision === "approve" ? "draft" : "triage",

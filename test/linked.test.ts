@@ -334,6 +334,7 @@ test("It's a Plan delivers only mapped feedback and retries independently", asyn
         const body = JSON.parse(String(init?.body));
         assert.equal(new Headers(init?.headers).get("authorization"), "Bearer fake");
         assert.equal(body.ticket, "QA-1");
+        assert.match(body.text, /Waiting for an owner.*#5/);
         deliveries.push(body.delivery);
         return new Response(null, { status: deliveries.length === 1 ? 503 : 204 });
       },

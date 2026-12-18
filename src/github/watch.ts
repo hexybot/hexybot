@@ -50,10 +50,10 @@ export async function watch(
       if (previous?.[1] === status.fingerprint && previous[2] === state) continue;
       const message =
         state === "released"
-          ? "I no longer see active work. Please verify the fix and decide whether anything remains."
+          ? "I no longer see active work. Do you still need a draft? I’ll stay paused until an owner takes over."
           : state === "ask"
             ? "I haven't seen the ownership or branch head change for a day. Is anyone still working on this?"
-            : "I paused drafting because I found other work on this issue. I'll check again.";
+            : "I found other work on this issue, so I’ve paused drafting to avoid duplicating it.";
       const body = `<!-- hexybot-watch-v1 ${status.fingerprint} ${state} -->\n${message}\n\nKeep \`hexybot:watch\` to stay paused. Remove it after handoff or add \`hexybot:stop\` to stop tracking.`;
       const fresh = object(await api.get(`/issues/${number}`));
       if (

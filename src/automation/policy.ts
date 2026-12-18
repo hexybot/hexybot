@@ -1,5 +1,6 @@
 import { digest, riskyText, unsafeChar } from "../core.ts";
 import { object, requireValue as ok, positiveId } from "../github/rest.ts";
+import { readPersonality } from "../personality.ts";
 import { select } from "../profiles.ts";
 import { routingPolicy } from "./capacity.ts";
 import { codeFix } from "./code-fix.ts";
@@ -35,6 +36,7 @@ export function policy(input: unknown) {
     "installation",
     "owners",
     "mode",
+    "personality",
     "maxCalls",
     "enabled",
     "profiles",
@@ -231,6 +233,7 @@ export function policy(input: unknown) {
     repoId,
     installation,
     owners: owners as number[],
+    ...(c.personality === undefined ? {} : { personality: readPersonality(c.personality) }),
     mode,
     maxCalls,
     enabled,

@@ -8,6 +8,7 @@ import { GitHub } from "./github.ts";
 import { hostedTriage } from "./hosted.ts";
 import { guided } from "./learning.ts";
 import { offline } from "./offline.ts";
+import { readPersonality } from "./personality.ts";
 import { phase } from "./phases.ts";
 import { reviewName } from "./profiles.ts";
 import { chat, route } from "./review.ts";
@@ -49,6 +50,7 @@ async function main() {
     console.log(summary);
     return;
   }
+  const style = readPersonality(process.env.HEXYBOT_PERSONALITY || undefined);
   const automatic = required("GITHUB_EVENT_NAME") === "pull_request_target";
   if (
     (automatic
@@ -72,10 +74,11 @@ async function main() {
       );
       return { token: appToken };
     };
-    let finish: ((ok: boolean) => Promise<void>) | undefined;
-    let success = false;
+    let finish: (() => Promise<void>) | undefined;
+
     try {
       await hostedTriage({
+        style,
         actor: required("GITHUB_ACTOR"),
         repo: required("GITHUB_REPOSITORY"),
         repoId: Number(required("GITHUB_REPOSITORY_ID")),
@@ -97,9 +100,8 @@ async function main() {
         },
         write,
       });
-      success = true;
     } finally {
-      await finish?.(success);
+      await finish?.();
       if (appToken)
         await revokeAppToken(appToken).catch(() =>
           console.warn("App token revocation could not be confirmed."),
@@ -161,6 +163,7 @@ async function main() {
   };
 
   const run = {
+    style,
     ctx,
     config,
     members: plan.mode === "adaptive" ? undefined : members,
@@ -236,7 +239,11 @@ try {
 } catch (error) {
   if (error instanceof GitHubStatusError) console.error(`::error::${error.message}`);
   console.error(
-    "::error::HexyBot could not complete the review. Check command authorization, run attempt, PR revision, profile, provider credentials and response format. No approval was issued.",
+    process.env.INPUT_PHASE === "triage"
+      ? "::error::I couldn’t confirm issue triage. Check the issue and command permissions, then look for an existing reply before retrying."
+      : process.env.INPUT_PHASE === "offline"
+        ? "::error::I couldn’t compare these revisions. Check the checkout and commit history."
+        : "::error::I couldn’t complete this review. Check permissions, the current PR revision and model settings. Look for a posted review before retrying. No approval was issued.",
   );
   process.exitCode = 1;
 }

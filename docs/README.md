@@ -24,6 +24,8 @@ GitHub automation is in preview. Read [pilot evidence and remaining checks](read
 
 ## Set up GitHub
 
+- [Choose HexyBot’s voice](communication.md) and see examples of reviews, issue decisions, drafts and handoffs.
+
 [Choose a team setup](scenarios.md) and check [available commands and settings](github-assistant.md). A review workflow can run without the gateway. A GitHub App can also sign review comments [without running a webhook service](review.md#publish-as-a-github-app).
 
 | Task                                        | Guide                                                                           | Starting file                                  |

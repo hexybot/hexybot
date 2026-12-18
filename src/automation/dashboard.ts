@@ -168,13 +168,12 @@ export function dashboard(
       [
         new Date(Number(j.created)).toISOString(),
         j.kind,
-        j.stage ?? j.status,
-        j.attempt,
-        j.id,
-        trace(j.timeline),
+        j.status === "waiting" ? "Waiting for an owner" : (j.stage ?? j.status),
       ]
         .map((v) => `<td>${htmlText(v)}</td>`)
-        .join("") + (settings.admin ? `<td>${controls(j)}</td>` : ""),
+        .join("") +
+      `<td><details><summary>Job details</summary>Attempt ${htmlText(j.attempt)} · ${htmlText(j.id)}<br>${htmlText(trace(j.timeline))}</details></td>` +
+      (settings.admin ? `<td>${controls(j)}</td>` : ""),
   );
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">${settings.admin ? "" : '<meta http-equiv="refresh" content="30">'}
  <title>HexyBot · ${htmlText(q.p.repo)}</title>
@@ -189,6 +188,6 @@ export function dashboard(
  ${usage.map((day) => `<p>${htmlText(day.day)} · ${day.used} calls <meter value="${day.used}" max="${q.p.maxCalls}"></meter> ${settings.price ? `Estimated USD ${((Number(day.used) * settings.price) / 1000000).toFixed(6)}` : ""}</p>`).join("")}
  ${tokens.length ? `<h2>Reported model usage · seven days</h2><p>Token estimates are separate from the flat call estimate.</p><div><table><thead><tr><th>Provider / model</th><th>Input</th><th>Output</th><th>Priced responses</th><th>Estimated USD</th></tr></thead><tbody>${tokens.map((t) => `<tr><td>${htmlText(t.model)}</td><td>${t.input}</td><td>${t.output}</td><td>${t.priced} of ${t.calls}</td><td>${t.priced ? Number(t.estimate).toFixed(6) : "No rate"}</td></tr>`).join("")}</tbody></table></div>` : ""}
  ${modelActivity(q)}
- <h2>Recent work</h2><div><table><thead><tr><th>Created (UTC)</th><th>Task</th><th>Status</th><th>Attempt</th><th>Job ID</th><th>Stages (UTC)</th>${settings.admin ? "<th>Controls</th>" : ""}</tr></thead><tbody>${rows.map((row) => `<tr>${row}</tr>`).join("")}</tbody></table></div>
+ <h2>Recent work</h2><div><table><thead><tr><th>Created (UTC)</th><th>Task</th><th>Status</th><th>Job and stages (UTC)</th>${settings.admin ? "<th>Controls</th>" : ""}</tr></thead><tbody>${rows.map((row) => `<tr>${row}</tr>`).join("")}</tbody></table></div>
  <p><small>Latest 50 jobs${settings.admin ? " · Refresh before submitting if the form has expired" : " · Refreshes every 30 seconds"}</small></p></html>`;
 }

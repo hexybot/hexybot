@@ -35,7 +35,7 @@ const api = {
   ],
   publish: async (_ctx: unknown, _auth: unknown, body: string) => {
     published =
-      body.includes(team ? "Team team" : "### Council") &&
+      body.includes(team ? "Team team" : "Council and review details") &&
       body.includes("math\\.ts:1") &&
       body.includes("default") &&
       body.includes("edge");

@@ -1106,3 +1106,11 @@ test("unscoped security alerts escalate privately and repeat only after the conf
   assert.match(sent[0] ?? "", /private-review/);
   db.close();
 });
+
+test("only a verified workflow handoff claims QA readiness", async () => {
+  const { handoffText } = await import("../src/sources/worker.ts");
+  const url = "https://github.com/org/product/pull/3";
+  assert.match(handoffText(url, true), /Required checks passed.*Ready for QA/);
+  assert.doesNotMatch(handoffText(url, false), /ready for QA/i);
+  assert.match(handoffText(url, false), /confirm.*CI/i);
+});

@@ -8,7 +8,7 @@ export async function acknowledge(
   request: typeof fetch = fetch,
 ) {
   const url = `https://api.github.com/repos/${repo}/issues/comments/${comment}/reactions`;
-  const send = async (content: "eyes" | "+1" | "confused" | number) => {
+  const send = async (content: "eyes" | number) => {
     try {
       if (!positiveId(comment) || !/^[-\w]+\/[-\w.]+$/.test(repo) || !token) return;
       const remove = typeof content === "number";
@@ -23,7 +23,7 @@ export async function acknowledge(
         },
         body: remove ? undefined : JSON.stringify({ content }),
       });
-      if (!remove && response.ok && content === "eyes") {
+      if (!remove && response.status === 201) {
         const result = await response.json();
         if (result.content === "eyes" && positiveId(result.id)) return result.id as number;
       } else await response.body?.cancel();
@@ -32,8 +32,7 @@ export async function acknowledge(
     }
   };
   const eyes = await send("eyes");
-  return async (ok: boolean) => {
+  return async () => {
     if (eyes) await send(eyes);
-    await send(ok ? "+1" : "confused");
   };
 }

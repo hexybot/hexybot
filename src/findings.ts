@@ -1,5 +1,7 @@
 import { concepts } from "./concepts.ts";
 import { digest, riskyText, type Snapshot, unsafeChar, unsafeGuidance } from "./core.ts";
+import type { Personality } from "./personality.ts";
+import { count, noFindings, safeText } from "./presentation.ts";
 
 export type Finding = {
   path: string;
@@ -84,16 +86,6 @@ export function validateFindings(value: unknown, snapshot: Snapshot): Finding[] 
   });
 }
 
-function safeText(input: string): string {
-  return input
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/([\\`*_{}[\]()#+.!|>])/g, "\\$1")
-    .replace(/@/g, "@\u200b")
-    .replace(/https?:/gi, "blocked:");
-}
-
 export type InlineComment = { path: string; line: number; side: "RIGHT"; body: string };
 export function renderComment(
   snapshot: Snapshot,
@@ -101,17 +93,30 @@ export function renderComment(
   attribution?: string[],
   inline?: InlineComment[],
   history?: ReadonlyMap<string, boolean>,
+  display: { style?: Personality; runtimeOnly?: boolean } = {},
 ): string {
-  const out = [
-    "## HexyBot advisory review",
-    "",
-    snapshot.skipped.length
-      ? `Coverage is incomplete. Skipped ${snapshot.skipped.length} file(s).`
-      : "Scoped to added lines in the supplied diff.",
-    "",
-  ];
-  if (!findings.length)
-    out.push("I didn’t spot a concrete regression in the lines I reviewed. I didn’t run tests.");
+  const files = snapshot.files.length;
+  const skipped = snapshot.skipped.length;
+  const missing = snapshot.skipped.filter((item) => item.reason === "no text patch").length;
+  const scope = skipped
+    ? [
+        `${count(skipped, "file")} skipped. Coverage is incomplete.`,
+        missing ? `${count(missing, "file")} had no text patch.` : "",
+        "Please check the skipped files separately.",
+      ]
+        .filter(Boolean)
+        .join(" ")
+    : "";
+  if (!files)
+    return [
+      "## Review skipped",
+      "There were no eligible added lines to review. No model or tests ran.",
+      scope,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  const style = display.style ?? "friendly";
+  const out = [display.runtimeOnly ? "## Runtime check only" : "## HexyBot advisory review", ""];
   const anchors = new Set<string>();
   const key = (f: Finding) => JSON.stringify([f.path, f.line]);
   const fingerprint = (f: Finding) =>
@@ -121,25 +126,64 @@ export function renderComment(
     const terms = concepts(f.title);
     return terms.length >= 2 ? digest(terms) : undefined;
   };
-  let repeated = 0;
-  if (inline) {
-    const ranked = ["high", "medium"];
-    for (const level of ranked)
-      for (const f of findings)
-        if (status(f) === undefined && f.severity === level && anchors.size < 3)
-          anchors.add(key(f));
-  }
-  for (const [i, f] of findings.entries()) {
-    const resolved = status(f);
-    if (resolved === false) {
-      repeated++;
-      continue;
+  const levels = ["high", "medium", "low"];
+  // Remove exact open repeats before ranking and applying the public limit.
+  const visible = findings
+    .map((f, i) => ({ f, by: attribution?.[i], resolved: status(f) }))
+    .filter((row) => row.resolved !== false)
+    .sort((a, b) => levels.indexOf(a.f.severity) - levels.indexOf(b.f.severity));
+  const repeated = findings.length - visible.length;
+  const shown = visible.slice(0, 10);
+  if (display.runtimeOnly)
+    out.push(
+      "I checked the proposed Node typings against the pinned runtime. I didn’t review the rest of the diff or run tests. Use `@hexybot review` to review eligible changes.",
+      "",
+    );
+  else {
+    if (!findings.length) out.push(noFindings(style), "");
+    else if (shown.length) {
+      const breakdown = levels.flatMap((level) => {
+        const n = visible.filter((row) => row.f.severity === level).length;
+        return n ? [`${n} ${level}`] : [];
+      });
+      out.push(`**${count(visible.length, "finding")}** · ${breakdown.join(" · ")}`, "");
     }
-    const heading = `**${i + 1}. ${safeText(f.title)}** (${f.severity})`;
+    out.push(
+      [
+        skipped
+          ? `Reviewed added lines in ${files} of ${files + skipped} files.`
+          : `Reviewed added lines in ${count(files, "file")}.`,
+        scope,
+        findings.length ? "Tests weren’t run." : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
+      "",
+    );
+  }
+  if (repeated)
+    out.push(
+      `${count(repeated, "finding")} ${repeated === 1 ? "is" : "are"} already open in existing threads.`,
+      "",
+    );
+  if (visible.length > shown.length)
+    out.push(`Showing 10 of ${visible.length} findings, highest severity first.`, "");
+  if (inline) {
+    for (const { f, resolved } of shown)
+      if (resolved === undefined && f.severity !== "low" && anchors.size < 3) anchors.add(key(f));
+    if (anchors.size) {
+      const first = shown[0];
+      if (first && first.resolved === undefined && anchors.has(key(first.f)))
+        out.splice(2, 0, `**${safeText(first.f.title)}** (${first.f.severity})`, "");
+      out.push(`See ${count(anchors.size, "inline thread")} on this commit.`, "");
+    }
+  }
+  for (const { f, by, resolved } of shown) {
+    const heading = `**${safeText(f.title)}** (${f.severity})`;
     const details = [
-      ...(attribution?.[i] ? [`Reported by ${attribution[i]}`] : []),
-      `Evidence: ${safeText(f.evidence)}`,
-      `Suggestion: ${safeText(f.suggestion)}`,
+      safeText(f.evidence),
+      `**Suggested fix** · ${safeText(f.suggestion)}`,
+      ...(by ? [`Reported by ${by}`] : []),
     ];
     const subject = history && topic(f);
     if (subject && history && resolved === undefined) {
@@ -153,7 +197,8 @@ export function renderComment(
       else if (history.has(JSON.stringify([f.path, "outdated", "topic", subject])))
         details.unshift("Possibly related to an outdated discussion in this file.");
     }
-    if (resolved) details.unshift("Reported again on a previously resolved thread.");
+    if (resolved)
+      details.unshift("This issue may have returned. A related thread was previously resolved.");
     if (inline && resolved === undefined && f.severity !== "low" && anchors.has(key(f))) {
       const current = inline.find((c) => c.path === f.path && c.line === f.line);
       if (history) details.push(`<!-- hexybot-finding:${fingerprint(f)} -->`);
@@ -170,16 +215,7 @@ export function renderComment(
         });
       continue;
     }
-    out.push([heading, `Location: ${safeText(f.path)}:${f.line}`, ...details].join("\n\n"), "");
+    out.push([heading, `${safeText(f.path)}:${f.line}`, ...details].join("\n\n"), "");
   }
-  if (repeated) out.push(`Repeated findings already open in existing threads: ${repeated}.`, "");
-  if (inline?.length)
-    out.splice(
-      4,
-      0,
-      `See ${inline.length} inline thread${inline.length === 1 ? "" : "s"} on the reviewed commit.`,
-      "",
-    );
-  out.push(`Reviewed ${snapshot.files.length} file(s) · ${snapshot.bytes} bytes`);
-  return out.join("\n");
+  return out.join("\n").trimEnd();
 }
