@@ -145,6 +145,11 @@ Use the [draft sandbox](drafts.md) on an isolated Linux host.
 }
 ```
 
+For a tracker scope with one editable file, set `"requireTarget": true` to
+require a single line such as `Target: src/math.ts` in the ticket. Missing,
+ambiguous or mismatched targets leave the draft pending. The policy fixes
+the allowed path before intake. The ticket cannot expand it.
+
 Provide `HEXYBOT_SOURCE_WRITE` with repository contents and PR write access,
 and `HEXYBOT_MODEL_KEY` for `provider` and optional `model` (default Command
 Code). Use a GitHub App token with appropriate refresh for PR workflows.

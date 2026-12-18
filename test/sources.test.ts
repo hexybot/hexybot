@@ -125,6 +125,27 @@ test("disable gateway issue intake independently", () => {
   });
   assert.equal(p.githubIssues, false);
 });
+test("an explicit draft target must match the one approved file", async () => {
+  const db = new DatabaseSync(":memory:");
+  const scoped = { ...settings, drafts: { qa: { ...scope, requireTarget: true } } };
+  let calls = 0;
+  const run = (description: string) =>
+    reconcile(scoped, db, {
+      request: fake({ ...item, description }),
+      env,
+      current: () => true,
+      publish: async () => {
+        calls++;
+        return { url: "https://github.com/org/product/pull/1", tree: head };
+      },
+    });
+  for (const text of ["lib.ts", "Target: other.ts", "Target: lib.ts\nTarget: other.ts"])
+    assert.equal((await run(text))[0]?.action, "pending-draft");
+  assert.equal(calls, 0);
+  assert.equal((await run("Example\r\nTarget: lib.ts\r\n"))[0]?.action, "published");
+  assert.equal(calls, 1);
+  db.close();
+});
 test("draft once, recheck before writes and keep private reports out of state", async () => {
   const db = new DatabaseSync(":memory:");
   const row = { ...item };
