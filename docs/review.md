@@ -50,6 +50,8 @@ Live reviews send selected source to a third party and can consume your subscrip
 
 ### Local Codex login
 
+See the [Codex operator guide](codex.md) for enrollment, a synthetic live test and recovery.
+
 On a personal macOS or Linux machine, run the following in an interactive terminal with CI mode off. Follow the device sign-in prompt. Your account must allow device login. The [Pi model library](https://github.com/earendil-works/pi/tree/main/packages/ai) handles Codex authentication and model requests.
 
 ```sh

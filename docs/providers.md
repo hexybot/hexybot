@@ -62,6 +62,8 @@ The gateway inspects at most 16 KiB of an error response for quota codes and dis
 
 ## Enroll Codex on a private gateway
 
+Follow the [Codex operator guide](codex.md) for the complete setup and verification procedure.
+
 Use a dedicated POSIX service user and persistent private home for each installation. Inject a separate stable random `HEXYBOT_CODEX_SECRET` of at least 32 characters into enrollment and the gateway. Keep it separate from the webhook and state secrets. Sign in once per account in an SSH terminal as that user and complete each device prompt in your browser.
 
 ```sh
