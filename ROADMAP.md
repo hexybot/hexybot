@@ -4,7 +4,7 @@
 
 ## What you can run
 
-- **M0 and M1** · [Staged review, Codex login, Command Code, OpenAI and the pinned Action](docs/review.md). One live Command Code smoke test correctly identified a seeded min/max inversion at line 1 in about five seconds. Codex refresh, OpenAI and the private PR pilot remain opt-in.
+- **M0 and M1** · [Staged review, Codex login, Command Code, OpenAI and the pinned Action](docs/review.md). One live Command Code smoke test correctly identified a seeded min/max inversion at line 1 in about five seconds. The public repository pilot ran all three review jobs and produced one App-authored comment on the correct line of a synthetic PR. Codex refresh, OpenAI and the private PR pilot remain opt-in.
 - **M2** · [Issue triage and owner decisions](docs/gateway.md), [offline diagnostics, imports and path maps](docs/quality.md), [maintenance reports](docs/maintenance.md) and independent status delivery. The deterministic evaluator found all ten seeded cases and flagged none of five clean controls. These are fixture results. Inline GitHub annotations and symbol-level graph integration remain open.
 - **M3** · [Verified drafts](docs/drafts.md) for small repositories with passing baseline checks. Offline tests cover the publisher, replay and Docker command construction. Live container isolation, real permissions and failure recovery still need a pilot. Repair of an already failing baseline is outside the current verifier.
 - **M4** · [ACP](docs/acp.md), [manual tracker and MCP connections](docs/connectors.md), [GitHub App, SQLite queue and administration](docs/gateway.md). External agent certification, live tracker contracts, automatic tracker dispatch and production multi-tenant operations remain open.
@@ -12,6 +12,8 @@
 ## Future orchestration
 
 [Model profiles and task recovery](docs/orchestration.md) are available. Independent council reviewers and durable sessions for compatible subagents are future work.
+
+GitHub-hosted implementation should plan, apply and verify a bounded patch before opening a draft. Installation policy controls which tasks can proceed automatically. Deployment is disabled by default. Opt-in deployment should dispatch an explicitly configured repository workflow after its required checks and approvals, using that workflow’s existing environment protections.
 
 ## Next verification gates
 

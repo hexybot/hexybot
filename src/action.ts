@@ -1,6 +1,6 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { mintAppToken, revokeAppToken } from "./github/app.ts";
-import { object } from "./github/rest.ts";
+import { GitHubStatusError, object } from "./github/rest.ts";
 import { GitHub } from "./github.ts";
 import { offline } from "./offline.ts";
 import { phase } from "./phases.ts";
@@ -22,7 +22,7 @@ async function main() {
       Number(required("HEXYBOT_INSTALLATION_ID")),
       repoId,
       required("HEXYBOT_APP_PRIVATE_KEY"),
-      { issues: "write" },
+      { pull_requests: "write" },
     );
   }
   if (step === "app-check") {
@@ -91,7 +91,8 @@ async function main() {
 
 try {
   await main();
-} catch {
+} catch (error) {
+  if (error instanceof GitHubStatusError) console.error(`::error::${error.message}`);
   console.error(
     "::error::HexyBot could not complete the review. Check command authorization, run attempt, PR revision, profile, provider credentials and response format. No approval was issued.",
   );
