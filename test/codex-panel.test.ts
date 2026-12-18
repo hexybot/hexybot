@@ -89,7 +89,12 @@ test("Codex panel scopes sign-in to an authenticated browser and gates synthetic
   assert.match(await stale.text(), /href="\/operator\/codex"/);
   assert.equal((await post("connect", origin, "unknown")).status, 403);
   assert.equal((await post("connect")).status, 303);
-  assert.match(await get(), /AAAA-BBBBB/);
+  const pending = await get();
+  assert.match(pending, /AAAA-BBBBB/);
+  assert.match(pending, /Copy code and open/);
+  assert.match(pending, /navigator.clipboard.writeText/);
+  assert.match(pending, /href="https:\/\/auth.openai.com\/codex\/device"/);
+  assert.doesNotMatch(pending, /href="[^"]*AAAA-BBBBB/);
   assert.doesNotMatch(
     await (await fetch(url, { headers: { authorization } })).text(),
     /AAAA-BBBBB/,

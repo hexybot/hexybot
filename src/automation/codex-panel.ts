@@ -199,13 +199,14 @@ export function codexPanel(
     res: ServerResponse,
     session?: { origin: string; id: string; verify: () => Promise<void> },
   ) {
+    const nonce = random();
     res.setHeader("Cache-Control", "no-store");
     // A no-referrer form can send Origin: null, even to this same server.
     res.setHeader("Referrer-Policy", "same-origin");
     let reason = "This request is no longer valid.";
     res.setHeader(
       "Content-Security-Policy",
-      "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
     );
     try {
       const host = session ? new URL(session.origin).host : `127.0.0.1:${req.socket.localPort}`;
@@ -311,7 +312,7 @@ export function codexPanel(
           return `<article><small>${htmlText(entry.label ?? entry.name)}</small><h2>${title}</h2><span class="${connected ? "ready" : ""}">${htmlText(status ?? "Unknown")}</span>
           <p>${hint}</p>
           ${mine ? `<p role="status">${state.message}</p>` : ""}
-          ${url ? `<p><a href="${htmlText(url)}" target="_blank" rel="noopener noreferrer">Open ${title} sign-in ↗</a></p>${code ? `<strong>${code}</strong><p>Confirm this code on the provider page. Keep this tab open.</p>` : ""}` : ""}
+          ${url ? `<p><a ${code ? "data-copy" : ""} href="${htmlText(url)}" target="_blank" rel="noopener noreferrer">Open ${title} sign-in ↗</a></p>${code ? `<strong style="user-select:all">${code}</strong><p role="status" data-copy-status>Enter this code on the provider page. Keep this tab open.</p>` : ""}` : ""}
           <form method="post" action="${path}"><input type="hidden" name="token" value="${tokenFor(owner)}"><input type="hidden" name="name" value="${entry.name}">
           ${mine && state.submit ? `<label>After approval, <a href="${path}">refresh to check</a>. If the redirect failed, paste the full localhost callback URL here.<input name="callback" type="password" autocomplete="off"></label>${button("callback", "Finish sign-in")}` : ""}
           ${busy ? (mine ? button("cancel", "Cancel") : "Another administrator is signing in.") : entry.agent ? choose + button("test", "Test connection · 1 call") : (connected ? choose + button("test", "Test connection · 1 call") : `<small>Default model · ${htmlText(entry.model)}</small><br>`) + button("connect", connected ? `Reconnect ${title}` : `Connect ${title}`)}
@@ -335,7 +336,25 @@ export function codexPanel(
    <details><summary>API keys and coding plans</summary><p>Store keys in your gateway secret manager. Choose a provider to open its setup page.</p>
    <a href="https://commandcode.ai/docs/studio">Command Code ↗</a><a href="https://z.ai/manage-apikey/apikey-list">GLM Coding ↗</a><a href="https://opencode.ai/console">OpenCode Go ↗</a><a href="https://api-docs.deepseek.com/">DeepSeek ↗</a><a href="https://platform.minimax.io/user-center/basic-information/interface-key">MiniMax Coding ↗</a><a href="https://platform.openai.com/api-keys">OpenAI API ↗</a><a href="https://platform.claude.com/settings/keys">Claude API ↗</a></details>
    <details><summary>Agent sign-in · Claude Code and ACP</summary><p>Sign in on the gateway host using the agent’s own setup. Configure its pinned executable and model in the policy.</p>
-   <a href="https://code.claude.com/docs/en/authentication">Claude Code ↗</a><a href="https://antigravity.google/docs/cli/acp/">Gemini via Antigravity ↗</a><a href="https://meta-models.github.io/muse-code-sdk/next/guides/editors-acp/">Muse ACP ↗</a></details></html>`);
+   <a href="https://code.claude.com/docs/en/authentication">Claude Code ↗</a><a href="https://antigravity.google/docs/cli/acp/">Gemini via Antigravity ↗</a><a href="https://meta-models.github.io/muse-code-sdk/next/guides/editors-acp/">Muse ACP ↗</a></details>
+   <script nonce="${nonce}">
+   if (navigator.clipboard?.writeText) {
+     for (const link of document.querySelectorAll("a[data-copy]")) {
+       const card = link.closest("article");
+       const status = card.querySelector("[data-copy-status]");
+       link.textContent = link.textContent.replace("Open ", "Copy code and open ");
+       link.addEventListener("click", async event => {
+         if (!event.isTrusted) return;
+         try {
+           await navigator.clipboard.writeText(card.querySelector("strong").textContent);
+           status.textContent = "Code copied. Paste it on the provider page.";
+         } catch {
+           status.textContent = "Clipboard unavailable. Select the code above and copy it manually.";
+         }
+       });
+     }
+   }
+   </script></html>`);
     } catch {
       res
         .writeHead(403, { "Content-Type": "text/html; charset=utf-8" })
