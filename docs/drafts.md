@@ -150,3 +150,12 @@ an allowlisted reviewer through the follow-up workflow. Feedback is untrusted.
 A changed head, superseded review, pagination, CODEOWNERS requirement or
 multiple-owner policy blocks this single-round mode. Leave automatic remediation
 off for projects requiring human approval of each change.
+
+## Check repository size before enrollment
+
+Run `node dist/cli.js preflight` in a trusted local checkout. It checks the
+committed HEAD tree against the verifier's metadata rules without contacting
+GitHub or a provider. The JSON report contains counts, limits and rejection
+categories. Exit code 1 indicates a blocked tree or a failed inspection.
+Eligibility covers metadata only. Blob content, targets, permissions, Docker
+and baseline checks still run during a draft. Review-only use is independent.

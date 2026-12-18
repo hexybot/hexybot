@@ -5,6 +5,8 @@ import { object, requireValue } from "../github/rest.ts";
 
 export type File = { path: string; mode: string; sha: string; bytes: Buffer };
 export const shaPattern = /^[a-f0-9]{40}(?![\s\S])/;
+export const maxEntries = 512;
+export const maxFiles = 256;
 export const maxFile = 2 * 1024 * 1024;
 export const maxTree = 8 * 1024 * 1024;
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -78,7 +80,7 @@ export async function loadTree(get: (path: string) => Promise<unknown>, sha: str
   requireValue(
     response.sha === sha && response.truncated === false && Array.isArray(response.tree),
   );
-  requireValue(response.tree.length <= 512);
+  requireValue(response.tree.length <= maxEntries);
   const seen = new Map<string, string>();
   const files = new Map<string, File>();
   let size = 0;
@@ -95,7 +97,7 @@ export async function loadTree(get: (path: string) => Promise<unknown>, sha: str
       typeof bytes === "number" && Number.isInteger(bytes) && bytes >= 0 && bytes <= maxFile,
     );
     size += bytes;
-    requireValue(size <= maxTree && files.size < 256);
+    requireValue(size <= maxTree && files.size < maxFiles);
     files.set(path, { path, mode, sha: entrySha, bytes: Buffer.alloc(bytes) });
   }
   for (const path of seen.keys()) {

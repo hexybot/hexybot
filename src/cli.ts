@@ -23,6 +23,7 @@ const help = `HexyBot · advisory review
   hexybot admin config|status|cost|pending|cancel|retry|restart|pause|resume|export|rollback|delete POLICY.json STATE.sqlite [ID]
   hexybot orchestration SETTINGS.json [--github]
   hexybot models pi/PROVIDER
+  hexybot preflight
   hexybot doctor
   hexybot init --github [--dry-run]
 Dry runs stay offline. Live reviews send selected patches to the named provider.`;
@@ -177,6 +178,11 @@ async function main() {
     return 0;
   }
   if (args.length !== 1) return invalid();
+  if (command === "preflight" && only()) {
+    const report = await (await import("./drafts/preflight.ts")).preflight();
+    console.log(JSON.stringify(report, null, 2));
+    return report.eligible ? 0 : 1;
+  }
   if (command === "doctor" && only()) {
     console.log(
       `Node ${process.versions.node}\nCodex login file ${(await import("./codex.ts")).loggedIn() ? "present" : "absent"}\nCommand Code key ${process.env.CMD_API_KEY ? "set" : "unset"}\nOpenAI key ${process.env.OPENAI_API_KEY ? "set" : "unset"}`,

@@ -314,3 +314,37 @@ for (const method of ["load", "resume"])
       rmSync(home, { recursive: true, force: true });
     }
   });
+
+test("draft preflight checks the committed tree without exposing source or paths", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "hexy-tree-"));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd });
+  const run = () => spawnSync(process.execPath, [cli, "preflight"], { cwd, encoding: "utf8" });
+  try {
+    git("init", "-q", "--object-format=sha1");
+    const commit = () => {
+      git("add", "-f", ".");
+      git(
+        "-c",
+        "user.name=fixture",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-qm",
+        "fixture",
+      );
+    };
+    writeFileSync(join(cwd, "main.ts"), "private content");
+    commit();
+    const first = run();
+    assert.equal(first.status, 0, first.stdout + first.stderr);
+    assert.equal(JSON.parse(first.stdout).eligible, true);
+    writeFileSync(join(cwd, ".env"), "private content");
+    commit();
+    const blocked = run();
+    assert.equal(blocked.status, 1);
+    assert.equal(JSON.parse(blocked.stdout).eligible, false);
+    assert.doesNotMatch(blocked.stdout + blocked.stderr, /private content|main\.ts|\.env/);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
