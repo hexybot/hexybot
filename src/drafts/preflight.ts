@@ -1,6 +1,17 @@
 import { execFileSync } from "node:child_process";
 import { loadTree, maxEntries, maxFile, maxFiles, maxTree } from "./tree.ts";
 
+export function selectionLimits(files: { path: string; size: number }[], buildPaths?: string[]) {
+  const wanted = buildPaths && new Set(buildPaths);
+  const scope = wanted ? files.filter((f) => wanted.has(f.path)) : files;
+  const reasons: string[] = [];
+  if (wanted && scope.length !== wanted.size) reasons.push("missing-path");
+  if (scope.length > maxFiles) reasons.push("file-limit");
+  if (scope.reduce((n, f) => n + f.size, 0) > maxTree) reasons.push("tree-size");
+  if (scope.some((f) => f.size > maxFile)) reasons.push("blob-size");
+  return reasons;
+}
+
 export async function preflight(buildPaths?: string[]) {
   const git = (...args: string[]) =>
     execFileSync("git", ["--no-lazy-fetch", "--no-replace-objects", ...args], {
@@ -29,9 +40,7 @@ export async function preflight(buildPaths?: string[]) {
   const reasons: string[] = [];
   if (sha.length !== 40) reasons.push("unsupported-object-format");
   if (!buildPaths && tree.length > maxEntries) reasons.push("entry-limit");
-  if (!buildPaths && files.length > maxFiles) reasons.push("file-limit");
-  if (!buildPaths && bytes > maxTree) reasons.push("tree-size");
-  if (!buildPaths && files.some((e) => e.size > maxFile)) reasons.push("blob-size");
+  reasons.push(...selectionLimits(files, buildPaths));
   if (!reasons.length) {
     try {
       await loadTree(async () => ({ sha, truncated: false, tree }), sha, buildPaths);

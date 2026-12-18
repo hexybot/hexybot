@@ -15,6 +15,16 @@ workflows retain their own opt-ins.
 
 ## Start with discovery
 
+From a target Git checkout run the trusted installation's
+`node /srv/hexy/scripts/discover.ts package.json src/main.ts` with your
+chosen build paths. Omit the paths for a full-tree check only. It reads
+committed metadata and workflow YAML without executing project scripts.
+The local JSON inventory lists events, runner labels, job IDs, candidate
+inputs and possible sensitive settings. Dynamic labels require review.
+A null workflow entry means inspection failed. Verify displayed job names,
+permissions, workflow IDs and exact test commands before configuring suites.
+Keep inventories private. Discovery never grants execution authority.
+
 Copy [the example](../examples/sources.json) outside the repository. Set the
 exact repository name and numeric ID. Remove unused sources. Supply
 `HEXYBOT_SOURCE_READ` with metadata, contents and PR read access, Actions and
