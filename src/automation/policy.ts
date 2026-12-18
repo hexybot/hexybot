@@ -34,6 +34,8 @@ export function policy(input: unknown) {
     "provider",
     "model",
     "paths",
+    "createPaths",
+    "repairBaseline",
     "check",
     "image",
     "publicIntake",
@@ -96,6 +98,15 @@ export function policy(input: unknown) {
       ),
   );
   ok(typeof image === "string" && typeof autoLabel === "string");
+  const createPaths = texts(c.createPaths ?? []);
+  const repairBaseline = c.repairBaseline ?? false;
+  ok(
+    typeof repairBaseline === "boolean" &&
+      (!repairBaseline || mode === "approval") &&
+      (!createPaths.length || mode === "approval") &&
+      new Set(createPaths).size === createPaths.length &&
+      createPaths.every((p) => paths.includes(p)),
+  );
   if (codeOwners) ok(paths.length);
   if (mode !== "triage")
     ok(paths.length && check.length && /^[a-z0-9][\w./:-]*@sha256:[a-f0-9]{64}$/.test(image));
@@ -130,6 +141,8 @@ export function policy(input: unknown) {
     enabled,
     route: base,
     paths,
+    ...(createPaths.length ? { createPaths } : {}),
+    ...(repairBaseline ? { repairBaseline } : {}),
     check,
     image,
     publicIntake,

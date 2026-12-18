@@ -228,6 +228,8 @@ export async function hostedDraft(input: Request) {
     paths: config.paths,
     image: config.image,
     check: config.check,
+    repairBaseline: config.repairBaseline,
+    createPaths: config.createPaths,
     regression: input.repair?.rule.probe,
     token: await input.token(),
     gitWriteToken: input.gitWriteToken,

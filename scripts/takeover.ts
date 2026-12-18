@@ -109,6 +109,7 @@ async function run() {
               parent: { branch: task.ref, pr, takeover: active },
               paths: p.paths,
               check: p.check,
+              repairBaseline: p.repairBaseline,
               image: p.image,
               goal,
               signal: AbortSignal.timeout(480000),

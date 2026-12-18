@@ -384,7 +384,7 @@ async function revokeAppToken(token, request = fetch) {
 
 // src/drafts/tree.ts
 var maxFile = 2 * 1024 * 1024;
-var maxTree = 8 * 1024 * 1024;
+var maxTree = 32 * 1024 * 1024;
 var decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 // src/github/authority.ts

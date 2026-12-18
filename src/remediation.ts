@@ -19,7 +19,16 @@ type Input = {
   execute: (
     options: Pick<
       Options,
-      "repo" | "base" | "goal" | "parent" | "taskId" | "paths" | "check" | "image" | "authorize"
+      | "repo"
+      | "base"
+      | "goal"
+      | "parent"
+      | "taskId"
+      | "paths"
+      | "check"
+      | "repairBaseline"
+      | "image"
+      | "authorize"
     >,
   ) => Promise<string>;
 };
@@ -127,6 +136,7 @@ export async function remedy(input: Input) {
     paths: p.paths,
     image: p.image,
     check: p.check,
+    repairBaseline: p.repairBaseline,
     authorize: async () => ok((await live())?.taskId === original.taskId),
   });
 }

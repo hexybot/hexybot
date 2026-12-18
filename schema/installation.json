@@ -101,6 +101,8 @@
         "pattern": "^[a-zA-Z0-9_-][a-zA-Z0-9_./-]*$"
       }
     },
+    "repairBaseline": { "type": "boolean", "default": false },
+    "createPaths": { "$ref": "#/properties/paths" },
     "check": {
       "type": "array",
       "minItems": 1,

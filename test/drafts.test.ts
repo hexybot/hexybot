@@ -441,3 +441,62 @@ test("a failing or superseded baseline consumes no model call", async () => {
     assert.deepEqual(f.writes, []);
   }
 });
+
+test("only the exact trusted baseline failure permits repair and candidate must pass", async () => {
+  for (const mode of ["repair", "infra", "red", "unexpectedGreen"]) {
+    const f = fixture();
+    f.options.repairBaseline = true;
+    const run = () =>
+      runDraft(f.options, async (...args) => {
+        await f.verify(...args);
+        if (mode === "infra") throw Error("network");
+        if (mode === "red" || (mode === "repair" && f.checked.length === 1))
+          throw new RegressionObserved();
+      });
+    if (mode === "repair") assert.equal((await run()).tree, f.changed.tree);
+    else {
+      await assert.rejects(run());
+      assert.deepEqual(f.writes, []);
+    }
+  }
+});
+test("explicitly approved new file has null preimage and regular mode", async () => {
+  const f = fixture();
+  f.options.createPaths = ["extra.ts"];
+  f.options.paths = ["extra.ts"];
+  f.options.engine = async (_, data) => {
+    assert.deepEqual(JSON.parse(data).files, [{ path: "extra.ts", before: null, content: "" }]);
+    return JSON.stringify({
+      edits: [{ path: "extra.ts", before: null, content: "export const x=1" }],
+    });
+  };
+  let checked = false;
+  await assert.rejects(
+    runDraft(f.options, async (root, ...args) => {
+      await f.verify(root, ...args);
+      if (f.checked.length === 2) {
+        assert.equal(await readFile(join(root, "extra.ts"), "utf8"), "export const x=1");
+        checked = true;
+        throw Error("stop before publish");
+      }
+    }),
+  );
+  assert.ok(checked);
+  assert.deepEqual(f.writes, []);
+});
+test("full tree verification supports over 256 files", async () => {
+  const { treeHash, loadTree } = await import("../src/drafts/tree.ts");
+  const files = Array.from({ length: 600 }, (_, i) => ({
+    path: `a${i}.ts`,
+    mode: "100644",
+    sha: gitHash("blob", Buffer.alloc(0)),
+    bytes: Buffer.alloc(0),
+    type: "blob",
+    size: 0,
+  }));
+  const sha = treeHash(files);
+  assert.equal(
+    (await loadTree(async () => ({ tree: files, truncated: false, sha }), sha)).size,
+    600,
+  );
+});

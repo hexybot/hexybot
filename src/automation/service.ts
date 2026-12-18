@@ -314,6 +314,8 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       taskId: job.id,
       image: p.image,
       check: p.check,
+      repairBaseline: p.repairBaseline,
+      createPaths: p.createPaths,
       token: await deps.token("draft"),
       authorize: recheck,
       engine: team,

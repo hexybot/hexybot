@@ -17,15 +17,14 @@ Pull requests write permissions. Keep tokens current across resumed runs.
 ## Patch and verification
 
 The engine receives the approved goal and selected UTF-8 file contents with
-their preimage blob SHAs. Its JSON response can replace existing regular files
-only. The application checks paths, preimages, file modes, encodings and size
+their preimage blob SHAs. By default its JSON response can replace existing regular files only. The application checks paths, preimages, file modes, encodings and size
 limits. It rejects workflow and Git metadata edits, suspected credential paths
 and common credential markers in model inputs and edits. Approvals must exclude
 sensitive data and files that can weaken the fixed check. Pattern matching
 cannot identify every embedded secret.
 
 The worker reads GitHub trees and verifies blob and tree hashes. It supports up
-to 256 files, 512 tree entries, 2 MiB per blob, 8 MiB for the full tree,
+to 2,048 files, 4,096 tree entries, 2 MiB per blob, 32 MiB for the full tree,
 and eight approved targets up to 32 KiB each. The complete snapshot must fit
 these limits. Only direct sibling symlinks to tracked regular files are allowed, and links cannot be edited. Other links, submodules, unsafe paths, case collisions and truncated
 trees are rejected. The verifier sees tracked file bytes directly, without
@@ -37,10 +36,24 @@ any dependencies needed by the fixed check. Trusted images must have no
 implicit Docker volumes and must support running as UID and GID 65534. The
 worker runs the same argv against independent read-only baseline and candidate
 mounts, with networking disabled, temporary storage capped, and CPU, memory,
-process and time limits. Both runs must pass. The baseline runs before patch generation. A failed check or a moved base stops the draft before a model call. Checks that require modifying the
-checkout, access to credentials or external services, or repair of a failing
-baseline are outside this verifier's contract. Exit status is the verification
+process and time limits. Both runs must pass by default. The baseline runs before patch generation. A failed check or a moved base stops the draft before a model call. Checks that require modifying the
+checkout, access to credentials or external services are outside this verifier's contract. Exit status is the verification
 signal. Dispose of a runner if it loses Docker connectivity during cleanup.
+
+### Owner-approved exceptions
+
+In approval mode, list each proposed new file in both `paths` and
+`createPaths`. The file must be absent and its parent directory must
+exist. New files use a null preimage and mode 100644. Use simple names
+ending in .js, .ts, .py, .md or .txt. Never authorize changes to a verifier,
+its dependencies or files controlling workflow behavior.
+
+For a reproducible failing baseline set `repairBaseline` to true in
+approval mode. Use a pinned verifier whose exit code 42 exclusively
+signals the expected regression. A green baseline or any other failure
+stops inference. The identical check must return zero on the candidate.
+Remove this option after repair. Both options affect the policy revision.
+Budget for one GitHub blob read per unique file and check rate limits.
 
 ## Publication and replay
 

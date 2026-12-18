@@ -47,7 +47,7 @@ Merge these settings into your policy, substituting your actual image digest, ex
 
 With `codeOwners` enabled, the owner must also own every allowed target under `.github/CODEOWNERS` at the pinned base. The supported subset is `*`, exact paths like `/src/search.js` and rooted directory prefixes like `/src/` with direct `@user` handles. Last match wins. Unsupported patterns, teams, missing files and unmatched paths fail closed. Without this setting, the numeric allowlist and live GitHub permission still apply.
 
-The [draft verifier](drafts.md) checks both the original and changed tree. A failing baseline blocks publication, including when CI already fails on the default branch. The worker handles small repositories with at most 256 files, 8 MiB total, no submodules and only direct sibling links to regular files. Use at most eight existing editable files of 32 KiB each. Exclude tests and configuration that can weaken verification. Keep `hexybot/draft-*` reserved for this App. Drafts never merge automatically.
+The [draft verifier](drafts.md) checks both the original and changed tree. A failing baseline blocks publication unless the [approved repair contract](drafts.md#owner-approved-exceptions) applies. The worker handles small repositories with at most 2,048 files, 32 MiB total, no submodules and only direct sibling links to regular files. Use at most eight approved editable files of 32 KiB each. Exclude tests and configuration that can weaken verification. Keep `hexybot/draft-*` reserved for this App. Drafts never merge automatically.
 
 ## Operate and recover
 
