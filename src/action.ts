@@ -109,7 +109,13 @@ async function main() {
   const members = plan.mode === "solo" ? undefined : plan.members;
   const config = plan.members[0];
   if (!config) throw new Error();
+  const inlineBotId = process.env.HEXYBOT_INLINE_BOT_ID
+    ? Number(process.env.HEXYBOT_INLINE_BOT_ID)
+    : undefined;
+  if (inlineBotId !== undefined && (!Number.isSafeInteger(inlineBotId) || inlineBotId <= 0))
+    throw new Error();
   const ctx = {
+    inlineBotId,
     profile,
     handle: object(event.comment).body === "@hexybot handle",
     repo: required("GITHUB_REPOSITORY"),

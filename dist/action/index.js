@@ -154,7 +154,7 @@ var Rest = class {
         body: body && JSON.stringify(body)
       });
       if (!body) checkTransientStatus(response.status);
-      if (response.status !== (body ? 201 : 200)) {
+      if (response.status !== (body && !body.event ? 201 : 200)) {
         await response.body?.cancel().catch(() => {
         });
         throw new GitHubStatusError(response.status, body ? "comment POST" : "API read");
@@ -399,7 +399,7 @@ function validateFindings(value, snapshot2) {
 function safeText(input) {
   return input.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/([\\`*_{}[\]()#+.!|>])/g, "\\$1").replace(/@/g, "@​").replace(/https?:/gi, "blocked:");
 }
-function renderComment(snapshot2, findings, attribution) {
+function renderComment(snapshot2, findings, attribution, inline) {
   const out = [
     "## HexyBot advisory review",
     "",
@@ -407,19 +407,33 @@ function renderComment(snapshot2, findings, attribution) {
     ""
   ];
   if (!findings.length) out.push("No validated findings. Tests were not run.");
-  for (const [i, f] of findings.entries()) {
-    out.push(
-      `**${i + 1}. ${safeText(f.title)}** (${f.severity})`,
-      "",
-      ...attribution?.[i] ? [`Reported by ${attribution[i]}`, ""] : [],
-      `Location: ${safeText(f.path)}:${f.line}`,
-      "",
-      `Evidence: ${safeText(f.evidence)}`,
-      "",
-      `Suggestion: ${safeText(f.suggestion)}`,
-      ""
-    );
+  const anchors = /* @__PURE__ */ new Set();
+  const key = (f) => JSON.stringify([f.path, f.line]);
+  if (inline) {
+    const ranked = ["high", "medium", "low"];
+    for (const level of ranked)
+      for (const f of findings) if (f.severity === level && anchors.size < 3) anchors.add(key(f));
   }
+  for (const [i, f] of findings.entries()) {
+    const heading = `**${i + 1}. ${safeText(f.title)}** (${f.severity})`;
+    const details = [
+      ...attribution?.[i] ? [`Reported by ${attribution[i]}`] : [],
+      `Evidence: ${safeText(f.evidence)}`,
+      `Suggestion: ${safeText(f.suggestion)}`
+    ];
+    if (inline && anchors.has(key(f))) {
+      const current = inline.find((c) => c.path === f.path && c.line === f.line);
+      const body = [heading, ...details].join("\n\n");
+      if (current) current.body += `
+
+${body}`;
+      else inline.push({ path: f.path, line: f.line, side: "RIGHT", body });
+      continue;
+    }
+    out.push([heading, `Location: ${safeText(f.path)}:${f.line}`, ...details].join("\n\n"), "");
+  }
+  if (inline?.length)
+    out.splice(4, 0, `See ${inline.length} inline thread(s) on the reviewed commit.`, "");
   out.push(`Reviewed ${snapshot2.files.length} file(s) · ${snapshot2.bytes} bytes`);
   return out.join("\n");
 }
@@ -691,7 +705,7 @@ var GitHub = class {
       throw error;
     }
   }
-  async alreadyPublished(path, marker) {
+  async alreadyPublished(path, marker, review2) {
     for (let page = 1; page <= maxCommentPages; page++) {
       const { data, next } = await this.rest.json(`${path}?per_page=${pageSize}&page=${page}`);
       requireValue(Array.isArray(data) && data.length <= pageSize);
@@ -699,7 +713,7 @@ var GitHub = class {
         const comment = object(value);
         if (!comment.user) continue;
         const user = object(comment.user);
-        if ((user.login === "github-actions[bot]" || this.app && comment.performed_via_github_app && object(comment.performed_via_github_app).id === this.app.id) && user.type === "Bot" && typeof comment.body === "string" && comment.body.endsWith(`
+        if ((review2 ? user.id === review2.bot && comment.commit_id === review2.head && comment.state === "COMMENTED" : user.login === "github-actions[bot]" || this.app && comment.performed_via_github_app && object(comment.performed_via_github_app).id === this.app.id) && user.type === "Bot" && typeof comment.body === "string" && comment.body.endsWith(`
 
 ${marker}`)) {
           return true;
@@ -710,11 +724,20 @@ ${marker}`)) {
     }
     throw new Error("GitHub comment listing exceeded its limit.");
   }
-  async publish(ctx, auth, body) {
+  async publish(ctx, auth, body, comments) {
     requireValue(sameAuthorization(await this.authorize(ctx), auth));
-    const path = `${repositoryPath(ctx.repo)}/issues/${auth.number}/comments`;
+    let target;
+    if (comments?.length) {
+      requireValue(
+        this.app && positiveId(ctx.inlineBotId) && comments.length <= 3 && comments.every(
+          (c) => c.side === "RIGHT" && positiveId(c.line) && c.body.length > 0 && Buffer.byteLength(c.body) <= 65536
+        )
+      );
+      target = { bot: ctx.inlineBotId, head: auth.head };
+    }
+    const path = repositoryPath(ctx.repo) + (target ? `/pulls/${auth.number}/reviews` : `/issues/${auth.number}/comments`);
     const marker = `<!-- hexybot-review:${auth.commentId}:${auth.head}:${auth.base} -->`;
-    if (await this.alreadyPublished(path, marker)) return;
+    if (await this.alreadyPublished(path, marker, target)) return;
     requireValue(sameAuthorization(await this.authorize(ctx), auth));
     const markedBody = `${body}
 
@@ -722,10 +745,17 @@ ${marker}`;
     requireValue(Buffer.byteLength(markedBody, "utf8") <= 65536);
     const writer = this.app ? new Rest(await this.app.token(), this.request) : this.rest;
     try {
-      const { data } = await writer.json(path, { body: markedBody });
+      const { data } = await writer.json(
+        path,
+        target ? { body: markedBody, commit_id: auth.head, event: "COMMENT", comments } : { body: markedBody }
+      );
+      if (target)
+        requireValue(
+          object(data).commit_id === auth.head && object(data).state === "COMMENTED" && object(object(data).user).id === target.bot
+        );
       requireValue(positiveId(object(data).id));
     } catch (error) {
-      if (!await this.alreadyPublished(path, marker)) {
+      if (!await this.alreadyPublished(path, marker, target)) {
         if (error instanceof GitHubStatusError) throw error;
         throw new Error("GitHub review publication could not be confirmed.");
       }
@@ -1145,7 +1175,7 @@ async function collect2(input, members, worker) {
     )
   );
 }
-function summarize(input, members, votes) {
+function summarize(input, members, votes, inline) {
   requireValue(Array.isArray(votes) && votes.length === members.length);
   const severity = ["high", "medium", "low"];
   const groups = /* @__PURE__ */ new Map();
@@ -1168,7 +1198,8 @@ function summarize(input, members, votes) {
   const body = renderComment(
     input,
     shown.map((g) => g.finding),
-    shown.map((g) => g.attribution.join(", "))
+    shown.map((g) => g.attribution.join(", ")),
+    inline
   );
   return [
     body,
@@ -1327,7 +1358,8 @@ async function phase(task) {
     actor: ctx.actor,
     config,
     members: task.members,
-    team: task.team
+    team: task.team,
+    inlineBotId: ctx.inlineBotId
   });
   if (task.step === "reason") {
     const { job, auth: auth2, files, hash: hash2, node: node2 } = decode(task.packet);
@@ -1355,22 +1387,23 @@ async function phase(task) {
   if (task.step === "prepare") return encode({ job: run, auth, files: input.files, hash, node });
   const report = decode(task.report);
   if (hash !== report.hash) throw new Error("Stale review.");
+  const inline = ctx.inlineBotId ? [] : void 0;
   const expected = ctx.handle ? compatibility(input, node) : void 0;
   if (task.members && !task.team && !expected) {
-    const body2 = summarize(input, task.members, report.votes);
+    const body2 = summarize(input, task.members, report.votes, inline);
     await task.api.publish(ctx, auth, `${body2}
 
-Commit ${auth.head.slice(0, 12)}`);
+Commit ${auth.head.slice(0, 12)}`, inline);
     return "published";
   }
   const findings = validateFindings({ findings: report.findings }, input);
   if (expected && digest(findings) !== digest([expected]))
     throw new Error("Invalid runtime compatibility report.");
-  const body = renderComment(input, findings);
+  const body = renderComment(input, findings, void 0, inline);
   const by = expected ? "Runtime compatibility check" : task.team ? `Team ${task.team} · ${task.members?.map((m) => `${m.profile} (${m.provider}/${m.model})`).join(" · ")}` : `${config.provider} · \`${config.model}\``;
   await task.api.publish(ctx, auth, `${body}
 
-Commit ${auth.head.slice(0, 12)} · ${by}`);
+Commit ${auth.head.slice(0, 12)} · ${by}`, inline);
   return "published";
 }
 
@@ -1474,7 +1507,11 @@ async function main() {
   const members = plan.mode === "solo" ? void 0 : plan.members;
   const config = plan.members[0];
   if (!config) throw new Error();
+  const inlineBotId = process.env.HEXYBOT_INLINE_BOT_ID ? Number(process.env.HEXYBOT_INLINE_BOT_ID) : void 0;
+  if (inlineBotId !== void 0 && (!Number.isSafeInteger(inlineBotId) || inlineBotId <= 0))
+    throw new Error();
   const ctx = {
+    inlineBotId,
     profile,
     handle: object(event.comment).body === "@hexybot handle",
     repo: required("GITHUB_REPOSITORY"),

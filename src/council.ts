@@ -1,5 +1,5 @@
 import type { Snapshot } from "./core.ts";
-import { type Finding, renderComment, validateFindings } from "./findings.ts";
+import { type Finding, type InlineComment, renderComment, validateFindings } from "./findings.ts";
 import { requireValue as ok } from "./github/rest.ts";
 import { type Profile, select } from "./profiles.ts";
 import { type Engine, review } from "./review.ts";
@@ -34,7 +34,12 @@ export async function collect(
   );
 }
 
-export function summarize(input: Snapshot, members: Profile[], votes: unknown) {
+export function summarize(
+  input: Snapshot,
+  members: Profile[],
+  votes: unknown,
+  inline?: InlineComment[],
+) {
   ok(Array.isArray(votes) && votes.length === members.length);
   const severity = ["high", "medium", "low"];
   const groups = new Map<string, { finding: Finding; attribution: string[] }>();
@@ -58,6 +63,7 @@ export function summarize(input: Snapshot, members: Profile[], votes: unknown) {
     input,
     shown.map((g) => g.finding),
     shown.map((g) => g.attribution.join(", ")),
+    inline,
   );
   return [
     body,

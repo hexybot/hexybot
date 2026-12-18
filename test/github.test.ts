@@ -45,6 +45,9 @@ function fixture(appId?: number) {
     permission: "write",
     files: [{ filename: "a.ts", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+test" }],
     comments: [] as unknown[],
+    reviews: [] as unknown[],
+    reviewWrites: [] as unknown[],
+    afterReviews: () => {},
     afterFiles: () => {},
   };
   const wire: typeof fetch = async (input, init) => {
@@ -66,6 +69,15 @@ function fixture(appId?: number) {
       case "/pulls/7/files":
         state.afterFiles();
         return Response.json(state.files);
+      case "/pulls/7/reviews":
+        if (init?.method === "POST") {
+          const data = JSON.parse(String(init.body));
+          state.reviewWrites.push(data);
+          state.reviews.push({ ...data, user: { id: 456, type: "Bot" }, state: "COMMENTED" });
+          throw new Error("lost response");
+        }
+        state.afterReviews();
+        return Response.json(state.reviews);
       case "/issues/7/comments":
         if (init?.method === "POST") {
           posts++;
@@ -297,4 +309,28 @@ test("publishes with the App token and confirms a lost response without posting 
   await client.publish(ctx, auth, "Review");
   await client.publish(ctx, auth, "Review");
   assert.equal(posts(), 1);
+});
+
+test("inline reviews are advisory, pinned and reconcile lost responses by numeric bot identity", async () => {
+  const { client, state, posts } = fixture(123);
+  const context = { ...ctx, inlineBotId: 456 };
+  const comments = [{ path: "a.ts", line: 1, side: "RIGHT" as const, body: "Check empty input." }];
+  const body = `Review\n\n<!-- hexybot-review:23:${head}:${base} -->`;
+  state.reviews.push({ user: { type: "Bot", id: 777 }, state: "COMMENTED", commit_id: head, body });
+  await client.publish(context, auth, "Review", comments);
+  await client.publish(context, auth, "Review", comments);
+  assert.deepEqual(state.reviewWrites, [{ body, event: "COMMENT", commit_id: head, comments }]);
+  assert.equal(posts(), 0);
+});
+test("inline review stops before posting on a changed head", async () => {
+  const { client, state } = fixture(123);
+  state.afterReviews = () => {
+    state.pull = { ...pull, head: { ...pull.head, sha: "f".repeat(40) } };
+  };
+  await assert.rejects(
+    client.publish({ ...ctx, inlineBotId: 456 }, auth, "Review", [
+      { path: "a.ts", line: 1, side: "RIGHT", body: "Check." },
+    ]),
+  );
+  assert.equal(state.reviewWrites.length, 0);
 });

@@ -74,10 +74,12 @@ function safeText(input: string): string {
     .replace(/https?:/gi, "blocked:");
 }
 
+export type InlineComment = { path: string; line: number; side: "RIGHT"; body: string };
 export function renderComment(
   snapshot: Snapshot,
   findings: Finding[],
   attribution?: string[],
+  inline?: InlineComment[],
 ): string {
   const out = [
     "## HexyBot advisory review",
@@ -88,19 +90,31 @@ export function renderComment(
     "",
   ];
   if (!findings.length) out.push("No validated findings. Tests were not run.");
-  for (const [i, f] of findings.entries()) {
-    out.push(
-      `**${i + 1}. ${safeText(f.title)}** (${f.severity})`,
-      "",
-      ...(attribution?.[i] ? [`Reported by ${attribution[i]}`, ""] : []),
-      `Location: ${safeText(f.path)}:${f.line}`,
-      "",
-      `Evidence: ${safeText(f.evidence)}`,
-      "",
-      `Suggestion: ${safeText(f.suggestion)}`,
-      "",
-    );
+  const anchors = new Set<string>();
+  const key = (f: Finding) => JSON.stringify([f.path, f.line]);
+  if (inline) {
+    const ranked = ["high", "medium", "low"];
+    for (const level of ranked)
+      for (const f of findings) if (f.severity === level && anchors.size < 3) anchors.add(key(f));
   }
+  for (const [i, f] of findings.entries()) {
+    const heading = `**${i + 1}. ${safeText(f.title)}** (${f.severity})`;
+    const details = [
+      ...(attribution?.[i] ? [`Reported by ${attribution[i]}`] : []),
+      `Evidence: ${safeText(f.evidence)}`,
+      `Suggestion: ${safeText(f.suggestion)}`,
+    ];
+    if (inline && anchors.has(key(f))) {
+      const current = inline.find((c) => c.path === f.path && c.line === f.line);
+      const body = [heading, ...details].join("\n\n");
+      if (current) current.body += `\n\n${body}`;
+      else inline.push({ path: f.path, line: f.line, side: "RIGHT", body });
+      continue;
+    }
+    out.push([heading, `Location: ${safeText(f.path)}:${f.line}`, ...details].join("\n\n"), "");
+  }
+  if (inline?.length)
+    out.splice(4, 0, `See ${inline.length} inline thread(s) on the reviewed commit.`, "");
   out.push(`Reviewed ${snapshot.files.length} file(s) · ${snapshot.bytes} bytes`);
   return out.join("\n");
 }

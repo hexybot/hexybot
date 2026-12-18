@@ -2,6 +2,14 @@
 
 The preview runs from source or as a pinned GitHub Action. Both paths select bounded text changes, ask for concrete regressions and reject findings that cite anything outside the added lines. They cannot approve a PR, edit files, invoke tools or run project tests.
 
+## Inline GitHub reviews
+
+The default is one PR conversation comment. With an installed GitHub App that has pull request write access, set the repository variable `HEXYBOT_INLINE_BOT_ID` to the numeric user ID of your App bot. For example, run `gh api 'users/hexybot%5Bbot%5D' --jq .id` for the HexyBot App. Substitute your own App slug for a private installation. The App ID and installation ID are different numbers.
+
+Solo, council and team reviews use one advisory GitHub review with up to three threads on added lines. Higher severity locations take priority. Findings on the same line share a thread. Remaining findings stay in the review body. Empty reviews use the ordinary conversation comment. Remove the variable to switch back.
+
+The publisher verifies the head again before submitting. After an uncertain response it looks for the same bot user, commit and command marker. A failed confirmation stops the job. Check the actual review and configured bot identity before requesting another review.
+
 ## Build once
 
 Use Node.js 24 and Git. Clone [HexyBot](https://github.com/hexybot/hexybot) and choose one package manager. All three commands build the same CLI and standalone Action. No global package or cloud account is required.

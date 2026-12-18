@@ -50,3 +50,27 @@ test("renderer neutralizes markdown and HTML injection", () => {
   ]);
   assert.doesNotMatch(comment, /<img|<script|@everyone|\]\(https:/);
 });
+
+test("inline mode groups duplicates, limits threads and keeps remaining evidence in summary", () => {
+  const comments: import("../src/findings.ts").InlineComment[] = [];
+  const findings = [4, 4, 5, 6, 7].map((line, i) => ({
+    ...finding,
+    line,
+    title: `Case ${i}`,
+    evidence: `Evidence ${i} @someone`,
+  }));
+  const body = renderComment(
+    { ...snapshot, files: [{ path: "src/example.ts", patch: "", lines: [4, 5, 6, 7] }] },
+    findings,
+    undefined,
+    comments,
+  );
+  assert.deepEqual(
+    comments.map((c) => c.line),
+    [4, 5, 6],
+  );
+  assert.match(comments[0]?.body ?? "", /Case 0[\s\S]*Case 1/);
+  assert.doesNotMatch(comments[0]?.body ?? "", /@someone/);
+  assert.match(body, /Evidence 4/);
+  assert.doesNotMatch(body, /Evidence 0/);
+});

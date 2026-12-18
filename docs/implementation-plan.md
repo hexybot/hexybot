@@ -129,7 +129,7 @@ Every item is a reviewable change. Begin each with a failing fixture. Tests use 
 
 - [ ] Add `src/issues/{intake,proposal,owners,decisions}.ts`. Test reporter limits, scoped automatic rules, owner verification, cancellation, stale decisions and no duplicate jobs. Use the [automation scenarios](examples.md) as acceptance tests.
 
-- [ ] Add `src/review/{chunks,evidence,diagnostics,fingerprint,coverage}.ts` and `test/review/`. Support deterministic diagnostics, generic finding imports, diff-grounded validation and optional inline comments. Evaluate on seeded and clean patches.
+- [x] Ship deterministic diagnostics, generic finding imports, diff-grounded validation and optional inline comments through `src/quality/`, `src/findings.ts` and `src/github.ts`. Evaluate on seeded and clean patches.
 - [ ] Add `src/context/{budget,reads,search,commands,map}.ts` and `bench/context/`. Measure uncompressed, compact and graph-assisted runs. Do not depend on an external cache for correctness.
 - [ ] Add `src/tasks/{ci,dependencies,security,upstream-scan}.ts`. Use read-only event adapters first. Reproduce the blocked-update and diverged-fork fixtures in [playbooks](playbooks.md).
 - [ ] Add `src/notify/{render,slack,mattermost,webhook}.ts`. Test malicious markdown, retries and secret-free payloads. Keep delivery failures independent of inference.

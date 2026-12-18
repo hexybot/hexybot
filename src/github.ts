@@ -1,4 +1,5 @@
 import type { RawFile } from "./core.ts";
+import type { InlineComment } from "./findings.ts";
 import {
   GitHubStatusError,
   object,
@@ -11,6 +12,7 @@ import { reviewName } from "./profiles.ts";
 
 export type Context = {
   profile?: string;
+  inlineBotId?: number;
   handle?: boolean;
   repo: string;
   actor: string;
@@ -209,7 +211,11 @@ export class GitHub {
     }
   }
 
-  private async alreadyPublished(path: string, marker: string): Promise<boolean> {
+  private async alreadyPublished(
+    path: string,
+    marker: string,
+    review?: { bot: number; head: string },
+  ): Promise<boolean> {
     for (let page = 1; page <= maxCommentPages; page++) {
       const { data, next } = await this.rest.json(`${path}?per_page=${pageSize}&page=${page}`);
       requireValue(Array.isArray(data) && data.length <= pageSize);
@@ -218,10 +224,14 @@ export class GitHub {
         if (!comment.user) continue;
         const user = object(comment.user);
         if (
-          (user.login === "github-actions[bot]" ||
-            (this.app &&
-              comment.performed_via_github_app &&
-              object(comment.performed_via_github_app).id === this.app.id)) &&
+          (review
+            ? user.id === review.bot &&
+              comment.commit_id === review.head &&
+              comment.state === "COMMENTED"
+            : user.login === "github-actions[bot]" ||
+              (this.app &&
+                comment.performed_via_github_app &&
+                object(comment.performed_via_github_app).id === this.app.id)) &&
           user.type === "Bot" &&
           typeof comment.body === "string" &&
           comment.body.endsWith(`\n\n${marker}`)
@@ -235,20 +245,54 @@ export class GitHub {
     throw new Error("GitHub comment listing exceeded its limit.");
   }
 
-  async publish(ctx: Context, auth: Authorization, body: string): Promise<void> {
+  async publish(
+    ctx: Context,
+    auth: Authorization,
+    body: string,
+    comments?: InlineComment[],
+  ): Promise<void> {
     requireValue(sameAuthorization(await this.authorize(ctx), auth));
-    const path = `${repositoryPath(ctx.repo)}/issues/${auth.number}/comments`;
+    let target: { bot: number; head: string } | undefined;
+    if (comments?.length) {
+      requireValue(
+        this.app &&
+          positiveId(ctx.inlineBotId) &&
+          comments.length <= 3 &&
+          comments.every(
+            (c) =>
+              c.side === "RIGHT" &&
+              positiveId(c.line) &&
+              c.body.length > 0 &&
+              Buffer.byteLength(c.body) <= 65536,
+          ),
+      );
+      target = { bot: ctx.inlineBotId, head: auth.head };
+    }
+    const path =
+      repositoryPath(ctx.repo) +
+      (target ? `/pulls/${auth.number}/reviews` : `/issues/${auth.number}/comments`);
     const marker = `<!-- hexybot-review:${auth.commentId}:${auth.head}:${auth.base} -->`;
-    if (await this.alreadyPublished(path, marker)) return;
+    if (await this.alreadyPublished(path, marker, target)) return;
     requireValue(sameAuthorization(await this.authorize(ctx), auth));
     const markedBody = `${body}\n\n${marker}`;
     requireValue(Buffer.byteLength(markedBody, "utf8") <= 65_536);
     const writer = this.app ? new Rest(await this.app.token(), this.request) : this.rest;
     try {
-      const { data } = await writer.json(path, { body: markedBody });
+      const { data } = await writer.json(
+        path,
+        target
+          ? { body: markedBody, commit_id: auth.head, event: "COMMENT", comments }
+          : { body: markedBody },
+      );
+      if (target)
+        requireValue(
+          object(data).commit_id === auth.head &&
+            object(data).state === "COMMENTED" &&
+            object(object(data).user).id === target.bot,
+        );
       requireValue(positiveId(object(data).id));
     } catch (error) {
-      if (!(await this.alreadyPublished(path, marker))) {
+      if (!(await this.alreadyPublished(path, marker, target))) {
         if (error instanceof GitHubStatusError) throw error;
         throw new Error("GitHub review publication could not be confirmed.");
       }

@@ -1,6 +1,6 @@
 import { digest, type Snapshot, snapshot } from "./core.ts";
 import { collect, summarize } from "./council.ts";
-import { type Finding, renderComment, validateFindings } from "./findings.ts";
+import { type Finding, type InlineComment, renderComment, validateFindings } from "./findings.ts";
 import type { Context, GitHub } from "./github.ts";
 import type { Profile } from "./profiles.ts";
 import { type Engine, type Route, review } from "./review.ts";
@@ -62,6 +62,7 @@ export async function phase(task: Action): Promise<string> {
     config,
     members: task.members,
     team: task.team,
+    inlineBotId: ctx.inlineBotId,
   });
   if (task.step === "reason") {
     const { job, auth, files, hash, node } = decode(task.packet);
@@ -98,21 +99,22 @@ export async function phase(task: Action): Promise<string> {
   // Reconstruct the line map from GitHub. Only the findings cross the model boundary.
   const report = decode(task.report);
   if (hash !== report.hash) throw new Error("Stale review.");
+  const inline: InlineComment[] | undefined = ctx.inlineBotId ? [] : undefined;
   const expected = ctx.handle ? compatibility(input, node) : undefined;
   if (task.members && !task.team && !expected) {
-    const body = summarize(input, task.members, report.votes);
-    await task.api.publish(ctx, auth, `${body}\n\nCommit ${auth.head.slice(0, 12)}`);
+    const body = summarize(input, task.members, report.votes, inline);
+    await task.api.publish(ctx, auth, `${body}\n\nCommit ${auth.head.slice(0, 12)}`, inline);
     return "published";
   }
   const findings = validateFindings({ findings: report.findings }, input);
   if (expected && digest(findings) !== digest([expected]))
     throw new Error("Invalid runtime compatibility report.");
-  const body = renderComment(input, findings);
+  const body = renderComment(input, findings, undefined, inline);
   const by = expected
     ? "Runtime compatibility check"
     : task.team
       ? `Team ${task.team} · ${task.members?.map((m) => `${m.profile} (${m.provider}/${m.model})`).join(" · ")}`
       : `${config.provider} · \`${config.model}\``;
-  await task.api.publish(ctx, auth, `${body}\n\nCommit ${auth.head.slice(0, 12)} · ${by}`);
+  await task.api.publish(ctx, auth, `${body}\n\nCommit ${auth.head.slice(0, 12)} · ${by}`, inline);
   return "published";
 }
