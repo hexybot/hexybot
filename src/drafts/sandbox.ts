@@ -21,6 +21,11 @@ export class BuildFailure extends Error {
   describe(allowed: Set<string>) {
     const notes = new Set<string>();
     for (const line of this.#output.split("\n")) {
+      const category =
+        /^\s*(AssertionError|TypeError|SyntaxError|ReferenceError|RangeError|ValueError|ImportError|ModuleNotFoundError|KeyError|IndexError|NameError|TimeoutError|RuntimeError|AttributeError|IndentationError|ZeroDivisionError|ERR_ASSERTION)\b/.exec(
+          line,
+        )?.[1];
+      if (category) notes.add(category);
       const hit =
         /^(?:\.\/|\/workspace\/)?([\w./-]+)(?:\(|:)(\d{1,6})[, :]\d{1,6}\)?:?\s*(?:error )?(TS\d{3,5}|E\d{3,4})\b/.exec(
           line,

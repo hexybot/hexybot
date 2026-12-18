@@ -253,7 +253,7 @@ This option excludes draft teams.
 
 With `revisions` set to 1 or 2, `buildRepair: true` also permits revisions
 after candidate checks exit 1 or 2. Only the exit status and up to eight
-recognized TS or E error codes with approved paths and line numbers reach
+recognized exception classes or TS and E error codes with approved paths and line numbers reach
 the author. The worker scans at most 32 KiB of output and discards the raw
 text. Timeouts, Docker errors and unexpected baseline failures stop the run.
 The candidate must still pass every configured check before publication.

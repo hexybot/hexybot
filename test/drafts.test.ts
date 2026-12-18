@@ -721,3 +721,33 @@ test("verified edits can replace a unique snippet without rewriting the entire f
     }
   }
 });
+
+test("offline Docker repairs a failing candidate without sharing raw test output", {
+  skip: !process.env.HEXYBOT_SANDBOX_SMOKE_IMAGE,
+}, async () => {
+  const f = fixture(),
+    image = process.env.HEXYBOT_SANDBOX_SMOKE_IMAGE;
+  assert.ok(image);
+  const { verify } = await import("../src/drafts/sandbox.ts");
+  const engine = f.options.engine;
+  f.options.image = image;
+  f.options.buildRepair = true;
+  f.options.revisions = 1;
+  f.options.check = [
+    "node",
+    "-e",
+    `if(require("node:fs").readFileSync("source.txt","utf8").trim()==="broken"){console.error("AssertionError: private diagnostic");process.exit(1)}`,
+  ];
+  let calls = 0;
+  f.options.engine = async (...args) => {
+    assert.equal(f.writes.length, 0);
+    const result = await engine(...args);
+    if (++calls === 1) return result.replace("after", "broken");
+    assert.deepEqual(JSON.parse(args[1]).concerns, ["Build exited 1. AssertionError"]);
+    assert.doesNotMatch(args[1], /private diagnostic/);
+    return result;
+  };
+  const result = await runDraft(f.options, verify);
+  assert.equal(result.tree, f.changed.tree);
+  assert.equal(calls, 2);
+});
