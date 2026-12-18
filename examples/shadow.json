@@ -1,0 +1,5 @@
+{
+  "title": "[Bug] Export drops the final row",
+  "body": "On Linux, export a two-row table to CSV. I expected two rows but received one. This worked yesterday.",
+  "candidates": ["Export loses last record", "Changing the CSV separator"]
+}

@@ -86,7 +86,7 @@ export type TeamSteps = {
 export function teamEngine<T>(
   members: T[],
   factory: (member: T) => Engine,
-  job: "review" | "draft" = "review",
+  job: "review" | "draft" | "advice" = "review",
   steps?: TeamSteps,
 ): Engine {
   ok(members.length >= 2 && members.length <= 3);
@@ -97,9 +97,11 @@ export function teamEngine<T>(
   return async (system, data, signal) => {
     signal.throwIfAborted();
     const task =
-      job === "draft"
-        ? "Suggest a minimal implementation and tests for the supplied goal."
-        : "Review the supplied diff for concrete regressions.";
+      job === "advice"
+        ? "Analyze the supplied task and suggest evidence-based guidance."
+        : job === "draft"
+          ? "Suggest a minimal implementation and tests for the supplied goal."
+          : "Review the supplied diff for concrete regressions.";
     const planPrompt = `${guard} ${task} Plan exactly ${workers.length} distinct specialist assignments. Return only JSON {"assignments":["one assignment per worker"]}.`;
     const workerPrompt = `${guard} ${task} Evaluate the assigned aspect and return only JSON {"note":"evidence and recommendation"}.`;
     const key = digest(["team-v1", members, job, system, data, planPrompt, workerPrompt]);

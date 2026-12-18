@@ -8,6 +8,9 @@ import { stagedFiles } from "./local/staged.ts";
 import { chat, defaults, isPiProvider, review, route } from "./review.ts";
 
 const help = `HexyBot · advisory review
+  hexybot route MODE CONFIG.json --staged [--dry-run]
+  hexybot route MODE CONFIG.json TASK INPUT.json [--dry-run]
+  hexybot shadow TASK INPUT.json [--provider jev|flash|luna]
   hexybot review --staged --dry-run [--graph PROFILE.json] [--json]
   hexybot review --staged --provider codex|command-code|openai [--model ID] [--credentials NAME,NAME] [--json]
   hexybot login|logout|status codex [NAME [POLICY.json]]
@@ -65,6 +68,59 @@ async function main() {
     return 0;
   }
   const only = (...keys: string[]) => Object.keys(v).every((k) => keys.includes(k));
+  if (command === "shadow" || command === "route") {
+    const { load } = await import("./commands.ts");
+    if (command === "shadow") {
+      if (args.length !== 3 || !args[1] || !only("provider")) return invalid();
+      const { providers, shadow } = await import("./shadow.ts");
+      const name = v.provider ?? "jev";
+      if (name !== "jev" && name !== "flash" && name !== "luna") return invalid();
+      const key = process.env[providers[name].key];
+      if (!key?.trim()) {
+        console.error(`Missing ${providers[name].key}`);
+        return 1;
+      }
+      try {
+        console.log(JSON.stringify(await shadow(args[1], load(args[2]), name, key)));
+      } catch {
+        console.error(
+          "Shadow evaluation failed. Check the task input, provider access and response format.",
+        );
+        return 1;
+      }
+      return 0;
+    }
+    const [, mode, file, task, path] = args;
+    if (
+      !only("staged", "dry-run") ||
+      !mode ||
+      !file ||
+      (v.staged ? args.length !== 3 : args.length !== 5)
+    )
+      return invalid();
+    const { routes, dispatch, preview } = await import("./router.ts");
+    const config = load(file);
+    const input = v.staged
+      ? snapshot(stagedFiles(process.cwd()))
+      : { task: task ?? "", input: load(path) };
+    if (v["dry-run"]) {
+      if ("task" in input) (await import("./shadow.ts")).plan(input.task, input.input);
+      console.log(JSON.stringify(preview(routes(config, mode))));
+      return 0;
+    }
+    console.log(
+      JSON.stringify(
+        await dispatch(
+          config,
+          mode,
+          input,
+          (p) => chat(p, process.env[p.secret] ?? ""),
+          (p) => !!process.env[p.secret]?.trim(),
+        ),
+      ),
+    );
+    return 0;
+  }
   if (command === "login" || command === "logout" || command === "status") {
     if (args.length > 4 || args[1] !== "codex" || args.slice(2).some((x) => !x) || !only())
       return invalid();

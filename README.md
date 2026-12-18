@@ -38,6 +38,10 @@ and return one review. Named teams can also propose a patch for an approved
 issue. [Configure models and routing](docs/orchestration.md#named-teams-and-task-routing)
 before using these optional commands.
 
+For local work, [preview adaptive routing](docs/router.md) across approved
+providers or compare Jev, Flash and Luna on synthetic triage tasks. Hosted
+jobs keep their configured routes.
+
 ## Try a local review
 
 With Node 24, Git and Bun, build once. [pnpm and npm work too](docs/review.md#build-once).

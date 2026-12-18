@@ -1,0 +1,52 @@
+{
+  "provider": "pi/deepseek",
+  "model": "deepseek-flash",
+  "planner": "default",
+  "single": "default",
+  "speed": "default",
+  "maxCalls": 5,
+  "profiles": {
+    "pro": {
+      "provider": "pi/deepseek",
+      "model": "deepseek-v4-pro",
+      "secret": "HEXYBOT_MODEL_KEY"
+    },
+    "luna": {
+      "provider": "openai",
+      "model": "gpt-6-luna",
+      "secret": "HEXYBOT_MODEL_KEY_FAST"
+    }
+  },
+  "scenarios": {
+    "routine": {
+      "kind": "solo",
+      "members": ["default"],
+      "purpose": "Routine changes, short summaries or straightforward clarification"
+    },
+    "difficult": {
+      "kind": "solo",
+      "members": ["pro"],
+      "purpose": "Difficult reasoning with a single expert"
+    },
+    "independent": {
+      "kind": "council",
+      "members": ["default", "pro"],
+      "purpose": "Independent regression and compatibility checks"
+    },
+    "cross-provider": {
+      "kind": "council",
+      "members": ["default", "luna"],
+      "purpose": "Independent perspectives for ambiguous reports"
+    },
+    "specialists": {
+      "kind": "team",
+      "members": ["pro", "default"],
+      "purpose": "Complex work requiring a plan and specialist analysis"
+    },
+    "full-team": {
+      "kind": "team",
+      "members": ["pro", "default", "luna"],
+      "purpose": "High-risk work with two distinct specialist assignments"
+    }
+  }
+}
