@@ -38,7 +38,11 @@ export async function hostedDraft(input: Request) {
   const label = typeof input.issue === "number" ? input.issue : input.issue.label;
   const config = policy(input.policy);
   ok(!config.deletePaths || (!input.repair && !input.decision));
-  ok(!config.draftReviewers && !config.draftWorkers && !(input.team && config.revisions));
+  ok(
+    !config.draftReviewers &&
+      !config.draftWorkers &&
+      !(input.team && (config.revisions || config.explore)),
+  );
   if (input.team)
     ok(
       input.team.mode === "team" &&
@@ -232,6 +236,8 @@ export async function hostedDraft(input: Request) {
     image: config.image,
     check: config.check,
     repairBaseline: config.repairBaseline,
+    explore: config.explore,
+    buildRepair: config.buildRepair,
     revisions: config.revisions,
     contextPaths: config.contextPaths,
     createPaths: config.createPaths,

@@ -422,6 +422,30 @@ export class Queue {
         }),
     };
   }
+  redirect(id: string, instruction: string) {
+    return this.tx(() => {
+      const job = this.get(id);
+      ok(
+        job &&
+          job.kind === "draft" &&
+          job.revision === this.p.revision &&
+          !this.stopped() &&
+          ["queued", "running"].includes(job.status) &&
+          !this.checkpoint(id)?.publishing &&
+          job.payload.actor,
+      );
+      const { number, version, actor, base } = job.payload;
+      this.db
+        .prepare("UPDATE work SET status='cancelled',lease='',until=0 WHERE tenant=? AND id=?")
+        .run(this.p.tenant, id);
+      this.clearTeam(id);
+      return this.insert(
+        "triage",
+        { number, version, actor, base, instruction },
+        digest([id, instruction]),
+      );
+    });
+  }
   cancel(id: string) {
     this.tx(() => {
       ok(

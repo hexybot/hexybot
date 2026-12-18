@@ -5,7 +5,7 @@ import { ordered, withQuota } from "../credentials.ts";
 import { mintAppToken } from "../github/app.ts";
 import { requireValue as ok, positiveId } from "../github/rest.ts";
 import { chat } from "../review.ts";
-import { dashboard } from "./dashboard.ts";
+import { dashboard, operator } from "./dashboard.ts";
 import { track } from "./linked.ts";
 import { type GatewayProfile, tasks } from "./models.ts";
 import type { Policy } from "./policy.ts";
@@ -51,6 +51,9 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
   const password = env.HEXYBOT_DASHBOARD_PASSWORD;
   if (password)
     ok(password.length >= 32 && password !== secret && password !== env.HEXYBOT_STATE_SECRET);
+  const admin = env.HEXYBOT_DASHBOARD_ADMIN === "true";
+  const price = Number(env.HEXYBOT_CALL_MICRO_USD ?? 0);
+  ok(Number.isSafeInteger(price) && price >= 0 && price <= 100000000 && (!admin || password));
   const makeEngine = (profile: GatewayProfile) => gatewayEngine(profile, p.tenant, env);
   const taskEngines = Object.fromEntries(
     tasks.flatMap((task) => {
@@ -97,8 +100,36 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
   const server = createServer(
     { requestTimeout: 15000, headersTimeout: 10000 },
     async (req, res) => {
+      if (password && admin && req.method === "POST" && req.url === "/operator") {
+        try {
+          const host = `127.0.0.1:${port}`;
+          ok(
+            req.headers.host === host &&
+              req.headers.origin === `http://${host}` &&
+              req.headers["content-type"] === "application/x-www-form-urlencoded",
+          );
+          const parts: Buffer[] = [];
+          let length = 0;
+          for await (const part of req) {
+            length += part.length;
+            ok(length <= 8192);
+            parts.push(part);
+          }
+          ok(current());
+          operator(
+            q,
+            password,
+            req.headers.authorization,
+            new URLSearchParams(Buffer.concat(parts).toString()),
+          );
+          res.writeHead(303, { Location: "/operator", "Cache-Control": "no-store" }).end();
+        } catch {
+          res.writeHead(403).end();
+        }
+        return;
+      }
       if (password && req.method === "GET" && req.url === "/operator" && current()) {
-        const html = dashboard(q, password, req.headers.authorization);
+        const html = dashboard(q, password, req.headers.authorization, { admin, price });
         res.setHeader("Cache-Control", "no-store");
         if (!html) res.writeHead(401, { "WWW-Authenticate": 'Basic realm="HexyBot"' }).end();
         else
@@ -106,7 +137,7 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
             .writeHead(200, {
               "Content-Type": "text/html; charset=utf-8",
               "Content-Security-Policy":
-                "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+                "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
             })
             .end(html);
         return;

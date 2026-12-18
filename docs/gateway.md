@@ -333,3 +333,28 @@ job. Use stable summaries under 1,600 JSON characters per tool and keep the
 combined goal under 3,900 characters. A changed evidence digest blocks an
 approved draft. Only enable for content safe for the model and repository
 readers. Use an owner command for a fresh preview after evidence changes.
+
+### Pull request questions
+
+Owners can use `@hexybot ask` and `@hexybot plan` in the conversation of
+an open same-repository PR targeting the default branch. Configure
+`contextPaths` and grant Pull requests read access. HexyBot reads those
+files at the PR head and keeps the last three exchanges for that owner,
+PR version and head. It checks both revisions again before posting. Forks,
+inline replies and implementation commands on PRs are excluded.
+
+### Operator controls and estimates
+
+The local dashboard shows daily model reservations for the past week.
+Set `HEXYBOT_CALL_MICRO_USD` to the estimated cost per call in millionths
+of a US dollar. This applies one rate to the displayed history, including
+failed attempts. Check actual billing with your provider.
+
+Set `HEXYBOT_DASHBOARD_ADMIN=true` with a separate dashboard password to
+enable pause, cancel, retry and redirect controls on the loopback address
+`http://127.0.0.1:8484/operator` (adjust the port as configured). Keep this
+listener private. Requests require same-origin forms and a short-lived token.
+Resume through the existing operator procedure. A redirect cancels a queued
+or running draft before publication and starts fresh triage for the same
+issue with replacement instructions. It requires new approval. A running
+call can finish, but the revoked lease cannot authorize subsequent writes.

@@ -664,3 +664,43 @@ test("target probes verify the pinned baseline without publication", async () =>
   assert.deepEqual(checked, ["before\n"]);
   assert.deepEqual(writes, []);
 });
+
+test("approved exploration can search, inspect and retry failed builds with bounded evidence", async () => {
+  const f = fixture();
+  f.options.explore = 2;
+  f.options.contextPaths = ["src/"];
+  f.options.revisions = 1;
+  f.options.buildRepair = true;
+  const engine = f.options.engine;
+  let turns = 0,
+    runs = 0;
+  f.options.engine = async (...args) => {
+    const data = JSON.parse(args[1]);
+    if (++turns === 1) return JSON.stringify({ search: "widget" });
+    if (turns === 2) {
+      assert.deepEqual(data.observations[0].paths, []);
+      return JSON.stringify({ list: "src/" });
+    }
+    if (turns === 3) assert.equal(data.observations.length, 2);
+    if (turns === 4) assert.deepEqual(data.concerns, ["Build exited 2. TS2322 at source.txt:7"]);
+    return engine(...args);
+  };
+  const { BuildFailure } = await import("../src/drafts/sandbox.ts");
+  await runDraft(f.options, async (...args) => {
+    await f.verify(...args);
+    if (++runs === 2)
+      throw new BuildFailure(
+        2,
+        "source.txt(7,2): error TS2322: private output\nsecret.ts(2,1): error TS2304: hidden",
+      );
+  });
+  assert.equal(turns, 4);
+  assert.equal(runs, 3);
+});
+test("tool requests cannot read outside approved context", async () => {
+  const f = fixture();
+  f.options.explore = 1;
+  f.options.contextPaths = ["src/"];
+  f.options.engine = async () => JSON.stringify({ read: "secrets.txt" });
+  await assert.rejects(runDraft(f.options, f.verify));
+});

@@ -144,6 +144,8 @@ function setup(
     permission: "admin",
     answer: "accept",
     changed: false,
+    prHead: "a".repeat(40),
+    fork: false,
     notifyOk: true,
     owners: "* @maintainer",
     message: "Add a missing value test.",
@@ -174,6 +176,12 @@ function setup(
       },
       "/commits/main": { sha: (calls.changed ? "b" : "a").repeat(40) },
       "/issues/5": issue,
+      "/pulls/5": {
+        number: 5,
+        state: "open",
+        head: { repo: { id: calls.fork ? 88 : 7 }, sha: calls.prHead },
+        base: { repo: { id: 7 }, ref: "main", sha: "a".repeat(40) },
+      },
       "/actions/runs?per_page=100": {
         workflow_runs: [{ id: 555, name: "Build", conclusion: "failure" }],
       },
@@ -760,4 +768,58 @@ test("gateway draft reviewer budgets cover every round and exclude the author", 
   assert.throws(() => policy({ ...input, maxCalls: 5 }));
   assert.throws(() => policy({ ...input, draftReviewers: ["first", "default"] }));
   assert.throws(() => policy({ ...input, draftReviewers: ["first", "first"] }));
+});
+
+test("PR questions use same-repo head and stale replies are withheld", async (t) => {
+  for (const mode of ["ok", "stale", "fork"]) {
+    const { send, comment, issue, calls, run, drain } = setup(
+      t,
+      "approval",
+      false,
+      false,
+      false,
+      true,
+    );
+    Object.assign(issue, { pull_request: {} });
+    calls.fork = mode === "fork";
+    comment.body = "@hexybot implement change";
+    assert.equal(send(true), undefined);
+    comment.body = "@hexybot ask What does this change?";
+    assert.ok(send(true));
+    await run();
+    if (mode === "stale") calls.prHead = "d".repeat(40);
+    await drain();
+    assert.equal(calls.messages.length, mode === "ok" ? 1 : 0);
+    if (mode === "fork") assert.equal(calls.goal, "");
+  }
+});
+
+test("operator controls require scoped authorization and redirection revokes the draft lease", async (t) => {
+  const { q } = setup(t);
+  const { operator, dashboard } = await import("../src/automation/dashboard.ts");
+  const secret = "x".repeat(40),
+    auth = `Basic ${Buffer.from(`operator:${secret}`).toString("base64")}`;
+  const id = q.enqueue("draft", { number: 5, version: "v", actor: { id: 14 } }, "d");
+  const job = q.claim();
+  assert.ok(job);
+  q.reserve(job);
+  const html = dashboard(q, secret, auth, { admin: true, price: 12500 });
+  assert.ok(html);
+  assert.match(html, /0.0125/);
+  const token = html.match(/name="token" value="([a-f0-9]+)"/)?.[1];
+  assert.ok(token);
+  const form = new URLSearchParams({
+    token,
+    action: "redirect",
+    id,
+    instruction: "Also add edge tests",
+  });
+  assert.throws(() => operator(q, secret, "", form));
+  assert.throws(() => operator(q, "y".repeat(40), auth, form));
+  operator(q, secret, auth, form);
+  assert.throws(() => q.guard(job));
+  const next = q.claim();
+  assert.equal(next?.kind, "triage");
+  assert.equal(next?.payload.instruction, "Also add edge tests");
+  assert.throws(() => operator(q, secret, auth, form));
 });

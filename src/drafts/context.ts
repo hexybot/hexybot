@@ -105,3 +105,38 @@ export async function repositoryContext(
   await readFiles(read, files);
   return selectContext(files, scope, new Set(), query);
 }
+
+// Tool requests select data from the verified tree, never from the host filesystem.
+export function inspectContext(
+  files: Map<string, File>,
+  scope: string[],
+  editable: Set<string>,
+  request: Record<string, unknown>,
+) {
+  const [tool] = Object.keys(request);
+  ok(tool && Object.keys(request).length === 1);
+  const value = request[tool];
+  ok(typeof value === "string" && value.length <= 240 && !riskyText.test(value));
+  const approved = (file: File) =>
+    !editable.has(file.path) && eligible(file.path, file.mode, file.bytes.length, scope);
+  if (tool === "read") {
+    const file = files.get(value);
+    ok(file && approved(file));
+    const content = sourceText(file.bytes);
+    ok(!riskyText.test(content));
+    return { path: value, content };
+  }
+  ok(tool === "list" || (tool === "search" && /^[\w. -]{2,100}$/.test(value)));
+  const paths: string[] = [];
+  for (const file of files.values()) {
+    if (!approved(file)) continue;
+    if (
+      tool === "list"
+        ? file.path.startsWith(value)
+        : file.path.includes(value) || sourceText(file.bytes).includes(value)
+    )
+      paths.push(file.path);
+    if (paths.length === 32) break;
+  }
+  return { paths };
+}

@@ -75,8 +75,13 @@ export function receive(q: Queue, event: string, body: Buffer, signature: string
       positiveId(number) &&
       positiveId(reporter.id),
   );
-  if (issue.pull_request || issue.state !== "open" || reporter.type !== "User") return;
-  const input = { number, version: version(issue) };
+  if (
+    (issue.pull_request && event !== "issue_comment") ||
+    issue.state !== "open" ||
+    reporter.type !== "User"
+  )
+    return;
+  const input = { number, version: version(issue), ...(issue.pull_request ? { pull: true } : {}) };
   if (event === "issues") {
     if (!q.p.publicIntake || !["opened", "edited", "reopened"].includes(String(data.action)))
       return;
@@ -104,6 +109,7 @@ export function receive(q: Queue, event: string, body: Buffer, signature: string
       user.id,
     );
   }
+  if (issue.pull_request) return;
   const assignment = /^@hexybot (implement|fix) (.{1,600})$/.exec(c.body.trim());
   if (assignment) {
     const instruction = assignment[2];
@@ -187,6 +193,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
     root = `/repos/${p.repo}`;
   const read = async (path: string) => object((await api.json(root + path)).data);
   const issuePath = `/issues/${number}`;
+  const pulls = input.pull ? new Rest(await deps.token("dependencies"), request) : undefined;
   async function live() {
     guard();
     const repo = await read(""),
@@ -201,7 +208,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
     const issue = await read(issuePath);
     ok(
       issue.number === number &&
-        !issue.pull_request &&
+        Boolean(issue.pull_request) === Boolean(input.pull) &&
         issue.state === "open" &&
         version(issue) === input.version,
     );
@@ -211,9 +218,28 @@ async function execute(q: Queue, job: Job, deps: Deps) {
         /^[0-9a-f]{40}$/.test(base) &&
         (!input.base || input.base === base),
     );
-    return { issue, base, privateRepo: repo.private === true };
+    if (pulls) {
+      ok(job.kind === "question" || job.kind === "comment");
+      const pr = object((await pulls.json(`${root}/pulls/${number}`)).data);
+      const target = object(pr.base),
+        source = object(pr.head),
+        head = source.sha;
+      ok(
+        pr.number === number &&
+          pr.state === "open" &&
+          object(target.repo).id === p.repoId &&
+          target.ref === branch &&
+          target.sha === base &&
+          object(source.repo).id === p.repoId &&
+          typeof head === "string" &&
+          /^[0-9a-f]{40}$/.test(head) &&
+          (!input.head || input.head === head),
+      );
+      return { issue, base, head, privateRepo: repo.private === true };
+    }
+    return { issue, base, head: base, privateRepo: repo.private === true };
   }
-  const { issue, base, privateRepo } = await live();
+  const { issue, base, head, privateRepo } = await live();
   async function authorize(who: unknown, current: typeof issue) {
     const actor = object(who);
     let user = object(current.user);
@@ -260,7 +286,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
   const recheck = async () => {
     if (gated) ok((await track(q, deps.env ?? {}, request)).gatesPassed);
     const next = await live();
-    ok(base === next.base);
+    ok(base === next.base && head === next.head);
     if (input.actor) await authorize(input.actor, next.issue);
     guard();
   };
@@ -359,13 +385,19 @@ async function execute(q: Queue, job: Job, deps: Deps) {
   const engine = metered(override ?? deps.engine);
   const notices = (status: string) =>
     p.notify === "none" ? [] : [{ kind: "notify", payload: { task: job.id, status } }];
-  const common = { number, base, version: input.version, actor: input.actor };
+  const common = {
+    number,
+    base,
+    version: input.version,
+    actor: input.actor,
+    ...(pulls ? { pull: true, head } : {}),
+  };
   if (job.kind === "question") {
     ok(input.actor && p.contextPaths?.length && (input.verb === "ask" || input.verb === "plan"));
-    const history = q.history(number, Number(object(input.actor).id), base, String(input.version));
+    const history = q.history(number, Number(object(input.actor).id), head, String(input.version));
     const files = await repositoryContext(
       read,
-      base,
+      head,
       p.contextPaths,
       [goal, ...history.map((h) => h.question)].join(" "),
     );
@@ -398,12 +430,12 @@ async function execute(q: Queue, job: Job, deps: Deps) {
         !/[<>@&[\]`\\]|https?:|www\./i.test(message),
     );
     await recheck();
-    q.finish(job, "done", { ...common, question: input.question, message }, [
+    q.finish(job, "done", { ...common, base: head, question: input.question, message }, [
       {
         kind: "comment",
         payload: {
           ...common,
-          message: `**HexyBot · ${input.verb}** · \`${base.slice(0, 12)}\`\n\n${escapeMessage(message)}`,
+          message: `**HexyBot · ${input.verb}** · \`${head.slice(0, 12)}\`\n\n${escapeMessage(message)}`,
         },
       },
     ]);
@@ -435,6 +467,8 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       image: p.image,
       check: p.check,
       repairBaseline: p.repairBaseline,
+      explore: p.explore,
+      buildRepair: p.buildRepair,
       revisions: p.revisions,
       contextPaths: p.contextPaths,
       createPaths: p.createPaths,

@@ -235,3 +235,19 @@ commits rather than model calls. Budget separately for failed runs.
 Remove `rounds` to stop new automatic commits. Cancel in-flight jobs if
 necessary. Review the final diff, CI results and branch protections before
 merging. This mode has synthetic coverage only.
+
+### Explore and repair before publication
+
+Approval policies can set `explore` to 1–4 with `contextPaths`. Before
+returning edits the author may list a prefix, search a literal or read a file
+from the verified, approved read-only context. Lists and searches return at
+most 32 paths. The worker rejects unapproved reads. Exploration cannot change
+the edit grants or run commands. Budget one extra model call per tool result.
+This option excludes draft teams.
+
+With `revisions` set to 1 or 2, `buildRepair: true` also permits revisions
+after candidate checks exit 1 or 2. Only the exit status and up to eight
+recognized TS or E error codes with approved paths and line numbers reach
+the author. The worker scans at most 32 KiB of output and discards the raw
+text. Timeouts, Docker errors and unexpected baseline failures stop the run.
+The candidate must still pass every configured check before publication.

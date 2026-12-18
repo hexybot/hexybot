@@ -45,6 +45,8 @@ export function policy(input: unknown) {
     "deletePaths",
     "repairBaseline",
     "revisions",
+    "explore",
+    "buildRepair",
     "contextPaths",
     "check",
     "image",
@@ -135,6 +137,20 @@ export function policy(input: unknown) {
       revisions <= 2 &&
       (!revisions || (mode === "approval" && !c.draftWorkers && maxCalls > revisions)),
   );
+  const explore = c.explore ?? 0,
+    buildRepair = c.buildRepair ?? false;
+  ok(
+    typeof explore === "number" &&
+      Number.isSafeInteger(explore) &&
+      explore >= 0 &&
+      explore <= 4 &&
+      (!explore ||
+        (mode === "approval" &&
+          contextPaths.length &&
+          !c.draftWorkers &&
+          maxCalls >= 1 + explore + revisions)),
+  );
+  ok(typeof buildRepair === "boolean" && (!buildRepair || revisions > 0));
   const createPaths = texts(c.createPaths ?? []);
   const deletePaths = texts(c.deletePaths ?? []);
   ok(
@@ -189,6 +205,8 @@ export function policy(input: unknown) {
     route: base,
     paths,
     ...(contextPaths.length ? { contextPaths } : {}),
+    ...(explore ? { explore } : {}),
+    ...(buildRepair ? { buildRepair } : {}),
     ...(revisions ? { revisions } : {}),
     ...(deletePaths.length ? { deletePaths } : {}),
     ...(createPaths.length ? { createPaths } : {}),
@@ -230,7 +248,7 @@ export function policy(input: unknown) {
         Array.isArray(reviewers) &&
         [2, 3].includes(reviewers.length) &&
         new Set([...reviewers, selected.draft.profile]).size === reviewers.length + 1 &&
-        maxCalls >= (1 + revisions) * (1 + reviewers.length),
+        maxCalls >= explore + (1 + revisions) * (1 + reviewers.length),
     );
   const draftReviewers = reviewers?.map((name: unknown) => select(profiles, name));
   const revision = digest(
