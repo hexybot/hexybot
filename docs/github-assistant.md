@@ -13,6 +13,21 @@ Install the same pinned Action in each repository. Each organization supplies it
 | Assist a release or deployment                      | Deployment automation remains a roadmap item.                                                                  | Deployment disabled                                                        |
 | Review with another agent                           | Use local Codex through Pi or a pinned ACP review agent.                                                       | Advisory review                                                            |
 
+## Agent pilot status
+
+The following features have synthetic coverage. Publish the source and
+rebuilt Action before installing the pinned templates. Start in a disposable
+repository. Existing installations keep their current behavior until upgraded.
+
+| Milestone | Available for a pilot                                                                                                                                            | Still open                                                                                   |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| M5        | [Automatic reviews](review.md#automatic-reviews), incremental file selection and applicable replacements                                                         | Track individual findings across revisions and recognize resolved threads                    |
+| M6        | [Scoped context, file operations and retries](drafts.md#context-and-revisions), [independent candidate reviews](gateway.md#review-candidates-before-publication) | Interactive tool selection, general build diagnostics and broad repository edits             |
+| M7        | [Managed draft updates](drafts.md#bounded-automatic-updates) and [replacement drafts](authority.md#failed-checks-during-takeover)                                | General branch synchronization, automatic reviewer requests and private security remediation |
+| M8        | [Owner questions, plans and task assignments](gateway.md#questions-and-implementation-requests) with recent conversation history                                 | PR conversations, live redirection and hosted external sessions                              |
+| M9        | Pinned path and identifier search within approved files and directories                                                                                          | Persistent semantic indexing, history search and cross-repository retrieval                  |
+| M10       | [Local operations dashboard](gateway.md#monitor-the-queue), concurrent issue workers, stage and budget reporting                                                 | Browser administration, monetary cost reporting and production tenant validation             |
+
 ## Installation settings
 
 | Setting                                                                | Default                                 | Use it to                                                                    |
@@ -38,7 +53,7 @@ Keep Node typings aligned to the deployed runtime. For this repository, Dependab
 
 ## Additional scenarios to design and test
 
-- Handle merge conflicts, stale branches, failed checks and missing owner responses. Diagnose first and use a verified draft path when changes are authorized.
+- Validate the conflict and failed-check workflows in a private repository. Exercise missing owner responses and recovery after an interrupted update.
 - Scan dependency and secret alerts and build remediation PRs from trusted advisory metadata. Keep sensitive details private and leave unsupported alert sources in report-only mode.
 - Port a bounded upstream change into a diverged fork, preserving the local architecture and attribution.
 - Route tracker tickets and production alerts through a tenant-specific allowlist. Escalate requests that require a product decision or privileged operation.

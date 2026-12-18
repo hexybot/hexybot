@@ -27,4 +27,4 @@ GitHub-hosted drafts apply and verify a bounded patch from an explicitly approve
 
 Use a [task or proposal](https://github.com/hexybot/hexybot/issues/new/choose) to agree on one outcome and what would prove it. Link the implementation PR. Include before-and-after evidence, verification, costs and rollback. Mark a feature available only when a clean install demonstrates it. [Contribution guide](CONTRIBUTING.md) · [Detailed backlog](docs/implementation-plan.md)
 
-A dashboard and hosted service remain outside the first release. [Owner-requested takeover](docs/authority.md) includes an experimental protected merge path. It is off by default. A deployment must remain useful with just GitHub and its own model account.
+The [M5–M10 pilot](docs/github-assistant.md#agent-pilot-status) includes an optional local read-only dashboard. A hosted service remains outside the first release. [Owner-requested takeover](docs/authority.md) includes an experimental protected merge path. It is off by default. A deployment must remain useful with just GitHub and its own model account.
