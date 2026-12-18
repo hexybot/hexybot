@@ -14,6 +14,8 @@ const help = `HexyBot · advisory review
   hexybot review --staged --acp PROFILE.json [--session NAME [--restart]] [--json]
   hexybot analyze --staged [DIAGNOSTICS.json]
   hexybot map SCOPE.json PATHS.json
+  hexybot graph SCOPE.json GORTEX.json
+  hexybot callers SCOPE.json MAP.json TRUSTED_SHA256|@MANIFEST.json SYMBOL
   hexybot inspect ci|dependencies|security|security-inbox|code-scanning|upstream-scan CONFIG.json
   hexybot connect ticket|webhook|mcp CONFIG.json INPUT.json
   hexybot gateway POLICY.json STATE.sqlite
@@ -71,7 +73,11 @@ async function main() {
     console.log(command === "login" ? "Codex account connected." : "Local Codex login removed.");
     return 0;
   }
-  if (["analyze", "map", "inspect", "connect", "gateway", "admin"].includes(command)) {
+  if (
+    ["analyze", "graph", "callers", "map", "inspect", "connect", "gateway", "admin"].includes(
+      command,
+    )
+  ) {
     if (!only("staged")) return invalid();
     try {
       const result = await (await import("./commands.ts")).command(args, !!v.staged);

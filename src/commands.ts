@@ -7,6 +7,7 @@ import { stagedFiles } from "./local/staged.ts";
 import { securityInbox } from "./maintenance/inbox.ts";
 import { investigate } from "./maintenance/index.ts";
 import { scan } from "./maintenance/scan.ts";
+import { lookupGraph, publishGraph } from "./quality/git-graph.ts";
 import { analyze, buildRepositoryMap } from "./quality/index.ts";
 
 export function load(file?: string): unknown {
@@ -65,6 +66,28 @@ export async function command(args: string[], staged: boolean) {
     return analyze(stagedFiles(process.cwd()), a ? load(a) : undefined);
   }
   ok(!staged);
+  if (name === "graph") {
+    ok(args.length === 3);
+    return publishGraph(load(a), load(b));
+  }
+  if (name === "callers") {
+    ok(args.length === 5 && c && d);
+    const scope = load(a) as Record<string, unknown>;
+    if (c.startsWith("@")) {
+      try {
+        const manifest = load(c.slice(1)) as { tree: string; checksum: string };
+        ok(
+          typeof manifest.tree === "string" &&
+            /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(manifest.tree) &&
+            typeof manifest.checksum === "string",
+        );
+        return lookupGraph({ ...scope, tree: manifest.tree }, () => load(b), manifest.checksum, d);
+      } catch {
+        return lookupGraph(scope, () => null, "", d);
+      }
+    }
+    return lookupGraph(scope, () => load(b), c, d);
+  }
   if (name === "map") {
     const paths = load(b);
     ok(args.length === 3 && Array.isArray(paths) && paths.every((p) => typeof p === "string"));

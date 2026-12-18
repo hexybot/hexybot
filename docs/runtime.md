@@ -81,6 +81,8 @@ All efficiency controls can be disabled per profile or narrowed for a task. Disa
 
 Use [Gortex](https://github.com/zzet/gortex) for symbol lookup, callers, dependencies and test candidates when available. A small diff should not pay a cold indexing penalty. An existing fresh local graph is useful immediately. Never auto-track a private checkout, start a shared daemon, or install machine-wide assistant hooks.
 
+The [portable caller map CLI](quality.md#gortex-caller-maps) consumes operator-published Gortex exports. It supports independent refreshes and validates unchanged Git blobs before partial reuse. The following modes describe the planned automatic integration.
+
 **Proposed modes** — `off` uses targeted text search. `auto` queries an already trusted fresh service or a validated map within a short deadline. `build` explicitly permits a clean indexing job. An index is a retrieval aid. Verify claims, line anchors and edits against current Git blobs.
 
 1. Benchmark a clean isolated index on a representative repository. Pin the graph engine, trusted configuration, parsers and ignore rules. Limit the daemon to one repository. No ambient global config, provider access, remote database connectors, enrichment or agent memory. Export only approved file-relative symbol ranges and edges into a versioned HexyBot map. Validate single-repo membership. Never cache a live home directory, SQLite sidecars, raw code, credentials or arbitrary daemon data.

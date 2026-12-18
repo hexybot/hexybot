@@ -58,3 +58,84 @@ reports sanitized full diff and compact array sizes, retained lines, and
 separate timings for an optional trusted path map build, restore, and lookup.
 The map benchmark checks related test-path lookup on synthetic inventories.
 It does not measure symbol graph recall or model token use.
+
+## Gortex caller maps
+
+An existing indexing job can publish one portable caller map per query.
+Use a push to the default branch, a scheduled job, an operator command or
+an external build system. Readers do not need Gortex installed, a running
+daemon or a copy of the old commit. HexyBot never starts a refresh. Keep
+ordinary reviews independent of the index.
+
+### Publish from a trusted checkout
+
+Run after your existing indexer has finished for the checked-out commit.
+Keep the raw export private. Confirm that the index actually belongs to
+this checkout and revision before exporting. The CLI checks paths, symbol
+ranges and call-site names against Git blobs. These checks can detect a
+stale export but cannot prove that every edge was indexed.
+
+This example uses a tracked repository with Gortex prefix `repo`. Adjust
+the approved paths and repository identity for your installation. The
+policy digest should cover the index configuration, exclusions and access
+policy. Set the parser digest to the engine digest for embedded parsers
+or to a digest covering your external parser set. Use the same platform
+identifier on readers as on the publisher.
+
+```sh
+set -eu
+out=$(mktemp -d)
+gortex query callers minimum --format json --require-fresh > "$out/raw.json"
+jq -n --arg tree "$(git rev-parse 'HEAD^{tree}')" \
+  --arg engine "$ENGINE_SHA256" --arg parser "$PARSER_SHA256" \
+  --arg policy "$POLICY_SHA256" \
+  '{repository:"installation-42/repo-123",prefix:"repo",platform:"linux-x64",
+    paths:["lib.ts","lib.test.ts"],tree:$tree,engine:$engine,
+    parser:$parser,policy:$policy}' > "$out/scope.json"
+node "$HEXYBOT_CLI" graph "$out/scope.json" "$out/raw.json" > "$out/map.json"
+jq '{tree,checksum}' "$out/map.json" > "$out/manifest.json"
+```
+
+Publish the map first, then atomically replace the manifest. Readers can
+use a stable path for each. Keep the scope under operator control. Its
+tree field can stay at the initial value when using a manifest. Update
+scope when changing the approved inventory, policy, platform or engine.
+The manifest must come from a separate trusted channel. Examples include
+a protected configuration checkout, a verified signed payload or an
+authenticated read from a trusted job. Never use the checksum from an
+untrusted cache entry to authenticate that same entry.
+
+For GitHub Actions, an existing producer can save the portable file with
+an exact key derived from its trusted checksum. The consumer can restore
+that key without prefix matching after loading the protected manifest.
+Allow only metadata safe for readers of the repository cache. Keep private
+maps in access-controlled storage. Never cache a daemon store or agent home.
+
+### Query from another checkout
+
+Run at the repository root with a clean set of approved files. Pass an
+independent checksum instead of `@manifest.json` to pin one export and the
+matching tree in the scope. Use a dedicated map for each target symbol.
+
+```sh
+node "$HEXYBOT_CLI" callers scope.json map.json @manifest.json minimum
+```
+
+- `exact` means the indexed and current trees match. Results cover the
+  supplied export only.
+- `partial` keeps edges whose caller and target have identical Git blob IDs.
+  Changed approved files and callers of changed targets get text lookup.
+  Treat retained edges as hints. Other changes can affect resolution.
+- `search` means the map or manifest was absent, corrupt or incompatible.
+  HexyBot searches approved tracked files at HEAD for the requested text.
+- `unavailable` covers dirty approved paths, invalid scope or failed Git
+  inspection. Continue the normal diff review without graph context.
+
+Only `matches` come from indexed edges. The first 100 text `candidates`
+are paths and line numbers, including possible definitions or comments.
+A negative lookup never proves the absence of callers. New or renamed
+paths outside the inventory require a refreshed scope. The current importer
+accepts complete Gortex AST-resolved call exports with simple identifiers,
+up to 2,000 nodes, 4,000 edges and 8 MiB of Git object output. It rejects
+unresolved calls, unsupported aliases and truncated queries. HexyBot does
+not send this metadata to model providers automatically.
