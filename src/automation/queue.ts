@@ -5,6 +5,24 @@ import { requireValue as ok } from "../github/rest.ts";
 import type { TeamSteps } from "../teams.ts";
 import type { Policy } from "./policy.ts";
 
+type Observation = { review?: string; id: string; action: string; sha?: string; repoId?: number };
+function eventFor(action: string) {
+  switch (action) {
+    case "fix-ci":
+      return "checks_failed";
+    case "merged":
+      return "step_merged";
+    case "changes-requested":
+      return "changes_requested";
+    case "wait-review":
+    case "wait-owners":
+    case "draft-ready":
+    case "ready-for-human":
+    case "inspect-feedback":
+    case "wait-mergeability":
+      return "checks_passed";
+  }
+}
 export type Job = {
   id: string;
   kind: string;
@@ -37,6 +55,8 @@ export class Queue {
   CREATE INDEX IF NOT EXISTS ready ON work(tenant,revision,status,created);
   CREATE TABLE IF NOT EXISTS checkpoints(tenant TEXT, id TEXT, input TEXT, patch TEXT, publishing INTEGER NOT NULL DEFAULT 0, fresh INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(tenant,id));
   CREATE TABLE IF NOT EXISTS team_steps(tenant TEXT,id TEXT,slot INTEGER,input TEXT,value TEXT,PRIMARY KEY(tenant,id,slot));
+  CREATE TABLE IF NOT EXISTS links(tenant TEXT,id TEXT,number INTEGER,PRIMARY KEY(tenant,id));
+  CREATE TABLE IF NOT EXISTS snapshots(tenant TEXT,revision TEXT,sequence INTEGER,report TEXT,PRIMARY KEY(tenant,revision));
   CREATE TABLE IF NOT EXISTS completed(tenant TEXT, id TEXT, finished INTEGER, PRIMARY KEY(tenant,id));
   CREATE TRIGGER IF NOT EXISTS mark_complete AFTER UPDATE OF status ON work
     WHEN NEW.status IN ('done','rejected','cancelled') BEGIN
@@ -98,6 +118,114 @@ export class Queue {
       ORDER BY created DESC,rowid DESC LIMIT 3`)
       .all(this.p.tenant, this.p.revision, number, owner, base, version)
       .reverse();
+  }
+  linkedIssue(id: string) {
+    const row = this.db
+      .prepare("SELECT number FROM links WHERE tenant=? AND id=?")
+      .get(this.p.tenant, id);
+    if (!row) return;
+    ok(typeof row.number === "number");
+    return row.number;
+  }
+  reserveIssue(id: string) {
+    this.tx(() => {
+      ok(!this.stopped());
+      this.db.prepare("INSERT INTO links VALUES(?,?,NULL)").run(this.p.tenant, id);
+    });
+  }
+  saveIssue(id: string, number: number) {
+    ok(
+      this.db
+        .prepare("UPDATE links SET number=? WHERE tenant=? AND id=? AND number IS NULL")
+        .run(number, this.p.tenant, id).changes,
+    );
+  }
+  snapshot() {
+    const row = this.db
+      .prepare("SELECT sequence,report FROM snapshots WHERE tenant=? AND revision=?")
+      .get(this.p.tenant, this.p.revision);
+    return {
+      sequence: Number(row?.sequence ?? 0),
+      report: row ? JSON.parse(String(row.report)) : null,
+    };
+  }
+  recordSnapshot(
+    previous: ReturnType<Queue["snapshot"]>,
+    report: { status: string; issue: number; steps: Observation[] },
+  ) {
+    this.tx(() => {
+      ok(!this.stopped() && this.snapshot().sequence === previous.sequence);
+      const sequence = previous.sequence + 1;
+      this.db
+        .prepare("INSERT OR REPLACE INTO snapshots VALUES(?,?,?,?)")
+        .run(this.p.tenant, this.p.revision, sequence, JSON.stringify(report));
+      for (const step of report.steps) {
+        const last = previous.report?.steps.find((s: Observation) => s.id === step.id);
+        const event = eventFor(step.review ?? step.action);
+        if (
+          event &&
+          (!last || last.sha !== step.sha || eventFor(last.review ?? last.action) !== event)
+        )
+          this.alert(
+            digest([this.p.tenant, "linked", report.issue, step.id]).slice(0, 32),
+            report.issue,
+            event,
+            sequence,
+            step,
+          );
+      }
+      if (previous.report?.status !== report.status)
+        this.alert(
+          digest([this.p.tenant, "linked", report.issue]).slice(0, 32),
+          report.issue,
+          report.status,
+          sequence,
+        );
+    });
+  }
+  private alert(
+    task: string,
+    issue: unknown,
+    status: string,
+    sequence?: number,
+    observation?: Observation,
+  ) {
+    if (typeof issue !== "number") return;
+    for (const route of this.p.notifications ?? []) {
+      if (!route.events.includes(status) || (route.issue !== undefined && route.issue !== issue))
+        continue;
+      this.insert(
+        "notify",
+        {
+          destination: route.id,
+          task,
+          issue,
+          status,
+          sequence,
+          step: observation?.id,
+          sha: observation?.sha,
+          repoId: observation?.repoId,
+        },
+        digest([task, route.id, status, sequence]),
+      );
+    }
+  }
+  deliveries() {
+    return this.db
+      .prepare(`SELECT id,status,attempt,until,created,json_extract(payload,'$.destination') AS destination,
+      json_extract(payload,'$.task') AS task,json_extract(payload,'$.step') AS step,json_extract(payload,'$.status') AS event FROM work
+      WHERE tenant=? AND kind='notify' ORDER BY created DESC LIMIT 500`)
+      .all(this.p.tenant);
+  }
+  defer(job: Job) {
+    this.tx(() => {
+      this.guard(job);
+      this.db
+        .prepare(
+          "UPDATE work SET status='queued',attempt=attempt-1,until=?,lease='' WHERE tenant=? AND id=?",
+        )
+        .run(Date.now() + 300000, this.p.tenant, job.id);
+    });
   }
   list(status?: string) {
     return this.db
@@ -192,7 +320,10 @@ export class Queue {
           "UPDATE work SET lease=?,until=?,status='running',attempt=attempt+1 WHERE tenant=? AND id=?",
         )
         .run(randomUUID(), now + 900000, tenant, id);
-      return this.get(id);
+      const job = this.get(id);
+      if (job && ["draft", "triage", "question"].includes(job.kind))
+        this.alert(job.id, job.payload.number, "started");
+      return job;
     });
   }
   guard(job: Job) {
@@ -222,6 +353,12 @@ export class Queue {
         this.db
           .prepare("DELETE FROM checkpoints WHERE tenant=? AND id=?")
           .run(this.p.tenant, job.id);
+      if (["triage", "draft", "question"].includes(job.kind))
+        this.alert(
+          job.id,
+          job.payload.number,
+          job.kind === "draft" && status === "done" ? "draft" : status,
+        );
       for (const effect of effects) this.insert(effect.kind, effect.payload, effect.key ?? job.id);
     });
   }
@@ -239,6 +376,7 @@ export class Queue {
       this.db
         .prepare("UPDATE work SET status=? WHERE tenant=? AND id=?")
         .run(decision === "reject" ? "rejected" : "done", this.p.tenant, id);
+      if (decision === "reject") this.alert(id, proposal.payload.number, "rejected");
       if (decision !== "reject")
         this.insert(
           decision === "approve" ? "draft" : "triage",
@@ -293,6 +431,13 @@ export class Queue {
           )
           .run(this.p.tenant, id).changes,
       );
+      const job = this.get(id);
+      if (
+        !this.stopped() &&
+        job?.revision === this.p.revision &&
+        ["triage", "draft", "question"].includes(job.kind)
+      )
+        this.alert(id, job.payload.number, "cancelled");
       this.clearTeam(id);
     });
   }
@@ -346,6 +491,8 @@ export class Queue {
     this.tx(() => {
       this.guard(job);
       const retry = job.attempt < this.p.maxAttempts;
+      if (!retry && ["triage", "draft", "question"].includes(job.kind))
+        this.alert(job.id, job.payload.number, "failed");
       const after = retry ? Date.now() + 15_000 * 2 ** (job.attempt - 1) : 0;
       this.db
         .prepare("UPDATE work SET status=?,until=?,lease='' WHERE tenant=? AND id=?")
@@ -415,6 +562,8 @@ export class Queue {
   purge() {
     this.tx(() => {
       ok(this.stopped());
+      this.db.prepare("DELETE FROM links WHERE tenant=?").run(this.p.tenant);
+      this.db.prepare("DELETE FROM snapshots WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM completed WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM team_steps WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM checkpoints WHERE tenant=?").run(this.p.tenant);

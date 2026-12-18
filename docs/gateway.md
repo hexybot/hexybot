@@ -136,3 +136,200 @@ Use this option with a single author and no `draftWorkers`. Allow at least
 `(1 + revisions) * (1 + reviewer count)` model calls per draft plus
 triage, retries and credential fallback. Gateway reservations enforce the
 daily cap. Hosted workflows reject this gateway-only setting.
+
+## Track linked issues and stacked PRs
+
+Experimental, with synthetic coverage. Add a single `linked` plan to the
+trusted installation policy. This example runs in the web repository for
+issue 5. The API PR gates the web draft. Both React PRs are tracked.
+
+```json
+{
+  "linked": {
+    "issue": 5,
+    "gates": ["api"],
+    "steps": [
+      {
+        "id": "api",
+        "repo": "org/api",
+        "repoId": 1,
+        "pr": 11,
+        "branch": "main",
+        "checks": [{ "name": "CI", "app": 7 }],
+        "needs": []
+      },
+      {
+        "id": "types",
+        "repo": "org/web",
+        "repoId": 2,
+        "pr": 12,
+        "branch": "main",
+        "checks": [{ "name": "CI", "app": 7 }],
+        "needs": ["api"]
+      },
+      {
+        "id": "ui",
+        "repo": "org/web",
+        "repoId": 2,
+        "pr": 13,
+        "branch": "main",
+        "checks": [{ "name": "CI", "app": 7 }],
+        "needs": ["types"]
+      }
+    ]
+  }
+}
+```
+
+Use at most 16 unique steps. Enter the final target branch for each PR.
+Optional PR fields `owners`, `approvals` and `reviewers` select human IDs,
+a minimum owner count and bot IDs for review advice. Without these fields,
+only check and mergeability advice applies. The tracker flags a branch
+needing retargeting. It never edits a PR. A merge to the declared branch
+satisfies a PR after its prerequisites. For a ticket use `"issue": 17`
+in place of `pr`, `branch` and `checks`. Only closure as completed counts.
+Permission loss, uncertain reads and unmerged closures leave gates unsatisfied.
+
+Give each repository its own read token in `HEXYBOT_READ_<repoId>` with
+metadata and the required issues, pull requests and checks read permissions.
+Use a separate environment and database per installation. Only include
+repositories authorized for this operator. No model sees the linked records.
+
+```sh
+node dist/cli.js admin track policy.json tasks.sqlite
+node dist/cli.js admin linked policy.json tasks.sqlite
+```
+
+The first command refreshes GitHub state. The second reads the last saved
+snapshot. The gateway refreshes on startup and every five minutes. Empty
+`gates` means observation only. A queued draft for the root issue waits for
+all named gates, including transitive dependencies. The worker retries after
+five minutes without spending an attempt. It checks gates again during draft
+authorization. A stale approval or a gate lost during verification can stop
+the run. Refresh approvals after changing policy. This feature does not
+dispatch another repository's worker, merge PRs or close the parent.
+
+### Create a prerequisite
+
+A new step may use the following shape in place of an existing ticket.
+Add its ID to the relevant `needs` or `gates` list.
+
+```json
+{
+  "id": "backend",
+  "repo": "org/api",
+  "repoId": 1,
+  "needs": [],
+  "create": {
+    "title": "Expose delivery estimate",
+    "body": "Add a nullable estimate with a contract test."
+  }
+}
+```
+
+Review the target and text for the receiving audience. Run the preview with
+both read tokens. Inject a target-only issues write token in
+`HEXYBOT_ISSUES_1` for the second command. Substitute the signed approval
+from the preview. Only a trusted local operator should have this access.
+
+```sh
+node dist/cli.js admin prerequisite policy.json tasks.sqlite backend
+node dist/cli.js admin prerequisite policy.json tasks.sqlite backend:APPROVAL
+```
+
+The link is private in SQLite. No backlink is posted. Repeating an approved
+creation returns the recorded number. Keep step IDs stable and never reuse
+one for different work. An interrupted write leaves a reservation. Inspect
+GitHub, then configure the confirmed issue number explicitly. If no issue
+exists, use a new step ID after verifying the original request failed.
+Deleting state also deletes duplicate protection.
+
+## Route and track feedback
+
+Use `notifications` with up to eight routes and omit the legacy `notify`
+setting. Each route can filter by root GitHub issue number. The It's a Plan
+route requires a fixed issue and ticket pair.
+
+```json
+{
+  "notifications": [
+    {
+      "id": "TEAM",
+      "type": "slack",
+      "events": ["waiting", "failed", "blocked", "changes_requested"]
+    },
+    {
+      "id": "QA",
+      "type": "itsaplan",
+      "issue": 5,
+      "ticket": "QA-17",
+      "events": ["started", "draft", "rejected", "cancelled"]
+    },
+    {
+      "id": "CI",
+      "type": "webhook",
+      "events": ["checks_failed", "checks_passed", "step_merged", "merged"]
+    }
+  ]
+}
+```
+
+- Supply each HTTPS URL through `HEXYBOT_NOTIFY_<ID>`. Slack uses
+  `hooks.slack.com`. Chat receives issue number, opaque task ID, status
+  and optionally a step ID. Choose non-sensitive identifiers.
+- For It's a Plan, provide `HEXYBOT_PLAN_QA` as a bearer token for a trusted
+  comment adapter accepting JSON fields `ticket`, `delivery` and `text`.
+  The adapter must enforce workspace, project, current ticket access and
+  deduplication. No native tracker status changes or inbound approvals.
+- For a CI receiver, set `HEXYBOT_SIGN_CI` to an independent random secret
+  of at least 32 characters. Verify `X-HexyBot-Signature` as `sha256=` plus
+  the hex HMAC-SHA256 of `X-HexyBot-Timestamp` (Unix seconds), a dot and
+  the raw request body. Check freshness and deduplicate by `Idempotency-Key`.
+  JSON includes version 1, id, task, issue and status. Linked transitions
+  include a snapshot sequence and step events can include step, repoId and
+  sha. Treat alerts as advisory. Always recheck before acting.
+
+Other events include `done` for a finished task stage, `pending` for linked
+work in progress and `completed` for an issue-only plan. `merged` means
+all steps in a plan containing PRs are satisfied. Polling can miss intermediate
+changes. Each destination retries independently within `maxAttempts`.
+Run `node dist/cli.js admin deliveries policy.json tasks.sqlite` to inspect
+the latest 500 deliveries. Use `admin retry` with a failed delivery ID while
+attempts remain. A lost acknowledgement can duplicate a message.
+
+## Select private MCP context
+
+For owner-commanded work in a private repository, add fixed read-only
+[diagnostic gateways](connectors.md#mcp-diagnostics) to the policy.
+
+```json
+{
+  "diagnostics": [
+    {
+      "service": "figma",
+      "file": "ABC",
+      "endpoint": "https://design.example.test/mcp",
+      "tool": "read_design",
+      "required": false
+    },
+    {
+      "service": "cloudflare",
+      "prefix": "workers/",
+      "endpoint": "https://workers.example.test/mcp",
+      "tool": "read_health",
+      "required": true
+    }
+  ]
+}
+```
+
+Supply `HEXYBOT_MCP_FIGMA` and `HEXYBOT_MCP_CLOUDFLARE` bearer tokens for
+those gateways. They own upstream authentication, renewal, resource binding
+and redaction. Tools receive empty arguments. Pin the design node or Worker
+in the gateway. A Figma mention requires a matching HTTPS file, design or
+prototype link for a read. Cloudflare matches configured editable paths.
+Optional failures yield an unavailable marker. Required failures stop the
+job. Use stable summaries under 1,600 JSON characters per tool and keep the
+combined goal under 3,900 characters. A changed evidence digest blocks an
+approved draft. Only enable for content safe for the model and repository
+readers. Use an owner command for a fresh preview after evidence changes.

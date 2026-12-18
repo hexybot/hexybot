@@ -132,7 +132,7 @@ Every item is a reviewable change. Begin each with a failing fixture. Tests use 
 - [x] Ship deterministic diagnostics, generic finding imports, diff-grounded validation and optional inline comments through `src/quality/`, `src/findings.ts` and `src/github.ts`. Evaluate on seeded and clean patches.
 - [ ] Add `src/context/{budget,reads,search,commands,map}.ts` and `bench/context/`. Measure uncompressed, compact and graph-assisted runs. Do not depend on an external cache for correctness.
 - [ ] Add `src/tasks/{ci,dependencies,security,upstream-scan}.ts`. Use read-only event adapters first. Reproduce the blocked-update and diverged-fork fixtures in [playbooks](playbooks.md).
-- [ ] Add `src/notify/{render,slack,mattermost,webhook}.ts`. Test malicious markdown, retries and secret-free payloads. Keep delivery failures independent of inference.
+- [x] Extend single-destination status delivery with [filtered feedback routes](integrations.md#configurable-task-feedback). Test Slack, a fake It's a Plan comment adapter and a signed CI webhook together. Verify independent retry and redaction.
 
 **Gate** — Run `npm run test:eval` and `npm run bench:context`. A partial scan identifies its gaps. No credential or private ticket content reaches a public surface. Capture cost and latency per accepted finding.
 
@@ -152,6 +152,17 @@ Every item is a reviewable change. Begin each with a failing fixture. Tests use 
 - [ ] Ship admin commands for config explanation, cost, pending decisions, cancellation, retry, data export, deletion and rollback. Add signed webhook replies or chat interactions only after identity mapping works.
 
 **Gate** — Two organizations run the same version with incompatible policies. Cross-tenant replay, credential substitution, cache mixing, duplicate ticket routing and untrusted replies all fail. Test a 24-hour paused job with a fresh worker and no old credentials.
+
+### Linked work pilot
+
+The [experimental gateway](gateway.md#track-linked-issues-and-stacked-prs)
+has polling, draft gates, signed creation previews, independent delivery
+records and fixed MCP profiles. Remaining pilot checks follow.
+
+1. [ ] Track an existing [API PR and React stack](orchestration.md#linked-work-across-repositories) read-only. Replay reordered events, a squash merge and a stale green check. Prove the parent stays open.
+2. [ ] Add approved prerequisite creation and linking. Crash between writes, recover one issue and reject cycles and unauthorized repositories.
+3. [ ] Dispatch eligible steps through existing draft checks. Verify shared prerequisites, cancellation, revoked access and restart after a partial merge.
+4. [ ] Pilot [per-step context](integrations.md#task-context-selection) with fake Figma and Worker gateways. Test ambiguous mentions, expired grants, wrong accounts and optional outages before live trials.
 
 ## 5. Rollout, measurement and failure recovery
 

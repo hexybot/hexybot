@@ -1,7 +1,10 @@
 import { digest, riskyText, unsafeChar } from "../core.ts";
 import { object, requireValue as ok, positiveId } from "../github/rest.ts";
 import { select } from "../profiles.ts";
+import { profiles as diagnosticProfiles } from "./context.ts";
+import { plan } from "./linked.ts";
 import { type GatewayProfile, gatewayModels, isTask, type Task } from "./models.ts";
+import { destinations } from "./notifications.ts";
 
 function texts(input: unknown): string[] {
   ok(
@@ -49,6 +52,9 @@ export function policy(input: unknown) {
     "publicIntake",
     "autoLabel",
     "notify",
+    "linked",
+    "notifications",
+    "diagnostics",
     "maxAttempts",
     "perReporter",
     "codeOwners",
@@ -167,7 +173,11 @@ export function policy(input: unknown) {
   const { base, profiles } = gatewayModels(provider, model, c);
   const routes = object(c.routes === undefined ? {} : c.routes);
   ok(Object.keys(routes).every((name) => ["triage", "draft"].includes(name) || isTask(name)));
+  ok(c.notifications === undefined || notify === "none");
   const result = {
+    ...(c.notifications !== undefined ? { notifications: destinations(c.notifications) } : {}),
+    ...(c.linked !== undefined ? { linked: plan(c.linked, repoId) } : {}),
+    ...(c.diagnostics !== undefined ? { diagnostics: diagnosticProfiles(c.diagnostics) } : {}),
     upstream,
     repo,
     repoId,

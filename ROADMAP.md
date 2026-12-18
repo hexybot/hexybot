@@ -17,6 +17,15 @@ See the [pilot gates and remaining work](docs/readiness.md) before installation.
 
 GitHub-hosted drafts apply and verify a bounded patch from an explicitly approved issue. Public issue intake can start a scoped draft on owner approval or match a preapproved repair. General task selection and cross-run checkpoints remain roadmap items. Installation policy controls which tasks can proceed automatically. [Documentation approvals and release dispatch](docs/governance.md) are opt-in. Writes are disabled by default. [Private QA submission to Linear](docs/linear-qa.md) has offline coverage.
 
+### Experimental multi-repository work
+
+The App can [track linked issues and stacked PRs](docs/gateway.md#track-linked-issues-and-stacked-prs),
+gate a root draft, create an operator-approved prerequisite, select
+[private diagnostic context](docs/gateway.md#select-private-mcp-context)
+and [route task feedback](docs/gateway.md#route-and-track-feedback).
+These paths have synthetic coverage. [Automatic cross-repository dispatch](docs/orchestration.md#linked-work-across-repositories)
+and live integration pilots remain open.
+
 ## Next verification gates
 
 1. Run the opt-in provider checks and a private Action pilot. Confirm one comment per authorized request and no publication after a revision or permission change.

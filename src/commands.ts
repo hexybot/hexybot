@@ -16,6 +16,10 @@ export function load(file?: string): unknown {
 }
 function admin(q: Queue, op?: string, id?: string) {
   switch (op) {
+    case "deliveries":
+      return q.deliveries();
+    case "linked":
+      return q.snapshot();
     case "health":
       return q.health();
     case "redact":
@@ -132,6 +136,17 @@ export async function command(args: string[], staged: boolean) {
     if (serve) {
       const { gateway } = await import("./automation/gateway.ts");
       return await gateway(q, () => policy(load(config)).revision === p.revision, process.env);
+    }
+    if (a === "track" || a === "prerequisite") {
+      const { track, prerequisite } = await import("./automation/linked.ts");
+      if (a === "track") {
+        ok(!d);
+        return await track(q, process.env);
+      }
+      ok(d);
+      const [id, approval, ...rest] = d.split(":");
+      ok(id && !rest.length);
+      return await prerequisite(q, id, approval, process.env);
     }
     return admin(q, a, d);
   } finally {

@@ -68,3 +68,101 @@ Separate transport from inference. Store delivery attempts in an outbox with a u
 Render from structured receipts. Default to a brief status and safe link. Strip mentions, control characters, callback URLs and link previews where supported. Suppress links if even the resource name is sensitive. Never send secrets, source code, raw model output or unfiltered build logs. A notification failure must never cause a second PR.
 
 **Contract tests** — Replay a signed ticket twice, submit a forged Slack reply, answer from a different organization, change the PR while paused, force a webhook timeout after acceptance, remove the responder’s role and revoke an MCP tool. Expect at most one authorized effect, no cross-tenant data and a clear audit reason for each denial.
+
+## Task context selection
+
+The [gateway supports fixed private profiles](gateway.md#select-private-mcp-context). The broader selection rules below are planned. The [manual MCP client](connectors.md#mcp-diagnostics)
+calls one fixed tool. For [linked work](orchestration.md#linked-work-across-repositories),
+select profiles per step. Show the match, resource, intended reads and
+missing access in the plan preview. Start with no tools.
+
+- A Figma link suggests design context. Parse the file and node IDs from
+  recognized HTTPS links without fetching the supplied URL. Resolve them
+  against the approved project. A mention of Figma alone suggests the
+  profile and prompts for a specific design if needed. Never search every
+  file visible to the account.
+- Map trusted service ownership, repository IDs and approved paths such as
+  `workers/api/` to a specific Cloudflare account, Worker and environment.
+  Server work on an unrelated host gets no Cloudflare access. Allow a
+  bounded health or deployment summary through the gateway. Exclude
+  arbitrary API execution, raw request logs and production writes.
+- For mixed work, give the React step design context and the API step its
+  own diagnostics. Check each read against installation policy, caller
+  scope, task purpose and data destination. Cap calls and result size.
+  Redact and treat results as untrusted. Record the resource revision so
+  a changed design can invalidate a comparison.
+- Skip an unavailable optional read with a visible reason. For required
+  evidence, pause just that step and notify the connection owner. Resume
+  after reauthorization and a fresh scope check.
+
+### Keeping connections authorized
+
+[Figma remote MCP setup](https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/)
+requires a listed client and initial sign-in. Verify client eligibility
+before planning a direct integration. For unattended file reads, a narrow
+adapter can instead use a registered [Figma REST OAuth app](https://developers.figma.com/docs/rest-api/oauth-apps/).
+Have an owner connect once through the trusted callback. Store encrypted
+grants per tenant and identity in the gateway. Serialize refresh, save
+rotated credentials atomically and request reconnection on revocation.
+Pilot the exact node reads needed for design verification before promising
+MCP feature parity.
+
+For [Cloudflare MCP](https://github.com/cloudflare/mcp), keep a scoped API
+token in the gateway and rotate it independently. Give jobs only the
+approved operation. Keep provider credentials out of prompts, checkouts,
+job payloads and CI caches.
+
+## Configurable task feedback
+
+See [gateway feedback routes](gateway.md#route-and-track-feedback) for the implemented event filters, signatures and adapter contract. Existing installations can keep the legacy setting. The richer templates below illustrate future policy only.
+
+```json
+{
+  "notifications": [
+    {
+      "destinationRef": "slack-engineering",
+      "events": ["needs_input", "blocked", "failed"],
+      "detail": "link"
+    },
+    {
+      "destinationRef": "plan-origin",
+      "events": ["started", "blocked", "draft_ready", "completed"],
+      "detail": "summary"
+    },
+    {
+      "destinationRef": "getyokedapp-ci",
+      "events": ["checks_passed", "checks_failed", "merged"],
+      "detail": "status"
+    }
+  ]
+}
+```
+
+Allow filters by project, repository, step or whole task. Coalesce repeated
+CI failures and offer a digest for routine progress. Send actionable
+questions immediately to approved audiences. Include what changed, what
+is blocked and who can act, using only verified fields allowed by the route.
+
+- **Slack** — Bind each channel separately. Group updates in a task thread
+  when an installed app can retain the thread ID. Otherwise send standalone
+  alerts. Link to the authorized decision surface.
+- **It's a Plan** — Post feedback only to the mapped original ticket after
+  checking organization, project, visibility and current revision. Validate
+  the deployment's comment API and use a separate write grant. Until then,
+  keep the connector read-only. Suppress echoes and leave state changes and
+  closure disabled independently.
+- **Generic webhook** — Register an HTTPS receiver such as the GetYokedApp
+  CI Worker per tenant. Send a versioned JSON event with opaque event, task
+  and step IDs, sequence, event type, occurrence time and approved status.
+  Include repository ID and head SHA only for authorized CI routes.
+  Sign the delivery timestamp, a dot and the exact body bytes with
+  HMAC-SHA256 using a destination-specific secret. Refresh the timestamp
+  on retries and retain the event ID as the idempotency key. The receiver
+  verifies signature and freshness, deduplicates IDs and ignores stale
+  sequences. Receipt alone grants no deployment or approval authority.
+
+Enqueue one delivery per event and destination with the state transition.
+Recheck destination access before sending. Test a Slack outage alongside
+successful tracker delivery, a revoked project grant, duplicate and
+out-of-order CI events, invalid signatures and a lost acknowledgement.
+Replaying a delivery must never repeat a task or create another issue.

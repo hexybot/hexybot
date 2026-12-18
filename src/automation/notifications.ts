@@ -1,0 +1,101 @@
+import { createHmac } from "node:crypto";
+import { object, requireValue as ok, positiveId } from "../github/rest.ts";
+import { checkTransientStatus, TransientRequestError } from "../transient.ts";
+import type { Job, Queue } from "./queue.ts";
+
+const events = [
+  "waiting",
+  "done",
+  "draft",
+  "rejected",
+  "failed",
+  "blocked",
+  "pending",
+  "merged",
+  "completed",
+  "checks_failed",
+  "checks_passed",
+  "step_merged",
+  "changes_requested",
+  "started",
+  "cancelled",
+];
+export function destinations(input: unknown) {
+  ok(Array.isArray(input) && input.length <= 8);
+  const seen = new Set();
+  return input.map((raw) => {
+    const { id, type, events: filter, issue, ticket } = object(raw);
+    ok(Object.keys(raw).every((k) => ["id", "type", "events", "issue", "ticket"].includes(k)));
+    ok(typeof id === "string" && /^[A-Z][A-Z0-9_]{0,31}$/.test(id) && !seen.has(id));
+    seen.add(id);
+    ok(type === "slack" || type === "webhook" || type === "itsaplan");
+    ok(
+      Array.isArray(filter) &&
+        filter.length &&
+        filter.length <= events.length &&
+        filter.every((e) => events.includes(e)),
+    );
+    if (type === "itsaplan")
+      ok(positiveId(issue) && typeof ticket === "string" && /^[\w-]{1,100}$/.test(ticket));
+    else ok((issue === undefined || positiveId(issue)) && ticket === undefined);
+    return { id, type, events: filter as string[], issue, ticket };
+  });
+}
+export async function deliver(q: Queue, job: Job, env: NodeJS.ProcessEnv, request: typeof fetch) {
+  const { task, status, destination, issue, sequence, step, sha, repoId } = job.payload;
+  const route = q.p.notifications?.find((r) => r.id === destination);
+  ok(
+    route &&
+      typeof status === "string" &&
+      route.events.includes(status) &&
+      typeof task === "string" &&
+      /^[a-f0-9]{32}$/.test(task) &&
+      positiveId(issue),
+  );
+  const url = new URL(env[`HEXYBOT_NOTIFY_${route.id}`] ?? "");
+  ok(url.protocol === "https:" && !url.username && !url.password && !url.hash);
+  const headers = new Headers({ "Content-Type": "application/json", "Idempotency-Key": job.id });
+  const text = `HexyBot issue #${issue} · task ${task} · ${status}${step ? ` · ${step}` : ""}`;
+  let body = JSON.stringify({ text });
+  if (route.type === "slack") ok(url.origin === "https://hooks.slack.com");
+  if (route.type === "itsaplan") {
+    const token = env[`HEXYBOT_PLAN_${route.id}`];
+    ok(token && route.issue === issue);
+    headers.set("Authorization", `Bearer ${token}`);
+    body = JSON.stringify({ ticket: route.ticket, delivery: job.id, text });
+  }
+  if (route.type === "webhook") {
+    const secret = env[`HEXYBOT_SIGN_${route.id}`];
+    ok(secret && secret.length >= 32);
+    body = JSON.stringify({
+      version: 1,
+      id: job.id,
+      task,
+      issue,
+      status,
+      sequence,
+      step,
+      sha,
+      repoId,
+    });
+    const time = String(Math.floor(Date.now() / 1000));
+    headers.set("X-HexyBot-Timestamp", time);
+    headers.set(
+      "X-HexyBot-Signature",
+      `sha256=${createHmac("sha256", secret).update(`${time}.${body}`).digest("hex")}`,
+    );
+  }
+  q.guard(job);
+  const response = await request(url, {
+    method: "POST",
+    body,
+    headers,
+    redirect: "error",
+    signal: AbortSignal.timeout(10000),
+  }).catch(() => {
+    throw new TransientRequestError("Delivery unavailable");
+  });
+  await response.body?.cancel();
+  checkTransientStatus(response.status);
+  ok(response.ok);
+}

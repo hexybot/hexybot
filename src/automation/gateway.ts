@@ -6,6 +6,7 @@ import { mintAppToken } from "../github/app.ts";
 import { requireValue as ok, positiveId } from "../github/rest.ts";
 import { chat } from "../review.ts";
 import { dashboard } from "./dashboard.ts";
+import { track } from "./linked.ts";
 import { type GatewayProfile, tasks } from "./models.ts";
 import type { Policy } from "./policy.ts";
 import type { Queue } from "./queue.ts";
@@ -62,6 +63,7 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
   const deps = {
     appId,
     current,
+    env,
     notification: env.HEXYBOT_NOTIFY_URL,
     engine,
     taskEngines,
@@ -141,18 +143,33 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
     server.listen(port, "127.0.0.1", resolve);
   });
   console.log(`HexyBot listening on 127.0.0.1:${port}/github`);
+  let tracking: Promise<void> | undefined;
+  const refresh = () => {
+    if (!p.linked || tracking || stopping || !current() || q.stopped()) return;
+    tracking = track(q, env)
+      .then(() => {})
+      .catch(() => {
+        console.error("Linked work refresh failed.");
+      })
+      .finally(() => {
+        tracking = undefined;
+      });
+  };
+  const poll = setInterval(refresh, 300000);
+  void refresh();
   const tick = setInterval(drain, 5000);
   drain();
   await new Promise<void>((resolve) => {
     const halt = () => {
       stopping = true;
       clearInterval(tick);
+      clearInterval(poll);
       server.close(() => resolve());
     };
     process.once("SIGINT", halt);
     process.once("SIGTERM", halt);
   });
-  await Promise.all(active);
+  await Promise.all([...active, tracking]);
 }
 
 export function gatewayEngine(profile: GatewayProfile, tenant: string, env: NodeJS.ProcessEnv) {
