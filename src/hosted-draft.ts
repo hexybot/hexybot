@@ -1,6 +1,6 @@
 import { policy } from "./automation/policy.ts";
 import type { draftSource } from "./connectors/source.ts";
-import { digest, riskyText, unsafeChar } from "./core.ts";
+import { digest, instructionOverride, riskyText, unsafeChar } from "./core.ts";
 import { draft } from "./drafts/index.ts";
 import type { Recovery } from "./drafts/recovery.ts";
 import { verifyCodeOwner } from "./github/codeowners.ts";
@@ -133,6 +133,7 @@ export async function hostedDraft(input: Request) {
       goal.trim() &&
         goal.length <= 3900 &&
         !riskyText.test(goal) &&
+        !instructionOverride(goal) &&
         !unsafeChar.test(goal.replace(/[\r\n\t]/g, "")) &&
         !/\b(?:zero.day|credentials? leak|security vulnerability|private key|exploit disclosure)\b/i.test(
           goal,

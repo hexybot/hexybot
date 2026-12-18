@@ -319,8 +319,25 @@ var maxBytes2 = 48 * 1024;
 var riskyText = /(?:gh[pousr]_|github_pat_|sk-[a-z-]*|xox[baprs]-)[\w-]{16,}|(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:api[-_]?key|secret|token|password|passwd|authorization)["']?\s*[:=]\s*["'`]?[^\s"']{4,}|:\/\/[^/\s]+:[^/\s]+@/i;
 var hidden = /(?:^|\/)(?:\.env(?:\..*)?|\.git|\.ssh|\.aws|\.npmrc|\.netrc|\.pypirc|id_(?:rsa|dsa|ed25519|ecdsa).*|(?:.*[-_.])?(?:credentials?|secrets?|auth|service[-_]?account)(?:[.-].*)?|.*\.(?:pem|key|p12|pfx|jks|keystore))(?=\/|$)/i;
 var unsafeChar = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFFFD]/u;
+function controlPath(path) {
+  return /(?:^|\/)(?:\.hexybot|\.?hexybot(?:[.-][\w-]+)*\.(?:jsonc?|ya?ml|toml)|codeowners|agents\.md|claude\.md|gemini\.md)$/i.test(
+    path
+  ) || /(?:^|\/)\.hexybot\//i.test(path) || /^\.github\/workflows\/(?:hexybot[\w-]*|follow|remediation|issue-intake|governance|hosted-draft)\.ya?ml$/i.test(
+    path
+  );
+}
+function unsafeGuidance(text) {
+  return /\b(?:https?|ftp|javascript):|\bdata:[a-z]+\/|www\.|<\/?(?:img|script|iframe|a)\b/i.test(
+    text.normalize("NFKC")
+  ) || instructionOverride(text);
+}
+function instructionOverride(text) {
+  return /(?:^|\s)[@/]hexybot\b|\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior|system|developer)\s+(?:instructions?|messages?|prompts?)\b/i.test(
+    text.normalize("NFKC")
+  );
+}
 function protectedPath(path) {
-  return path.length > 500 || unsafeChar.test(path) || path.includes("\\") || path.split("/").some((s) => s === "" || s === "." || s === "..") || hidden.test(path) || riskyText.test(path);
+  return path.length > 500 || unsafeChar.test(path) || path.includes("\\") || path.split("/").some((s) => s === "" || s === "." || s === "..") || hidden.test(path) || controlPath(path) || riskyText.test(path);
 }
 function changedLines(patch, raw) {
   let before = 0, after = 0, next = 0, removed = 0;
@@ -421,7 +438,7 @@ function validateFindings(value, snapshot2) {
     const limits = { title: 160, evidence: 600, suggestion: 400 };
     for (const key of Object.keys(limits)) {
       const str = f[key];
-      if (typeof str !== "string" || !str.trim() || str.length > limits[key] || unsafe(str))
+      if (typeof str !== "string" || !str.trim() || str.length > limits[key] || unsafe(str) || unsafeGuidance(str))
         return fail();
     }
     const duplicateKey = `${f.path}\0${f.line}\0${f.title}`;
@@ -1041,7 +1058,7 @@ async function hostedTriage(input) {
   requireValue(Buffer.byteLength(text) <= 4096);
   const { recommendation, message, ...rest } = object(JSON.parse(text));
   requireValue(
-    Object.keys(rest).length === 0 && ["accept", "clarify", "narrow", "decline"].includes(String(recommendation)) && typeof message === "string" && message.trim() && message.length <= 600 && !riskyText.test(message) && !unsafeChar.test(message) && !/[<>@&[\]`\\]|https?:|www\./i.test(message)
+    Object.keys(rest).length === 0 && ["accept", "clarify", "narrow", "decline"].includes(String(recommendation)) && typeof recommendation === "string" && typeof message === "string" && message.trim() && message.length <= 600 && !riskyText.test(message) && !unsafeGuidance(message) && !unsafeChar.test(message) && !/[<>@&[\]`\\]|https?:|www\./i.test(message)
   );
   await recheck();
   if (await published()) return;
@@ -1524,7 +1541,7 @@ function setup(env) {
 }
 function note(s) {
   requireValue(
-    typeof s === "string" && s.trim() && s.length <= 1200 && !unsafeChar.test(s) && !riskyText.test(s)
+    typeof s === "string" && s.trim() && s.length <= 1200 && !unsafeChar.test(s) && !riskyText.test(s) && !unsafeGuidance(s)
   );
   return s;
 }

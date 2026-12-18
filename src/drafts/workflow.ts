@@ -1,7 +1,7 @@
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { digest, riskyText } from "../core.ts";
+import { controlPath, digest, riskyText } from "../core.ts";
 import { hasNext, object, requireValue, sameName } from "../github/rest.ts";
 import type { Engine } from "../review.ts";
 import { checkTransientStatus } from "../transient.ts";
@@ -119,6 +119,7 @@ function approvedPaths(options: Options): Set<string> {
     safePath(path);
     if (
       secretPath(path) ||
+      controlPath(path) ||
       /^\.github(?:\/|$)|(?:^|\/)\.(?:gitmodules|gitattributes|gitconfig)$/i.test(path)
     ) {
       throw new Error("Draft target is a protected path.");

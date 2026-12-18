@@ -1,4 +1,4 @@
-import { digest, riskyText, unsafeChar } from "./core.ts";
+import { digest, riskyText, unsafeChar, unsafeGuidance } from "./core.ts";
 import { council } from "./council.ts";
 import { object, requireValue as ok } from "./github/rest.ts";
 import { catalog, type Profile, select } from "./profiles.ts";
@@ -68,7 +68,8 @@ function note(s: unknown) {
       s.trim() &&
       s.length <= 1200 &&
       !unsafeChar.test(s) &&
-      !riskyText.test(s),
+      !riskyText.test(s) &&
+      !unsafeGuidance(s),
   );
   return s;
 }

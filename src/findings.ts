@@ -1,4 +1,4 @@
-import { riskyText, type Snapshot, unsafeChar } from "./core.ts";
+import { riskyText, type Snapshot, unsafeChar, unsafeGuidance } from "./core.ts";
 
 export type Finding = {
   path: string;
@@ -47,7 +47,13 @@ export function validateFindings(value: unknown, snapshot: Snapshot): Finding[] 
     const limits = { title: 160, evidence: 600, suggestion: 400 } as const;
     for (const key of Object.keys(limits) as (keyof typeof limits)[]) {
       const str = f[key];
-      if (typeof str !== "string" || !str.trim() || str.length > limits[key] || unsafe(str))
+      if (
+        typeof str !== "string" ||
+        !str.trim() ||
+        str.length > limits[key] ||
+        unsafe(str) ||
+        unsafeGuidance(str)
+      )
         return fail();
     }
     const duplicateKey = `${f.path}\0${f.line}\0${f.title}`;

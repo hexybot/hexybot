@@ -5,3 +5,21 @@ Use [GitHub private vulnerability reporting](https://github.com/hexybot/hexybot/
 The [review preview](docs/review.md) is in development. Its filters cannot detect every secret. Use trusted private fixtures for initial trials. Reports about the default branch, CI, dependency chain, permission model and future release process are welcome.
 
 Maintainers should acknowledge reports privately, reproduce with synthetic data, review the fix independently and coordinate disclosure with the reporter. Avoid copying private evidence to public issues, fixtures or CI logs.
+
+## Untrusted model inputs
+
+Diffs, tickets, reviewer messages, retrieved context, agent notes and model
+outputs are untrusted. Review snapshots exclude recognized HexyBot policy
+files, agent instruction files, CODEOWNERS and selected automation workflows
+on both sides of a rename. Review these changes separately. Their proposed
+contents never supply active policy. Other source code may contain malicious
+instructions. Pattern checks can miss attacks and reject legitimate examples.
+
+The host chooses credentials, permissions, target paths, check commands and
+destinations. Structured model outputs are validated before use. Review
+findings must cite allowed added lines. Unsafe guidance, including selected
+command and instruction-override patterns, is rejected. Draft paths exclude
+control files and publication requires independent verification. Never use
+model output as proof of consent, approval, ownership or a successful check.
+Protect workflow edits, restrict secrets to trusted environments and keep
+untrusted code off privileged self-hosted runners.

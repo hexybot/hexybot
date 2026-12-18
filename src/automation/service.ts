@@ -1,5 +1,12 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { digest, escapeMessage, riskyText, unsafeChar } from "../core.ts";
+import {
+  digest,
+  escapeMessage,
+  instructionOverride,
+  riskyText,
+  unsafeChar,
+  unsafeGuidance,
+} from "../core.ts";
 import { draft } from "../drafts/index.ts";
 import { verifyCodeOwner } from "../github/codeowners.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "../github/rest.ts";
@@ -265,6 +272,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
     goal.length &&
       goal.length <= 3900 &&
       !riskyText.test(goal) &&
+      !instructionOverride(goal) &&
       !unsafeChar.test(goal.replace(/[\r\n\t]/g, "")) &&
       !/\b(?:zero.day|credentials? leak|security vulnerability|private key|exploit disclosure)\b/i.test(
         goal,
@@ -339,11 +347,13 @@ async function execute(q: Queue, job: Job, deps: Deps) {
   ok(
     Object.keys(result).length === 2 &&
       ["accept", "decline", "narrow", "clarify"].includes(String(recommendation)) &&
+      typeof recommendation === "string" &&
       typeof message === "string" &&
       message.trim() &&
       message.length <= 600 &&
       !unsafeChar.test(message) &&
       !riskyText.test(message) &&
+      !unsafeGuidance(message) &&
       !/[<>@&[\]`\\]|https?:|www\./i.test(message),
   );
   await recheck();

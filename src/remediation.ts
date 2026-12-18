@@ -1,5 +1,5 @@
 import { policy } from "./automation/policy.ts";
-import { digest, riskyText, unsafeChar } from "./core.ts";
+import { digest, instructionOverride, riskyText, unsafeChar } from "./core.ts";
 import type { Options } from "./drafts/workflow.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "./github/rest.ts";
 
@@ -107,6 +107,7 @@ export async function remedy(input: Input) {
       goal.trim() &&
         goal.length <= 3900 &&
         !riskyText.test(goal) &&
+        !instructionOverride(goal) &&
         !unsafeChar.test(goal.replace(/[\n\r\t]/g, "")),
     );
     return {

@@ -1,4 +1,4 @@
-import { digest, escapeMessage, riskyText, unsafeChar } from "./core.ts";
+import { digest, escapeMessage, riskyText, unsafeChar, unsafeGuidance } from "./core.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "./github/rest.ts";
 import type { Engine } from "./review.ts";
 
@@ -109,10 +109,12 @@ export async function hostedTriage(input: Input) {
   ok(
     Object.keys(rest).length === 0 &&
       ["accept", "clarify", "narrow", "decline"].includes(String(recommendation)) &&
+      typeof recommendation === "string" &&
       typeof message === "string" &&
       message.trim() &&
       message.length <= 600 &&
       !riskyText.test(message) &&
+      !unsafeGuidance(message) &&
       !unsafeChar.test(message) &&
       !/[<>@&[\]`\\]|https?:|www\./i.test(message),
   );
