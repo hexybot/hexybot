@@ -1,6 +1,6 @@
 # Contributing to HexyBot
 
-Read the [roadmap](ROADMAP.md) before starting a large change. Use the [issue forms](https://github.com/hexybot/hexybot/issues/new/choose) for reproducible problems and feature proposals. For sensitive reports use [private disclosure](SECURITY.md). The project license is pending. Please discuss substantial code contributions with a maintainer before submitting them.
+Read the [roadmap](ROADMAP.md) before starting a large change. Use the [issue forms](https://github.com/hexybot/hexybot/issues/new/choose) for reproducible problems and feature proposals. For sensitive reports use [private disclosure](SECURITY.md). Contributions are offered under the [HexyBot Community License 1.0](LICENSE). Review the [rules for forks, attribution and paid access](docs/licensing.md). Please discuss substantial code contributions with a maintainer before submitting them.
 
 ## Set up once
 

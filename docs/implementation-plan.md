@@ -8,7 +8,7 @@
 
 **Tech stack** — TypeScript on Node.js 24, Bun, pnpm or npm, schema validation, a single test runner, GitHub REST, Pi SDK, optional ACP client and MCP connectors. Start with disposable GitHub-hosted jobs and local files. Introduce a durable queue, transactional store and secret broker when operating the App. Avoid a mandatory HexyBot service.
 
-**Status** — Proposed design and acceptance tests. The [review preview](review.md) includes a buildable CLI and standalone Action. Unchecked items include remaining verification or design work. Publish source and release runnable builds separately. Select a license with the owner and review dependency and redistribution rights before distributing binaries or accepting code contributions.
+**Status** — Proposed design and acceptance tests. The [review preview](review.md) includes a buildable CLI and standalone Action. Unchecked items include remaining verification or design work. Publish source and release runnable builds separately. The [HexyBot Community License 1.0](../LICENSE) covers project code. Review third-party redistribution terms before shipping binaries.
 
 ## 1. Product boundaries
 

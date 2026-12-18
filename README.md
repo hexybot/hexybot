@@ -124,3 +124,9 @@ The last command estimates three rounded runner minutes for three short billable
 The [roadmap](ROADMAP.md) tracks the review preview, live verification and future automation. The [implementation plan](docs/implementation-plan.md) breaks that goal into testable changes.
 
 [Describe a workflow](https://github.com/hexybot/hexybot/issues/new?template=feature.yml) · [Report a bug](https://github.com/hexybot/hexybot/issues/new?template=bug.yml) · [Report a security issue privately](SECURITY.md) · [Brand assets](assets/README.md)
+
+## License
+
+HexyBot is source-available under the [HexyBot Community License 1.0](LICENSE). Anyone can use, modify and self-host it for free, including inside a business. Keep the HexyBot name, logo and attribution in forks. Selling HexyBot or offering its features to paying customers, even inside a larger platform, requires separate written permission.
+
+You can sell software you build or review with HexyBot. [See examples for teams, consultants and fork maintainers](docs/licensing.md).
