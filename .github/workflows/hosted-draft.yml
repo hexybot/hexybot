@@ -21,15 +21,38 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  draft:
-    if: github.ref_name == github.event.repository.default_branch && vars.HEXYBOT_DRAFT_POLICY != ''
+  preview:
+    if: inputs.approval == '' && github.ref_name == github.event.repository.default_branch && vars.HEXYBOT_DRAFT_POLICY != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: 190c52e2aa1dc91d704040cfa73c53e38edeca13
+          ref: 68036668071af0a83beaa466ffa639fa9df0adbc
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+      - run: node scripts/hosted-draft.ts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEXYBOT_ISSUE: ${{ inputs.issue }}
+          HEXYBOT_APPROVAL: ${{ inputs.approval }}
+          HEXYBOT_DRAFT_POLICY: ${{ vars.HEXYBOT_DRAFT_POLICY }}
+
+  draft:
+    permissions:
+      contents: write
+      issues: read
+    if: inputs.approval != '' && github.ref_name == github.event.repository.default_branch && vars.HEXYBOT_DRAFT_POLICY != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: hexybot/hexybot
+          ref: 68036668071af0a83beaa466ffa639fa9df0adbc
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -42,6 +65,7 @@ jobs:
           HEXYBOT_ISSUE: ${{ inputs.issue }}
           HEXYBOT_APPROVAL: ${{ inputs.approval }}
           HEXYBOT_DRAFT_POLICY: ${{ vars.HEXYBOT_DRAFT_POLICY }}
+          HEXYBOT_GIT_WRITE_TOKEN: ${{ github.token }}
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ inputs.approval != '' && secrets.HEXYBOT_APP_PRIVATE_KEY || '' }}
-          HEXYBOT_DRAFT_MODEL_KEY: ${{ inputs.approval != '' && secrets.HEXYBOT_DRAFT_MODEL_KEY || '' }}
+          HEXYBOT_DRAFT_MODEL_KEY: ${{ secrets.HEXYBOT_MODEL_KEY }}
