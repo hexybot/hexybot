@@ -32,7 +32,7 @@ jobs:
       key: ${{ steps.prepare.outputs.key }}
     steps:
       - id: prepare
-        uses: hexybot/hexybot@80087aa995396df0f954b217f8d1c68d8120b418
+        uses: hexybot/hexybot@a741bc88712438a11b6ffe7d01e92b82b66a8feb
         with:
           phase: prepare
           provider: ${{ env.PROVIDER }}
@@ -48,7 +48,7 @@ jobs:
       report: ${{ steps.reason.outputs.report }}
     steps:
       - id: reason
-        uses: hexybot/hexybot@80087aa995396df0f954b217f8d1c68d8120b418
+        uses: hexybot/hexybot@a741bc88712438a11b6ffe7d01e92b82b66a8feb
         with:
           phase: reason
           provider: ${{ env.PROVIDER }}
@@ -68,7 +68,7 @@ jobs:
       issues: write
       pull-requests: read
     steps:
-      - uses: hexybot/hexybot@80087aa995396df0f954b217f8d1c68d8120b418
+      - uses: hexybot/hexybot@a741bc88712438a11b6ffe7d01e92b82b66a8feb
         with:
           phase: publish
           provider: ${{ env.PROVIDER }}

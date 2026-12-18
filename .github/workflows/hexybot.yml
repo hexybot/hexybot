@@ -1,0 +1,77 @@
+name: HexyBot review
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+env:
+  PROVIDER: ${{ vars.HEXYBOT_PROVIDER || 'command-code' }}
+  HEXYBOT_REVIEW_PROFILES: ${{ vars.HEXYBOT_REVIEW_PROFILES }}
+  MODEL: ${{ vars.HEXYBOT_MODEL }}
+
+jobs:
+  prepare:
+    if: >-
+      github.event.issue.pull_request &&
+      github.event.comment.user.type == 'User' &&
+      (github.event.comment.body == '/hexybot review' ||
+       github.event.comment.body == '@hexybot review' ||
+       startsWith(github.event.comment.body, '/hexybot review ') ||
+       startsWith(github.event.comment.body, '@hexybot review ')) &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      packet: ${{ steps.prepare.outputs.packet }}
+      key: ${{ steps.prepare.outputs.key }}
+    steps:
+      - id: prepare
+        uses: hexybot/hexybot@a741bc88712438a11b6ffe7d01e92b82b66a8feb
+        with:
+          phase: prepare
+          provider: ${{ env.PROVIDER }}
+          model: ${{ env.MODEL }}
+          github-token: ${{ github.token }}
+
+  reason:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions: {}
+    outputs:
+      report: ${{ steps.reason.outputs.report }}
+    steps:
+      - id: reason
+        uses: hexybot/hexybot@a741bc88712438a11b6ffe7d01e92b82b66a8feb
+        with:
+          phase: reason
+          provider: ${{ env.PROVIDER }}
+          model: ${{ env.MODEL }}
+          packet: ${{ needs.prepare.outputs.packet }}
+          model-key: ${{ secrets[needs.prepare.outputs.key] }}
+
+  publish:
+    needs: reason
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    concurrency:
+      group: hexybot-publish-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: hexybot/hexybot@a741bc88712438a11b6ffe7d01e92b82b66a8feb
+        with:
+          phase: publish
+          provider: ${{ env.PROVIDER }}
+          model: ${{ env.MODEL }}
+          github-token: ${{ github.token }}
+          report: ${{ needs.reason.outputs.report }}
