@@ -48,3 +48,10 @@ test("a trusted reproducer can replace a known bad blob but never an empty probe
   );
   assert.throws(() => confirmedBug(bug, { signature, path, goal, probe: [] }, rule.blob));
 });
+test("a git add command in a reproduction is not a feature request", () => {
+  assert.equal(intake({ ...bug, body: bug.body + "\nRun git add file" }).label, "bug");
+  assert.equal(
+    intake({ ...bug, body: bug.body + "\nRun git add file and add a new option" }).label,
+    "enhancement",
+  );
+});
