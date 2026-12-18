@@ -876,3 +876,24 @@ test("draft copy uses a safe issue title or a verified file and keeps the target
   assert.match(follow.body, /2 configured checks/);
   assert.match(follow.body, /selected files/);
 });
+
+test("a draft preset changes the handoff while preserving scope and verification", async () => {
+  const { draftText } = await import("../src/drafts/presentation.ts");
+  const facts = {
+    marker,
+    base,
+    tree: head,
+    checks: 1,
+    changes: [{ path, verb: "Updated" as const }],
+  };
+  const bodies = new Set<string>();
+  for (const style of ["friendly", "concise", "mentor", "professional"] as const) {
+    const { title, body } = draftText({ ...facts, style });
+    assert.equal(title, "Update source.txt");
+    assert.match(body, /configured check passed on the base revision and on this draft/);
+    assert.ok(body.includes(marker) && body.includes(base) && body.includes(head));
+    assert.match(body, /required CI/);
+    bodies.add(body);
+  }
+  assert.equal(bodies.size, 4);
+});

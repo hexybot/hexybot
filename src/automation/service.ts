@@ -9,6 +9,7 @@ import {
 } from "../core.ts";
 import { repositoryContext } from "../drafts/context.ts";
 import { draft } from "../drafts/index.ts";
+import { reviewRequest } from "../drafts/presentation.ts";
 import { checkCredentials } from "../drafts/workflow.ts";
 import { verifyCodeOwner } from "../github/codeowners.ts";
 import { issueGuard, markWatch, OwnershipHold } from "../github/ownership.ts";
@@ -717,6 +718,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       paths: p.paths,
       taskId: job.id,
       issueNumber: number,
+      style: p.personality,
       issueTitle:
         typeof issue.title === "string" && !task && !input.instruction ? issue.title : undefined,
       image: p.image,
@@ -753,7 +755,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
         kind: "comment",
         payload: {
           ...common,
-          message: `**[Draft PR](${result.url}) is ready for review.** The configured checks passed. Please review the diff and confirm required CI before merging.`,
+          message: `**[Draft PR](${result.url}) is ready for review.** The configured checks passed. ${reviewRequest(p.personality)}`,
         },
       },
       ...notices("draft"),

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { controlPath, digest, riskyText, unsafeChar, unsafeGuidance } from "../core.ts";
 import { hasNext, object, requireValue, sameName } from "../github/rest.ts";
+import type { Personality } from "../personality.ts";
 import type { Engine } from "../review.ts";
 import { checkTransientStatus } from "../transient.ts";
 import { inspectContext, selectContext } from "./context.ts";
@@ -42,6 +43,7 @@ export type Options = {
   taskId: string;
   issueNumber?: number;
   issueTitle?: string;
+  style?: Personality;
   parent?: { branch: string; pr: number; update?: boolean; takeover?: () => Promise<void> };
   regression?: string[];
   goal: string;
@@ -892,6 +894,7 @@ export async function prepareDraft(input: Options, verify: Verify) {
       marker,
       issueNumber: options.issueNumber,
       issueTitle: options.issueTitle,
+      style: options.style,
       parent: options.parent?.pr,
       changes: [
         ...patch.edits.map(({ path }) => ({

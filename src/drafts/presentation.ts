@@ -1,8 +1,10 @@
 import { riskyText, unsafeGuidance } from "../core.ts";
+import type { Personality } from "../personality.ts";
 import { count, details } from "../presentation.ts";
 
 type Change = { verb: "Created" | "Updated" | "Removed"; path: string };
 type Draft = {
+  style?: Personality;
   base: string;
   tree: string;
   marker: string;
@@ -27,6 +29,19 @@ function issueSubject(value: string | undefined) {
   )
     return;
   return title;
+}
+
+export function reviewRequest(style: Personality = "friendly") {
+  switch (style) {
+    case "concise":
+      return "Review the diff and confirm required CI before merging.";
+    case "professional":
+      return "Please review the proposed changes and verify that required CI has passed before merging.";
+    case "mentor":
+      return "Try the changed behavior with a typical input and a boundary case. Compare the results with the request, then review the diff and confirm required CI before merging.";
+    default:
+      return "Please review the diff, try the changed behavior and confirm required CI before merging.";
+  }
 }
 
 export function draftText(d: Draft) {
@@ -67,7 +82,7 @@ export function draftText(d: Draft) {
     files.length > 12 ? `See the diff for ${count(files.length - 12, "more file")}.` : "",
     "## Verification",
     verification,
-    "Please review the diff, try the changed behavior and confirm required CI before merging.",
+    reviewRequest(d.style),
     details(
       "Verification details",
       `Base \`${d.base}\` · Verified tree \`${d.tree}\``,

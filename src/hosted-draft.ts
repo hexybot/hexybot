@@ -271,6 +271,7 @@ export async function hostedDraft(input: Request) {
   const result = await (input.publish ?? draft)({
     repo,
     base: approved.base,
+    style: config.personality,
     issueNumber: !input.repair && typeof input.issue === "number" ? input.issue : undefined,
     issueTitle:
       !input.repair &&

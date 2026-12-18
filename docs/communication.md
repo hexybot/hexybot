@@ -17,6 +17,7 @@ Choose one lowercase value in the trusted configuration for each surface.
 
 - For GitHub reviews and hosted issue triage, set the repository Actions variable `HEXYBOT_PERSONALITY`. Use a workflow that passes it to all phases. Remove it to restore Friendly.
 - For local staged reviews and router advice, set the same environment variable. For example, run `HEXYBOT_PERSONALITY=mentor node dist/cli.js review --staged --provider codex` with a configured account. Live reviews send eligible changes to the provider.
+- For hosted drafts and follow-ups, add `"personality": "professional"` to the trusted draft policy. This changes the review request at the end of the PR. File lists, check results and receipts keep the same format.
 - For the App gateway, add `"personality": "professional"` to that installation’s policy. Omit the field to restore Friendly. Changing policy creates a new revision. Finish outstanding jobs first or request fresh proposals under the new policy.
 
 Unknown names are rejected. The gateway reads its own installation policy. Conversation text, source files and model replies cannot select the preset. To tune the presets in a fork, edit [personality.ts](../src/personality.ts), run the checks and rebuild. The prompts guide wording. Trusted templates supply the facts, signed commands, destinations and verification status. A preset cannot change access, severity criteria, spend limits or approval requirements.

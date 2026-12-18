@@ -141,7 +141,7 @@ export function renderComment(
     );
   else {
     if (!findings.length) out.push(noFindings(style), "");
-    else if (shown.length) {
+    else if (shown.length > 1) {
       const breakdown = levels.flatMap((level) => {
         const n = visible.filter((row) => row.f.severity === level).length;
         return n ? [`${n} ${level}`] : [];

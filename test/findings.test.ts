@@ -175,6 +175,7 @@ test("inline-only summaries lead with the top concern and explain safe coverage 
   );
   assert.match(body, /Null dereference/);
   assert.match(body, /1 of 2 files/);
+  assert.equal(body.match(/high/g)?.length, 1);
   assert.match(body, /no text patch/i);
   assert.doesNotMatch(body, /hidden-path|Value may be null/);
 });
