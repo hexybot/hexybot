@@ -126,3 +126,38 @@ test("automatic follow-up filters reviews and CI before assigning a runner", asy
     assert.equal(flow.on.schedule, undefined);
   }
 });
+
+test("separate deliveries recompute readiness without polling or writing to GitHub", async () => {
+  const { follow } = await import("../src/follow.ts");
+  const scope = { repoId: 7, branch: "main", sha, tracked: [5] };
+  const pull = {
+    number: 5,
+    user: { id: 1, type: "User" },
+    draft: false,
+    state: "open",
+    mergeable: true,
+    head: { sha, repo: { id: 7 } },
+    base: { sha: "c".repeat(40), ref: "main", repo: { id: 7 } },
+  };
+  let reviews = [review];
+  let reads = 0;
+  const request: typeof fetch = async (url, init) => {
+    reads++;
+    assert.equal(init?.method, "GET");
+    const path = new URL(String(url)).pathname;
+    if (path.endsWith("/reviews")) return Response.json(reviews);
+    if (path.endsWith("/comments")) return Response.json([]);
+    if (path.endsWith("/check-runs")) return Response.json({ total_count: 1, check_runs: [check] });
+    assert.ok(path.endsWith("/pulls/5"));
+    return Response.json(pull);
+  };
+  const run = () => follow("org/example", 5, "fake", external, request, scope);
+  assert.equal((await run()).step, "wait-review");
+  assert.equal(reads, 5);
+  reviews = [review, { ...review, user: bot }];
+  assert.equal((await run()).step, "ready-for-human");
+  assert.equal(reads, 10);
+  pull.head.sha = "d".repeat(40);
+  await assert.rejects(run());
+  assert.equal(reads, 11);
+});
