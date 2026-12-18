@@ -9,7 +9,7 @@ Design contract for the future CLI and Action. The examples are proposed setting
 3. **Organization.** Store a reviewed policy revision outside child repos. Pin it in the trusted workflow or serve it from a broker authenticated to the installation. Restrict secret distribution by repository and environment. Select permitted repositories, identities, data destinations and budgets. Roll out progressively, with an opt-out and a global stop control.
 4. **App.** Install a self-hosted App on selected repositories. Authorize read access first. Request separate grants for comments, draft branches and optional checks when enabled. Map external workspace IDs and principals explicitly. Test revocation before live work.
 
-A public release is shared code. Each installation supplies its own identities and model billing. Do not collect keys in Hexybot’s public repository. A GitHub organization name is not an authenticated principal.
+A public release is shared code. Each installation supplies its own identities and model billing. Do not collect keys in HexyBot’s public repository. A GitHub organization name is not an authenticated principal.
 
 ## Resolution rules
 
@@ -34,29 +34,56 @@ The IDs, profile names and limits are illustrative. The reviewer is ready for a 
     "scheduledTasks": ["upstream.scan", "dependencies.triage"]
   },
   "routes": {
-    "reviewer": { "engine": "pi", "provider": "command-code", "model": "approved-review-model", "credentialRef": "review-key" },
+    "reviewer": {
+      "engine": "pi",
+      "provider": "command-code",
+      "model": "approved-review-model",
+      "credentialRef": "review-key"
+    },
     "builder": { "engine": "acp", "agentRef": "approved-opencode" }
   },
   "tasks": {
     "review": { "mode": "suggest", "route": "reviewer", "triggers": ["command"] },
     "upstream.scan": { "mode": "suggest", "route": "reviewer", "triggers": ["schedule"] },
     "dependencies.triage": { "mode": "suggest", "route": "reviewer", "triggers": ["schedule"] },
-    "fix": { "mode": "draft", "route": "builder", "triggers": ["command"], "checks": ["unit", "typecheck"] }
+    "fix": {
+      "mode": "draft",
+      "route": "builder",
+      "triggers": ["command"],
+      "checks": ["unit", "typecheck"]
+    }
   },
   "limits": {
-    "parallelJobs": 2, "maxMinutes": 15, "maxTurns": 8, "maxRepairAttempts": 2,
-    "maxInputTokens": 32000, "maxOutputTokens": 4000, "maxToolCalls": 20,
-    "maxCostUsd": 2, "dailyCostUsd": 20, "maxDelegations": 1
+    "parallelJobs": 2,
+    "maxMinutes": 15,
+    "maxTurns": 8,
+    "maxRepairAttempts": 2,
+    "maxInputTokens": 32000,
+    "maxOutputTokens": 4000,
+    "maxToolCalls": 20,
+    "maxCostUsd": 2,
+    "dailyCostUsd": 20,
+    "maxDelegations": 1
   },
   "patch": {
-    "allowed": ["src/**", "tests/**"], "denied": [".github/**", ".hexybot/**", "infra/**"],
-    "maxFiles": 8, "maxChangedLines": 300, "deletes": false, "draftOnly": true
+    "allowed": ["src/**", "tests/**"],
+    "denied": [".github/**", ".hexybot/**", "infra/**"],
+    "maxFiles": 8,
+    "maxChangedLines": 300,
+    "deletes": false,
+    "draftOnly": true
   },
   "review": { "maxFiles": 20, "maxInputBytes": 65536, "maxFindings": 5, "style": "summary" },
   "context": {
-    "targetedReads": true, "duplicateWindow": 16, "repeatSearchLimit": 3,
-    "compactOutput": true, "rtk": "auto", "pxpipe": "off", "leanCode": true,
-    "internalStyle": "concise", "publicStyle": "plain",
+    "targetedReads": true,
+    "duplicateWindow": 16,
+    "repeatSearchLimit": 3,
+    "compactOutput": true,
+    "rtk": "auto",
+    "pxpipe": "off",
+    "leanCode": true,
+    "internalStyle": "concise",
+    "publicStyle": "plain",
     "map": { "provider": "gortex", "mode": "auto", "cache": "off" }
   },
   "tools": { "mcpProfiles": [], "allowShell": false, "allowSubdelegation": false },
@@ -86,37 +113,41 @@ The example removes branch creation for fixes, reduces runtime, and turns off tw
 
 ## Settings reference
 
+- [Issues and trackers](issues.md) defines one authoritative tracker per item, component owners, automatic rules and approval commands. Tracker profiles support GitHub, Linear, It’s a Plan, Trello and custom connectors.
+- [Runner selection](runners.md) separates trusted Linux labels, isolated verification pools and minute ceilings. Only installation administrators can select runner profiles.
+- [Automation examples](examples.md) illustrate discussion-only, owner-approved and automatic modes.
+
 Generate JSON Schema, editor hints, migration notes and help from one typed definition. Every option declares its owner, default, range, sensitivity, introduction version and effect on cache keys. Future task sections must remain disabled until their release gate passes.
 
-| Group | Controls and initial behavior |
-| --- | --- |
-| Identity and access | Immutable installation, repository, user and team IDs. Live membership, minimum role, event allowlist, bot identities, fork mode and deny lists. Default deny until configured. |
-| Triggering | Exact command prefix, label IDs, approved base branches, schedule and timezone, workflow IDs, debounce, retry window, cooldown, draft PR handling and kill switch. Command only initially. |
-| Tasks | Enabled tasks, per-task mode, route, cost, test plan, required evidence, paths, event types, failure policy, approval scope and maximum concurrent attempts. Unknown tasks disabled. |
-| Models | Engine and version, provider, model ID, region, reasoning level, maximum tokens, context class, retention requirements, quotas and explicit fallback order. No fallback by default. |
-| Agents | Digest-pinned executable, fixed arguments, workspace policy, allowed environment names, capability profile, egress, cancellation deadline, delegation depth and max children. External agents off. |
-| Source | Allowed repository IDs and refs, comparison base, history depth, submodule policy, sensitive path filters, generated files and data classification. No cross-repo scope by default. |
-| Review | Summary, inline or both, severity threshold, deterministic checks, SARIF input, test suggestions, max findings, partial behavior, duplicate window and optional advisory check. |
-| Upstream | Named source, tracked ref, last reviewed commit, allowed licenses, exclusions, local invariants, path hints, scan frequency and per-scan PR limit. Scans require explicit registration. |
-| Dependencies and CI | Ecosystem and workflow allowlists, ignored updates, major-version handling, allowed lockfiles, retryable signatures, baseline tests, advisory sources and private reporting destination. |
-| Verification | Runner image digest, named commands with fixed argv, runtime, memory, network and disk caps, required checks, baseline comparison, flaky-test retries, evidence retention and failure handling. |
-| Writes | Allowed paths, branch prefix, file/line limits, generated files, binary and deletion rules, signed commits where required, mandatory review, draft status and permitted update targets. |
-| Context | Exact ranges, graph backend, cache scope, read budgets, duplicate detection, output filters, verbatim exceptions, summaries, image routing and measured savings. |
-| Tools | Approved MCP profiles, server and schema digest, method allowlist, resource scope, max result size, query time range, redaction and per-task call limit. No ambient discovery. |
-| Questions | Authorized roles, origin or private channel, escalation group, reminder, expiration, maximum unresolved questions and allowed actions on timeout. Default stop. |
-| Notifications | Event filters, severity, channel mapping, quiet hours, digest interval, privacy template, rate limit, retries and signing credential reference. External sends off. |
-| State and privacy | Storage location, encryption, classification, TTL, redaction, regional restrictions, deletion, audit audience and opt-in metrics. No transcript or cross-tenant learning by default. |
-| Operations | Worker capacity, per-repo lock, budget reset time, retry/backoff, queue TTL, cancellation, health checks, release pin, compatibility policy and rollback. |
+| Group               | Controls and initial behavior                                                                                                                                                                      |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Identity and access | Immutable installation, repository, user and team IDs. Live membership, minimum role, event allowlist, bot identities, fork mode and deny lists. Default deny until configured.                    |
+| Triggering          | Exact command prefix, label IDs, approved base branches, schedule and timezone, workflow IDs, debounce, retry window, cooldown, draft PR handling and kill switch. Command only initially.         |
+| Tasks               | Enabled tasks, per-task mode, route, cost, test plan, required evidence, paths, event types, failure policy, approval scope and maximum concurrent attempts. Unknown tasks disabled.               |
+| Models              | Engine and version, provider, model ID, region, reasoning level, maximum tokens, context class, retention requirements, quotas and explicit fallback order. No fallback by default.                |
+| Agents              | Digest-pinned executable, fixed arguments, workspace policy, allowed environment names, capability profile, egress, cancellation deadline, delegation depth and max children. External agents off. |
+| Source              | Allowed repository IDs and refs, comparison base, history depth, submodule policy, sensitive path filters, generated files and data classification. No cross-repo scope by default.                |
+| Review              | Summary, inline or both, severity threshold, deterministic checks, SARIF input, test suggestions, max findings, partial behavior, duplicate window and optional advisory check.                    |
+| Upstream            | Named source, tracked ref, last reviewed commit, allowed licenses, exclusions, local invariants, path hints, scan frequency and per-scan PR limit. Scans require explicit registration.            |
+| Dependencies and CI | Ecosystem and workflow allowlists, ignored updates, major-version handling, allowed lockfiles, retryable signatures, baseline tests, advisory sources and private reporting destination.           |
+| Verification        | Runner image digest, named commands with fixed argv, runtime, memory, network and disk caps, required checks, baseline comparison, flaky-test retries, evidence retention and failure handling.    |
+| Writes              | Allowed paths, branch prefix, file/line limits, generated files, binary and deletion rules, signed commits where required, mandatory review, draft status and permitted update targets.            |
+| Context             | Exact ranges, graph backend, cache scope, read budgets, duplicate detection, output filters, verbatim exceptions, summaries, image routing and measured savings.                                   |
+| Tools               | Approved MCP profiles, server and schema digest, method allowlist, resource scope, max result size, query time range, redaction and per-task call limit. No ambient discovery.                     |
+| Questions           | Authorized roles, origin or private channel, escalation group, reminder, expiration, maximum unresolved questions and allowed actions on timeout. Default stop.                                    |
+| Notifications       | Event filters, severity, channel mapping, quiet hours, digest interval, privacy template, rate limit, retries and signing credential reference. External sends off.                                |
+| State and privacy   | Storage location, encryption, classification, TTL, redaction, regional restrictions, deletion, audit audience and opt-in metrics. No transcript or cross-tenant learning by default.               |
+| Operations          | Worker capacity, per-repo lock, budget reset time, retry/backoff, queue TTL, cancellation, health checks, release pin, compatibility policy and rollback.                                          |
 
 ## Autonomy
 
 Choose a mode per task. A prompt can request a lower mode. Switching to a higher one requires an authenticated policy change or a permitted, single-use approval.
 
-| Mode | Autonomous work | Maximum side effect |
-| --- | --- | --- |
-| observe | Read permitted data and analyze | Local or restricted job report |
-| suggest | Investigate, evaluate options, run approved isolated checks | Advisory reply to an authorized audience |
-| draft | Plan, patch, test, repair within limits | New bot branch and one draft PR |
+| Mode     | Autonomous work                                                                                | Maximum side effect                                            |
+| -------- | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| observe  | Read permitted data and analyze                                                                | Local or restricted job report                                 |
+| suggest  | Investigate, evaluate options, run approved isolated checks                                    | Advisory reply to an authorized audience                       |
+| draft    | Plan, patch, test, repair within limits                                                        | New bot branch and one draft PR                                |
 | maintain | Start scheduled work, deduplicate, retry transient failures, refresh eligible bot-owned drafts | Updates to unchanged bot-owned branches under a standing grant |
 
 Resolve each action independently. Explicit deny wins. Otherwise require a matching grant, current identities, permitted resources, remaining budget and required verification. If the operation is forbidden, explain the block. If approval is allowed, ask once. Never have the model decide whether its own action is safe. Human guidance cannot override a hard denial.

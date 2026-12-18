@@ -4,12 +4,13 @@ An installation can start with GitHub alone. For each additional system configur
 
 ## Ticket sources
 
-| Source | First integration | Later writes |
-| --- | --- | --- |
-| GitHub | Created maintainer command, approved label transition, workflow or schedule | One summary, selected inline comments, scoped draft PR |
-| [Linear](https://linear.app/developers/webhooks) | Validate signed issue event and fetch current status with a scoped credential. An optional [MCP connection](https://linear.app/docs/mcp) can retrieve context. | Link a draft and update allowed states only when the transition still applies |
-| It’s a Plan | Inspect the deployed OpenAPI document and supported webhook or MCP capabilities. Map stable workspace, project, issue, agent and status IDs. | Claim assigned work, post progress, link the draft, release the claim after cancellation |
-| Generic webhook | Require authenticated service identity, signed body, bounded schema, fresh timestamp and unique delivery ID | Send a signed result to a separately registered endpoint |
+| Source                                                                           | First integration                                                                                                                                              | Later writes                                                                             |
+| -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| GitHub                                                                           | Created maintainer command, approved label transition, workflow or schedule                                                                                    | One summary, selected inline comments, scoped draft PR                                   |
+| [Linear](https://linear.app/developers/webhooks)                                 | Validate signed issue event and fetch current status with a scoped credential. An optional [MCP connection](https://linear.app/docs/mcp) can retrieve context. | Link a draft and update allowed states only when the transition still applies            |
+| It’s a Plan                                                                      | Inspect the deployed OpenAPI document and supported webhook or MCP capabilities. Map stable workspace, project, issue, agent and status IDs.                   | Claim assigned work, post progress, link the draft, release the claim after cancellation |
+| [Trello](https://developer.atlassian.com/cloud/trello/guides/rest-api/webhooks/) | Signed board event and rechecked list transition                                                                                                               | Card reply and conditional move under the same board policy                              |
+| Generic webhook                                                                  | Require authenticated service identity, signed body, bounded schema, fresh timestamp and unique delivery ID                                                    | Send a signed result to a separately registered endpoint                                 |
 
 External events need a receiver. Action-only deployments can begin with a trusted manual dispatch referencing an issue ID or a scheduled poll. For real-time delivery, use an organization-controlled relay or the optional App. A GitHub Action alone cannot receive arbitrary webhooks while idle.
 
@@ -22,13 +23,13 @@ External events need a receiver. Action-only deployments can begin with a truste
 
 Start with a small allowlist of read operations. Authenticate servers from trusted settings and pin local packages or reviewed remote origins. Require explicit account, project, region, time window, query bounds and output filtering for every operation. Limit network egress and payload sizes. Treat returned tool descriptions and results as untrusted. A server’s read-only annotation is insufficient authorization.
 
-| Profile | First permitted operation | Denied by default |
-| --- | --- | --- |
-| [Cloudflare](https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/) | Fetch a bounded error summary for one named Worker and deployment | General API execution, production changes, secret values and arbitrary queries |
-| [Firebase](https://firebase.google.com/docs/ai-assistance/mcp-server) | Read authorized crash summaries or project metadata, verify against an emulator | Production document access, user records, writes, deployment and personal CLI credentials in CI |
-| Code intelligence | Symbol lookup, caller paths and affected test suggestions for an approved repository | Edits, unrelated workspaces, arbitrary database access |
-| Documentation and advisory lookup | Library-specific docs and package advisories using public identifiers | Private patches, private ticket text and environment data |
-| Custom MCP | Exact approved operations with pinned schemas and typed arguments | Generic shell, unrestricted HTTP, dynamic code execution and automatic discovery |
+| Profile                                                                                                   | First permitted operation                                                            | Denied by default                                                                               |
+| --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| [Cloudflare](https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/) | Fetch a bounded error summary for one named Worker and deployment                    | General API execution, production changes, secret values and arbitrary queries                  |
+| [Firebase](https://firebase.google.com/docs/ai-assistance/mcp-server)                                     | Read authorized crash summaries or project metadata, verify against an emulator      | Production document access, user records, writes, deployment and personal CLI credentials in CI |
+| Code intelligence                                                                                         | Symbol lookup, caller paths and affected test suggestions for an approved repository | Edits, unrelated workspaces, arbitrary database access                                          |
+| Documentation and advisory lookup                                                                         | Library-specific docs and package advisories using public identifiers                | Private patches, private ticket text and environment data                                       |
+| Custom MCP                                                                                                | Exact approved operations with pinned schemas and typed arguments                    | Generic shell, unrestricted HTTP, dynamic code execution and automatic discovery                |
 
 If the underlying server exposes a broad execution method, use a narrow server-side facade or a direct scoped SDK adapter. The same credential limits apply whether an operation arrives via MCP, an external agent or the host. Give Firebase its own least-privilege identity because its local server can inherit CLI credentials. For sensitive investigation, redact before model access. No implicit transfer of diagnostic data to a public PR.
 

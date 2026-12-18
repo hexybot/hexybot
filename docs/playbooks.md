@@ -4,18 +4,18 @@ A task definition specifies accepted triggers, required input, allowed tools, da
 
 ## Proposed command surface
 
-| Request | Result | Initial maximum |
-| --- | --- | --- |
-| `/hexybot review` | Grounded review of the current diff | Advisory comment |
-| `/hexybot explain` or `plan` | Answer with specific evidence, unknowns and next steps | Reply |
-| `/hexybot fix F17` | Reproduce and address a selected finding | Tested draft PR |
-| `/hexybot implement` or `test` | Implement accepted requirements or add regression coverage | Tested draft PR |
-| `/hexybot upstream scan editor` | Ranked candidates since the last scan | Report |
-| `/hexybot upstream port U42` | Adapt one candidate to downstream contracts | Tested draft PR |
-| `/hexybot ci 12345` | Diagnose a failed run and repair eligible code | Report or tested draft |
-| `/hexybot dependencies` | Inspect stalled dependency updates | Report or tested draft |
-| `/hexybot security` | Triage alerts and propose verified upgrades | Restricted report or authorized remediation |
-| `/hexybot status`, `cancel`, `answer` | Inspect, stop or resume a known task | Own authorized task only |
+| Request                               | Result                                                     | Initial maximum                             |
+| ------------------------------------- | ---------------------------------------------------------- | ------------------------------------------- |
+| `/hexybot review`                     | Grounded review of the current diff                        | Advisory comment                            |
+| `/hexybot explain` or `plan`          | Answer with specific evidence, unknowns and next steps     | Reply                                       |
+| `/hexybot fix F17`                    | Reproduce and address a selected finding                   | Tested draft PR                             |
+| `/hexybot implement` or `test`        | Implement accepted requirements or add regression coverage | Tested draft PR                             |
+| `/hexybot upstream scan editor`       | Ranked candidates since the last scan                      | Report                                      |
+| `/hexybot upstream port U42`          | Adapt one candidate to downstream contracts                | Tested draft PR                             |
+| `/hexybot ci 12345`                   | Diagnose a failed run and repair eligible code             | Report or tested draft                      |
+| `/hexybot dependencies`               | Inspect stalled dependency updates                         | Report or tested draft                      |
+| `/hexybot security`                   | Triage alerts and propose verified upgrades                | Restricted report or authorized remediation |
+| `/hexybot status`, `cancel`, `answer` | Inspect, stop or resume a known task                       | Own authorized task only                    |
 
 Parse a strict command on its own line. Treat free text as task context. Only registered repository, run and finding IDs may select data. No raw URLs, arbitrary refs, model endpoints, tools, destinations or commands from user text. Use signed event identity for authorization. The CLI maps to the same task types.
 
@@ -64,13 +64,13 @@ Verify the new behavior, existing invariants, backward compatibility and downstr
 
 Use a trusted scheduled scan or maintainer request to inspect stalled PRs. Verify the author’s bot identity and repository. Check required reviews, mergeability, update age, branch rules, precise failing checks, lockfiles, advisory IDs and overlapping updates. Respect [Dependabot event restrictions](https://docs.github.com/en/code-security/dependabot/troubleshooting-dependabot/troubleshooting-dependabot-on-github-actions). Do not expose normal automation secrets to dependency-controlled code.
 
-| Blocker | Independent response | Stop condition |
-| --- | --- | --- |
-| Approval, merge queue or policy | Report the exact outstanding requirement and link the owner | Never fake approval or relax protection |
-| Outdated base or lock conflict | Request an authorized refresh once or reproduce the update on a separate branch using the pinned package manager | Ambiguous version policy or unrelated lockfile churn |
-| API break | Identify changed API, add regression coverage and migrate the minimal callers | Major migration outside allowed scope |
-| Flaky or unavailable CI | Use CI triage. Retry only with an explicit grant and a strict limit | Repeated infrastructure failure |
-| Security update | Check advisory and installed graph, prefer a compatible patched version and verify resolved versions | No supported fix, breaking tradeoff or private disclosure required |
+| Blocker                         | Independent response                                                                                             | Stop condition                                                     |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Approval, merge queue or policy | Report the exact outstanding requirement and link the owner                                                      | Never fake approval or relax protection                            |
+| Outdated base or lock conflict  | Request an authorized refresh once or reproduce the update on a separate branch using the pinned package manager | Ambiguous version policy or unrelated lockfile churn               |
+| API break                       | Identify changed API, add regression coverage and migrate the minimal callers                                    | Major migration outside allowed scope                              |
+| Flaky or unavailable CI         | Use CI triage. Retry only with an explicit grant and a strict limit                                              | Repeated infrastructure failure                                    |
+| Security update                 | Check advisory and installed graph, prefer a compatible patched version and verify resolved versions             | No supported fix, breaking tradeoff or private disclosure required |
 
 Default to a companion draft based on the permitted target. Explain whether it replaces the update or must merge first. Avoid competing with Dependabot’s own branch updates. Never close or merge the original automatically. Deduplicate by repository, package set, target version and manifest path.
 

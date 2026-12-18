@@ -1,25 +1,25 @@
-# Hexybot implementation plan
+# HexyBot implementation plan
 
 **Goal** — Give individuals and organizations a bot that can review, investigate, implement, test and open a pull request in their own environment. Let maintainers delegate routine work in advance and keep control over meaningful decisions.
 
 **Architecture** — Use one typed task runner from a local CLI, a public GitHub Action and, later, an optional self-hosted GitHub App. A policy evaluator bounds each task. Pi or an external agent proposes work. Separate deterministic components verify and publish it.
 
-**Tech stack** — TypeScript on Node.js 24, npm lockfile, schema validation, a single test runner, Octokit, Pi SDK, optional ACP client and MCP connectors. Start with disposable GitHub-hosted jobs and local files. Introduce a durable queue, transactional store and secret broker when operating the App. Avoid a mandatory Hexybot service.
+**Tech stack** — TypeScript on Node.js 24, npm lockfile, schema validation, a single test runner, Octokit, Pi SDK, optional ACP client and MCP connectors. Start with disposable GitHub-hosted jobs and local files. Introduce a durable queue, transactional store and secret broker when operating the App. Avoid a mandatory HexyBot service.
 
 **Status** — Proposed design and acceptance tests. No executable distribution yet. Publish source and release runnable builds separately. Select a license with the owner and review dependency and redistribution rights before distributing binaries or accepting code contributions.
 
 ## 1. Product boundaries
 
-| Installation | First success | Where authority lives |
-| --- | --- | --- |
-| Individual | Preview a staged review offline, sign in, get a useful finding | Local profile, explicit workspace trust and OS credential store |
-| Repository | Install a SHA-pinned workflow and get one response to `/hexybot review` | Protected workflow, repository identity, named secrets and install policy |
-| Organization | Give ten repositories the same rules while allowing a stricter service to opt out | Organization-controlled policy revision, runner group, provider account and budget |
-| Self-hosted App | Assign a ticket, receive a tested draft PR, resume from a question on another day | Installation-scoped grants, signed event gateway and durable state |
+| Installation    | First success                                                                     | Where authority lives                                                              |
+| --------------- | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Individual      | Preview a staged review offline, sign in, get a useful finding                    | Local profile, explicit workspace trust and OS credential store                    |
+| Repository      | Install a SHA-pinned workflow and get one response to `/hexybot review`           | Protected workflow, repository identity, named secrets and install policy          |
+| Organization    | Give ten repositories the same rules while allowing a stricter service to opt out | Organization-controlled policy revision, runner group, provider account and budget |
+| Self-hosted App | Assign a ticket, receive a tested draft PR, resume from a question on another day | Installation-scoped grants, signed event gateway and durable state                 |
 
 Personal and team installations must run the same release without sharing keys, state, prompts, graph indexes, caches or spending. No global account, shared model key, telemetry endpoint or worker fleet is required. Publish synthetic examples only.
 
-See [settings and autonomy](configuration.md), [task playbooks](playbooks.md), [runtime and efficiency](runtime.md) and [integration contracts](integrations.md). These are specifications for the milestones below.
+See [issue intake](issues.md), [runner costs](runners.md), [settings and autonomy](configuration.md), [task playbooks](playbooks.md), [runtime and efficiency](runtime.md) and [integration contracts](integrations.md). These are specifications for the milestones below.
 
 ## 2. One job from request to result
 
@@ -45,34 +45,38 @@ comment / draft PR / private report → notification outbox → audit receipt
 ### Proposed contracts
 
 ```ts
-type Mode = "observe" | "suggest" | "draft" | "maintain"
+type Mode = "observe" | "suggest" | "draft" | "maintain";
 type Request = {
-  id: string
-  tenant: string
-  repoId: string
-  actorId: string
-  task: string
-  base: string
-  head: string
-  policyDigest: string
-  inputDigest: string
-  mode: Mode
-}
+  id: string;
+  tenant: string;
+  repoId: string;
+  actorId: string;
+  task: string;
+  base: string;
+  head: string;
+  policyDigest: string;
+  inputDigest: string;
+  mode: Mode;
+};
 type Proposal =
-  | { kind: "report", findings: Finding[] }
-  | { kind: "patch", edits: Edit[], rationale: string }
-  | { kind: "question", prompt: string, choices: string[], recommended: number }
+  | { kind: "report"; findings: Finding[] }
+  | { kind: "patch"; edits: Edit[]; rationale: string }
+  | { kind: "question"; prompt: string; choices: string[]; recommended: number };
 type Finding = {
-  path: string
-  line: number | null
-  impact: "high" | "medium" | "low"
-  failure: string
-  evidence: string
-  suggestion: string
-}
-type Edit = { path: string, beforeBlob: string | null, replacement: string | null }
+  path: string;
+  line: number | null;
+  impact: "high" | "medium" | "low";
+  failure: string;
+  evidence: string;
+  suggestion: string;
+};
+type Edit = { path: string; beforeBlob: string | null; replacement: string | null };
 interface Engine {
-  propose(input: Readonly<Request>, context: readonly string[], signal: AbortSignal): Promise<unknown>
+  propose(
+    input: Readonly<Request>,
+    context: readonly string[],
+    signal: AbortSignal,
+  ): Promise<unknown>;
 }
 ```
 
@@ -82,13 +86,13 @@ Schema-check unknown results before conversion. Validate paths, ranges, referenc
 
 Ship one root `action.yml`. Use the same pinned release with fixed `phase` values in separate jobs. The suggested installer generates a caller workflow and validates it with actionlint. No running installer from the tip of a branch. A root manifest preserves the [single-action metadata layout](https://docs.github.com/en/actions/how-tos/create-and-publish-actions/publish-in-github-marketplace). Evaluate Marketplace requirements separately when the distribution is ready.
 
-| Phase | Inputs available | Only permitted outputs |
-| --- | --- | --- |
-| prepare | Event, trusted policy, contents and PR read, optional scoped source read | Sanitized snapshot, trusted line map and manifest digest |
-| reason | Selected context and one model route, no repository writes | Structured findings, question or patch |
-| verify | Candidate tree, pinned toolchain, no provider credentials or repository token in the sandbox | Exit status, test deltas, immutable candidate digest |
-| publish | Trusted manifest, validated data, minimum target token | One comment or policy-approved branch and draft PR |
-| notify | Redacted receipt and one named destination credential | Delivery receipt only |
+| Phase   | Inputs available                                                                             | Only permitted outputs                                   |
+| ------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| prepare | Event, trusted policy, contents and PR read, optional scoped source read                     | Sanitized snapshot, trusted line map and manifest digest |
+| reason  | Selected context and one model route, no repository writes                                   | Structured findings, question or patch                   |
+| verify  | Candidate tree, pinned toolchain, no provider credentials or repository token in the sandbox | Exit status, test deltas, immutable candidate digest     |
+| publish | Trusted manifest, validated data, minimum target token                                       | One comment or policy-approved branch and draft PR       |
+| notify  | Redacted receipt and one named destination credential                                        | Delivery receipt only                                    |
 
 Use an empty top-level permission set. A caller grants only what each job needs. An input flag cannot reduce a token already handed to a process. Never expose publisher credentials to an agent by running both in one job. Split environments and restrict changes to trusted workflow definitions. Do not rely on untrusted repository YAML to enforce organization-wide rules against a repository administrator. For that threat model, keep authority and powerful secrets in an external broker.
 
@@ -104,7 +108,7 @@ Every item is a reviewable change. Begin each with a failing fixture. Tests use 
 
 ### M0 — One offline vertical slice
 
-- [ ] Add `package.json`, `package-lock.json`, `tsconfig.json`, `.gitignore`, `SECURITY.md` and CI. Provide `build`, `typecheck`, `test` and `test:dist` scripts. No credentials in build or PR tests.
+- [ ] Extend the development toolchain with `build` and `test:dist` when the first executable ships. No credentials in build or PR tests.
 - [ ] Add `src/core/{request,policy,limits,result}.ts` and `schema/*.json`. Test missing policies, narrowing, invalid fields, incompatible combinations, cost reservations and deterministic digests in `test/core/`.
 - [ ] Add `src/local/{staged,patch}.ts` and `src/context/filter.ts`. Use temporary Git repos with staged and unstaged versions of the same line. Disable external diffs and text conversion. Handle no initial commit, binary, Unicode, renamed, deleted and excluded files. Read no untracked files.
 - [ ] Add `src/cli.ts`, `src/tasks/review.ts`, `src/render/{json,terminal}.ts` and `test/fakes/engine.ts`. Show destinations and exclusions in dry run. Escape terminal control characters. Test unchanged index/worktree and zero outbound traffic.
@@ -120,6 +124,8 @@ Every item is a reviewable change. Begin each with a failing fixture. Tests use 
 **Gate** — Run `npm run test:dist`, `git diff --exit-code -- dist/action` and `actionlint examples/review.yml`. An independent maintainer can install in a new repo from the README. One authorized request yields one comment. Denied events trigger zero paid calls. Check real permissions, artifact readers and logs. Release as a review-only preview.
 
 ### M2 — Review quality, triage and economics
+
+- [ ] Add `src/issues/{intake,proposal,owners,decisions}.ts`. Test reporter limits, scoped automatic rules, owner verification, cancellation, stale decisions and no duplicate jobs. Use the [automation scenarios](examples.md) as acceptance tests.
 
 - [ ] Add `src/review/{chunks,evidence,diagnostics,fingerprint,coverage}.ts` and `test/review/`. Support deterministic diagnostics, generic finding imports, diff-grounded validation and optional inline comments. Evaluate on seeded and clean patches.
 - [ ] Add `src/context/{budget,reads,search,commands,map}.ts` and `bench/context/`. Measure uncompressed, compact and graph-assisted runs. Do not depend on an external cache for correctness.
@@ -139,7 +145,7 @@ Every item is a reviewable change. Begin each with a failing fixture. Tests use 
 ### M4 — Additional agents and organization services
 
 - [ ] Add `src/runtime/acp/` and `test/contracts/agents/`. Certify one external agent at a time against the same untrusted workspace and cancellation suite. Ship provider compatibility as versioned data.
-- [ ] Add `src/connectors/{mcp,linear,itsaplan}.ts`. Verify tenant mappings, inbound signatures, reply identities, redaction and tool scopes. Start with read-only diagnostics and manual task dispatch.
+- [ ] Add `src/connectors/{mcp,linear,itsaplan,trello}.ts`. Verify tenant mappings, inbound signatures, reply identities, redaction and tool scopes. Start with read-only diagnostics and manual task dispatch.
 - [ ] Add optional `apps/gateway/`, `src/state/{leases,outbox,ledger}.ts` and migrations. Use one transactional database for deduplication, reservations, decisions and delivery. Test restart during every external effect and concurrent work across unrelated installations.
 - [ ] Ship admin commands for config explanation, cost, pending decisions, cancellation, retry, data export, deletion and rollback. Add signed webhook replies or chat interactions only after identity mapping works.
 
@@ -158,12 +164,12 @@ Run offline fixtures → opt-in personal use → disposable public and private A
 
 ## 6. Reference scenarios for the first end-to-end trials
 
-| Trial | Evidence of completion |
-| --- | --- |
-| Personal laptop | A staged regression is caught with a local Codex profile. Dry run makes no model request. Switching to Command Code changes only the selected profile. |
-| New organization | A maintainer installs a pinned Action, limits it to one repo and sees identical findings from an approved test route. A contributor cannot trigger spend by commenting. |
-| Existing reviewer | Imported findings can produce a tested candidate without posting a duplicate review or taking over any existing check. |
-| Diverged fork | The bot ports one behavior while preserving the local module, demonstrates both upstream intent and local compatibility, and avoids duplicate drafts on the next scan. |
-| Long-running ticket | The runner exits after asking a single product question. The next worker validates the reply and ticket revision, resumes once and posts one draft link to the authorized audience. |
-| Cache and agent failure | A stale graph, missing ACP binary or exhausted account leads to a safe fallback explicitly permitted by policy or a clear blocked state. No silent provider switch. |
-| Revocation mid-run | The publisher refuses to push when credentials, membership or policy change after verification. A reviewing operator can explain why from the receipt. |
+| Trial                   | Evidence of completion                                                                                                                                                              |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Personal laptop         | A staged regression is caught with a local Codex profile. Dry run makes no model request. Switching to Command Code changes only the selected profile.                              |
+| New organization        | A maintainer installs a pinned Action, limits it to one repo and sees identical findings from an approved test route. A contributor cannot trigger spend by commenting.             |
+| Existing reviewer       | Imported findings can produce a tested candidate without posting a duplicate review or taking over any existing check.                                                              |
+| Diverged fork           | The bot ports one behavior while preserving the local module, demonstrates both upstream intent and local compatibility, and avoids duplicate drafts on the next scan.              |
+| Long-running ticket     | The runner exits after asking a single product question. The next worker validates the reply and ticket revision, resumes once and posts one draft link to the authorized audience. |
+| Cache and agent failure | A stale graph, missing ACP binary or exhausted account leads to a safe fallback explicitly permitted by policy or a clear blocked state. No silent provider switch.                 |
+| Revocation mid-run      | The publisher refuses to push when credentials, membership or policy change after verification. A reviewing operator can explain why from the receipt.                              |
