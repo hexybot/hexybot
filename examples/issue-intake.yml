@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: 11ff60c52b894714d07c3c4f8b207b76779fc1f6
+          ref: fdb5db801a4e290dfb099a94329580c13f1f66fb
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -42,7 +42,7 @@ jobs:
     needs: tidy
     if: >-
       !cancelled() && vars.HEXYBOT_INTAKE == 'true' && vars.HEXYBOT_DRAFT_POLICY != '' &&
-      github.run_attempt == '1' && !github.event.issue.pull_request &&
+      (github.run_attempt == '1' || (github.event_name == 'issue_comment' && github.actor == github.triggering_actor && fromJSON(github.run_attempt) <= 3)) && !github.event.issue.pull_request &&
       github.event.issue.state == 'open' &&
       (needs.tidy.outputs.repair == 'true' ||
        (github.event_name == 'issue_comment' && github.event.comment.user.type == 'User' &&
@@ -50,6 +50,7 @@ jobs:
         contains(fromJSON(vars.HEXYBOT_DRAFT_POLICY).owners, github.event.comment.user.id)))
     concurrency: hexybot-draft-${{ github.repository_id }}-${{ github.event_name == 'issues' && 'repair' || github.event.issue.number }}
     permissions:
+      actions: read
       contents: write
       issues: read
     runs-on: ubuntu-latest
@@ -58,14 +59,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: 11ff60c52b894714d07c3c4f8b207b76779fc1f6
+          ref: fdb5db801a4e290dfb099a94329580c13f1f66fb
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version-file: .node-version
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: github.run_attempt != '1' && github.event_name == 'issue_comment'
+        with:
+          name: hexybot-state-${{ github.run_attempt == '2' && '1' || '2' }}
+          path: ${{ runner.temp }}/hexybot-previous
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
       - run: node scripts/hosted-draft.ts
+        id: execute
         env:
+          HEXYBOT_CHECKPOINT_KEY: ${{ github.event_name == 'issue_comment' && secrets.HEXYBOT_CHECKPOINT_KEY || '' }}
           GH_TOKEN: ${{ github.token }}
           HEXYBOT_GIT_WRITE_TOKEN: ${{ github.token }}
           HEXYBOT_ISSUE: ${{ github.event.issue.number }}
@@ -85,3 +95,11 @@ jobs:
           HEXYBOT_DRAFT_MODEL_KEY_DEEP: ${{ vars.HEXYBOT_ORCHESTRATION != '' && fromJSON(vars.HEXYBOT_ORCHESTRATION).routes.draft && secrets.HEXYBOT_DRAFT_MODEL_KEY_DEEP || '' }}
           HEXYBOT_DRAFT_MODEL_KEY_SECONDARY: ${{ vars.HEXYBOT_ORCHESTRATION != '' && fromJSON(vars.HEXYBOT_ORCHESTRATION).routes.draft && secrets.HEXYBOT_DRAFT_MODEL_KEY_SECONDARY || '' }}
           HEXYBOT_DRAFT_MODEL_KEY: ${{ secrets.HEXYBOT_DRAFT_MODEL_KEY }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure() && steps.execute.outcome == 'failure' && github.run_attempt != '3'
+        with:
+          name: hexybot-state-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/hexybot-next.bin
+          if-no-files-found: ignore
+          retention-days: 3
