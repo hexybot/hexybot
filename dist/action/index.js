@@ -424,16 +424,26 @@ function renderComment(snapshot2, findings, attribution, inline) {
     if (inline && anchors.has(key(f))) {
       const current = inline.find((c) => c.path === f.path && c.line === f.line);
       const body = [heading, ...details].join("\n\n");
-      if (current) current.body += `
+      if (current)
+        current.body += `
 
-${body}`;
+<details><summary>${safeText(f.title)} (${f.severity})</summary>
+
+${details.join("\n\n")}
+
+</details>`;
       else inline.push({ path: f.path, line: f.line, side: "RIGHT", body });
       continue;
     }
     out.push([heading, `Location: ${safeText(f.path)}:${f.line}`, ...details].join("\n\n"), "");
   }
   if (inline?.length)
-    out.splice(4, 0, `See ${inline.length} inline thread(s) on the reviewed commit.`, "");
+    out.splice(
+      4,
+      0,
+      `See ${inline.length} inline thread${inline.length === 1 ? "" : "s"} on the reviewed commit.`,
+      ""
+    );
   out.push(`Reviewed ${snapshot2.files.length} file(s) · ${snapshot2.bytes} bytes`);
   return out.join("\n");
 }
@@ -1189,7 +1199,7 @@ function summarize(input, members, votes, inline) {
       group.attribution.push(`${member.profile} (${finding.severity})`);
       groups.set(key, group);
     }
-    return `\`${member.profile}\` · ${member.provider} · \`${member.model}\` · ${input.files.length ? `${findings.length} findings` : "skipped"}`;
+    return `\`${member.profile}\` · ${member.provider} · \`${member.model}\` · ${input.files.length ? `${findings.length} finding${findings.length === 1 ? "" : "s"}` : "skipped"}`;
   });
   const ranked = [...groups.values()].sort(
     (a, b) => severity.indexOf(a.finding.severity) - severity.indexOf(b.finding.severity)

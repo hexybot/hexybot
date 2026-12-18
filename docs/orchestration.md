@@ -53,7 +53,7 @@ no automatic retries. Requesting a new council repeats those calls.
 
 The publisher rechecks the PR and every changed-line anchor. It combines
 identical path, line and title matches, shows each reported severity and
-keeps the highest-severity explanation. Different titles remain separate.
+keeps the highest-severity explanation. Different titles remain separate. In inline reviews additional findings on the same line have expandable details.
 The comment shows up to ten findings. Invalid or oversized reports stop the
 run. Silence from a reviewer does not count as approval. The council cannot
 merge or publish a patch.
@@ -85,7 +85,29 @@ provider, profiles and routes. Run the offline check from the built repo.
 node dist/cli.js orchestration examples/orchestration.json
 ```
 
-The output shows model destinations and maximum calls. Copy each value under
+The output shows model destinations and maximum calls. For an installation
+with three providers, try [the mixed model example](../examples/mixed-models.json).
+Ordinary reviews cost one call. Handling a PR can ask Command Code, OpenAI
+and Anthropic independently. An approved draft uses Command Code as the lead
+with two specialists and needs a four-call budget.
+
+Export and inspect a GitHub CLI variable file locally. It contains model IDs,
+routes and secret names. Keep actual keys out of settings files.
+
+```sh
+node dist/cli.js orchestration examples/mixed-models.json --github > hexybot.env
+cat hexybot.env
+```
+
+Before applying, provision the corresponding review and draft secrets and
+check that each provider can receive the code. Apply to a new repository
+with `gh variable set --repo OWNER/REPO --env-file hexybot.env`.
+GitHub CLI updates variables individually. For an existing installation,
+pause the affected workflows during changes and remove obsolete variables
+explicitly. Missing fields leave previous values in place. The export
+accepts the secret names supported by the shipped workflows.
+
+For manual setup, use the JSON output without `--github`. Copy each value under
 `variables` into the corresponding GitHub Actions variable. JSON values are
 strings, so use their decoded contents. Store credentials separately as
 Actions secrets. For example, to see one raw value use

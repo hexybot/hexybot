@@ -53,7 +53,7 @@ export function summarize(
       group.attribution.push(`${member.profile} (${finding.severity})`);
       groups.set(key, group);
     }
-    return `\`${member.profile}\` · ${member.provider} · \`${member.model}\` · ${input.files.length ? `${findings.length} findings` : "skipped"}`;
+    return `\`${member.profile}\` · ${member.provider} · \`${member.model}\` · ${input.files.length ? `${findings.length} finding${findings.length === 1 ? "" : "s"}` : "skipped"}`;
   });
   const ranked = [...groups.values()].sort(
     (a, b) => severity.indexOf(a.finding.severity) - severity.indexOf(b.finding.severity),

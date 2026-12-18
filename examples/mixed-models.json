@@ -1,0 +1,17 @@
+{
+  "provider": "command-code",
+  "model": "deepseek/deepseek-v4-flash",
+  "profiles": {
+    "edge": { "provider": "openai", "model": "gpt-5-mini", "secret": "HEXYBOT_MODEL_KEY_FAST" },
+    "architect": {
+      "provider": "pi/anthropic",
+      "model": "claude-sonnet-4-6",
+      "secret": "HEXYBOT_MODEL_KEY_DEEP"
+    }
+  },
+  "council": ["default", "edge", "architect"],
+  "orchestration": {
+    "teams": { "team": { "lead": "default", "workers": ["edge", "architect"] } },
+    "routes": { "review": "default", "handle": "council", "draft": "team" }
+  }
+}

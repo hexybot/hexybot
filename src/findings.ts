@@ -107,14 +107,20 @@ export function renderComment(
     if (inline && anchors.has(key(f))) {
       const current = inline.find((c) => c.path === f.path && c.line === f.line);
       const body = [heading, ...details].join("\n\n");
-      if (current) current.body += `\n\n${body}`;
+      if (current)
+        current.body += `\n\n<details><summary>${safeText(f.title)} (${f.severity})</summary>\n\n${details.join("\n\n")}\n\n</details>`;
       else inline.push({ path: f.path, line: f.line, side: "RIGHT", body });
       continue;
     }
     out.push([heading, `Location: ${safeText(f.path)}:${f.line}`, ...details].join("\n\n"), "");
   }
   if (inline?.length)
-    out.splice(4, 0, `See ${inline.length} inline thread(s) on the reviewed commit.`, "");
+    out.splice(
+      4,
+      0,
+      `See ${inline.length} inline thread${inline.length === 1 ? "" : "s"} on the reviewed commit.`,
+      "",
+    );
   out.push(`Reviewed ${snapshot.files.length} file(s) · ${snapshot.bytes} bytes`);
   return out.join("\n");
 }

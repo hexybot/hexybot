@@ -2,7 +2,7 @@
 import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { snapshot } from "./core.ts";
+import { riskyText, snapshot } from "./core.ts";
 import { renderComment } from "./findings.ts";
 import { stagedFiles } from "./local/staged.ts";
 import { chat, defaults, isPiProvider, review, route } from "./review.ts";
@@ -18,7 +18,7 @@ const help = `HexyBot · advisory review
   hexybot connect ticket|webhook|mcp CONFIG.json INPUT.json
   hexybot gateway POLICY.json STATE.sqlite
   hexybot admin config|status|cost|pending|cancel|retry|restart|pause|resume|export|rollback|delete POLICY.json STATE.sqlite [ID]
-  hexybot orchestration SETTINGS.json
+  hexybot orchestration SETTINGS.json [--github]
   hexybot models pi/PROVIDER
   hexybot doctor
   hexybot init --github [--dry-run]
@@ -82,25 +82,57 @@ async function main() {
       return 1;
     }
   }
-  if (command === "orchestration" && args.length === 2 && args[1] && only()) {
+  if (command === "orchestration" && args.length === 2 && args[1] && only("github")) {
     try {
       const settings = JSON.parse(readFileSync(args[1], "utf8"));
       if (
         !settings ||
+        typeof settings !== "object" ||
+        Array.isArray(settings) ||
+        ["provider", "model"].some(
+          (k) => k in settings && (typeof settings[k] !== "string" || !settings[k]),
+        ) ||
+        [
+          settings.profiles,
+          settings.orchestration,
+          settings.orchestration?.routes,
+          settings.orchestration?.teams,
+        ].some((x) => x !== undefined && (!x || typeof x !== "object" || Array.isArray(x))) ||
         Object.keys(settings).some(
           (k) => !["provider", "model", "profiles", "council", "orchestration"].includes(k),
         )
       )
         throw new Error();
+      const base = route(settings.provider ?? "command-code", settings.model);
       const variables = {
-        HEXYBOT_PROVIDER: settings.provider,
-        HEXYBOT_MODEL: settings.model,
+        HEXYBOT_PROVIDER: base.provider,
+        HEXYBOT_MODEL: base.model,
         HEXYBOT_REVIEW_PROFILES: JSON.stringify(settings.profiles),
         HEXYBOT_COUNCIL: JSON.stringify(settings.council),
         HEXYBOT_ORCHESTRATION: JSON.stringify(settings.orchestration),
       };
       const { setup } = await import("./teams.ts");
       const plan = setup(variables);
+      if (
+        riskyText.test(base.model) ||
+        Object.values(settings.profiles ?? {}).some((p) =>
+          riskyText.test((p as { model: string }).model),
+        )
+      )
+        throw new Error();
+      if (v.github) {
+        const profiles = Object.values(settings.profiles ?? {}) as { secret: string }[];
+        if (profiles.some((p) => !/^HEXYBOT_MODEL_KEY(_(FAST|DEEP|SECONDARY))?$/.test(p.secret)))
+          throw new Error();
+        const lines = Object.entries(variables)
+          .filter(([, value]) => value !== undefined)
+          .map(([key, value]) => {
+            if (!value || /['\r\n]/.test(value)) throw new Error();
+            return `${key}='${value}'`;
+          });
+        console.log(lines.join("\n"));
+        return 0;
+      }
       console.log(
         JSON.stringify(
           {

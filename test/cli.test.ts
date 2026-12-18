@@ -13,6 +13,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { parseEnv } from "node:util";
+import { setup } from "../src/teams.ts";
 
 const cli = fileURLToPath(
   new URL(process.env.TEST_DIST ? "../dist/cli.js" : "../src/cli.ts", import.meta.url),
@@ -168,4 +170,47 @@ test("offline orchestration check lists destinations and maximum calls", () => {
   assert.equal(plan.draft.mode, "team");
   assert.equal(plan.draft.calls, 3);
   assert.doesNotMatch(output, /Bearer/);
+});
+
+test("GitHub settings export round-trips multi-provider routing without credentials", () => {
+  const output = execFileSync(
+    process.execPath,
+    [cli, "orchestration", "examples/mixed-models.json", "--github"],
+    { encoding: "utf8", env: { ...process.env, HEXYBOT_MODEL_KEY_DEEP: "private-fixture" } },
+  );
+  assert.doesNotMatch(output, /private-fixture/);
+  const env = parseEnv(output);
+  assert.equal(Object.keys(env).length, 5);
+  const plan = setup(env);
+  assert.deepEqual(
+    plan.resolve("handle").members.map((m) => m.provider),
+    ["command-code", "openai", "pi/anthropic"],
+  );
+  assert.equal(plan.resolve("draft").calls, 4);
+});
+
+test("settings export rejects unexpected values before printing any variables", () => {
+  const dir = mkdtempSync(join(tmpdir(), "settings-"));
+  try {
+    const file = join(dir, "settings.json");
+    for (const bad of [
+      [],
+      { model: ["abc"] },
+      { provider: false },
+      { model: `sk-${"a".repeat(24)}` },
+      {
+        profiles: { deep: { provider: "openai", model: "abc", secret: "HEXYBOT_MODEL_KEY_OTHER" } },
+      },
+      { orchestration: { teams: [] } },
+    ]) {
+      writeFileSync(file, JSON.stringify(bad));
+      const result = spawnSync(process.execPath, [cli, "orchestration", file, "--github"], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, "");
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

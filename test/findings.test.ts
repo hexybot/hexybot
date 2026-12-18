@@ -70,6 +70,7 @@ test("inline mode groups duplicates, limits threads and keeps remaining evidence
     [4, 5, 6],
   );
   assert.match(comments[0]?.body ?? "", /Case 0[\s\S]*Case 1/);
+  assert.match(comments[0]?.body ?? "", /<details><summary>.*Case 1/);
   assert.doesNotMatch(comments[0]?.body ?? "", /@someone/);
   assert.match(body, /Evidence 4/);
   assert.doesNotMatch(body, /Evidence 0/);
