@@ -410,7 +410,7 @@ function renderComment(snapshot2, findings, attribution, inline) {
   const anchors = /* @__PURE__ */ new Set();
   const key = (f) => JSON.stringify([f.path, f.line]);
   if (inline) {
-    const ranked = ["high", "medium", "low"];
+    const ranked = ["high", "medium"];
     for (const level of ranked)
       for (const f of findings) if (f.severity === level && anchors.size < 3) anchors.add(key(f));
   }
@@ -421,7 +421,7 @@ function renderComment(snapshot2, findings, attribution, inline) {
       `Evidence: ${safeText(f.evidence)}`,
       `Suggestion: ${safeText(f.suggestion)}`
     ];
-    if (inline && anchors.has(key(f))) {
+    if (inline && f.severity !== "low" && anchors.has(key(f))) {
       const current = inline.find((c) => c.path === f.path && c.line === f.line);
       const body = [heading, ...details].join("\n\n");
       if (current)

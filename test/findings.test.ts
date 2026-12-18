@@ -75,3 +75,14 @@ test("inline mode groups duplicates, limits threads and keeps remaining evidence
   assert.match(body, /Evidence 4/);
   assert.doesNotMatch(body, /Evidence 0/);
 });
+
+test("low-severity suggestions remain in the summary even on an inline anchor", () => {
+  const comments: import("../src/findings.ts").InlineComment[] = [];
+  const low = { ...finding, severity: "low" as const, title: "Small suggestion" };
+  const body = renderComment(snapshot, [low, finding], undefined, comments);
+  assert.match(body, /Small suggestion/);
+  assert.doesNotMatch(comments[0]?.body ?? "", /Small suggestion/);
+  const only: typeof comments = [];
+  assert.match(renderComment(snapshot, [low], undefined, only), /Small suggestion/);
+  assert.equal(only.length, 0);
+});
