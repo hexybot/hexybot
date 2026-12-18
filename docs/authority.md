@@ -87,8 +87,12 @@ supported in the first and only page of up to 100 issue comments.
 
 The job exits when waiting. A successful follow-up run associated with
 exactly one tracked PR can wake it. It independently reloads the request,
-current authorization and GitHub evidence. A missed event requires a
-fresh request after cancelling the old one. No review is dismissed, edited
+current authorization and GitHub evidence. Set `recover` to true in
+`HEXYBOT_TAKEOVER` for manual dispatch or twice-daily missed-event
+recovery on one to ten explicitly tracked PRs. This spends short runner
+jobs even if no request is outstanding. It reads the existing request
+from GitHub and never extends its original expiration. Remove completed
+PRs from the list. Leave recovery disabled for event-only operation. No review is dismissed, edited
 or marked resolved by takeover.
 
 - Repair requires the repository switch and an approval-mode draft policy

@@ -1,7 +1,7 @@
 import { digest, instructionOverride, riskyText, unsafeChar } from "./core.ts";
 import { follow } from "./follow.ts";
 import { authorizeTakeover, type Scope } from "./github/authority.ts";
-import { object, requireValue as ok, Rest } from "./github/rest.ts";
+import { object, requireValue as ok, positiveId, Rest } from "./github/rest.ts";
 
 type Task = Awaited<ReturnType<typeof authorizeTakeover>>;
 type Options = {
@@ -180,4 +180,22 @@ export function pendingTakeover(rows: unknown, head: string, base: string, now =
     }
   }
   return candidate;
+}
+
+export function recoveryTargets(repoId: number, followRules: unknown, settings: unknown): number[] {
+  const config = object(settings),
+    rules = object(followRules);
+  const list = rules.tracked;
+  ok(
+    positiveId(repoId) &&
+      config.repoId === repoId &&
+      rules.repoId === repoId &&
+      config.recover === true &&
+      Array.isArray(list) &&
+      list.length > 0 &&
+      list.length <= 10 &&
+      list.every(positiveId) &&
+      new Set(list).size === list.length,
+  );
+  return list;
 }

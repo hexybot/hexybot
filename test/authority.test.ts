@@ -299,3 +299,14 @@ test("team takeover requires same-org visible write team and active live members
     else await assert.rejects(run());
   }
 });
+test("missed takeover events use explicit small tracked lists only", async () => {
+  const { recoveryTargets } = await import("../src/takeover.ts");
+  const rules = { repoId: 7, tracked: [1, 2] };
+  assert.deepEqual(recoveryTargets(7, rules, { repoId: 7, recover: true }), [1, 2]);
+  for (const bad of [[1, 1], [0], Array.from({ length: 11 }, (_, i) => i + 1)])
+    assert.throws(() =>
+      recoveryTargets(7, { ...rules, tracked: bad }, { repoId: 7, recover: true }),
+    );
+  assert.throws(() => recoveryTargets(7, rules, { repoId: 7 }));
+  assert.throws(() => recoveryTargets(9, rules, { repoId: 7, recover: true }));
+});

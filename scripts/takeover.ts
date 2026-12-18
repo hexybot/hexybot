@@ -7,7 +7,7 @@ import { authority } from "../src/github/authority.ts";
 import { object, requireValue as ok, positiveId, Rest } from "../src/github/rest.ts";
 import { release } from "../src/governance.ts";
 import { chat } from "../src/review.ts";
-import { pendingTakeover, takeover } from "../src/takeover.ts";
+import { pendingTakeover, recoveryTargets, takeover } from "../src/takeover.ts";
 
 async function run() {
   const e = process.env;
@@ -37,8 +37,12 @@ async function run() {
       e.GITHUB_REF === `refs/heads/${event.repository.default_branch}` &&
       e.GITHUB_WORKFLOW_SHA === e.GITHUB_SHA,
   );
+  const recovery =
+    e.GITHUB_EVENT_NAME === "schedule" || e.GITHUB_EVENT_NAME === "workflow_dispatch";
+  const target = Number(e.HEXYBOT_RECOVERY_PR);
   const manual = e.GITHUB_EVENT_NAME === "issue_comment";
-  if (manual)
+  if (recovery) ok(recoveryTargets(repoId, rules, settings).includes(target));
+  else if (manual)
     ok(
       event.action === "created" &&
         event.issue.pull_request &&
@@ -52,11 +56,16 @@ async function run() {
         event.workflow_run.conclusion === "success" &&
         event.workflow_run.pull_requests.length === 1,
     );
-  const pr = manual ? event.issue.number : event.workflow_run.pull_requests[0].number;
+  const pr = recovery
+    ? target
+    : manual
+      ? event.issue.number
+      : event.workflow_run.pull_requests[0].number;
   ok(positiveId(pr) && Array.isArray(rules.tracked) && rules.tracked.includes(pr));
   const api = new Rest(readToken, fetch);
   const root = `/repos/${repo}`;
   const pull = object((await api.json(`${root}/pulls/${pr}`)).data);
+  if (recovery && pull.state === "closed") return "Already closed";
   const head = object(pull.head).sha,
     base = object(pull.base).sha;
   ok(typeof head === "string" && typeof base === "string" && base === e.GITHUB_SHA);
