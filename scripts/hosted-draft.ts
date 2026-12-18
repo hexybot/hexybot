@@ -10,7 +10,7 @@ import { type Recovery, resume } from "../src/drafts/recovery.ts";
 import { mintAppToken, revokeAppToken } from "../src/github/app.ts";
 import { acknowledge } from "../src/github/reactions.ts";
 import { hostedDraft } from "../src/hosted-draft.ts";
-import { chat } from "../src/review.ts";
+import { chat, route } from "../src/review.ts";
 import { setup, teamEngine } from "../src/teams.ts";
 
 function required(name: string) {
@@ -135,7 +135,10 @@ async function main() {
               "draft",
               recovery?.steps,
             )(system, data, signal)
-          : chat(p.routes.draft, required("HEXYBOT_DRAFT_MODEL_KEY"))(system, data, signal),
+          : chat(
+              route(p.routes.draft.provider, p.routes.draft.model),
+              required("HEXYBOT_DRAFT_MODEL_KEY"),
+            )(system, data, signal),
       prepareImage: pullImage,
       token: async () => {
         token = await mintAppToken(

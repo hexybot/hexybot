@@ -63,7 +63,7 @@ __export(pi_exports, {
 function piCatalog(provider) {
   return models.getModels(provider).map((model) => model.id).sort();
 }
-function piChat(provider, id, key) {
+function piChat(provider, id, key, request = fetch) {
   const model = models.getModel(provider, id);
   if (!model) throw new Error("Model is missing from the installed Pi catalog.");
   return async (systemPrompt, content, signal) => {
@@ -74,7 +74,7 @@ function piChat(provider, id, key) {
           systemPrompt,
           messages: [{ role: "user", content, timestamp: Date.now() }]
         },
-        { apiKey: key, signal, maxTokens: 4096, maxRetries: 0, timeoutMs: 85e3 }
+        { fetch: request, apiKey: key, signal, maxTokens: 4096, maxRetries: 0, timeoutMs: 85e3 }
       );
       signal.throwIfAborted();
       if (response.stopReason !== "stop") throw new Error();
@@ -595,6 +595,8 @@ var piProviders = [
   "groq",
   "mistral",
   "minimax",
+  "minimax-cn",
+  "opencode-go",
   "moonshotai",
   "openrouter",
   "together",
@@ -637,11 +639,12 @@ async function review(input, engine) {
 function chat(config, key, request = fetch) {
   if (!key.trim()) throw new Error("Missing model key.");
   if (isPiProvider(config.provider)) {
-    return async (system2, data, signal) => (await init_pi().then(() => pi_exports)).piChat(config.provider.slice(3), config.model, key)(
-      system2,
-      data,
-      signal
-    );
+    return async (system2, data, signal) => (await init_pi().then(() => pi_exports)).piChat(
+      config.provider.slice(3),
+      config.model,
+      key,
+      request
+    )(system2, data, signal);
   }
   const cmd = config.provider === "command-code";
   const endpoint = cmd ? "https://api.commandcode.ai/provider/v1/chat/completions" : "https://api.openai.com/v1/chat/completions";

@@ -9,8 +9,8 @@ import { chat, defaults, isPiProvider, review, route } from "./review.ts";
 
 const help = `HexyBot · advisory review
   hexybot review --staged --dry-run [--graph PROFILE.json] [--json]
-  hexybot review --staged --provider codex|command-code|openai [--model ID] [--json]
-  hexybot login codex | logout codex
+  hexybot review --staged --provider codex|command-code|openai [--model ID] [--credentials NAME,NAME] [--json]
+  hexybot login|logout|status codex [NAME [POLICY.json]]
   hexybot review --staged --acp PROFILE.json [--session NAME [--restart]] [--json]
   hexybot evaluate-learning OWNER_ID REPO_ID TRIAL.json
   hexybot learn OWNER_ID REPO_ID FEEDBACK.json
@@ -37,6 +37,7 @@ function options() {
     return parseArgs({
       allowPositionals: true,
       options: {
+        credentials: { type: "string" },
         graph: { type: "string" },
         acp: { type: "string" },
         session: { type: "string" },
@@ -64,10 +65,24 @@ async function main() {
     return 0;
   }
   const only = (...keys: string[]) => Object.keys(v).every((k) => keys.includes(k));
-  if (command === "login" || command === "logout") {
-    if (args.length !== 2 || args[1] !== "codex" || !only()) return invalid();
+  if (command === "login" || command === "logout" || command === "status") {
+    if (args.length > 4 || args[1] !== "codex" || args.slice(2).some((x) => !x) || !only())
+      return invalid();
     try {
-      await (await import("./codex.ts")).account(command);
+      const { account, vault } = await import("./codex.ts");
+      const tenant = args[3]
+        ? (await import("./automation/policy.ts")).policy(
+            (await import("./commands.ts")).load(args[3]),
+          ).tenant
+        : "local";
+      const state = await account(
+        command,
+        args[2] ? vault(tenant, args[2], process.env.HEXYBOT_CODEX_SECRET ?? "") : undefined,
+      );
+      if (command === "status") {
+        console.log(state);
+        return state === "connected" ? 0 : 1;
+      }
     } catch {
       console.error(
         "Codex account operation failed. Use a local POSIX terminal, a private ~/.hexybot directory and device login.",
@@ -220,6 +235,11 @@ async function main() {
   if (command !== "review" || !v.staged || v.github) return invalid();
   const dry = v["dry-run"];
   const provider = v.provider;
+  if (v.credentials !== undefined && provider !== "codex") return invalid();
+  const names =
+    v.credentials === undefined
+      ? undefined
+      : (await import("./automation/models.ts")).credentialNames(v.credentials.split(","));
   if ((v.session !== undefined && (!v.acp || !v.session)) || (v.restart && !v.session))
     return invalid();
   if (
@@ -311,17 +331,24 @@ async function main() {
         throw new Error();
       }
     }
-    const engine =
-      provider === "codex"
-        ? (await import("./codex.ts")).codex(model ?? defaults.codex)
-        : chat(
-            route(provider ?? "", model),
-            (provider === "command-code"
-              ? process.env.CMD_API_KEY
-              : provider === "openai"
-                ? process.env.OPENAI_API_KEY
-                : process.env.HEXYBOT_PI_API_KEY) ?? "",
-          );
+    if (provider === "codex") {
+      const { codex, vault } = await import("./codex.ts");
+      return review(
+        input,
+        codex(
+          model ?? defaults.codex,
+          names?.map((name) => vault("local", name, process.env.HEXYBOT_CODEX_SECRET ?? "")),
+        ),
+      );
+    }
+    const engine = chat(
+      route(provider ?? "", model),
+      (provider === "command-code"
+        ? process.env.CMD_API_KEY
+        : provider === "openai"
+          ? process.env.OPENAI_API_KEY
+          : process.env.HEXYBOT_PI_API_KEY) ?? "",
+    );
     return review(input, engine);
   }
   console.log(

@@ -3,7 +3,12 @@ import type { Snapshot } from "./core.ts";
 import { validateFindings } from "./findings.ts";
 import { checkTransientStatus, TransientRequestError } from "./transient.ts";
 
-export type Engine = (system: string, data: string, signal: AbortSignal) => Promise<string>;
+export type Engine = (
+  system: string,
+  data: string,
+  signal: AbortSignal,
+  beforeFallback?: () => Promise<void>,
+) => Promise<string>;
 export const piProviders = [
   "anthropic",
   "cerebras",
@@ -13,6 +18,8 @@ export const piProviders = [
   "groq",
   "mistral",
   "minimax",
+  "minimax-cn",
+  "opencode-go",
   "moonshotai",
   "openrouter",
   "together",
@@ -63,11 +70,12 @@ export function chat(config: Route, key: string, request: typeof fetch = fetch):
   if (!key.trim()) throw new Error("Missing model key.");
   if (isPiProvider(config.provider)) {
     return async (system, data, signal) =>
-      (await import("./pi.ts")).piChat(config.provider.slice(3), config.model, key)(
-        system,
-        data,
-        signal,
-      );
+      (await import("./pi.ts")).piChat(
+        config.provider.slice(3),
+        config.model,
+        key,
+        request,
+      )(system, data, signal);
   }
   const cmd = config.provider === "command-code";
   const endpoint = cmd

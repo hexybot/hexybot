@@ -1,7 +1,7 @@
 import { digest, riskyText, unsafeChar } from "../core.ts";
 import { object, requireValue as ok, positiveId } from "../github/rest.ts";
-import { catalog, select } from "../profiles.ts";
-import { route } from "../review.ts";
+import { select } from "../profiles.ts";
+import { type GatewayProfile, gatewayModels, isTask, type Task } from "./models.ts";
 
 function texts(input: unknown): string[] {
   ok(
@@ -32,6 +32,9 @@ export function policy(input: unknown) {
     "draftWorkers",
     "routes",
     "provider",
+    "credentials",
+    "secrets",
+    "agent",
     "model",
     "paths",
     "createPaths",
@@ -126,10 +129,9 @@ export function policy(input: unknown) {
     );
     upstream = { repo: u.repo, base: u.base, head: u.head };
   }
-  const base = route(provider, model);
-  const profiles = catalog(base, c.profiles);
+  const { base, profiles } = gatewayModels(provider, model, c);
   const routes = object(c.routes === undefined ? {} : c.routes);
-  ok(Object.keys(routes).every((name) => ["triage", "draft"].includes(name)));
+  ok(Object.keys(routes).every((name) => ["triage", "draft"].includes(name) || isTask(name)));
   const result = {
     upstream,
     repo,
@@ -152,7 +154,11 @@ export function policy(input: unknown) {
     perReporter,
     codeOwners,
   };
+  const overrides: Partial<Record<Task, GatewayProfile>> = {};
+  for (const [task, name] of Object.entries(routes))
+    if (isTask(task)) overrides[task] = select(profiles, name);
   const selected = {
+    ...overrides,
     triage: select(profiles, routes.triage),
     draft: select(profiles, routes.draft),
   };
@@ -170,7 +176,9 @@ export function policy(input: unknown) {
   const revision = digest(
     draftWorkers
       ? { ...result, routes: selected, draftWorkers }
-      : selected.triage.profile === "default" && selected.draft.profile === "default"
+      : !Object.keys(overrides).length &&
+          selected.triage.profile === "default" &&
+          selected.draft.profile === "default"
         ? result
         : { ...result, routes: selected },
   );

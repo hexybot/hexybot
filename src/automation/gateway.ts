@@ -1,7 +1,11 @@
 import { createServer } from "node:http";
+import { codex, vault } from "../codex.ts";
+import { acpEngine } from "../connectors/acp.ts";
+import { ordered, withQuota } from "../credentials.ts";
 import { mintAppToken } from "../github/app.ts";
 import { requireValue as ok, positiveId } from "../github/rest.ts";
 import { chat } from "../review.ts";
+import { type GatewayProfile, tasks } from "./models.ts";
 import type { Policy } from "./policy.ts";
 import type { Queue } from "./queue.ts";
 import { receive, work } from "./service.ts";
@@ -42,17 +46,13 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
       secret.length >= 32 &&
       secret !== env.HEXYBOT_STATE_SECRET,
   );
-  const makeEngine = (profile: typeof p.routes.triage) => {
-    const key =
-      profile.secret === "HEXYBOT_MODEL_KEY"
-        ? profile.provider === "command-code"
-          ? env.CMD_API_KEY
-          : profile.provider === "openai"
-            ? env.OPENAI_API_KEY
-            : env.HEXYBOT_PI_API_KEY
-        : env[profile.secret];
-    return chat(profile, key ?? "");
-  };
+  const makeEngine = (profile: GatewayProfile) => gatewayEngine(profile, p.tenant, env);
+  const taskEngines = Object.fromEntries(
+    tasks.flatMap((task) => {
+      const profile = p.routes[task];
+      return profile ? [[task, makeEngine(profile)]] : [];
+    }),
+  );
   const engine = makeEngine(p.routes.triage);
   const draftEngine = p.mode === "triage" ? undefined : makeEngine(p.routes.draft);
   const deps = {
@@ -60,6 +60,7 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
     current,
     notification: env.HEXYBOT_NOTIFY_URL,
     engine,
+    taskEngines,
     draftEngine,
     workerEngines: p.draftWorkers?.map(makeEngine),
     token: (scope: "read" | "comment" | "draft" | "ci" | "dependencies") =>
@@ -128,4 +129,30 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
     process.once("SIGTERM", halt);
   });
   await active;
+}
+
+export function gatewayEngine(profile: GatewayProfile, tenant: string, env: NodeJS.ProcessEnv) {
+  if (profile.provider === "codex") {
+    const secret = env.HEXYBOT_CODEX_SECRET;
+    ok(secret && secret !== env.HEXYBOT_STATE_SECRET && secret !== env.HEXYBOT_WEBHOOK_SECRET);
+    return codex(
+      profile.model,
+      profile.credentials.map((name) => vault(tenant, name, secret)),
+    );
+  }
+  if (profile.provider === "acp")
+    return acpEngine({ ...profile.agent, args: ["acp"], model: profile.model }, {});
+  const engines = (profile.secrets ?? [profile.secret]).map((name) => {
+    const key =
+      name === "HEXYBOT_MODEL_KEY"
+        ? profile.provider === "command-code"
+          ? env.CMD_API_KEY
+          : profile.provider === "openai"
+            ? env.OPENAI_API_KEY
+            : env.HEXYBOT_PI_API_KEY
+        : env[name];
+    ok(key?.trim() && key);
+    return withQuota((request) => chat(profile, key, request), fetch, profile.provider);
+  });
+  return ordered(engines);
 }

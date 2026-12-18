@@ -73,7 +73,7 @@ Use a persistent, single-owner macOS or Linux host. Only enrollment needs a term
 
 3. Serialize reviews per account. Pi can refresh an expired access token and HexyBot saves the updated credential. If authorization is revoked or refresh fails, stop the job and repeat enrollment. `doctor` checks file presence only. Live refresh verification remains open.
 
-Keep the home directory outside checkouts and inaccessible to untrusted jobs. This login covers local staged reviews only. HexyBot rejects it when `CI` or `GITHUB_ACTIONS` is set, including on self-hosted Actions runners. For hosted automation use an installation-specific [OpenAI API key](#command-code-or-openai-api) following [OpenAI’s automation guidance](https://developers.openai.com/codex/auth/).
+Keep the home directory outside checkouts and inaccessible to untrusted jobs. The unnamed login covers local staged reviews only. [Named encrypted logins](providers.md#enroll-codex-on-a-private-gateway) support ordered fallback and separate gateway enrollment. HexyBot rejects it when `CI` or `GITHUB_ACTIONS` is set, including on self-hosted Actions runners. For hosted automation use an installation-specific [OpenAI API key](#command-code-or-openai-api) following [OpenAI’s automation guidance](https://developers.openai.com/codex/auth/).
 
 ### Command Code or OpenAI API
 

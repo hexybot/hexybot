@@ -5,7 +5,7 @@ import { draft } from "../src/drafts/index.ts";
 import { mintAppToken, revokeAppToken } from "../src/github/app.ts";
 import { requireValue as ok } from "../src/github/rest.ts";
 import { remedy } from "../src/remediation.ts";
-import { chat } from "../src/review.ts";
+import { chat, route } from "../src/review.ts";
 
 async function main() {
   const e = process.env,
@@ -61,7 +61,10 @@ async function main() {
             token,
             gitWriteToken: e.GH_TOKEN,
             signal: AbortSignal.timeout(480000),
-            engine: chat(p.routes.draft, e.HEXYBOT_DRAFT_MODEL_KEY ?? ""),
+            engine: chat(
+              route(p.routes.draft.provider, p.routes.draft.model),
+              e.HEXYBOT_DRAFT_MODEL_KEY ?? "",
+            ),
           })
         ).url;
       } finally {

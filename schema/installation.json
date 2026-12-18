@@ -16,6 +16,39 @@
     "commit": {
       "type": "string",
       "pattern": "^[0-9a-f]{40}$"
+    },
+    "credentials": {
+      "type": "array",
+      "uniqueItems": true,
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,30}$"
+      }
+    },
+    "secrets": {
+      "type": "array",
+      "uniqueItems": true,
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "pattern": "^HEXYBOT_MODEL_KEY(?:_[A-Z][A-Z0-9_]{0,39})?$"
+      }
+    },
+    "agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["executable", "sha256"],
+      "properties": {
+        "executable": {
+          "type": "string",
+          "pattern": "^/"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
     }
   },
   "required": ["repo", "repoId", "installation", "owners", "mode", "enabled", "maxCalls"],
@@ -74,10 +107,12 @@
     },
     "provider": {
       "anyOf": [
-        { "enum": ["command-code", "openai"] },
+        {
+          "enum": ["command-code", "openai", "codex", "acp"]
+        },
         {
           "type": "string",
-          "pattern": "^pi/(anthropic|cerebras|deepseek|fireworks|google|groq|mistral|minimax|moonshotai|openrouter|together|xai|zai|zai-coding-cn)$"
+          "pattern": "^pi/(anthropic|cerebras|deepseek|fireworks|google|groq|mistral|minimax|minimax-cn|opencode-go|moonshotai|openrouter|together|xai|zai|zai-coding-cn)$"
         }
       ],
       "default": "command-code"
@@ -101,8 +136,13 @@
         "pattern": "^[a-zA-Z0-9_-][a-zA-Z0-9_./-]*$"
       }
     },
-    "repairBaseline": { "type": "boolean", "default": false },
-    "createPaths": { "$ref": "#/properties/paths" },
+    "repairBaseline": {
+      "type": "boolean",
+      "default": false
+    },
+    "createPaths": {
+      "$ref": "#/properties/paths"
+    },
     "check": {
       "type": "array",
       "minItems": 1,
@@ -144,33 +184,73 @@
       },
       "additionalProperties": {
         "type": "object",
-        "required": ["provider", "model", "secret"],
+        "required": ["provider", "model"],
         "additionalProperties": false,
         "properties": {
           "provider": {
-            "anyOf": [
-              { "enum": ["command-code", "openai"] },
-              {
-                "type": "string",
-                "pattern": "^pi/(anthropic|cerebras|deepseek|fireworks|google|groq|mistral|minimax|moonshotai|openrouter|together|xai|zai|zai-coding-cn)$"
-              }
-            ],
-            "default": "command-code"
+            "$ref": "#/properties/provider"
           },
           "model": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_~][A-Za-z0-9_./:~-]{0,127}$"
+            "$ref": "#/properties/model"
           },
           "secret": {
             "type": "string",
             "pattern": "^HEXYBOT_MODEL_KEY(?:_[A-Z][A-Z0-9_]{0,39})?$"
+          },
+          "credentials": {
+            "$ref": "#/$defs/credentials"
+          },
+          "secrets": {
+            "$ref": "#/$defs/secrets"
+          },
+          "agent": {
+            "$ref": "#/$defs/agent"
           }
-        }
+        },
+        "maxProperties": 3,
+        "oneOf": [
+          {
+            "properties": {
+              "provider": {
+                "const": "codex"
+              }
+            },
+            "required": ["credentials"]
+          },
+          {
+            "properties": {
+              "provider": {
+                "const": "acp"
+              }
+            },
+            "required": ["agent"]
+          },
+          {
+            "properties": {
+              "provider": {
+                "not": {
+                  "enum": ["codex", "acp"]
+                }
+              }
+            },
+            "anyOf": [
+              {
+                "required": ["secret"]
+              },
+              {
+                "required": ["secrets"]
+              }
+            ]
+          }
+        ]
       }
     },
     "draftWorkers": {
       "type": "array",
-      "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,30}$" },
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,30}$"
+      },
       "minItems": 1,
       "maxItems": 2,
       "uniqueItems": true
@@ -184,8 +264,32 @@
         },
         "draft": {
           "type": "string"
+        },
+        "ci": {
+          "type": "string"
+        },
+        "dependencies": {
+          "type": "string"
+        },
+        "upstream-port": {
+          "type": "string"
+        },
+        "fix": {
+          "type": "string"
+        },
+        "implement": {
+          "type": "string"
         }
       }
+    },
+    "credentials": {
+      "$ref": "#/$defs/credentials"
+    },
+    "secrets": {
+      "$ref": "#/$defs/secrets"
+    },
+    "agent": {
+      "$ref": "#/$defs/agent"
     }
   },
   "allOf": [
@@ -224,6 +328,48 @@
       },
       "then": {
         "required": ["paths"]
+      }
+    },
+    {
+      "if": {
+        "required": ["provider"],
+        "properties": {
+          "provider": {
+            "const": "codex"
+          }
+        }
+      },
+      "then": {
+        "required": ["credentials"],
+        "not": {
+          "required": ["secrets"]
+        }
+      },
+      "else": {
+        "not": {
+          "required": ["credentials"]
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["provider"],
+        "properties": {
+          "provider": {
+            "const": "acp"
+          }
+        }
+      },
+      "then": {
+        "required": ["agent"],
+        "not": {
+          "required": ["secrets"]
+        }
+      },
+      "else": {
+        "not": {
+          "required": ["agent"]
+        }
       }
     }
   ]

@@ -83,9 +83,9 @@ export type TeamSteps = {
   read: (slot: number, key: string) => string | undefined;
   save: (slot: number, key: string, value: string) => void;
 };
-export function teamEngine(
-  members: Profile[],
-  factory: (member: Profile) => Engine,
+export function teamEngine<T>(
+  members: T[],
+  factory: (member: T) => Engine,
   job: "review" | "draft" = "review",
   steps?: TeamSteps,
 ): Engine {

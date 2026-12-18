@@ -14,12 +14,14 @@ import { investigate, upstreamPatch } from "../maintenance/index.ts";
 import type { Engine } from "../review.ts";
 import { teamEngine } from "../teams.ts";
 import { checkTransientStatus, TransientRequestError } from "../transient.ts";
+import { isTask, type Task } from "./models.ts";
 import type { Job, Queue } from "./queue.ts";
 
 type Deps = {
   token: (scope: "read" | "comment" | "draft" | "ci" | "dependencies") => Promise<string>;
   appId: number;
   engine: Engine;
+  taskEngines?: Partial<Record<Task, Engine>>;
   draftEngine?: Engine;
   workerEngines?: Engine[];
   notification?: string;
@@ -97,7 +99,8 @@ export function receive(q: Queue, event: string, body: Buffer, signature: string
     return q.enqueue("decision", { ...input, actor, verb, ref, answer }, String(c.id));
   }
   const task = ["ci", "dependencies", "upstream-port"].includes(String(verb)) ? verb : undefined;
-  return q.enqueue("triage", { ...input, actor, task }, digest([input, c.id]), user.id);
+  const routeTask = isTask(verb) && q.p.routes[verb] ? verb : undefined;
+  return q.enqueue("triage", { ...input, actor, task, routeTask }, digest([input, c.id]), user.id);
 }
 async function notify(q: Queue, job: Job, deps: Deps) {
   const url = new URL(deps.notification ?? "");
@@ -281,12 +284,17 @@ async function execute(q: Queue, job: Job, deps: Deps) {
   const metered =
     (run: Engine): Engine =>
     async (system, data, signal) => {
-      await recheck();
-      signal.throwIfAborted();
-      q.reserve(job);
-      return run(system, data, signal);
+      const reserve = async () => {
+        await recheck();
+        signal.throwIfAborted();
+        q.reserve(job);
+      };
+      await reserve();
+      return run(system, data, signal, reserve);
     };
-  const engine = metered(deps.engine);
+  const routeTask = input.routeTask ?? task;
+  const override = isTask(routeTask) ? deps.taskEngines?.[routeTask] : undefined;
+  const engine = metered(override ?? deps.engine);
   const notices = (status: string) =>
     p.notify === "none" ? [] : [{ kind: "notify", payload: { task: job.id, status } }];
   const common = { number, base, version: input.version, actor: input.actor };
@@ -367,7 +375,14 @@ async function execute(q: Queue, job: Job, deps: Deps) {
     p.owners.includes(Number(reporter.id)) &&
     Array.isArray(issue.labels) &&
     issue.labels.some((l) => l.name === p.autoLabel);
-  const proposal = { ...common, recommendation, answer: input.answer, task, evidenceHash };
+  const proposal = {
+    ...common,
+    recommendation,
+    answer: input.answer,
+    task,
+    routeTask: input.routeTask,
+    evidenceHash,
+  };
   const waiting = !automatic && (p.mode !== "triage" || recommendation === "clarify");
   const ref = q.sign(job.id);
   const context = task ? `\n\nSource: \`${task}\` · evidence \`${evidenceHash.slice(0, 16)}\`` : "";

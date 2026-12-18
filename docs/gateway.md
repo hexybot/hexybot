@@ -4,6 +4,8 @@ Use the [review Action](review.md) for PR reviews alone. Add this optional Node 
 
 This is an experimental implementation tested against synthetic webhooks, GitHub responses and verifier commands. Start with a disposable repository and triage only. The live installation and Docker pilot remain opt-in.
 
+See [provider setup](providers.md) for ordered credentials, Codex device login, ACP agents and task-specific models.
+
 ## Connect a repository
 
 1. [Register a GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) for your account or organization. Install it on the selected repository. Grant metadata read, contents read and issues write. Subscribe to issues and issue comments. Installation removal and suspension stop the queue. The App name can differ from the literal command prefix `@hexybot`.

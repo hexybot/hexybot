@@ -73,6 +73,7 @@ function setup(
   mode = "approval",
   codeOwners = false,
   team = false,
+  routed = false,
 ) {
   const p = policy({
     ...config,
@@ -80,6 +81,7 @@ function setup(
     publicIntake: true,
     codeOwners,
     maxCalls: team ? 5 : 3,
+    ...(routed ? { routes: { fix: "default" } } : {}),
     ...(team
       ? {
           draftWorkers: ["edge"],
@@ -178,6 +180,24 @@ function setup(
       appId: 11,
       token: async () => "synthetic",
       engine: async () => JSON.stringify({ recommendation: calls.answer, message: calls.message }),
+      ...(routed
+        ? {
+            taskEngines: {
+              fix: async (
+                _system: string,
+                _data: string,
+                _signal: AbortSignal,
+                reserve?: () => Promise<void>,
+              ) => {
+                await reserve?.();
+                return JSON.stringify({
+                  recommendation: "accept",
+                  message: "Selected fix profile",
+                });
+              },
+            },
+          }
+        : {}),
       notification: "https://notify.example/",
       ...(team
         ? {
@@ -579,4 +599,13 @@ test("tenant health and retention preserve replay guards and unrelated payloads"
     other.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("an authorized fix override reserves budget again on credential fallback", async (t) => {
+  const { q, send, comment, drain, calls } = setup(t, "approval", false, false, true);
+  comment.body = "@hexybot fix";
+  send(true);
+  await drain();
+  assert.match(calls.messages[0] ?? "", /Selected fix profile/);
+  assert.equal(q.cost(), 2);
 });

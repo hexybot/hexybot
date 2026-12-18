@@ -161,7 +161,7 @@ review profiles use their named Actions secrets. Hosted drafts use the separate
 `HEXYBOT_DRAFT_MODEL_KEY`. Each call uses the selected key and static chat model.
 This API-key path covers Anthropic, Google, OpenRouter, DeepSeek, Z.AI and the
 other integrations listed in the [installation schema](../schema/installation.json).
-Codex device login remains a separate local option. Providers that need ambient
+See [gateway providers](providers.md) for Codex device login, ordered API keys and ACP routing. Providers that need ambient
 cloud credentials, local accounts or runtime model discovery require a separate
 integration. Exact available models come from the pinned SDK catalog.
 

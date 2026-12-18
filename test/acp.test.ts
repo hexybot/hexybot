@@ -107,3 +107,22 @@ test("ACP times out and honors caller cancellation", async () => {
     await assert.rejects(pending, /cancelled/);
   });
 });
+
+test("selects an explicit ACP model before sending data", async () => {
+  await fixture(
+    `
+ if(msg.method==="session/set_model"){assert.equal(msg.params.modelId,"gemini-test");promptId=msg.id;result(msg.id,{});}
+ if(msg.method==="session/prompt"){assert.ok(promptId);update("selected");result(msg.id,{stopReason:"end_turn"});}
+ `,
+    async (config) => {
+      assert.equal(
+        await acpEngine({ ...config, model: "gemini-test" }, {})(
+          "system",
+          "data",
+          AbortSignal.timeout(3000),
+        ),
+        "selected",
+      );
+    },
+  );
+});
