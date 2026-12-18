@@ -158,7 +158,7 @@ jobs:
       (github.event.comment.body == '@hexybot handle' ||
        github.event.comment.body == '@hexybot triage') &&
       github.run_attempt == '1' &&
-      vars.HEXYBOT_ISSUE_TRIAGE == 'true'
+      vars.HEXYBOT_GITHUB_ISSUES == 'true' && vars.HEXYBOT_ISSUE_TRIAGE == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:

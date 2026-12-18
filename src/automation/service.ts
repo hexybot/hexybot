@@ -56,6 +56,7 @@ export function receive(q: Queue, event: string, body: Buffer, signature: string
     q.stop();
     return;
   }
+  if (q.p.githubIssues === false) return;
   if (event !== "issues" && event !== "issue_comment") return;
   const repo = object(data.repository),
     issue = object(data.issue),

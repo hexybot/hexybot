@@ -41,6 +41,7 @@ export function policy(input: unknown) {
     "repairBaseline",
     "check",
     "image",
+    "githubIssues",
     "publicIntake",
     "autoLabel",
     "notify",
@@ -60,6 +61,7 @@ export function policy(input: unknown) {
     enabled,
     provider = "command-code",
     model,
+    githubIssues = true,
     publicIntake = false,
     notify = "none",
     autoLabel = "",
@@ -86,6 +88,7 @@ export function policy(input: unknown) {
   );
   ok(
     typeof enabled === "boolean" &&
+      typeof githubIssues === "boolean" &&
       typeof publicIntake === "boolean" &&
       typeof codeOwners === "boolean",
   );
@@ -147,6 +150,7 @@ export function policy(input: unknown) {
     ...(repairBaseline ? { repairBaseline } : {}),
     check,
     image,
+    ...(githubIssues ? {} : { githubIssues: false }),
     publicIntake,
     autoLabel,
     notify,

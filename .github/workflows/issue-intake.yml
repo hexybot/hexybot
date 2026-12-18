@@ -10,6 +10,7 @@ permissions: {}
 jobs:
   tidy:
     if: >-
+      vars.HEXYBOT_GITHUB_ISSUES == 'true' &&
       startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
       endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
       contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
@@ -44,6 +45,7 @@ jobs:
   draft:
     needs: tidy
     if: >-
+      vars.HEXYBOT_GITHUB_ISSUES == 'true' &&
       startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
       endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
       contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&

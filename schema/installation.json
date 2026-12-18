@@ -76,6 +76,10 @@
     "enabled": {
       "type": "boolean"
     },
+    "githubIssues": {
+      "type": "boolean",
+      "default": true
+    },
     "publicIntake": {
       "type": "boolean",
       "default": false
