@@ -74,7 +74,9 @@ See the [policy schema](../schema/installation.json), [maintenance reports](main
 
 Run `hexybot admin health POLICY.json STATE.sqlite` under your existing
 monitor. Exit 2 signals failed jobs, expired leases, ready jobs overdue
-by 15 minutes, stale policy work or an exhausted daily budget. Exit 1
+by 15 minutes, stale policy work or low or blocked capacity. It also
+triggers at 90% of the daily call limit or a positive daily or monthly
+spending limit. Exit 1
 signals a command error. Only tenant-scoped counts and flags are printed.
 
 Run `hexybot admin redact POLICY.json STATE.sqlite 30` to clear completed,
@@ -540,7 +542,7 @@ Use a separate agent account per tenant. Each retry consumes call budget.
 
 ### Reported usage and cost
 
-For OpenAI and Command Code chat responses that include usage, the
+For OpenAI, Command Code, Codex and Pi responses that include usage, the
 dashboard totals input and output tokens per provider and model for seven
 UTC days. Set `HEXYBOT_TOKEN_RATES` to a JSON map of USD per million input
 and output tokens, for example
@@ -550,3 +552,6 @@ to future responses only. Missing rates leave the response unpriced.
 Separate flat call estimates include reservations even without a response.
 Do not add the two estimates. Cache discounts, subscription costs and
 provider billing adjustments are outside these calculations.
+See [schedules and spending](providers.md#schedules-and-spending) for optional limits.
+Redaction removes completed job accounting after at least 32 days to preserve
+monthly totals. Purging a stopped tenant removes all its usage and quota data.

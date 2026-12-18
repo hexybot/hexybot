@@ -50,6 +50,10 @@ export class Queue {
     }
     this.db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;
   CREATE TABLE IF NOT EXISTS work(tenant TEXT, id TEXT, kind TEXT, revision TEXT, payload TEXT, status TEXT, attempt INTEGER, lease TEXT, until INTEGER, created INTEGER, PRIMARY KEY(tenant,id));
+  CREATE TABLE IF NOT EXISTS capacity(tenant TEXT,slot TEXT,model TEXT,hints TEXT,warning INTEGER,PRIMARY KEY(tenant,slot));
+  CREATE TABLE IF NOT EXISTS inference(tenant TEXT,id TEXT,kind TEXT,model TEXT,profile TEXT,at INTEGER,micros INTEGER,input INTEGER,output INTEGER,fallback INTEGER,result TEXT);
+  CREATE INDEX IF NOT EXISTS inference_time ON inference(tenant,at);
+  CREATE INDEX IF NOT EXISTS inference_task ON inference(tenant,id);
   CREATE TABLE IF NOT EXISTS usage(tenant TEXT,day TEXT,model TEXT,input INTEGER,output INTEGER,calls INTEGER,priced INTEGER,estimate REAL,PRIMARY KEY(tenant,day,model));
   CREATE TABLE IF NOT EXISTS reservations(tenant TEXT, day TEXT, bucket TEXT, used INTEGER, PRIMARY KEY(tenant,day,bucket));
   CREATE TABLE IF NOT EXISTS concepts(tenant TEXT,id TEXT,terms TEXT,PRIMARY KEY(tenant,id));
@@ -281,9 +285,10 @@ export class Queue {
         .get(this.p.tenant, new Date().toISOString().slice(0, 10))?.used ?? 0,
     );
   }
-  reserve(job: Job) {
+  reserve(job: Job, allocate?: () => void) {
     this.tx(() => {
       this.guard(job);
+      allocate?.();
       this.charge("model", this.p.maxCalls);
     });
   }
@@ -579,6 +584,17 @@ export class Queue {
         .run(this.p.tenant, id);
     });
   }
+  spending() {
+    const now = Date.now(),
+      date = new Date(now),
+      month = Date.UTC(date.getUTCFullYear(), date.getUTCMonth());
+    const row = this.db
+      .prepare(
+        "SELECT sum(micros) month,sum(micros) FILTER(WHERE at>=?) day FROM inference WHERE tenant=? AND at>=?",
+      )
+      .get(now - (now % 86400000), this.p.tenant, month);
+    return { day: Number(row?.day ?? 0), month: Number(row?.month ?? 0) };
+  }
   health() {
     const now = Date.now();
     const counts = this.db
@@ -590,6 +606,11 @@ export class Queue {
       .get(now, now, now - 900000, this.p.revision, this.p.tenant);
     ok(counts);
     const budgetExhausted = this.cost() >= this.p.maxCalls;
+    const spend = this.spending();
+    const spendingAlert = (["day", "month"] as const).some((k) => {
+      const cap = this.p.routing?.[k];
+      return cap !== undefined && cap > 0 && spend[k] >= cap * 0.9;
+    });
     return {
       failed: Number(counts.failed),
       expired: Number(counts.expired),
@@ -597,7 +618,14 @@ export class Queue {
       stale: Number(counts.stale),
       paused: this.stopped(),
       budgetExhausted,
-      alert: budgetExhausted || Object.values(counts).some((n) => Number(n) > 0),
+      alert:
+        spendingAlert ||
+        budgetExhausted ||
+        this.cost() >= Math.ceil(this.p.maxCalls * 0.9) ||
+        !!this.db
+          .prepare("SELECT 1 FROM capacity WHERE tenant=? AND warning>?")
+          .get(this.p.tenant, now) ||
+        Object.values(counts).some((n) => Number(n) > 0),
     };
   }
   redact(days: number) {
@@ -605,6 +633,11 @@ export class Queue {
     return this.tx(() => {
       const tenant = this.p.tenant,
         cutoff = Date.now() - days * 86400000;
+      this.db
+        .prepare(
+          "DELETE FROM inference WHERE tenant=? AND at<? AND id IN (SELECT id FROM completed WHERE tenant=?)",
+        )
+        .run(tenant, Math.min(cutoff, Date.now() - 32 * 86400000), tenant);
       const ids = this.db
         .prepare(`SELECT w.id FROM work w JOIN completed c USING(tenant,id)
       WHERE w.tenant=? AND c.finished<? AND w.status IN ('done','cancelled','rejected')
@@ -632,6 +665,8 @@ export class Queue {
       this.db.prepare("DELETE FROM team_steps WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM checkpoints WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM work WHERE tenant=?").run(this.p.tenant);
+      this.db.prepare("DELETE FROM capacity WHERE tenant=?").run(this.p.tenant);
+      this.db.prepare("DELETE FROM inference WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM usage WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM reservations WHERE tenant=?").run(this.p.tenant);
     });

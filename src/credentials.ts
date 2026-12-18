@@ -144,11 +144,21 @@ function retryTime(headers: Headers) {
   if (delay > 0) return now + Math.min(delay, maxDelay);
 }
 
-function capacity(headers: Headers) {
+export function capacity(headers: Headers, codex = false) {
+  const hints = {
+    primary: -1,
+    secondary: -1,
+    primaryUntil: 0,
+    secondaryUntil: 0,
+    requests: -1,
+    tokens: -1,
+    requestsUntil: 0,
+    tokensUntil: 0,
+  };
   let blocked = 0;
   let low = 0;
   const now = Date.now();
-  for (const unit of ["requests", "tokens"]) {
+  for (const unit of ["requests", "tokens"] as const) {
     const left = headers.get(`x-ratelimit-remaining-${unit}`);
     const reset = headers.get(`x-ratelimit-reset-${unit}`);
     if (!left || !/^\d+$/.test(left) || !reset) continue;
@@ -158,10 +168,34 @@ function capacity(headers: Headers) {
     const delay = +hours * 3600000 + +minutes * 60000 + +seconds * 1000 + +ms;
     if (!(delay > 0 && delay <= maxDelay)) continue;
     const until = now + Math.ceil(delay);
+    if (!Number.isSafeInteger(+left)) continue;
+    hints[unit] = +left;
+    hints[`${unit}Until`] = until;
     if (+left === 0) blocked = Math.max(blocked, until);
     else if (+left <= (unit === "requests" ? 1 : 1024)) low = Math.max(low, until);
   }
-  return { blocked, low };
+  if (codex)
+    for (const unit of ["primary", "secondary"] as const) {
+      const used = headers.get(`x-codex-${unit}-used-percent`);
+      const reset = headers.get(`x-codex-${unit}-reset-at`);
+      if (
+        !used ||
+        !/^\d+(?:\.\d+)?$/.test(used) ||
+        +used > 100 ||
+        !reset ||
+        !/^\d{10}$/.test(reset)
+      )
+        continue;
+      const until = +reset * 1000;
+      if (until <= now || until > now + 32 * maxDelay) continue;
+      hints[unit] = Math.round((100 - Number(used)) * 100) / 100;
+      hints[`${unit}Until`] = until;
+      if (+used === 100) blocked = Math.max(blocked, until);
+      else if (+used >= 95) low = Math.max(low, until);
+    }
+  const value = codex ? headers.get("x-codex-credits-balance") : null;
+  const credits = value && /^\d{1,14}(?:\.\d{1,10})?$/.test(value) ? value : undefined;
+  return { blocked, low, ...hints, credits, observed: now };
 }
 
 // Keep hints local to one gateway engine and credential. Never replay a completed call.

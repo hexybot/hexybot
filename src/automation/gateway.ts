@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { codex, vault } from "../codex.ts";
 import { acpEngine } from "../connectors/acp.ts";
 import type { Recovery } from "../connectors/session.ts";
-import { metered, ordered } from "../credentials.ts";
+import { metered, ordered, withQuota } from "../credentials.ts";
 import { mintAppToken } from "../github/app.ts";
 import { requireValue as ok, positiveId } from "../github/rest.ts";
 import { chat, type Usage } from "../review.ts";
@@ -11,6 +11,7 @@ import { codexEntry, codexPanel } from "./codex-panel.ts";
 import { dashboard, operator } from "./dashboard.ts";
 import { acceptDispatch } from "./dispatch.ts";
 import { refreshPlans } from "./linked.ts";
+import { dispatchEngine } from "./model-routing.ts";
 import { type GatewayProfile, tasks } from "./models.ts";
 import type { Policy } from "./policy.ts";
 import type { Job, Queue } from "./queue.ts";
@@ -66,13 +67,9 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
   const record = accounting(q, env.HEXYBOT_TOKEN_RATES);
   const dependencies = (job?: Job) => {
     const makeEngine = (profile: GatewayProfile) =>
-      gatewayEngine(
-        profile,
-        p.tenant,
-        env,
-        job && profile.provider === "acp" ? agentRecovery(q, job, profile.profile) : undefined,
-        record,
-      );
+      job
+        ? managedEngine(q, job, profile, env)
+        : gatewayEngine(profile, p.tenant, env, undefined, record);
     const taskEngines = Object.fromEntries(
       tasks.flatMap((task) => {
         const profile = p.routes[task];
@@ -96,7 +93,7 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
     };
   };
   const initial = dependencies();
-  const deps = env.HEXYBOT_ACP_RESUME === "true" ? dependencies : initial;
+  const deps = dependencies;
   const workers = Number(env.HEXYBOT_WORKERS ?? 1);
   ok(Number.isSafeInteger(workers) && workers >= 1 && workers <= 4);
   const active = new Set<Promise<void>>();
@@ -274,6 +271,7 @@ export function gatewayEngine(
   env: NodeJS.ProcessEnv,
   recovery?: Recovery,
   record?: Usage,
+  observe?: (headers: Headers) => void,
 ) {
   if (profile.provider === "codex") {
     const secret = env.HEXYBOT_CODEX_SECRET;
@@ -281,6 +279,8 @@ export function gatewayEngine(
     return codex(
       profile.model,
       profile.credentials.map((name) => vault(tenant, name, secret)),
+      observe,
+      (input, output) => record?.(profile, input, output),
     );
   }
   if (profile.provider === "acp")
@@ -295,7 +295,29 @@ export function gatewayEngine(
             : env.HEXYBOT_PI_API_KEY
         : env[name];
     ok(key?.trim() && key);
+    if (observe)
+      return withQuota(
+        (request) => chat(profile, key, request, record),
+        fetch,
+        profile.provider,
+        observe,
+      );
     return metered(profile, (model, request) => chat({ ...profile, model }, key, request, record));
   });
   return ordered(engines);
+}
+
+export function managedEngine(q: Queue, job: Job, profile: GatewayProfile, env: NodeJS.ProcessEnv) {
+  return dispatchEngine(q, job, profile, env, (candidate, observe, record) =>
+    gatewayEngine(
+      candidate,
+      q.p.tenant,
+      env,
+      env.HEXYBOT_ACP_RESUME === "true" && candidate.provider === "acp"
+        ? agentRecovery(q, job, candidate.profile)
+        : undefined,
+      record,
+      observe,
+    ),
+  );
 }

@@ -356,6 +356,49 @@
       "required": ["repo", "base", "head"],
       "additionalProperties": false
     },
+    "routing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "windows": {
+          "type": "object",
+          "propertyNames": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,30}$" },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["zone", "start", "end"],
+            "properties": {
+              "zone": { "type": "string", "maxLength": 80 },
+              "start": { "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$" },
+              "end": { "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$" }
+            }
+          }
+        },
+        "fallbacks": {
+          "type": "object",
+          "propertyNames": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,30}$" },
+          "additionalProperties": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,30}$" },
+            "minItems": 1,
+            "maxItems": 3
+          }
+        },
+        "included": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,30}$" }
+        },
+        "reserveRequests": { "type": "integer", "minimum": 0, "maximum": 1000000 },
+        "allowPaidFallback": { "type": "boolean" },
+        "learn": { "type": "boolean" },
+        "checkBalance": { "type": "boolean" },
+        "taskUsd": { "type": "number", "minimum": 0, "maximum": 1000000 },
+        "dailyUsd": { "type": "number", "minimum": 0, "maximum": 1000000 },
+        "monthlyUsd": { "type": "number", "minimum": 0, "maximum": 1000000 }
+      }
+    },
     "profiles": {
       "type": "object",
       "maxProperties": 16,

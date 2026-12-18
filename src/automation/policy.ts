@@ -1,6 +1,7 @@
 import { digest, riskyText, unsafeChar } from "../core.ts";
 import { object, requireValue as ok, positiveId } from "../github/rest.ts";
 import { select } from "../profiles.ts";
+import { routingPolicy } from "./capacity.ts";
 import { profiles as diagnosticProfiles } from "./context.ts";
 import { incoming } from "./dispatch.ts";
 import { knowledgeConfig } from "./knowledge.ts";
@@ -35,6 +36,7 @@ export function policy(input: unknown) {
     "maxCalls",
     "enabled",
     "profiles",
+    "routing",
     "draftWorkers",
     "draftReviewers",
     "routes",
@@ -222,6 +224,7 @@ export function policy(input: unknown) {
     maxCalls,
     enabled,
     route: base,
+    ...(c.routing === undefined ? {} : { routing: routingPolicy(c.routing, profiles) }),
     paths,
     ...(c.knowledge !== undefined ? { knowledge: knowledgeConfig(c.knowledge) } : {}),
     ...(contextPaths.length ? { contextPaths } : {}),

@@ -16,6 +16,7 @@ export function piChat(
   id: string,
   key: string,
   request: typeof fetch = fetch,
+  report?: (input: number, output: number) => void,
 ): Engine {
   const model = models.getModel(provider, id);
   if (!model) throw new Error("Model is missing from the installed Pi catalog.");
@@ -31,6 +32,8 @@ export function piChat(
       );
       signal.throwIfAborted();
       if (response.stopReason !== "stop") throw new Error();
+      const u = response.usage;
+      report?.(u.input + u.cacheRead + u.cacheWrite, u.output);
       const answer = response.content
         .filter((part) => part.type === "text")
         .map((part) => part.text)

@@ -1,0 +1,283 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { Deferred, nextOpen } from "../src/automation/capacity.ts";
+import { managedEngine } from "../src/automation/gateway.ts";
+import { policy } from "../src/automation/policy.ts";
+import { Queue } from "../src/automation/queue.ts";
+
+const base = {
+  repo: "org/project",
+  repoId: 1,
+  installation: 2,
+  owners: [3],
+  enabled: true,
+  mode: "triage",
+  maxCalls: 10,
+  provider: "openai",
+  model: "one",
+  profiles: {
+    other: { provider: "command-code", model: "two", secret: "HEXYBOT_MODEL_KEY_OTHER" },
+  },
+};
+const env = {
+  OPENAI_API_KEY: "fixture",
+  HEXYBOT_MODEL_KEY_OTHER: "fixture-other",
+  HEXYBOT_TOKEN_RATES: JSON.stringify({
+    "openai/one": { input: 1, output: 2 },
+    "command-code/two": { input: 1, output: 1 },
+  }),
+};
+const window = { zone: "Asia/Hong_Kong", start: "22:00", end: "06:00" };
+function setup(t: TestContext, routing: unknown = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "capacity-"));
+  const p = policy({ ...base, routing });
+  const open = () => new Queue(join(dir, "db"), p, "s".repeat(40));
+  const q = open();
+  t.after(() => {
+    q.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  q.enqueue("triage", { number: 1 }, "one");
+  const job = q.claim();
+  assert.ok(job);
+  const run = (queue = q) =>
+    managedEngine(queue, job, p.routes.triage, env)(
+      "system",
+      "private",
+      AbortSignal.timeout(3000),
+      async () => {},
+    );
+  return { q, job, run, open };
+}
+const reply = (headers: Record<string, string> = {}) =>
+  Response.json(
+    {
+      choices: [{ finish_reason: "stop", message: { content: "ok" } }],
+      usage: { prompt_tokens: 100, completion_tokens: 50 },
+    },
+    { headers },
+  );
+test("overnight schedules use local time and defer without spending an attempt", async (t) => {
+  const now = Date.parse("2026-12-19T12:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now });
+  assert.equal(nextOpen(window, now), now + 7200000);
+  assert.equal(nextOpen(window, now + 7200000), now + 7200000);
+  assert.equal(nextOpen(window, now + 36000000), now + 93600000);
+  const { q, run, job } = setup(t, { windows: { default: window } });
+  await assert.rejects(run(), (e) => e instanceof Deferred && e.retryAt === now + 7200000);
+  q.defer(job, now + 7200000);
+  assert.equal(q.cost(), 0);
+  assert.equal(q.get(job.id)?.attempt, 0);
+  assert.equal(q.claim(), undefined);
+});
+test("low token window survives a second worker and redirects only to an approved alternative", async (t) => {
+  const { q, run, open } = setup(t, { fallbacks: { default: ["other"] }, allowPaidFallback: true });
+  const models: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    models.push(JSON.parse(String(init.body)).model);
+    return reply({ "x-ratelimit-remaining-tokens": "2000", "x-ratelimit-reset-tokens": "1m" });
+  });
+  await run();
+  const other = open();
+  try {
+    await run(other);
+  } finally {
+    other.close();
+  }
+  assert.deepEqual(models, ["one", "two"]);
+  assert.equal(q.cost(), 2);
+  assert.equal(q.health().alert, true);
+});
+test("monetary limits account for pending calls before dispatch", async (t) => {
+  const { q, run } = setup(t, { dailyUsd: 0.01 });
+  let release: (response: Response) => void = () => assert.fail();
+  const pending = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  t.mock.method(globalThis, "fetch", async () => (await pending).clone());
+  const first = run();
+  await new Promise((resolve) => setImmediate(resolve));
+  await assert.rejects(run(), Deferred);
+  release(reply());
+  await first;
+  assert.equal(q.cost(), 1);
+  await run();
+  assert.equal(q.cost(), 2);
+});
+
+test("windows fail closed, track policy changes and handle the spring clock change", () => {
+  const spring = Date.parse("2026-03-08T06:59Z");
+  assert.equal(
+    nextOpen({ zone: "America/New_York", start: "02:30", end: "04:00" }, spring),
+    spring + 60000,
+  );
+  for (const routing of [
+    { windows: { unknown: window } },
+    { windows: { default: { ...window, start: "24:00" } } },
+    { windows: { default: { ...window, zone: "Unknown/Zone" } } },
+    { fallbacks: { default: ["other"] } },
+    { fallbacks: { default: ["default"] }, allowPaidFallback: true },
+    { taskUsd: -1 },
+    { learn: "true" },
+  ])
+    assert.throws(() => policy({ ...base, routing }));
+  assert.notEqual(
+    policy(base).revision,
+    policy({ ...base, routing: { windows: { default: window } } }).revision,
+  );
+});
+test("prefer included usage, reauthorize after exhaustion and show only operator metadata", async (t) => {
+  const { q, run } = setup(t, { included: ["other"], fallbacks: { default: ["other"] } });
+  const seen: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    seen.push(JSON.parse(String(init.body)).model);
+    return seen.length === 1 ? new Response("secret-body", { status: 402 }) : reply();
+  });
+  await run();
+  await run();
+  assert.deepEqual(seen, ["two", "one", "one"]);
+  assert.equal(q.cost(), 3);
+  assert.equal(q.spending().day, 400);
+  const { dashboard } = await import("../src/automation/dashboard.ts");
+  const pass = "a".repeat(32);
+  const html = dashboard(q, pass, `Basic ${Buffer.from(`operator:${pass}`).toString("base64")}`);
+  assert.ok(html);
+  assert.match(html, /Fallback · exhausted/);
+  assert.doesNotMatch(html, /secret-body|fixture|private/);
+  q.stop();
+  q.purge();
+  for (const table of ["capacity", "inference"])
+    assert.equal(q.db.prepare(`SELECT count(*) n FROM ${table}`).get()?.n, 0);
+});
+test("provider unavailability cools down the model, authentication failure never switches", async (t) => {
+  const { q, run } = setup(t, { fallbacks: { default: ["other"] }, allowPaidFallback: true });
+  const seen: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    seen.push(JSON.parse(String(init.body)).model);
+    return new Response("", { status: seen.length === 1 ? 503 : 401 });
+  });
+  await assert.rejects(run());
+  await assert.rejects(run());
+  assert.deepEqual(seen, ["one", "two"]);
+  assert.equal(q.cost(), 2);
+});
+test("protected capacity stays available for fixes", async (t) => {
+  const { q, job, run } = setup(t, { reserveRequests: 3 });
+  t.mock.method(globalThis, "fetch", async () =>
+    reply({ "x-ratelimit-remaining-requests": "3", "x-ratelimit-reset-requests": "5m" }),
+  );
+  await run();
+  await assert.rejects(run(), Deferred);
+  job.payload.routeTask = "fix";
+  await run();
+  assert.equal(q.cost(), 2);
+});
+test("missing rates or a permanent task cap cannot start a paid call", async (t) => {
+  const { q, job, run } = setup(t, { taskUsd: 0.001 });
+  await assert.rejects(run(), /spending/);
+  await assert.rejects(
+    managedEngine(q, job, q.p.routes.triage, { OPENAI_API_KEY: "fixture" })(
+      "",
+      "",
+      AbortSignal.timeout(3000),
+      async () => {},
+    ),
+    /pricing/,
+  );
+  assert.equal(q.cost(), 0);
+});
+test("DeepSeek balance uses a fixed endpoint, no redirects and no prompt", async (t) => {
+  const { balance } = await import("../src/automation/model-routing.ts");
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(url, "https://api.deepseek.com/user/balance");
+    assert.equal(init.redirect, "error");
+    assert.equal(init.body, undefined);
+    return Response.json({
+      is_available: false,
+      balance_infos: [{ currency: "USD", total_balance: "0.00" }],
+    });
+  });
+  assert.deepEqual(await balance("fixture", AbortSignal.timeout(3000)), {
+    available: false,
+    value: "USD 0.00",
+  });
+});
+
+test("Codex subscription windows expire independently and reject invalid values", async () => {
+  const { capacity } = await import("../src/credentials.ts");
+  const reset = Math.floor(Date.now() / 1000) + 4000;
+  const h = capacity(
+    new Headers({
+      "x-codex-primary-used-percent": "97.5",
+      "x-codex-primary-reset-at": String(reset),
+      "x-codex-secondary-used-percent": "100",
+      "x-codex-secondary-reset-at": String(reset + 1000),
+      "x-codex-credits-balance": "4.50",
+    }),
+    true,
+  );
+  assert.equal(h.primary, 2.5);
+  assert.equal(h.low, reset * 1000);
+  assert.equal(h.blocked, (reset + 1000) * 1000);
+  assert.equal(h.credits, "4.50");
+  assert.equal(
+    capacity(
+      new Headers({
+        "x-codex-primary-used-percent": "101",
+        "x-codex-primary-reset-at": String(reset),
+      }),
+      true,
+    ).blocked,
+    0,
+  );
+});
+test("learning uses completed work of the same tenant and task kind", async (t) => {
+  const { q, run } = setup(t, {
+    fallbacks: { default: ["other"] },
+    allowPaidFallback: true,
+    learn: true,
+  });
+  for (let i = 0; i < 5; i++) {
+    const id = q.enqueue("triage", { number: 10 + i }, String(i));
+    q.db.prepare("UPDATE work SET status='failed' WHERE tenant=? AND id=?").run(q.p.tenant, id);
+    q.db
+      .prepare(
+        "INSERT INTO inference VALUES(?,?,'triage','command-code/two','other',?,10,1,1,0,'ok')",
+      )
+      .run(q.p.tenant, id, Date.now());
+  }
+  let model = "";
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    model = JSON.parse(String(init.body)).model;
+    return reply();
+  });
+  await run();
+  assert.equal(model, "one");
+});
+
+test("confirmed exhaustion skips the same key's backup and rechecks before dispatch", async (t) => {
+  const { q, job } = setup(t);
+  const profile = policy({
+    ...base,
+    backupModel: "spare",
+    secrets: ["HEXYBOT_MODEL_KEY_A", "HEXYBOT_MODEL_KEY_B"],
+  }).routes.triage;
+  const seen: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    seen.push(JSON.parse(String(init.body)).model);
+    return seen.length === 1 ? new Response("", { status: 402 }) : reply();
+  });
+  let checks = 0;
+  await managedEngine(q, job, profile, {
+    HEXYBOT_MODEL_KEY_A: "first",
+    HEXYBOT_MODEL_KEY_B: "second",
+  })("", "", AbortSignal.timeout(3000), async () => {
+    checks++;
+  });
+  assert.deepEqual(seen, ["one", "one"]);
+  assert.equal(checks, 2);
+  assert.equal(q.cost(), 2);
+});

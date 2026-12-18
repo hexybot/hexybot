@@ -19,6 +19,7 @@ import { personality } from "../personality.ts";
 import type { Engine } from "../review.ts";
 import { teamEngine } from "../teams.ts";
 import { checkTransientStatus, TransientRequestError } from "../transient.ts";
+import { Deferred } from "./capacity.ts";
 import { contextFor } from "./context.ts";
 import { issueVersion as version } from "./dispatch.ts";
 import { indexFor, knowledge } from "./knowledge.ts";
@@ -465,6 +466,8 @@ async function execute(q: Queue, job: Job, deps: Deps) {
         signal.throwIfAborted();
         q.reserve(job);
       };
+      if ("managesBudget" in run)
+        return (ownership ? interruptible(run, recheck) : run)(system, data, signal, recheck);
       await reserve();
       return (ownership ? interruptible(run, recheck) : run)(system, data, signal, reserve);
     };
@@ -683,6 +686,7 @@ export async function work(q: Queue, deps: Deps | ((job: Job) => Deps)) {
   } catch (error) {
     try {
       if (error instanceof OwnershipHold) q.defer(job, Date.now() + 900000);
+      else if (error instanceof Deferred) q.defer(job, error.retryAt);
       else if (error instanceof TransientRequestError) q.transient(job, error.retryAt);
       else q.finish(job, "failed", job.payload);
     } catch {

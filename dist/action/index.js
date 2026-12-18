@@ -63,7 +63,7 @@ __export(pi_exports, {
 function piCatalog(provider) {
   return models.getModels(provider).map((model) => model.id).sort();
 }
-function piChat(provider, id, key, request = fetch) {
+function piChat(provider, id, key, request = fetch, report) {
   const model = models.getModel(provider, id);
   if (!model) throw new Error("Model is missing from the installed Pi catalog.");
   return async (systemPrompt, content, signal) => {
@@ -78,6 +78,8 @@ function piChat(provider, id, key, request = fetch) {
       );
       signal.throwIfAborted();
       if (response.stopReason !== "stop") throw new Error();
+      const u = response.usage;
+      report?.(u.input + u.cacheRead + u.cacheWrite, u.output);
       const answer = response.content.filter((part) => part.type === "text").map((part) => part.text).join("");
       if (!answer || Buffer.byteLength(answer) > 48 * 1024) throw new Error();
       return answer;
@@ -730,7 +732,8 @@ function chat(config, key, request = fetch, record) {
       config.provider.slice(3),
       config.model,
       key,
-      request
+      request,
+      (input, output) => record?.(config, input, output)
     )(system2, data, signal);
   }
   const cmd = config.provider === "command-code";

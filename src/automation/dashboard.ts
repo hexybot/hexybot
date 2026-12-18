@@ -47,6 +47,68 @@ export function operator(
   );
   q.redirect(id, instruction);
 }
+function modelActivity(q: Queue) {
+  const now = Date.now();
+  const limits = q.db
+    .prepare("SELECT model,hints FROM capacity WHERE tenant=? ORDER BY warning DESC LIMIT 50")
+    .all(q.p.tenant);
+  const calls = q.db
+    .prepare(
+      "SELECT id,kind,model,profile,at,input,output,micros,fallback,result FROM inference WHERE tenant=? ORDER BY at DESC,rowid DESC LIMIT 30",
+    )
+    .all(q.p.tenant);
+  const usd = (n: unknown) => (n == null ? "unknown" : (Number(n) / 1e6).toFixed(6));
+  const date = (n: number) => new Date(n).toISOString();
+  const spend = q.spending();
+  const budget = (["day", "month"] as const).map((k) => {
+    const cap = q.p.routing?.[k];
+    return `${k} $${usd(spend[k])}${cap === undefined ? "" : ` / $${usd(cap)}`}`;
+  });
+  const rows = limits.map((row) => {
+    const h = JSON.parse(String(row.hints));
+    const remaining = (unit: string) =>
+      h[`${unit}Until`] > now ? `${h[unit]} until ${date(h[`${unit}Until`])}` : "unknown";
+    const blocked = Math.max(h.exhausted, h.blocked);
+    return [
+      row.model,
+      remaining("requests"),
+      remaining("tokens"),
+      ["primary", "secondary"]
+        .filter((k) => h[`${k}Until`] > now)
+        .map((k) => `${k} ${h[k]}% until ${date(h[`${k}Until`])}`)
+        .join(" · ") || "—",
+      h.credits && h.observed + 300000 > now
+        ? `${h.credits} credits`
+        : h.balance && h.checked + 300000 > now
+          ? h.balance
+          : "unknown",
+      blocked > now ? date(blocked) : "—",
+    ];
+  });
+  const table = (headers: string[], data: unknown[][]) =>
+    `<div><table><thead><tr>${headers.map((s) => `<th>${s}</th>`).join("")}</tr></thead><tbody>${data.map((row) => `<tr>${row.map((s) => `<td>${htmlText(s)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+  return `<h2>Model capacity · UTC</h2><p>Estimated USD including reservations · ${budget.join(" · ")}. Unpriced calls excluded.</p>
+ ${rows.length ? table(["Model", "Requests", "Tokens", "Plan remaining", "Balance", "Unavailable until"], rows) : ""}
+ ${
+   calls.length
+     ? table(
+         ["Time", "Task", "Profile", "Model", "Outcome", "Input", "Output", "Est. USD", "Job ID"],
+         calls.map((c) => [
+           date(Number(c.at)),
+           c.kind,
+           c.profile,
+           c.model,
+           `${c.fallback ? "Fallback · " : ""}${c.result}`,
+           c.input ?? "—",
+           c.output ?? "—",
+           usd(c.micros),
+           c.id,
+         ]),
+       )
+     : ""
+ }`;
+}
+
 export function dashboard(
   q: Queue,
   secret: string,
@@ -106,6 +168,7 @@ export function dashboard(
  <h2>Last seven days · UTC</h2>
  ${usage.map((day) => `<p>${htmlText(day.day)} · ${day.used} calls <meter value="${day.used}" max="${q.p.maxCalls}"></meter> ${settings.price ? `Estimated USD ${((Number(day.used) * settings.price) / 1000000).toFixed(6)}` : ""}</p>`).join("")}
  ${tokens.length ? `<h2>Reported model usage · seven days</h2><p>Token estimates are separate from the flat call estimate.</p><div><table><thead><tr><th>Provider / model</th><th>Input</th><th>Output</th><th>Priced responses</th><th>Estimated USD</th></tr></thead><tbody>${tokens.map((t) => `<tr><td>${htmlText(t.model)}</td><td>${t.input}</td><td>${t.output}</td><td>${t.priced} of ${t.calls}</td><td>${t.priced ? Number(t.estimate).toFixed(6) : "No rate"}</td></tr>`).join("")}</tbody></table></div>` : ""}
+ ${modelActivity(q)}
  <h2>Recent work</h2><div><table><thead><tr><th>Created (UTC)</th><th>Task</th><th>Status</th><th>Attempt</th><th>Job ID</th>${settings.admin ? "<th>Controls</th>" : ""}</tr></thead><tbody>${rows.map((row) => `<tr>${row}</tr>`).join("")}</tbody></table></div>
  <p><small>Latest 50 jobs${settings.admin ? " · Refresh before submitting if the form has expired" : " · Refreshes every 30 seconds"}</small></p></html>`;
 }

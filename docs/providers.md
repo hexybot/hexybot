@@ -44,11 +44,11 @@ Use the endpoint region and key issued for your plan. Check that your account pe
 
 For API profiles use `"secret": "HEXYBOT_MODEL_KEY_FAST"` or an ordered `secrets` array of environment variable names. The top-level provider also accepts `secrets`. Inject the values through a secret manager. The unsuffixed `HEXYBOT_MODEL_KEY` selects the default key in the table. Never reuse a key across providers.
 
-For Codex use an ordered `credentials` array at the top level or inside a profile. Both arrays accept one or more unique entries. Each request starts at the first entry. HexyBot sends the same input to the next authorized account only after HTTP 402 or a recognized quota error in a 400, 403 or 429 response. This includes structured Codex usage limits and selected [GLM](https://docs.z.ai/api-reference/api-code) and [MiniMax](https://platform.minimax.io/docs/api-reference/errorcode) balance and plan codes. Unknown errors, ordinary throttling, authentication failures, timeouts and invalid model output never advance the list. Each extra gateway attempt rechecks authorization and consumes another call from `maxCalls`. The original deadline still applies. Exhaustion stops the request after one pass.
+For Codex use an ordered `credentials` array at the top level or inside a profile. Both arrays accept one or more unique entries. Each request starts at the first entry without a recent exhaustion signal. HexyBot sends the same input to the next authorized account only after HTTP 402 or a recognized quota error in a 400, 403 or 429 response. This includes structured Codex usage limits and selected [GLM](https://docs.z.ai/api-reference/api-code) and [MiniMax](https://platform.minimax.io/docs/api-reference/errorcode) balance and plan codes. Unknown errors, ordinary throttling, authentication failures, timeouts and invalid model output never advance the list. Each extra gateway attempt rechecks authorization and consumes another call from `maxCalls`. The original deadline still applies. Exhaustion stops the request after one pass.
 
 ## Recover from errors
 
-The gateway can retry a job after HTTP 408, ordinary 429 throttling, 500, 502, 503 or 504, including those statuses during Codex refresh. It also retries model connections refused before sending data, temporary DNS failures and connection timeouts. The queue waits 15 seconds before the first retry and doubles the delay up to the configured attempt limit. Each new attempt starts at the first credential and still consumes budget. A connection reset after sending data has an uncertain outcome and stops the job.
+The gateway can retry a job after HTTP 408, ordinary 429 throttling, 500, 502, 503 or 504, including those statuses during Codex refresh. It also retries model connections refused before sending data, temporary DNS failures and connection timeouts. The queue waits 15 seconds before the first retry and doubles the delay up to the configured attempt limit. Each new provider call still consumes budget. A connection reset after sending data has an uncertain outcome and stops the job.
 
 ### Rate limits and backup models
 
@@ -56,9 +56,41 @@ Set `"backupModel": "your-approved-model-id"` beside `model` at the top level or
 
 On successful API calls the gateway reads paired `x-ratelimit-remaining-requests` and `x-ratelimit-reset-requests` headers, and their `tokens` equivalents. With one request or at most 1,024 tokens left it prefers a healthier model for the next call. If both are low it prefers the primary. Zero blocks that model until reset. If both are blocked, or the only model is blocked, the queue waits for the earliest reset. Reset durations such as `1m30s` must be positive and at most 24 hours. Missing or invalid pairs give no guidance.
 
-HTTP 429 throttling with `Retry-After` (seconds or GMT date) delays a queued retry by up to 24 hours, subject to the usual backoff and attempt limit. Confirmed credit exhaustion still follows the credential order above. A queued retry time persists in SQLite. Model hints stay in memory per engine and key and disappear on restart. Other workers and concurrent calls can consume the same allowance. Providers may share limits across models. These hints measure throughput, not prepaid balance. No balance probes run. Gateway call reservations still apply even when a local limit prevents dispatch.
+HTTP 429 throttling with `Retry-After` (seconds or GMT date) delays a queued retry by up to 24 hours, subject to the usual backoff and attempt limit. Confirmed credit exhaustion still follows the credential order above. Retry times and capacity hints persist in SQLite across workers and restarts. Confirmed exhaustion is remembered for five minutes. Providers may share limits across models.
 
 The gateway inspects at most 16 KiB of an error response for quota codes and discards the body before the model SDK processes it. A malformed or oversized quota response cannot authorize another account. For a failed job, inspect the gateway status and budget, check the provider account, and use the [gateway administration commands](gateway.md) after correcting the problem. Cancellation discards late replies and cancels queued waits for a Codex login. If an ACP agent offers a model configuration option, it must confirm the requested selection before receiving task input.
+
+### Schedules and spending
+
+Profiles are available all day by default. Add only the settings you need under `routing` in the installation policy. This example permits the default model overnight in Hong Kong. At other times the gateway can use the existing named profile `daytime`. With no fallback it waits for the next opening.
+
+```json
+{
+  "routing": {
+    "windows": {
+      "default": { "zone": "Asia/Hong_Kong", "start": "22:00", "end": "06:00" }
+    },
+    "fallbacks": { "default": ["daytime"] },
+    "allowPaidFallback": true,
+    "reserveRequests": 2,
+    "dailyUsd": 5,
+    "monthlyUsd": 60,
+    "taskUsd": 1
+  }
+}
+```
+
+Each profile can have one daily window in a named time zone. Start is inclusive and end is exclusive. The window covers its keys and `backupModel`. Use separate profiles for different windows. Set hours from your contract. HexyBot does not fetch price schedules or stop a call already in progress.
+
+- `fallbacks` lists up to three additional approved destinations per starting profile. Each can receive the full task. There is no chaining. ACP agents stay on their original route. Existing ordered credentials remain separate. Each dispatched request rechecks authorization and consumes budget.
+- `included` lists profiles covered by a subscription, for example `["work"]`. These count as zero incremental USD and take precedence among similarly healthy models. Only mark a profile included when every key and model is covered without overage. Other profile fallbacks require `allowPaidFallback`. An approved paid primary can still run.
+- `reserveRequests` holds back reported requests for fixes and drafts. Otherwise the gateway prefers a model with enough remaining tokens for the prompt and 4,096 output tokens. Temporary outages cause a short cooldown. A failed call follows the existing retry rules. If the gateway can tell before dispatch that it needs to wait, it releases the job without charging a call or attempt.
+- `checkBalance` enables a [DeepSeek balance check](https://api-docs.deepseek.com/api/get-user-balance/) for eligible `pi/deepseek` models, cached for five minutes. The fixed endpoint receives the key and no task data. An unavailable balance suspends that model and key. A failed probe leaves the balance unknown. Where supplied, [Codex response headers](https://github.com/openai/codex/blob/main/codex-rs/codex-api/src/rate_limits.rs) show credits and primary and secondary windows. At 95% used the gateway prefers a healthier option. At 100% it waits for reset or uses another eligible profile.
+- `learn` enables a tie-breaker using the last 30 completed or failed jobs of the same kind per model. It starts at 80% until five outcomes are available and gives lower estimated cost a small preference. Completion includes downstream checks and infrastructure failures. It cannot establish answer quality. Without this setting, equal candidates keep configured order.
+
+Set [token rates](gateway.md#reported-usage-and-cost) for paid models before enabling any USD limit. Missing rates exclude those models. Limits apply to gateway job estimates, with UTC day and month boundaries and a per-job total across retries. SQLite reserves prompt bytes plus 128 tokens and 4,096 output tokens at the configured rates before dispatch. Valid reported counts replace that estimate. Missing usage, crashes and failed calls retain the reservation. A daily or monthly shortage can defer work. A permanently unaffordable task fails. Use provider-side billing limits for a hard ceiling. Actual tokenization, fees and concurrent external usage can differ.
+
+The authenticated dashboard shows recent dispatches, fallbacks, token counts, spending and reported capacity. Capacity is scoped by installation, repository, model and credential name. Concurrent requests can observe the same remaining balance. The gateway never stores prompts or keys in these accounting tables. The CLI and hosted Action keep their existing routing.
 
 ## Enroll Codex on a private gateway
 

@@ -192,7 +192,12 @@ export async function deviceLogin(
   );
 }
 
-export function codex(modelId: string, scopes: (Vault | undefined)[] = [undefined]): Engine {
+export function codex(
+  modelId: string,
+  scopes: (Vault | undefined)[] = [undefined],
+  observe?: (headers: Headers) => void,
+  report?: (input: number, output: number) => void,
+): Engine {
   const models = modelsFor(new InMemoryCredentialStore());
   const model = models.getModel(provider, modelId);
   if (!model) throw Error("Unknown Codex model.");
@@ -255,12 +260,17 @@ export function codex(modelId: string, scopes: (Vault | undefined)[] = [undefine
               signal.throwIfAborted();
               checkTransientStatus(status);
               if (response.stopReason !== "stop") throw Error("Incomplete Codex response.");
+              const u = response.usage;
+              report?.(u.input + u.cacheRead + u.cacheWrite, u.output);
               return response.content
                 .map((part) => (part.type === "text" ? part.text : ""))
                 .join("");
             },
             signal,
           ),
+        fetch,
+        "codex",
+        observe,
       ),
     ),
   );

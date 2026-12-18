@@ -67,7 +67,11 @@ export async function review(input: Snapshot, engine: Engine) {
   }
 }
 
-export type Usage = (route: Route, input: number, output: number) => void;
+export type Usage = (
+  route: { provider: string; model: string },
+  input: number,
+  output: number,
+) => void;
 export function chat(
   config: Route,
   key: string,
@@ -82,6 +86,7 @@ export function chat(
         config.model,
         key,
         request,
+        (input, output) => record?.(config, input, output),
       )(system, data, signal);
   }
   const cmd = config.provider === "command-code";
