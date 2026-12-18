@@ -96,9 +96,6 @@ A [test case for a missed bug or a false alarm](CONTRIBUTING.md#reproduce-an-off
 
 ## License
 
-The [HexyBot Attribution License 1.0](LICENSE) permits commercial use,
-modification and redistribution. Retain the license and copyright notice.
-Public or commercially used modified versions must also credit HexyBot in
-their documentation and somewhere users can readily see it. Using HexyBot
-to review a repository does not require adding credit to that repository.
-Third-party components retain their own licenses.
+HexyBot is source-available under the [HexyBot Community License 1.0](LICENSE). Anyone can use, modify and self-host it for free, including inside a business. Keep the HexyBot name, logo and attribution in forks. Selling HexyBot or offering its features to paying customers, even inside a larger platform, requires separate written permission.
+
+You can sell software you build or review with HexyBot. [See examples for teams, consultants and fork maintainers](docs/licensing.md).
