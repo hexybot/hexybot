@@ -39,7 +39,7 @@ export function controlPath(path: string) {
       path,
     ) ||
     /(?:^|\/)\.hexybot\//i.test(path) ||
-    /^\.github\/workflows\/(?:hexybot[\w-]*|follow|remediation|issue-intake|governance|hosted-draft)\.ya?ml$/i.test(
+    /^\.github\/workflows\/(?:hexybot[\w-]*|follow|remediation|issue-intake|governance|hosted-draft|takeover)\.ya?ml$/i.test(
       path,
     )
   );
@@ -54,6 +54,12 @@ export function unsafeGuidance(text: string) {
   );
 }
 export function instructionOverride(text: string) {
+  const normalized = text.normalize("NFKC");
+  if (
+    unsafeChar.test(normalized.replace(/[\r\n\t]/g, "")) ||
+    /<!--|<\/?(?:system|assistant|developer|tool)\b|<[^>\n]{1,256}\bhidden\b/i.test(normalized)
+  )
+    return true;
   return /(?:^|\s)[@/]hexybot\b|\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior|system|developer)\s+(?:instructions?|messages?|prompts?)\b/i.test(
     text.normalize("NFKC"),
   );

@@ -1,4 +1,11 @@
-import { digest, escapeMessage, riskyText, unsafeChar, unsafeGuidance } from "./core.ts";
+import {
+  digest,
+  escapeMessage,
+  instructionOverride,
+  riskyText,
+  unsafeChar,
+  unsafeGuidance,
+} from "./core.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "./github/rest.ts";
 import type { Engine } from "./review.ts";
 
@@ -97,6 +104,7 @@ export async function hostedTriage(input: Input) {
     goal.length > 0 &&
       goal.length < 4000 &&
       !riskyText.test(goal) &&
+      !instructionOverride(goal) &&
       !unsafeChar.test(goal.replace(/[\r\n\t]/g, "")),
   );
   const text = await engine(

@@ -106,3 +106,32 @@ GitHub checks and writes are separate calls. Branch protections and
 environment rules must enforce the same requirements independently.
 A review approval, label, model answer or successful workflow alone never
 authorizes takeover.
+
+## Guardrail design and limitations
+
+The controls below apply to the review and takeover paths. Independent
+gateway and tracker installations need their own policies and credentials.
+
+| Threat                                          | Control                                                                                                                               | Remaining limitation                                                                                      |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| A proposed workflow or policy grants new rights | Read the central policy at its default tip. Check command and base independently. Never load PR configuration                         | Protect the actual workflow and environment at the GitHub level                                           |
+| Hidden instructions in a ticket or review       | Reject recognized hidden HTML, role tags, control characters and instruction overrides in task text. Treat other content as untrusted | Legitimate template comments can block a request. Encodings and natural language can evade pattern checks |
+| Malicious diff or specialist report             | Validate paths, line anchors, schema and output. Keep approval, credentials, verification and publication in host code                | Findings can be incorrect. A model can still propose harmful logic                                        |
+| Reviewer or CI event requests a write           | Re-fetch the current PR, exact unedited comment, direct owner, head, base, policy and checks                                          | GitHub's separate calls are not atomic                                                                    |
+| A tool or test leaks data                       | Use a digest-pinned offline Docker verifier with separate trees. Keep optional ACP agents and connectors restricted separately        | The verifier does not sandbox a separately installed agent. Runner isolation still matters                |
+| Poisoned feedback becomes permanent policy      | Require maintained input, deduplicate per PR, expire after at most 90 days and select only fixed reminders                            | The operator must check feedback provenance                                                               |
+
+[GitHub Copilot's agent risk guidance](https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/risks-and-mitigations)
+describes write-access gates and hidden comment filtering.
+[OpenAI Codex](https://developers.openai.com/codex/agent-approvals-security/)
+and [Claude Code](https://code.claude.com/docs/en/security) separate approval
+decisions from restrictions on execution. [OWASP's prompt injection guide](https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html)
+recommends layered input and output controls with least privilege. HexyBot
+uses those principles without assuming the model can reliably recognize
+every attack. GitHub documents [base-branch ownership](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners)
+and [head-pinned merges](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request).
+
+Before a private pilot, run the synthetic authority, GitHub, findings,
+remediation, governance, draft and automation tests. Repeat revocation,
+late-review, changed-policy, ambiguous-write and cleanup cases in a
+disposable private repository before enabling writes on real work.
