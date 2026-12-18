@@ -1,143 +1,98 @@
-# <img src="assets/github-avatar.png" width="42" alt=""> HexyBot
-
-![HexyBot — a little robot bee following a Git branch](assets/banner.png)
+# ![HexyBot](assets/banner.png)
 
 <p align="center">
-  <strong>Review a change before you commit it or ask for a second look on GitHub.</strong>
+  <strong>Review staged changes and GitHub pull requests with your own model.</strong>
 </p>
 
 <p align="center">
-  <a href="docs/gateway.md">Install the App</a> ·
-  <a href="docs/scenarios.md">Choose a team setup</a> · <a href="docs/examples.md">See the workflows</a> ·
+  <a href="#try-it-offline">Try it offline</a> ·
+  <a href="docs/README.md">Documentation</a> ·
+  <a href="docs/review.md#install-in-a-github-repository">GitHub setup</a> ·
   <a href="ROADMAP.md">Roadmap</a> ·
-  <a href="docs/configuration.md">Settings</a> ·
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-[![Project checks](https://github.com/hexybot/hexybot/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/hexybot/hexybot/actions/workflows/checks.yml)
+[![Project checks on main](https://github.com/hexybot/hexybot/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/hexybot/hexybot/actions/workflows/checks.yml)
 
-HexyBot reviews staged changes and GitHub pull requests. Preview exactly which lines leave your machine, choose your own model and get findings tied to the lines you changed.
+Inspect the patch before you share it. HexyBot can spot common JavaScript and TypeScript mistakes offline or send selected changes to a model for a broader review. Each finding points to an added line and suggests a fix.
 
-**Review preview** · [Local setup](docs/review.md) · [Install on GitHub](docs/review.md#install-in-a-github-repository) · [Workflow file](examples/review.yml)
+JavaScript's default sort puts `10` before `2`. Here's the finding you can reproduce below.
 
-## Before enabling automation
+![Illustrated finding on scores.js line 1. The numeric-sort rule suggests passing a numeric comparator such as (a, b) => a - b.](assets/review-example.svg)
 
-[Configure PR authority](docs/authority.md) before testing reviews. Other people’s PRs
-require an explicit organization review grant.
+## Try it offline
 
-[Enroll each repository](docs/review.md#repository-enrollment) before installing
-or updating any automation workflow. The new templates skip unlisted owner
-and repository ID pairs. Existing workflow copies need an update to enforce
-this gate. Project checks and the manual runner probe run independently.
-
-## Choose how HexyBot works
-
-Use one model for routine changes. Ask `@hexybot review council` for independent
-opinions, or `@hexybot review team` for a lead to assign questions to specialists
-and return one review. Named teams can also propose a patch for an approved
-issue. [Configure models and routing](docs/orchestration.md#named-teams-and-task-routing)
-before using these optional commands.
-
-[Adaptive routing](docs/router.md) lets a planner choose a single reviewer,
-council or team for local and GitHub-hosted PR reviews. It is opt-in.
-Compare Jev, Flash and Luna locally on synthetic triage tasks.
-
-## Try a local review
-
-With Node 24, Git and Bun, build once. [pnpm and npm work too](docs/review.md#build-once).
+Build from source with Git, Node.js 24 and npm. [Bun and pnpm](docs/review.md#build-once) work too. Once built, the example needs no network, account or API key.
 
 ```sh
 git clone https://github.com/hexybot/hexybot.git
 cd hexybot
-bun install --frozen-lockfile --ignore-scripts
-bun run build
+npm ci --ignore-scripts
+npm run build
 export HEXYBOT="$PWD/dist/cli.js"
 ```
 
-From any trusted Git repository with a staged change, preview it offline. The last two commands sign in with Codex via Pi and send the selected patch for review.
+Run this in the same shell on macOS or Linux. It stages a single line in a temporary Git repository and returns to your original directory when it finishes.
+
+```sh
+(
+  set -e
+  demo=$(mktemp -d)
+  trap 'rm -rf "$demo"' EXIT
+  cd "$demo"
+  git init -q
+  printf '%s\n' 'const scores = [2, 10].sort()' > scores.js
+  git add scores.js
+  node "$HEXYBOT" review --staged --dry-run
+  node "$HEXYBOT" analyze --staged
+)
+```
+
+The preview shows the patch. The JSON report includes `numeric-sort` at `scores.js:1`. Try changing `.sort()` to `.sort((a, b) => a - b)` in the example and run it again. Expect `"findings": []`. The [offline rules](docs/quality.md) cover a small set of JavaScript and TypeScript mistakes.
+
+## Review your own change
+
+In a trusted repository, stage your edits with Git and preview the selection. Unstaged edits stay out of the review.
 
 ```sh
 node "$HEXYBOT" review --staged --dry-run
-node "$HEXYBOT" login codex
-node "$HEXYBOT" review --staged --provider codex
 ```
 
-Prefer an API key? [Command Code and OpenAI](docs/review.md#command-code-or-openai-api) work locally and in the Action.
+Read the surrounding lines, deletions and skipped files too. Secret filters can miss sensitive text. If the patch is safe to share, choose **one** live route. These calls can use your subscription or API budget.
+
+| Provider                                                  | Set up once                   | Request a review                                          |
+| --------------------------------------------------------- | ----------------------------- | --------------------------------------------------------- |
+| [Codex](docs/codex.md)                                    | `node "$HEXYBOT" login codex` | `node "$HEXYBOT" review --staged --provider codex`        |
+| [Command Code](docs/review.md#command-code-or-openai-api) | Set `CMD_API_KEY`             | `node "$HEXYBOT" review --staged --provider command-code` |
+| [OpenAI](docs/review.md#command-code-or-openai-api)       | Set `OPENAI_API_KEY`          | `node "$HEXYBOT" review --staged --provider openai`       |
+
+[More Pi models](docs/orchestration.md#additional-pi-models) · [External ACP agents](docs/acp.md) · [Troubleshooting](docs/review.md#troubleshooting)
 
 ## Request a GitHub review
 
-Copy [the pinned workflow](examples/review.yml) into your repository or run `node "$HEXYBOT" init --github` from its root. [Enroll the repository](docs/review.md#repository-enrollment), add the `HEXYBOT_MODEL_KEY` secret, review the workflow and merge it to your default branch. By default it uses Command Code. [Switch providers or customize the model](docs/review.md#install-in-a-github-repository).
+After [setup](docs/review.md#install-in-a-github-repository), a maintainer with write access can post `/hexybot review` on an eligible PR. The Action reads the diff through GitHub's API without checking out the PR. It validates the findings against the current revision before posting one advisory comment.
 
-On a same-repository PR targeting the default branch, a maintainer with write access can post `/hexybot review`. HexyBot checks the request, sends only selected changes to the model and posts an advisory comment. The publishing job checks every reported line against GitHub's current diff. The Action never checks out the PR.
+![Three separate jobs prepare the diff, ask the model for findings, then recheck permissions and publish. Only the middle job receives the model key.](assets/review-flow.svg)
 
 > [!IMPORTANT]
-> The review Action and the optional App have separate permissions. The App is experimental and disabled by default. GitHub publication and Docker verification have been exercised with synthetic fixtures. Run a private pilot before broader deployment.
+> The GitHub workflows are in preview. Confirm the [pinned revision](docs/review.md#check-the-workflow-version) is published before installation. [Enroll the repository](docs/review.md#repository-enrollment) and [grant review access](docs/authority.md) for human-authored PRs. Start with a [disposable pilot](docs/readiness.md).
 
-## From an issue to a draft
+One model handles a standard review. With a [council](docs/orchestration.md#council-review) configured, request independent opinions with `@hexybot review council`. With a [team](docs/orchestration.md#named-teams-and-task-routing), use `@hexybot review team` for one review that combines specialist feedback.
 
-**GitHub Actions only.** Install [issue intake](examples/issue-intake.yml) and configure [verified drafts](docs/drafts.md#public-issue-intake). Anyone can file a feature request. HexyBot tidies the title, labels the issue and asks for missing details. An authorized owner can comment `@hexybot approve` to start a draft. A known regression with a matching source fingerprint can use a preapproved repair. Docker runs the configured checks before and after the edit. Inspect [a live draft](https://github.com/hexybot/hexybot/pull/4).
+## Go from an issue to a draft
 
-**Optional gateway.** [Set up the GitHub App](docs/gateway.md) on your own server. Start with triage, then allow edits to a few specific files. No Actions runner stays busy while the bot waits for a decision.
+The [verified draft workflow](docs/drafts.md) has its own permissions. An owner reviews the goal, editable paths and check command. By default, the same checks must pass on the original code and the proposed change in isolated Docker runs. HexyBot then opens a draft for human review. [See a pilot draft](https://github.com/hexybot/hexybot/pull/4).
 
-> **Contributor** · Clearing search brings the old results back.
->
-> **HexyBot** · Does this happen when you clear the field while a request is still running?
->
-> **Owner** · `@hexybot answer REF Yes, the slow response repopulates the list.`
->
-> **HexyBot** · Ignore stale responses after clearing search. Add a regression case for a response arriving after the field is empty.
->
-> **Owner** · `@hexybot approve REF`
+- **GitHub Actions** supports [manual dispatch](docs/drafts.md#run-a-draft-entirely-on-github-actions) and [issue intake](docs/drafts.md#public-issue-intake). No always-on server is required.
+- **The experimental gateway** runs on your own host. It keeps [issue conversations and owner decisions](docs/drafts.md#clarify-a-bug-report) in a local queue and can [resume interrupted work](docs/orchestration.md#resume-a-draft-or-start-over).
 
-Copy the signed reference from the latest reply in place of `REF`. Owners can also reject a proposal. In automatic mode a trusted reporter and a configured label can authorize narrow changes. [Checks must pass on both trees](docs/drafts.md) before HexyBot opens a draft PR. Humans retain merge control.
+See [team setups](docs/scenarios.md) for examples and the [documentation index](docs/README.md) for integrations, maintenance and operations.
 
-```mermaid
-flowchart LR
-    A["Issue opened"] --> B["Check evidence"]
-    B -->|Missing detail| Q["Ask for clarification"]
-    B -->|Within standing rules| D["Patch and test"]
-    B -->|Owner needed| C{"Decision"}
-    C -->|Approve| D
-    C -->|Reject| S["Stop"]
-    D -->|Checks pass| P["Draft PR"]
-    classDef action fill:#a0fac4,color:#060d24,stroke:#060d24
-    classDef choice fill:#ffcc19,color:#060d24,stroke:#060d24
-    class D,P action
-    class C choice
-```
+## Contribute
 
-## Choose a workflow
+A [test case for a missed bug or a false alarm](CONTRIBUTING.md#reproduce-an-offline-finding) makes a useful first contribution. Use synthetic data. From the HexyBot checkout, run `npm run check` to test the source, documentation and built packages without a provider key.
 
-- **Catch a regression locally.** Run `node "$HEXYBOT" analyze --staged` for [offline checks and SARIF import](docs/quality.md). Try a [pinned ACP agent](docs/acp.md) for an additional review.
-- **Keep a diverged fork current.** [Inspect upstream commits](docs/maintenance.md), pin a small upstream change, then ask `@hexybot upstream-port` to adapt it to the files you own.
-- **Investigate a failed build.** Use `@hexybot ci` or `@hexybot dependencies` on an issue with reproduction steps. Review the evidence before approving a draft.
-- **Bring your existing tools.** [Read a Linear, Trello or It’s a Plan ticket and run scoped MCP diagnostics](docs/connectors.md). [Send task status](docs/gateway.md#operate-and-recover) to Slack, Mattermost or an HTTPS webhook.
-
-[GitHub assistant scenarios, defaults and organization settings](docs/github-assistant.md)
-
-## Your repository, your setup
-
-- **Choose your engine.** The current reviewer supports Codex login, Command Code and OpenAI. Local reviews also support operator-pinned ACP agents. [Runtime and compatibility](docs/runtime.md)
-- **Decide what needs a human.** The review Action is advisory. The optional App supports owner approval and tested drafts for selected tasks. Keep credentials, budgets, rules and data inside each installation. [Configuration guide](docs/configuration.md)
-- **Spend minutes on useful work.** Skip duplicate events, stop runners while waiting for answers and test only the relevant scope first. Start with GitHub-hosted runners, [connect a VPS or spare server](docs/vps.md) for trusted jobs, or [compare managed runners](docs/runners.md).
-
-## Try the development tools
-
-With Node.js 24 and Git installed, run the following from a checkout.
-
-```sh
-npm ci --ignore-scripts
-npm run check
-npm run minutes -- 8 41 6
-```
-
-The last command estimates three rounded runner minutes for three short billable jobs. No model key, cloud account or bot installation is needed.
-
-## Help shape the first release
-
-The [roadmap](ROADMAP.md) tracks the review preview, live verification and future automation. The [implementation plan](docs/implementation-plan.md) breaks that goal into testable changes.
-
-[Describe a workflow](https://github.com/hexybot/hexybot/issues/new?template=feature.yml) · [Report a bug](https://github.com/hexybot/hexybot/issues/new?template=bug.yml) · [Report a security issue privately](SECURITY.md) · [Brand assets](assets/README.md)
+[Contribution guide](CONTRIBUTING.md) · [Report a bug](https://github.com/hexybot/hexybot/issues/new?template=bug.yml) · [Propose a workflow](https://github.com/hexybot/hexybot/issues/new?template=feature.yml) · [Report a vulnerability privately](SECURITY.md) · [Artwork](assets/README.md)
 
 ## License
 

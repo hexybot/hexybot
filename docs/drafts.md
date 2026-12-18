@@ -1,5 +1,39 @@
 # Verified draft pull requests
 
+[Documentation](README.md) · [GitHub Actions setup](#run-a-draft-entirely-on-github-actions) · [Gateway setup](gateway.md#enable-verified-drafts) · [Limits](#patch-and-verification)
+
+A draft starts with a goal, an allowed set of files and a fixed check. By default HexyBot runs the check on the original code before asking a model for a patch. It verifies the proposed tree separately and checks the approval again before publishing. A draft still needs human review.
+
+![The owner approves the scope. The base check must pass before the model proposes a patch. The candidate must pass the same check before the final authorization check and draft PR.](../assets/draft-flow.svg)
+
+## Choose the approval path
+
+| Where work starts                                          | How to approve                                                              | What to inspect first                                          |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| [Manual dispatch](#run-a-draft-entirely-on-github-actions) | Run once with approval blank, then dispatch with the returned digest        | The exact issue, base revision, paths and configured verifier  |
+| [Public issue intake](#public-issue-intake)                | For one owner, post `@hexybot approve` on the issue                         | The current request, draft policy and any standing repair rule |
+| [Self-hosted gateway](gateway.md#ask-about-an-issue)       | Post `@hexybot approve REF` with the signed reference from the latest reply | The proposed scope, revision and outstanding questions         |
+
+These examples assume one approver and approval mode. See [multiple owners](scenarios.md#issue-and-draft-scenarios) for higher thresholds and [approved exceptions](#owner-approved-exceptions) for a known failing baseline. If someone already owns the task, [check the hold](self-hosting.md#how-to-hand-work-back) before retrying.
+
+### Clarify a bug report
+
+In a [gateway conversation](gateway.md#ask-about-an-issue), a contributor can report a symptom before anyone knows how to reproduce it. Here is a synthetic example with a single owner.
+
+> **Contributor** · When I clear the search box, old results come back.
+>
+> **HexyBot** · Does that happen if you wait for the search to finish before clearing it?
+>
+> **Owner** · `@hexybot answer REF Only if I clear it while the request is still running.`
+>
+> **HexyBot** · I’ll ignore late responses after the search box is cleared and add a test that finishes the request after the field is empty.
+>
+> **Owner** · `@hexybot approve REF`
+
+Replace each `REF` with the signed reference from the latest reply. The first reply asks for evidence. The second proposes a change. Check the new scope and verification command before approving it.
+
+## Worker API
+
 `draft(options)` in `src/drafts/index.ts` returns the GitHub pull request URL and
 the verified Git tree SHA. The caller supplies an approved goal and exact file
 allowlist, the repository, the current default-branch commit SHA, a stable hex
@@ -82,8 +116,9 @@ synthetic engine, GitHub API and verifier. The [public pilot](https://github.com
 
 ## Run a draft entirely on GitHub Actions
 
+[Check the pinned revision](review.md#check-the-workflow-version), [enroll the repository](review.md#repository-enrollment) and [check its size](#check-repository-size-before-enrollment).
 Set up the [ownership labels and optional follow-up workflow](self-hosting.md)
-before enabling GitHub issue drafts.
+before enabling GitHub issue drafts. The workflows in HexyBot's own repository also require `HEXYBOT_GITHUB_ISSUES=true`. Check the conditions in the template you copy.
 
 Copy the [pinned hosted workflow](../examples/hosted-draft.yml) into the target
 repository's `.github/workflows/`. It runs on a GitHub-hosted Linux runner,
@@ -111,8 +146,9 @@ objects. Use a small pilot repository that fits the tree limits above.
 A successful run creates a draft PR. The workflow serializes runs for the
 same issue. The deterministic draft branch allows a retry to recover work after
 branch creation. A failure before branch creation can require another model
-call. Hosted drafts currently require an explicit dispatch by an allowed
-maintainer. A single model makes one generation call by default. A configured team can make additional calls. The gateway provides the shared
+call. The manual workflow requires an explicit dispatch by an allowed
+maintainer. The separate intake workflow accepts an owner comment.
+A single model makes one generation call by default. A configured team can make additional calls. The gateway provides the shared
 daily call ledger and pre-publication checkpoints. Keep redeployment and merge
 automation in your existing workflows.
 
@@ -175,7 +211,7 @@ off for projects requiring human approval of each change.
 
 ## Check repository size before enrollment
 
-Run `node dist/cli.js preflight` in a trusted local checkout. It checks the
+After [building the CLI](review.md#build-once), run `node "$HEXYBOT" preflight` from the root of the repository you want to enroll. It checks the
 committed HEAD tree against the verifier's metadata rules without contacting
 GitHub or a provider. The JSON report contains counts, limits and rejection
 categories. Exit code 1 indicates a blocked tree or a failed inspection.

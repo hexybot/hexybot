@@ -1,5 +1,7 @@
 # Engineering playbooks
 
+This design note includes proposed commands. For supported commands, use the [review guide](review.md), [gateway issue commands](gateway.md#ask-about-an-issue) and [maintenance CLI](maintenance.md). Run `node "$HEXYBOT" --help` after [building the CLI](review.md#build-once) to check your version.
+
 A task definition specifies accepted triggers, required input, allowed tools, data destinations, budget, expected evidence, stop conditions and maximum side effect. An installation can add a versioned playbook with an existing capability set. New executable tools require a reviewed release or administrator-installed profile. Never evaluate shell code embedded in a ticket.
 
 ## Proposed command surface

@@ -1,5 +1,7 @@
 # Connectors, notifications and decisions
 
+This design note covers current and proposed integrations. Check [connector contracts](connectors.md), [automatic work sources](sources.md) and [gateway notifications](gateway.md#route-and-track-feedback) for available operations and their limits.
+
 An installation can start with GitHub alone. For each additional system configure the workspace identity, allowed projects or channels, permitted data classes, credential reference, exact operations, request rate and shutdown control. Keep secrets and destination resolution outside the model.
 
 ## Ticket sources

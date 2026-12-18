@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 224" width="880" height="224" role="img" aria-labelledby="title desc">
+  <title id="title">How the GitHub review workflow separates access</title>
+  <desc id="desc">Prepare reads GitHub and authorizes the request. Reason uses the model key without repository permissions. Publish rechecks the diff and authorization before posting a comment.</desc>
+  <rect width="880" height="224" rx="18" fill="#070f28"/>
+  <g fill="none" stroke="#50688e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M183 57h209m-10-8 10 8-10 8m94-8h209m-10-8 10 8-10 8"/>
+    <g stroke="#99f9c7" stroke-width="2.5">
+      <path d="M128 26h36l18 31-18 31h-36l-18-31z" fill="#0c3239"/>
+      <circle cx="144" cy="54" r="12"/>
+      <path d="M153 63l9 9m-22-18h8m-4-4v8"/>
+      <path d="M716 26h36l18 31-18 31h-36l-18-31z" fill="#0c3239"/>
+      <path d="M717 43h34v24h-19l-9 7v-7h-6z M727 54l5 5 9-9"/>
+    </g>
+    <g stroke="#ffce25" stroke-width="2.5">
+      <path d="M422 26h36l18 31-18 31h-36l-18-31z" fill="#3b2f1e"/>
+      <path d="M432 48l-10 9 10 9m16-18 10 9-10 9m-5-23-6 28"/>
+    </g>
+  </g>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">
+    <g font-size="16" fill="#b6c8e7">
+      <text x="287" y="45">Selected diff</text>
+      <text x="581" y="45">Findings</text>
+    </g>
+    <g font-size="24" font-weight="bold" fill="#fff9ed">
+      <text x="146" y="124">Prepare</text>
+      <text x="440" y="124">Reason</text>
+      <text x="734" y="124">Publish</text>
+    </g>
+    <g font-size="18" fill="#d0daf0">
+      <text x="146" y="154">Authorize the request</text>
+      <text x="440" y="154">Review the patch</text>
+      <text x="734" y="154">Recheck before posting</text>
+    </g>
+    <g font-size="17" font-weight="bold" fill="#99f9c7">
+      <text x="146" y="192">GitHub read</text>
+      <text x="440" y="192" fill="#ffda66">Model key only</text>
+      <text x="734" y="192">GitHub comment</text>
+    </g>
+  </g>
+</svg>

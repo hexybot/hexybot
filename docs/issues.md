@@ -1,6 +1,8 @@
 # Issue triage, maintainer decisions and project trackers
 
-**Goal** — Reduce work for maintainers and make useful contributions easier. HexyBot should investigate a report, challenge a costly or unsupported proposal with evidence, and turn accepted work into a verified draft. Judge the change on its merits. Never infer authorship, intent or competence from writing style.
+This design note describes how HexyBot should investigate a report, challenge a proposal with evidence and turn accepted work into a verified draft. For the commands available in your installation, see [Actions issue intake](drafts.md#public-issue-intake), [gateway conversations](gateway.md#ask-about-an-issue) or [tracker intake](sources.md#coordinate-tracker-drafts). Some decisions and tracker transitions below are proposals.
+
+Judge each change on its merits. Never infer authorship, intent or competence from writing style.
 
 ## A complete GitHub-only installation
 

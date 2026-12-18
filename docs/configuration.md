@@ -1,6 +1,6 @@
 # Installation, settings and autonomy
 
-Use the [review guide](review.md) for the current CLI options, Action secrets and variables. This document describes proposed settings for later releases. The preview does not read these JSON profiles.
+This is a proposal for a shared settings format. The current CLI does not read these JSON profiles. For working settings, see [review variables and secrets](review.md#install-in-a-github-repository), [organization policy](authority.md), [model profiles](orchestration.md) or the [gateway installation file](gateway.md#connect-a-repository).
 
 ## Installation paths
 

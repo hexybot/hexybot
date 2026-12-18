@@ -1,22 +1,8 @@
 # Review code with HexyBot
 
-The preview runs from source or as a pinned GitHub Action. Both paths select bounded text changes, ask for concrete regressions and reject findings that cite anything outside the added lines. They cannot approve a PR, edit files, invoke tools or run project tests.
+[Documentation](README.md) · [Local setup](#build-once) · [GitHub setup](#install-in-a-github-repository) · [Troubleshooting](#troubleshooting)
 
-## Optional caller context
-
-[Connect a portable Gortex map](quality.md#automatic-caller-selection) to include
-up to eight caller hints in a review. Preview the selected metadata locally
-with `review --staged --dry-run --graph /trusted/review.json --json`. All
-selected reviewers may receive this metadata. Leave the setting unset for
-diff-only review.
-
-## Inline GitHub reviews
-
-The default is one PR conversation comment. With an installed GitHub App that has pull request write access, set the repository variable `HEXYBOT_INLINE_BOT_ID` to the numeric user ID of your App bot. For example, run `gh api 'users/hexybot%5Bbot%5D' --jq .id` for the HexyBot App. Substitute your own App slug for a private installation. The App ID and installation ID are different numbers.
-
-Solo, council and team reviews use one advisory GitHub review with up to three threads on added lines. High and medium severity locations take priority. Low severity suggestions stay in the summary, even on a shared line. Findings on the same line share a thread. Remaining findings stay in the review body. Empty reviews use the ordinary conversation comment. Remove the variable to switch back.
-
-The publisher verifies the head again before submitting. After an uncertain response it looks for the same bot user, commit and command marker. A failed confirmation stops the job. Check the actual review and configured bot identity before requesting another review.
+Start with an offline preview to see which files, hunks and added lines HexyBot selects. A live review asks a model for regressions in that selection. HexyBot rejects findings outside the added lines. A review leaves your code unchanged and never approves a PR. [Verified drafts](drafts.md) have a separate workflow and permissions.
 
 ## Build once
 
@@ -42,11 +28,15 @@ node "$HEXYBOT" review --staged --dry-run
 node "$HEXYBOT" review --staged --dry-run --json
 ```
 
-The JSON preview includes source code. Keep it out of public logs. An empty index is a successful preview. A live review with no eligible changes exits before calling a provider. Staged changes may differ between preview and submission, so rerun the preview if you edit the index.
+Both previews include source code. Keep them out of public logs. In the JSON output, inspect `snapshot.files` for hunks and allowed line numbers and `snapshot.skipped` for exclusions. To check a few common JavaScript and TypeScript mistakes locally, run [`node "$HEXYBOT" analyze --staged`](quality.md).
+
+`doctor` reports the Node version, local Codex login file presence and whether the Command Code and OpenAI key variables are set. It makes no provider calls and cannot confirm access. Use `node "$HEXYBOT" --help` to see the commands in this build.
+
+An empty index is a successful preview. A live review with no eligible changes exits before calling a provider. Staged changes may differ between preview and submission, so rerun the preview if you edit the index.
 
 ## Pick a provider
 
-Live reviews send selected source to a third party and can consume your subscription or API budget. Use a trusted local checkout and a provider approved for that code. [Browse additional Pi API-key providers and model profiles](orchestration.md#additional-pi-models). Credentials and access are yours. HexyBot never switches providers on failure.
+Live reviews send selected source to a third party and can consume your subscription or API budget. Use a trusted local checkout and a provider approved for that code. [Browse additional Pi API-key providers and model profiles](orchestration.md#additional-pi-models). The single-provider CLI commands below stop on failure. The gateway has separate [fallback settings](providers.md#rate-limits-and-backup-models).
 
 ### Local Codex login
 
@@ -75,7 +65,7 @@ Use a persistent, single-owner macOS or Linux host. Only enrollment needs a term
 
 3. Serialize reviews per account. Pi can refresh an expired access token and HexyBot saves the updated credential. If authorization is revoked or refresh fails, stop the job and repeat enrollment. `doctor` checks file presence only. Live refresh verification remains open.
 
-Keep the home directory outside checkouts and inaccessible to untrusted jobs. The unnamed login covers local staged reviews only. [Named encrypted logins](providers.md#enroll-codex-on-a-private-gateway) support ordered fallback and separate gateway enrollment. HexyBot rejects it when `CI` or `GITHUB_ACTIONS` is set, including on self-hosted Actions runners. For hosted automation use an installation-specific [OpenAI API key](#command-code-or-openai-api) following [OpenAI’s automation guidance](https://developers.openai.com/codex/auth/).
+Keep the home directory outside checkouts and inaccessible to untrusted jobs. The unnamed login covers local staged reviews only. HexyBot rejects that login when `CI` or `GITHUB_ACTIONS` is set, including on self-hosted Actions runners. [Named encrypted logins](providers.md#enroll-codex-on-a-private-gateway) support ordered fallback and separate gateway enrollment. For hosted automation use an installation-specific [OpenAI API key](#command-code-or-openai-api) following [OpenAI’s automation guidance](https://developers.openai.com/codex/auth/).
 
 ### Command Code or OpenAI API
 
@@ -93,87 +83,145 @@ node "$HEXYBOT" review --staged --provider openai --model gpt-5-mini --json
 
 Each Command Code review uses a new session ID. The CLI makes a single model request with a 90-second deadline, requesting up to 4,096 output tokens. Actual limits and costs depend on your provider. Set spending limits there. There is no shared daily budget ledger in this preview.
 
+## Optional caller context
+
+[Connect a portable Gortex map](quality.md#automatic-caller-selection) to include
+up to eight caller hints in a review. Preview the selected metadata locally
+with `review --staged --dry-run --graph /trusted/review.json --json`. All
+selected reviewers may receive this metadata. Leave the setting unset for
+diff-only review.
+
 ## Install in a GitHub repository
 
-1. In a target repository you administer, copy [review.yml](../examples/review.yml) to `.github/workflows/hexybot.yml`. Alternatively, from the target repository root, run `node "$HEXYBOT" init --github --dry-run` and then `node "$HEXYBOT" init --github`. The installer only writes the workflow, refuses existing files and does not push.
-2. Read the workflow and review its pinned [Action](../action.yml). Use the same full commit SHA in all three jobs. The target repository needs no checkout step, local Node installation or package manager.
-3. In **Settings → Secrets and variables → Actions**, [enroll this repository](#repository-enrollment) and configure the protected environments below. In `hexybot-reason`, add the environment secret `HEXYBOT_MODEL_KEY` for Command Code. For OpenAI, use an OpenAI key instead and set the **variable** `HEXYBOT_PROVIDER` to `openai`. Set `HEXYBOT_MODEL` to override the default. Keep personal Codex logins off hosted runners. Choose repositories where people who can edit workflows are trusted with this secret.
-4. Merge the reviewed workflow onto the default branch. On an open, same-repository PR targeting that branch, post a new standalone comment containing exactly `/hexybot review` or `@hexybot review`. Use the conversation tab. To choose another provider or model, [configure named profiles](orchestration.md#choose-the-model-by-task). The requester needs write or admin access.
-5. Look for the **HexyBot review** run and an advisory comment from `github-actions[bot]`. Findings include the path, added line, severity, evidence and suggestion. Some models may return invalid JSON. A failed request never becomes a positive review.
+Use the [review template](../examples/review.yml) in a disposable repository you administer. For the first test, request a single review on a synthetic PR. Leave automatic reviews, App credentials, issue triage and draft workflows disabled.
 
-The workflow ignores unrelated comments. It rejects forks, edited commands, bots, unauthorized users and reruns. To request a fresh review, post a new command. New commands may incur another charge. If the base, head or authorization changes during review, publication stops. Inspect the run before retrying. To disable it, disable the workflow in Actions, cancel outstanding runs and remove the secret.
+1. [Check the workflow version](#check-the-workflow-version). From the target repository root, inspect `node "$HEXYBOT" init --github --dry-run`, then run `node "$HEXYBOT" init --github`. Alternatively, copy the template to `.github/workflows/hexybot.yml`. The installer refuses to overwrite an existing file and never pushes it.
+2. [Enroll the repository](#repository-enrollment) in **Settings → Secrets and variables → Actions → Variables**. Use numeric IDs. Enrollment decides which repositories may run the jobs.
+3. [Choose which PRs can be reviewed](authority.md#who-may-do-what). For a human-authored PR, grant `review: true` in the organization's protected policy. Without an organization token, only the configured bot's own managed draft branches are eligible. A maintainer's write access alone is insufficient.
+4. [Protect the environments and add secrets](#protect-review-credentials). For Command Code, put a budget-limited key in `HEXYBOT_MODEL_KEY` in `hexybot-reason`. For OpenAI, put an OpenAI key there and set the repository variable `HEXYBOT_PROVIDER` to `openai`. Use `HEXYBOT_MODEL` for an optional model override. Keep personal Codex logins off hosted runners.
+5. Review the permissions and merge the workflow to the protected default branch. Open a PR from the same repository targeting that branch. A human with write or admin access should post a **new conversation comment** containing exactly `/hexybot review` or `@hexybot review`.
+6. In Actions, open **HexyBot review**. Expect `prepare`, `reason` and `publish` to succeed, then one advisory comment by `github-actions[bot]`. Check its revision, selected files and findings. Finish the [private pilot checks](readiness.md) before expanding access.
+
+Forks, edited commands, bot requests and reruns are ineligible. A changed base, head or authorization stops publication. Check for an existing comment before posting a fresh command, which can incur another charge. To stop reviews, disable the workflow, cancel pending and running jobs, and remove its credentials.
+
+### Check the workflow version
+
+Development branches can reference commits that only exist locally. In the template you plan to install, find the full SHA after `hexybot/hexybot@` or the checkout `ref` for `repository: hexybot/hexybot`. With an authenticated GitHub CLI, replace `FULL_SHA` with that value.
+
+```sh
+gh api repos/hexybot/hexybot/commits/FULL_SHA --jq .sha
+```
+
+Confirm GitHub returns the same SHA and inspect the [Action entry point](../action.yml) and bundled code at that revision. If the commit is unavailable, wait for a published revision containing the required controls. Keep all HexyBot steps in the review template, including optional Pi checkouts and issue triage, on the same reviewed commit. Keep third-party Actions on their own pins.
+
+### Repository enrollment
+
+The automation templates check the Actions variable `HEXYBOT_REPOSITORIES`. For one pilot, replace `OWNER/REPO` and copy the entire JSON array this command prints.
+
+```sh
+gh api repos/OWNER/REPO --jq '["\(.owner.id)/\(.id)"]'
+```
+
+For owner ID `12` and repository ID `42`, the result is `["12/42"]`. A second repository might give `["12/42","12/57"]` after combining both pairs. Use the same IDs in the [organization policy](authority.md). A missing variable skips the jobs. Malformed JSON can fail the workflow. A transfer requires enrollment under the new owner.
+
+Older workflow copies may lack this check. Set the variable before upgrading and confirm an unenrolled repository makes no model call or comment. Remove a pair to stop future runs and cancel pending runs separately. Project checks and the manual runner probe run independently. The [gateway](gateway.md) uses separate installation policy.
+
+### Protect review credentials
+
+In **Settings → Environments**, restrict each environment to the protected default branch. Exclude tags. The names in YAML alone do not enforce branch restrictions. Limit who can change workflows, environments and policy. Remove duplicate repository or organization secrets after migrating them.
+
+| Environment       | Environment secrets                                                                          | Purpose                                                            |
+| ----------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `hexybot-prepare` | `HEXYBOT_ORG_READ_TOKEN` for organization policy                                             | Read policy and check the request                                  |
+| `hexybot-reason`  | `HEXYBOT_MODEL_KEY` and any [named keys](orchestration.md#choose-the-model-by-task)          | Call selected providers                                            |
+| `hexybot-publish` | Same `HEXYBOT_ORG_READ_TOKEN` for organization policy and optional `HEXYBOT_APP_PRIVATE_KEY` | Recheck access and publish                                         |
+| `hexybot-triage`  | Separate `HEXYBOT_MODEL_KEY` and optional App private key                                    | Only for [issue triage](github-assistant.md#installation-settings) |
+
+Give the policy token read-only access to the contents of the organization's `.github` repository. For a pilot on human-authored PRs, both `prepare` and `publish` need that token. Check the [review grant](authority.md) and provider approval for the selected code before you post a command. Leave triage off if a single job should never have both a model key and comment access.
 
 ### Why three jobs?
 
-- **Prepare** uses read permissions to verify the request and fetch the PR files via GitHub's API. It never checks out the contributor's code.
-- **Reason** has the model key and no GitHub repository permissions. It returns structured findings. The model receives the selected patches, paths and line numbers.
-- **Publish** has issue-comment write access and no model key. It fetches the diff again, verifies the run and snapshot, checks every finding, rechecks authorization and looks for a matching bot comment before posting.
+![Prepare reads GitHub, Reason gets the model key and Publish posts the checked result.](../assets/review-flow.svg)
+
+`prepare` checks the request and fetches the PR files via GitHub's API. The workflow never checks out the contributor's code. `reason` receives the selected patches, paths and line numbers and has no GitHub repository permissions. `publish` fetches the diff again, checks every finding, rechecks authorization and looks for an existing bot comment. It has no model key.
 
 Treat workflow outputs and logs as readable by anyone with Actions access. Base64 encoding is transport only. Review within a single repository whose GitHub audience is allowed to see the diff. Each job can incur a rounded runner-minute charge. See [runner choices](runners.md).
+
+### Publish as a GitHub App
+
+The review workflow runs on GitHub-hosted runners. Keep the App webhook disabled for this setup. Install an App you administer on the target repository with Pull requests write permission. Set the Actions variables `HEXYBOT_APP_ID` and `HEXYBOT_INSTALLATION_ID`, and the environment secret `HEXYBOT_APP_PRIVATE_KEY` in `hexybot-publish`. Only the publish step needs the key for PR reviews. It mints a token for issue comments on the current repository after rechecking the review, then revokes the token. Keep the workflow and default branch under trusted maintainer control.
+
+In HexyBot’s repository, run **HexyBot App credentials** from the default branch to check token issuance and revocation. This check makes no model calls and posts no comments. Leave automatic reviews off for the first trial.
+
+## Inline GitHub reviews
+
+The default is one PR conversation comment. With an installed GitHub App that has pull request write access, set the repository variable `HEXYBOT_INLINE_BOT_ID` to the numeric user ID of your App bot. For example, run `gh api 'users/hexybot%5Bbot%5D' --jq .id` for the HexyBot App. Substitute your own App slug for a private installation. The App ID and installation ID are different numbers.
+
+Solo, council and team reviews use one advisory GitHub review with up to three threads on added lines. High and medium severity locations take priority. Low severity suggestions stay in the summary, even on a shared line. Findings on the same line share a thread. Remaining findings stay in the review body. Empty reviews use the ordinary conversation comment. Remove the variable to switch back.
+
+The publisher verifies the head again before submitting. After an uncertain response it looks for the same bot user, commit and command marker. A failed confirmation stops the job. Check the actual review and configured bot identity before requesting another review.
+
+## Automatic reviews
+
+Install the updated [review template](../examples/review.yml) after publishing
+its pinned revision. Leave `HEXYBOT_AUTO_REVIEW` unset for comment requests
+only. Set it to `ready` for open, non-draft PRs on creation or on becoming
+ready. Use `all` to include new pushes. An organization can share the variable
+with selected repositories. Existing enrollment and review grants still apply.
+
+The template runs `pull_request_target` from the trusted branch. Never change
+the pinned checkout to the PR head or execute PR code. The sender must be a
+human with current write or admin access. Forks, drafts, non-default targets,
+reruns and stale heads are ineligible. Some events can fail authorization
+before inference. Disable automatic review by removing the variable.
+
+On a push, HexyBot looks for an automatic bot review of the previous head on
+the same base. For a forward comparison with fewer than 300 returned files,
+it reviews the current PR diff for files touched by that push. Other pushes
+get the full eligible diff when the comparison is unavailable due to history
+or size. API errors stop the run. Manual reviews always use the full scope.
+
+Automatic inline reviews attach a fingerprint to each finding. On a push,
+HexyBot checks up to 500 GitHub review threads for matching root comments
+from the configured bot on the current right-side line. GitHub can move
+that line as the PR changes. The title, severity, evidence, suggestion and
+replacement must still match. Open repeats are counted in the summary.
+Resolved repeats appear there in full for human review. HexyBot never
+resolves or reopens threads. Outdated threads, older comments without
+fingerprints and histories over the limit cannot suppress findings.
+A failed thread lookup stops publication.
+
+Inline mode can include an applicable single-line replacement supplied by the
+model. Only the first finding in an inline thread can propose a replacement.
+Review the code before applying it. HexyBot does not execute or test the suggestion.
+
+Automatic reviews also compare normalized title terms, including a small
+local vocabulary of common programming synonyms. A match on the same line
+or in an outdated thread in the same file adds a discussion hint. Similarity
+alone never suppresses a finding or changes a thread.
 
 ## Scope and failure behavior
 
 The reviewer rejects changes over 100 files. It selects at most 48 KiB of serialized file records and accepts up to 10 findings. Binary data, missing or incomplete patches, deletion-only files, common credential paths and text matching secret patterns are excluded. Local extraction also skips symlinks and submodules. These filters can miss secrets or omit safe files. Review the preview before sending sensitive code.
 
-A zero finding count applies only to the reviewed lines. No repository-wide reasoning, automatic merge or build verification is implied. Exit codes are `0` for an advisory result or successful preview, `1` for operational failure and `2` for invalid arguments.
+A zero finding count applies only to the reviewed lines. No repository-wide reasoning, automatic merge or build verification is implied. For local reviews the exit codes are `0` for an advisory result or successful preview, `1` for operational failure and `2` for invalid arguments.
 
 The test suite uses synthetic repositories, mocked providers and simulated GitHub requests. Test with a disposable private PR and an approved low-budget account before broader rollout. Report failures without sharing raw credentials or private diffs.
 
 HexyBot uses its offline Action in its own Checks workflow. The job summary reports the committed JavaScript and TypeScript changes it scanned and any exclusions. Maintainers can request a separate AI review on an eligible PR.
 
-### Publish as a GitHub App
+## Troubleshooting
 
-The review workflow runs on GitHub-hosted runners. Keep the App webhook disabled for this setup. Install an App you administer on the target repository with Pull requests write permission. Set the Actions variables `HEXYBOT_APP_ID` and `HEXYBOT_INSTALLATION_ID`, and the Actions secret `HEXYBOT_APP_PRIVATE_KEY`. Only the publish step receives the key. It mints a token for issue comments on the current repository after rechecking the review, then revokes the token. Keep the workflow and default branch under trusted maintainer control.
+| Symptom                                        | What to check                                                                                                                                                                                         |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The preview says `No eligible staged changes.` | Run `git diff --cached --stat` in the target repository. Stage the intended file and inspect `snapshot.skipped` with `--dry-run --json`. Deletions alone have no added lines.                         |
+| A local review stops before printing a result  | Run `node "$HEXYBOT" doctor`. Verify the selected provider, model access and key in this shell. For Codex, see [login recovery](codex.md#recover-or-disconnect).                                      |
+| GitHub skips the jobs                          | Check the default branch workflow, [enrollment](#repository-enrollment), `HEXYBOT_REVIEW_MODE` and the exact comment. A reply in an inline thread does not trigger a conversation command.            |
+| `prepare` fails                                | Check the [pinned commit](#check-the-workflow-version), same-repository head, default base, requester permissions and [PR grant](authority.md). For a managed draft, check the bot's numeric user ID. |
+| `reason` fails                                 | Check the provider and selected secret in `hexybot-reason`, available quota and model name. Invalid or ungrounded output stops the review.                                                            |
+| `publish` fails or the response is unclear     | Inspect existing comments and reviews first. Compare the current head, base and policy with the request. Check the publish environment and optional App identity before posting a new command.        |
 
-In HexyBot’s repository, run **HexyBot App credentials** from the default branch to check token issuance and revocation. This check makes no model calls and posts no comments. A real PR review remains an explicit maintainer command.
-
-### Protect review credentials
-
-Before enabling events, create these GitHub environments and restrict
-deployment branches to the default branch only. Do not allow matching tags.
-Environment names in YAML do not configure protection rules. Remove
-duplicates from repository and organization secrets after migration.
-Protect changes to workflows with independent approval.
-
-| Environment     | Credentials                                                             |
-| --------------- | ----------------------------------------------------------------------- |
-| hexybot-prepare | Read-only organization policy token when configured                     |
-| hexybot-reason  | Selected provider keys only                                             |
-| hexybot-publish | Same policy token and optional App private key                          |
-| hexybot-triage  | Separate model key and optional App key only if issue triage is enabled |
-
-See [organization policy](authority.md) for variable names, bot identity
-and grants. Keep triage disabled if combined access is inappropriate.
-Other workflow templates need their own credential restrictions.
-
-### Repository enrollment
-
-[Configure PR authority](authority.md) before testing reviews. Other people’s PRs
-require an explicit organization review grant.
-
-The updated automation workflows require the Actions variable
-`HEXYBOT_REPOSITORIES`. Set it to a JSON array of quoted numeric owner and
-repository ID pairs, for example `["12/42","12/57"]`. Use the IDs returned by
-`gh api repos/OWNER/REPO --jq '[.owner.id, .id]'`. Use one pair for a pilot.
-An absent variable skips these jobs. A malformed value can fail the workflow.
-A repository transfer requires enrollment under the new owner.
-
-Before replacing an older workflow, set the variable and confirm its pinned
-commit is available. Old workflow copies have no such gate. Remove a pair to
-stop future runs and cancel pending runs separately. Actions variables are
-snapshots and administrators can edit workflows. Restrict organization secrets
-to selected repositories, protect workflow changes and choose **Only select
-repositories** for any App installation. Restrict who can change these settings.
-
-For a first private pilot use only review.yml and a repository-specific key.
-Leave issue triage off and omit draft, maintenance and deployment workflows.
-Enrollment is an outer gate. Each capability still requires its own policy.
-Project checks and the manual runner probe are independent of enrollment.
-The self-hosted gateway enforces its own installation and repository policy. Confirm
-provider approval for private diffs before enabling reviews. Test a second
-unenrolled repository with synthetic data. Verify zero inference and publication
-there. [Optional feedback guidance](quality.md#repository-learning) is scoped
-to the same numeric identities.
+Share only a synthetic reproduction, the failing stage and sanitized error text in a [bug report](https://github.com/hexybot/hexybot/issues/new?template=bug.yml). Use [private disclosure](../SECURITY.md) for security issues.
 
 ## Runtime compatibility
 
@@ -221,9 +269,9 @@ synthetic engine and simulates revocation at publication. Only exact
 unchanged comments recorded by that invocation are allowed during cleanup.
 Interrupted runs with comments require manual reconciliation.
 
-### Evaluate reminders
+## Evaluate reminders
 
-Run `hexybot evaluate-learning OWNER_ID REPO_ID TRIAL.json` with a private
+Run `node "$HEXYBOT" evaluate-learning OWNER_ID REPO_ID TRIAL.json` with a private
 object containing `training` (the normal learning input) and `holdout`.
 Use separate PRs reviewed twice with a fixed model and revision. Each
 holdout row has ownerId, repoId, pr, baseline and guided. Both runs
@@ -231,42 +279,3 @@ contain integer counts for findings, accepted, falsePositives, duplicates
 and costMicros in the same currency. Record adjudicated outcomes. The
 command checks overlap and scope and reports paired totals. It does
 not invoke a provider or establish that the reviewers were blinded.
-
-## Automatic reviews
-
-Install the updated [review template](../examples/review.yml) after publishing
-its pinned revision. Leave `HEXYBOT_AUTO_REVIEW` unset for comment requests
-only. Set it to `ready` for open, non-draft PRs on creation or on becoming
-ready. Use `all` to include new pushes. An organization can share the variable
-with selected repositories. Existing enrollment and review grants still apply.
-
-The template runs `pull_request_target` from the trusted branch. Never change
-the pinned checkout to the PR head or execute PR code. The sender must be a
-human with current write or admin access. Forks, drafts, non-default targets,
-reruns and stale heads are ineligible. Some events can fail authorization
-before inference. Disable automatic review by removing the variable.
-
-On a push, HexyBot looks for an automatic bot review of the previous head on
-the same base. For a forward comparison with fewer than 300 returned files,
-it reviews the current PR diff for files touched by that push. Other pushes
-get the full eligible diff when the comparison is unavailable due to history
-or size. API errors stop the run. Manual reviews always use the full scope.
-
-Automatic inline reviews attach a fingerprint to each finding. On a push,
-HexyBot checks up to 500 GitHub review threads for matching root comments
-from the configured bot on the current right-side line. GitHub can move
-that line as the PR changes. The title, severity, evidence, suggestion and
-replacement must still match. Open repeats are counted in the summary.
-Resolved repeats appear there in full for human review. HexyBot never
-resolves or reopens threads. Outdated threads, older comments without
-fingerprints and histories over the limit cannot suppress findings.
-A failed thread lookup stops publication.
-
-Inline mode can include an applicable single-line replacement supplied by the
-model. Only the first finding in an inline thread can propose a replacement.
-Review the code before applying it. HexyBot does not execute or test the suggestion.
-
-Automatic reviews also compare normalized title terms, including a small
-local vocabulary of common programming synonyms. A match on the same line
-or in an outdated thread in the same file adds a discussion hint. Similarity
-alone never suppresses a finding or changes a thread.

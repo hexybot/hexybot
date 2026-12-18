@@ -1,11 +1,8 @@
 # Private pilot readiness
 
-Start in a disposable private repository. Select just that repository
-when installing the App and [enroll its numeric owner and repository IDs](review.md#repository-enrollment).
-Install only review initially. Give the model a separate budget-limited
-credential and agree on what private data it may process. Keep PR code
-and untrusted runners away from secrets. Publish the pinned Action
-revision before attempting a remote install.
+Start with [review only](review.md#install-in-a-github-repository) in a disposable private repository. [Check the pinned revision](review.md#check-the-workflow-version), [enroll the repository](review.md#repository-enrollment) and [grant review access](authority.md) for the test PR. Default comment publication uses the workflow token. If you choose App publication, install it only on the pilot repository.
+
+Give the model a separate budget-limited credential and agree on what private data it may process. Keep PR code and untrusted runners away from secrets.
 
 ## Evidence from the isolated pilot
 

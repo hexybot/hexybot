@@ -10,7 +10,7 @@ On metered private repositories, [GitHub rounds each job up separately](https://
 
 ### Available in this repository now
 
-The [Checks workflow](../.github/workflows/checks.yml) uses one read-only job. All PR checks use `ubuntu-latest`. Trusted main pushes and manual runs on main may use an alternate runner. After registering the runner or connecting a provider, set **Settings → Secrets and variables → Actions → Variables → New repository variable**. Name it `HEXYBOT_CI_RUNNER` and use one label.
+The [Checks workflow](../.github/workflows/checks.yml) runs read-only checks on Node 24 and Node 26. All PR checks use `ubuntu-latest`. Trusted main pushes and manual runs on main may use an alternate runner for the Node 24 job. After registering the runner or connecting a provider, set **Settings → Secrets and variables → Actions → Variables → New repository variable**. Name it `HEXYBOT_CI_RUNNER` and use one label.
 
 | Value                               | Result on trusted main                                                 |
 | ----------------------------------- | ---------------------------------------------------------------------- |

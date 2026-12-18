@@ -6,6 +6,16 @@ Read the [roadmap](ROADMAP.md) before starting a large change. Use the [issue fo
 
 Use Node 24, Git, a checkout with symbolic links enabled and [Bun, pnpm or npm](docs/review.md#build-once). The workflow linter is [actionlint](https://github.com/rhysd/actionlint). Start with `bun install --frozen-lockfile --ignore-scripts` or the matching frozen install for your package manager. Run `bun run check`, `pnpm run check` or `npm run check`. These commands build the CLI and standalone Action and exercise the generated output. Commit changes to `dist/action` with their sources. Keep all three lockfiles current when changing dependencies. There are no model keys or accounts to configure for development.
 
+## Reproduce an offline finding
+
+If you're new to the codebase, try the [sorting example](README.md#try-it-offline). Then open [the evaluation cases](scripts/eval.ts) and look for `numeric-sort`. The example has two parts, a line that should trigger the rule and a similar line with a comparator that should pass.
+
+1. Pick a small JavaScript or TypeScript example. Add the buggy line and expected rule to `regressions` or add a false alarm to `clean`. Use synthetic names and values.
+2. Run `npm run test:eval` to reproduce the miss or false alarm. A change to the scanner belongs in [the quality module](src/quality/index.ts). Test both the bug and a nearby valid case.
+3. Run the evaluation again. Expect `detected` to match `seeded`, with zero `unexpected` findings and zero `providerCalls`. Run the full checks before opening a PR.
+
+For a guide change, start with `npm run docs`. Add new guides to the [documentation index](docs/README.md) and try the commands from the directory the instructions specify.
+
 ## Make one change
 
 1. Name the user outcome, exclusions and test that will prove it. Decide which boundary changes, if any, including credentials, network access, repository writes and spending. For small documentation corrections, a PR description is enough.

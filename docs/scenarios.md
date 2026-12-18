@@ -4,6 +4,8 @@ Install one role or combine several. Keep one writer per branch, one system
 responsible for merge and one deployment workflow. Treat a request to implement,
 a review of the resulting PR and permission to ship as separate decisions.
 
+Before copying a workflow, [check its pinned revision](review.md#check-the-workflow-version) and [enroll the repository](review.md#repository-enrollment). Reviewing a human-authored PR also requires a [review grant](authority.md). Start with a [private pilot](readiness.md).
+
 ## Starter configurations
 
 | Team                       | Install                                                                                        | Human decision                                                                                |
