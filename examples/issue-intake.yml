@@ -1,0 +1,77 @@
+name: HexyBot issue intake
+on:
+  issues:
+    types: [opened, edited]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  tidy:
+    if: >-
+      vars.HEXYBOT_INTAKE == 'true' && github.event_name == 'issues' &&
+      github.event.issue.user.type == 'User' && github.event.issue.state == 'open' &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      issues: write
+    concurrency: hexybot-tidy-${{ github.event.issue.number }}
+    outputs:
+      repair: ${{ steps.tidy.outputs.repair }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: hexybot/hexybot
+          ref: 9488254f3865c65969b01903a41f6f44e44a3369
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+      - run: node scripts/intake.ts
+        id: tidy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEXYBOT_REPAIR: ${{ vars.HEXYBOT_REPAIR }}
+          HEXYBOT_AUTO_BUGS: ${{ vars.HEXYBOT_AUTO_BUGS }}
+          HEXYBOT_TIDY_TITLES: ${{ vars.HEXYBOT_TIDY_TITLES }}
+
+  draft:
+    needs: tidy
+    if: >-
+      !cancelled() && vars.HEXYBOT_INTAKE == 'true' && vars.HEXYBOT_DRAFT_POLICY != '' &&
+      github.run_attempt == '1' && !github.event.issue.pull_request &&
+      github.event.issue.state == 'open' &&
+      (needs.tidy.outputs.repair == 'true' ||
+       (github.event_name == 'issue_comment' && github.event.comment.user.type == 'User' &&
+        github.event.comment.body == '@hexybot approve' &&
+        contains(fromJSON(vars.HEXYBOT_DRAFT_POLICY).owners, github.event.comment.user.id)))
+    concurrency: hexybot-draft-${{ github.repository_id }}-${{ github.event_name == 'issues' && 'repair' || github.event.issue.number }}
+    permissions:
+      contents: write
+      issues: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: hexybot/hexybot
+          ref: 9488254f3865c65969b01903a41f6f44e44a3369
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node scripts/hosted-draft.ts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEXYBOT_GIT_WRITE_TOKEN: ${{ github.token }}
+          HEXYBOT_ISSUE: ${{ github.event.issue.number }}
+          HEXYBOT_REPAIR: ${{ vars.HEXYBOT_REPAIR }}
+          HEXYBOT_AUTO_BUGS: ${{ vars.HEXYBOT_AUTO_BUGS }}
+          HEXYBOT_DRAFT_POLICY: ${{ vars.HEXYBOT_DRAFT_POLICY }}
+          HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
+          HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
+          HEXYBOT_DRAFT_MODEL_KEY: ${{ secrets.HEXYBOT_DRAFT_MODEL_KEY }}
