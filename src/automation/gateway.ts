@@ -9,6 +9,7 @@ import { mintAppToken } from "../github/app.ts";
 import { requireValue as ok, positiveId } from "../github/rest.ts";
 import { chat, type Usage } from "../review.ts";
 import { actionsSecrets } from "./actions-secrets.ts";
+import { adminNav, adminStyle } from "./admin-ui.ts";
 import { agentRecovery } from "./agent-session.ts";
 import { agentEntry, codexEntry, codexPanel } from "./codex-panel.ts";
 import { dashboard, githubAdmin, operator } from "./dashboard.ts";
@@ -249,6 +250,27 @@ export function repositoryGateway(
       login && protectedPath ? await login.authorize(req, res, p, publisher) : undefined;
     if (login && protectedPath && !session) return;
     const authorization = session ? githubAdmin : req.headers.authorization;
+    if (admin && session && req.method === "GET" && req.url === `${root}/checks`) {
+      try {
+        ok(current());
+        const report = await session.inspect();
+        ok(current());
+        res
+          .writeHead(200, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Security-Policy":
+              "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+          })
+          .end(
+            `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Review setup · HexyBot</title><style>${adminStyle}</style>${adminNav(false, false, true, root)}${report}<a class="primary" href="${root}/checks">Recheck</a></html>`,
+          );
+      } catch {
+        res
+          .writeHead(503)
+          .end("Could not verify the repository. Check App permissions and sign in again.");
+      }
+      return;
+    }
     if (panel && req.url === `${root}/codex`) return panel.handle(req, res, session);
     if (password && admin && req.method === "POST" && req.url === root) {
       try {

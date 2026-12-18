@@ -12,7 +12,7 @@ See [provider setup](providers.md) for ordered credentials, Codex device login, 
 
 ## Guided setup
 
-From a trusted checkout with [frozen dependencies](review.md#build-once) on macOS or Linux, run `npm run setup`. Optionally append `-- OWNER/REPO` to prefill IDs using your authenticated GitHub CLI. This reads the named repository and current user from github.com. If lookup fails, enter the IDs manually. The setup server listens on loopback. Open the printed URL as `operator` and read the password from the printed file.
+From a trusted checkout with [frozen dependencies](review.md#build-once) on macOS or Linux, run `npm run setup`. Optionally append `-- OWNER/REPO` to prefill IDs and check review setup using your authenticated GitHub CLI. This reads the named repository, current user and Actions configuration from github.com. If lookup fails, enter the IDs manually. The setup server listens on loopback. Open the printed URL as `operator` and read the password from the printed file.
 
 - **On this computer** shows the offline review commands and links to local model sign-in and tests. Local logins persist. Temporary proxy settings and the panel password expire when the server closes.
 - **GitHub Actions** generates enrollment variables, settings links and a review checklist. Use a built CLI and inspect the workflow before installing it. The wizard does not push or activate workflows.
@@ -21,6 +21,20 @@ From a trusted checkout with [frozen dependencies](review.md#build-once) on macO
 The wizard stops after 30 minutes or Ctrl+C. It only asks for non-secret settings. These can appear in local browser history. The server removes its temporary password on normal exit. Downloaded files remain.
 
 On a running gateway, open `/operator` to check queue health, remaining calls, effective routing, time windows, fallbacks, spending and job history. Edit the trusted policy on the host for routing changes. Administrators can manage connections, [provider proxies](providers.md#per-provider-proxies) and optional [GitHub Actions secrets](#save-to-github-actions). Each dashboard is scoped to its repository.
+
+## Find incomplete installations
+
+Run `npm run setup -- --org ORG` or enter an organization in **Check GitHub setup**. Each page scans up to ten GitHub repositories, displaying only those where GitHub confirms admin access. It checks the standard review workflow and enrollment before suggesting the next step. Choose **Check Actions** for a detailed report or **Set up gateway** to prefill a starter policy. An Actions workflow is optional for gateway-only repositories.
+
+On a shared gateway, **Find unconfigured repositories** compares GitHub App access with loaded policy IDs. It lists active repositories you administer within installations where you can access a configured shared dashboard. Repositories assigned to other hosts or excluded from the shared dashboard stay hidden. Discovery never enrolls a repository. The host operator must approve and install the policy.
+
+For a single repository, use **Check GitHub Actions setup** under Configuration with GitHub admin sign-in, or enter `OWNER/REPO` locally. These read-only checks cover the standard human PR review path.
+
+- Check for an active workflow at the standard path or with the standard name, the numeric enrollment pair, repository overrides of organization variables and an explicitly disabled review mode.
+- Inspect the three review environments, default-branch rules and expected credential names. A broader model key does not provide the same isolation as an environment secret.
+- Follow the settings links to fix issues and recheck. The report never displays variable values or reads secret contents. It does not verify custom workflow logic, the pinned revision, model access or the organization policy grant. Complete a [test review](review.md#install-in-a-github-repository) before rollout.
+
+**Unverified** means a check could not confirm its result. GitHub App access to Actions, variables, environments and secret metadata can be limited. Lists check up to 100 entries and incomplete results cannot establish absence. Use an authorized local GitHub CLI session if you prefer to keep App permissions narrow.
 
 ## Connect a repository
 

@@ -207,7 +207,7 @@ export function dashboard(
  <div class="box"><h3>Model routing</h3><p>From installation ${q.p.installation} · repository ${q.p.repoId}. Edit the host policy and restart to change routes.</p>
  <div class="scroll"><table><thead><tr><th>Task</th><th>Profile</th><th>Provider</th><th>Model</th><th>Hours</th><th>Fallbacks</th></tr></thead><tbody>${routes.join("")}</tbody></table></div>
  ${settings.admin && settings.codex ? `<p><a class="primary" href="${root}/codex">Manage model connections</a> <a href="${root}/codex#proxies">Provider proxies</a></p>` : ""}
- ${settings.admin ? `<details><summary>GitHub Actions setup</summary><p>GitHub Actions runs separately from this gateway. Use <a href="https://github.com/${q.p.repo}/settings/environments">protected environments</a> for sensitive jobs. Check <a href="https://github.com/${q.p.repo}/settings/secrets/actions">repository secrets</a> before sharing organization credentials. Private repositories on GitHub Free require their own secrets.</p></details>` : ""}
+ ${settings.admin ? `${authorization === githubAdmin ? `<p><a href="${root}/checks">Check GitHub Actions setup →</a></p>` : ""}<details><summary>GitHub Actions setup</summary><p>GitHub Actions runs separately from this gateway. Use <a href="https://github.com/${q.p.repo}/settings/environments">protected environments</a> for sensitive jobs. Check <a href="https://github.com/${q.p.repo}/settings/secrets/actions">repository secrets</a> before sharing organization credentials. Private repositories on GitHub Free require their own secrets.</p></details>` : ""}
  </div></section>
  <h2 id="usage">Last seven days · UTC</h2>
  ${usage.length ? "" : "<p>No model calls reserved in the last seven days.</p>"}

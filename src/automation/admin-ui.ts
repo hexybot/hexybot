@@ -18,16 +18,23 @@ export function adminNav(local: boolean, connections: boolean, models = true, ro
   return `<nav aria-label="Administration"><b>HexyBot</b>${switcher}${overview}${sections}${links}</nav>`;
 }
 
-export function repositoryList(list: { repoId: number; repo: string }[]) {
+export function repositoryList(
+  list: { repoId: number; repo: string; enabled?: boolean }[],
+  missing?: { repoId: number; repo: string; installation: number }[],
+) {
   const cards = list
     .map(
-      ({ repoId, repo }) =>
-        `<a class="choice" href="/operator/r/${repoId}"><b>${repo}</b>Open dashboard →</a>`,
+      ({ repoId, repo, enabled }) =>
+        `<a class="choice" href="/operator/r/${repoId}"><b>${repo}</b>${enabled === false ? '<span class="tag warn">Policy disabled</span> ' : ""}Open dashboard →</a>`,
     )
     .join("");
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
  <title>Repositories · HexyBot</title><style>${adminStyle}</style>
  <nav><b>HexyBot</b><form method="post" action="/operator/logout"><button>Sign out of GitHub session</button></form></nav>
  <h1>Repositories</h1><p>Choose a repository to manage. Only repositories where you have GitHub admin access appear here.</p>
- <main class="cards">${cards || "No accessible repositories found."}</main></html>`;
+ <main class="cards">${cards || "No accessible repositories found."}</main>
+ <h2>Gateway onboarding</h2>
+ <p>Check your App installations for repositories without a gateway policy. Repositories using Actions alone can stay off the gateway.</p>
+ <a class="primary" href="/operator?discover=1">${missing ? "Recheck" : "Find unconfigured repositories"}</a>
+ ${missing ? `<h3>${missing.length} without a gateway policy</h3><p>Only active repositories you administer in installations with a dashboard you can access are included.</p><div class="cards">${missing.map((item) => `<div class="box"><b>${item.repo}</b><p>Repository ID ${item.repoId} · Installation ID ${item.installation}</p>From the trusted checkout, run<pre>npm run setup -- ${item.repo}</pre>Choose App gateway. Ask the host operator to review and install the downloaded policy.</div>`).join("")}</div>` : ""}</html>`;
 }

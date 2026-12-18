@@ -24,6 +24,8 @@ JavaScript's default sort puts `10` before `2`. Here's the finding you can repro
 
 After the [frozen install](docs/review.md#build-once), run `npm run setup` from the checkout on macOS or Linux. To prefill IDs using an authenticated GitHub CLI, run `npm run setup -- OWNER/REPO`. Open the printed loopback URL as `operator` using the password in the temporary file.
 
+Run `npm run setup -- --org ORG` to [find incomplete installations](docs/gateway.md#find-incomplete-installations) across repositories you administer.
+
 Choose a local review, GitHub Actions instructions, or a [gateway starter policy](docs/gateway.md#guided-setup). The local server exits after 30 minutes or Ctrl+C. Generating instructions makes no changes on GitHub.
 
 ## Try it offline

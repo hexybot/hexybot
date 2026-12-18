@@ -141,7 +141,7 @@ export function multiGateway(
       try {
         if (req.method !== "POST" || req.url !== "/github") {
           if (origin && login && req.headers.host === new URL(origin).host) {
-            const match = req.url?.match(/^\/operator\/r\/([1-9]\d*)(?:\/codex)?$/);
+            const match = req.url?.match(/^\/operator\/r\/([1-9]\d*)(?:\/(?:codex|checks))?$/);
             if (match) {
               const selected = shared.get(Number(match[1]));
               if (selected) {
@@ -162,9 +162,11 @@ export function multiGateway(
             const session = await login.authorize(req, res);
             if (!session) return;
             try {
-              const list = await login.visible(
+              const discover = req.url === "/operator?discover=1";
+              const list = await login.inventory(
                 session.id,
                 queues.filter((q) => shared.has(q.p.repoId)).map((q) => q.p),
+                discover ? ids : undefined,
               );
               res
                 .writeHead(200, {
@@ -172,7 +174,7 @@ export function multiGateway(
                   "Content-Security-Policy":
                     "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
                 })
-                .end(repositoryList(list));
+                .end(repositoryList(list.allowed, discover ? list.missing : undefined));
             } catch {
               res
                 .writeHead(503, { "Content-Type": "text/html; charset=utf-8" })

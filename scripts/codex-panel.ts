@@ -1,31 +1,20 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { codexPanel, localSubscriptions } from "../src/automation/codex-panel.ts";
 import { authenticated } from "../src/automation/dashboard.ts";
-import { discoverRepository, setupPage, starterPolicy } from "../src/automation/setup.ts";
+import { inspectSetup, setupPage, starterPolicy } from "../src/automation/setup.ts";
 
 if (process.env.CI || process.env.GITHUB_ACTIONS || !process.getuid)
   throw Error("Local POSIX host required.");
-let found: ReturnType<typeof discoverRepository> | undefined;
-if (process.argv[2]) {
-  try {
-    found = discoverRepository(process.argv[2], (path) =>
-      JSON.parse(
-        execFileSync("gh", ["api", "--hostname", "github.com", path], {
-          encoding: "utf8",
-          timeout: 10000,
-          stdio: ["ignore", "pipe", "ignore"],
-        }),
-      ),
-    );
-  } catch {
-    console.warn("Could not load IDs with GitHub CLI. Enter them manually in setup.");
-  }
-}
+const github = promisify(execFile);
+const selected = process.argv[2] === "--org" ? process.argv[3] : process.argv[2];
+const query = selected ? `?inspect=${encodeURIComponent(selected)}` : "";
+let busy = false;
 const password = randomBytes(24).toString("hex");
 const dir = mkdtempSync(join(tmpdir(), "hexy-panel-"));
 const file = join(dir, "operator.txt");
@@ -36,7 +25,7 @@ const entries = localSubscriptions(() => {
   tests++;
 });
 const panel = codexPanel(password, entries, () => true, true);
-const server = createServer({ requestTimeout: 15000 }, (req, res) => {
+const server = createServer({ requestTimeout: 15000 }, async (req, res) => {
   if (req.url === "/operator/codex") return panel.handle(req, res);
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Referrer-Policy", "no-referrer");
@@ -55,9 +44,38 @@ const server = createServer({ requestTimeout: 15000 }, (req, res) => {
   }
   const url = new URL(req.url, `http://${host}`);
   if (url.pathname === "/operator") {
-    res
-      .writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
-      .end(setupPage(url.searchParams, found));
+    if (url.searchParams.has("inspect")) {
+      if (
+        busy ||
+        (req.headers["sec-fetch-site"] &&
+          !["same-origin", "none"].includes(req.headers["sec-fetch-site"]))
+      ) {
+        res.writeHead(busy ? 429 : 403).end("Open setup and try again.");
+        return;
+      }
+      busy = true;
+      const controller = new AbortController();
+      res.on("close", () => controller.abort());
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(45000)]);
+      try {
+        const html = await inspectSetup(url.searchParams, async (path) => {
+          signal.throwIfAborted();
+          const { stdout } = await github("gh", ["api", "--hostname", "github.com", path], {
+            encoding: "utf8",
+            timeout: 10000,
+            signal,
+            env: { ...process.env, GH_PROMPT_DISABLED: "1" },
+          });
+          return JSON.parse(stdout);
+        });
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(html);
+      } finally {
+        busy = false;
+      }
+    } else
+      res
+        .writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
+        .end(setupPage(url.searchParams));
     return;
   }
   if (url.pathname === "/operator/policy.json") {
@@ -81,7 +99,7 @@ server.listen(0, "127.0.0.1", () => {
   if (!address || typeof address === "string") throw Error("Local listener unavailable.");
   writeFileSync(file, `${password}\n`, { mode: 0o600, flag: "wx" });
   console.log(
-    `http://127.0.0.1:${address.port}/operator\nUser operator · Password file ${file}\nCloses in 30 minutes. Up to three live tests.`,
+    `http://127.0.0.1:${address.port}/operator${query}\nUser operator · Password file ${file}\nCloses in 30 minutes. Up to three live tests.`,
   );
 });
 function stop() {

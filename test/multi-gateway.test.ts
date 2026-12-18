@@ -163,12 +163,15 @@ test("shared dashboard scopes links and forms to a repository and filters non-ad
       return Response.json({ access_token: "synthetic", token_type: "bearer" });
     if (url.pathname === "/user/installations")
       return Response.json({ installations: [{ id: 8 }] });
+    if (url.pathname === "/repos/org/r1")
+      return Response.json({ id: 1, full_name: "org/r1", owner: { id: 7 } });
+    if (url.pathname.startsWith("/repos/org/r1/")) return new Response(null, { status: 403 });
     assert.equal(url.pathname, "/user/installations/8/repositories");
     return Response.json({
-      repositories: [1, 2, 3].map((id) => ({
+      repositories: [1, 2, 3, 4].map((id) => ({
         id,
         full_name: `org/r${id}`,
-        permissions: { admin: access && id < 3 },
+        permissions: { admin: access && id !== 3 },
       })),
     });
   });
@@ -216,6 +219,15 @@ test("shared dashboard scopes links and forms to a repository and filters non-ad
   assert.match(index.html, /org\/r1/);
   assert.match(index.html, /org\/r2/);
   assert.doesNotMatch(index.html, /org\/r3/);
+  assert.doesNotMatch(index.html, /org\/r4/);
+  const discovery = await visit("/operator?discover=1");
+  assert.match(discovery.html, /org\/r4/);
+  assert.doesNotMatch(discovery.html, /org\/r3/);
+  assert.equal((await visit("/operator/r/4")).status, 404);
+  const report = await visit("/operator/r/1/checks");
+  assert.match(report.html, /Actions checks · org\/r1/);
+  assert.match(report.html, /Unverified/);
+  assert.doesNotMatch(report.html, /synthetic/);
   const one = "/operator/r/1",
     two = "/operator/r/2";
   const first = await visit(one);

@@ -1,9 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { json } from "../connectors/http.ts";
-import { object, requireValue as ok } from "../github/rest.ts";
+import { object, requireValue as ok, positiveId } from "../github/rest.ts";
 import type { actionsSecrets } from "./actions-secrets.ts";
 import type { Policy } from "./policy.ts";
+import { repoPattern, repositoryInfo, reviewChecks, reviewReport } from "./review-setup.ts";
 
 const random = () => randomBytes(32).toString("hex");
 const callback = "/operator/callback";
@@ -83,7 +84,8 @@ export function githubLogin(
       object(row.permissions).admin === true
     );
   }
-  async function visible(id: string, repos: Repository[]) {
+  async function inventory(id: string, repos: Repository[], configured?: Set<number>) {
+    const missing: Repository[] = [];
     const byInstallation = new Map<number, Map<number, Repository>>();
     for (const repo of repos) {
       const group = byInstallation.get(repo.installation) ?? new Map<number, Repository>();
@@ -95,17 +97,35 @@ export function githubLogin(
       for (const install of installs) {
         const group = byInstallation.get(install.id);
         if (!group) continue;
+        const candidates: Repository[] = [];
+        const before = allowed.length;
         for await (const rows of pages(id, install.id)) {
           for (const row of rows) {
             const repo = group.get(row.id);
             if (repo && matches(repo, row)) allowed.push(repo);
+            if (
+              configured &&
+              !configured.has(row.id) &&
+              positiveId(row.id) &&
+              row.permissions?.admin === true &&
+              typeof row.full_name === "string" &&
+              repoPattern.test(row.full_name) &&
+              !row.disabled &&
+              !row.archived
+            ) {
+              candidates.push({ repoId: row.id, repo: row.full_name, installation: install.id });
+            }
             group.delete(row.id);
           }
-          if (!group.size) break;
+          if (!configured && !group.size) break;
         }
+        if (allowed.length > before) missing.push(...candidates);
       }
     }
-    return allowed.sort((a, b) => a.repo.localeCompare(b.repo));
+    return { allowed: allowed.sort((a, b) => a.repo.localeCompare(b.repo)), missing };
+  }
+  async function visible(id: string, repos: Repository[]) {
+    return (await inventory(id, repos)).allowed;
   }
   async function verify(id: string, target = p) {
     try {
@@ -225,7 +245,34 @@ export function githubLogin(
             );
           },
         };
-      return { id, origin, verify: () => verify(id, target), secrets };
+      async function inspect() {
+        const session = sessions.get(id);
+        ok(session && target && session.expires > Date.now());
+        const signal = AbortSignal.timeout(20000);
+        const read = async (path: string) => {
+          ok(sessions.get(id) === session && session.expires > Date.now());
+          const response = await request(`https://api.github.com/${path}`, {
+            redirect: "error",
+            signal,
+            headers: {
+              Authorization: `Bearer ${session.token}`,
+              Accept: "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+            },
+          });
+          if (response.status !== 200) {
+            await response.body?.cancel();
+            throw Error();
+          }
+          return json(response);
+        };
+        const repo = repositoryInfo(await read(`repos/${target.repo}`));
+        ok(repo.repoId === target.repoId && repo.repo.toLowerCase() === target.repo.toLowerCase());
+        const checks = await reviewChecks(repo, read);
+        await verify(id, target);
+        return reviewReport(repo, checks);
+      }
+      return { id, origin, verify: () => verify(id, target), secrets, inspect };
     } catch {
       res
         .writeHead(403, { "Content-Type": "text/html; charset=utf-8" })
@@ -235,5 +282,5 @@ export function githubLogin(
       return;
     }
   }
-  return { start, verify, finish, authorize, visible };
+  return { start, verify, finish, authorize, visible, inventory };
 }
