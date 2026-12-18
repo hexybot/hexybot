@@ -24,6 +24,14 @@ export function hasNext(link: string | null): boolean {
   return /;\s*rel\s*=\s*"next"/i.test(link ?? "");
 }
 
+export class GitHubStatusError extends Error {
+  readonly status: number;
+  constructor(status: number) {
+    super(`GitHub API returned HTTP ${status}.`);
+    this.status = status;
+  }
+}
+
 export class Rest {
   private readonly token: string;
   private readonly request: typeof fetch;
@@ -48,7 +56,11 @@ export class Rest {
         body: body && JSON.stringify(body),
       });
       if (!body) checkTransientStatus(response.status);
-      requireValue(response.status === (body ? 201 : 200) && response.body);
+      if (response.status !== (body ? 201 : 200)) {
+        await response.body?.cancel().catch(() => {});
+        throw new GitHubStatusError(response.status);
+      }
+      requireValue(response.body);
       const reader = response.body.getReader();
       const decoder = new TextDecoder("utf-8", { fatal: true });
       const parts: string[] = [];
@@ -68,7 +80,7 @@ export class Rest {
       }
       return { data: JSON.parse(parts.join("")), next: hasNext(response.headers.get("link")) };
     } catch (error) {
-      if (error instanceof TransientRequestError) throw error;
+      if (error instanceof TransientRequestError || error instanceof GitHubStatusError) throw error;
       throw new Error("GitHub API request failed.");
     }
   }

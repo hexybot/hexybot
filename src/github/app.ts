@@ -1,6 +1,6 @@
 import { sign } from "node:crypto";
 import { json } from "../connectors/http.ts";
-import { object, requireValue as ok, positiveId } from "./rest.ts";
+import { GitHubStatusError, object, requireValue as ok, positiveId } from "./rest.ts";
 
 export async function mintAppToken(
   appId: number,
@@ -33,7 +33,7 @@ export async function mintAppToken(
       signal: AbortSignal.timeout(15000),
     },
   );
-  ok(response.status === 201);
+  if (response.status !== 201) throw new GitHubStatusError(response.status);
   const result = object(await json(response));
   ok(typeof result.token === "string" && result.token.length > 0);
   return result.token;

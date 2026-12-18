@@ -69,6 +69,13 @@ function sameName(value, name) {
 function hasNext(link) {
   return /;\s*rel\s*=\s*"next"/i.test(link ?? "");
 }
+var GitHubStatusError = class extends Error {
+  status;
+  constructor(status) {
+    super(`GitHub API returned HTTP ${status}.`);
+    this.status = status;
+  }
+};
 var Rest = class {
   token;
   request;
@@ -91,7 +98,12 @@ var Rest = class {
         body: body && JSON.stringify(body)
       });
       if (!body) checkTransientStatus(response.status);
-      requireValue(response.status === (body ? 201 : 200) && response.body);
+      if (response.status !== (body ? 201 : 200)) {
+        await response.body?.cancel().catch(() => {
+        });
+        throw new GitHubStatusError(response.status);
+      }
+      requireValue(response.body);
       const reader = response.body.getReader();
       const decoder = new TextDecoder("utf-8", { fatal: true });
       const parts = [];
@@ -112,7 +124,7 @@ var Rest = class {
       }
       return { data: JSON.parse(parts.join("")), next: hasNext(response.headers.get("link")) };
     } catch (error) {
-      if (error instanceof TransientRequestError) throw error;
+      if (error instanceof TransientRequestError || error instanceof GitHubStatusError) throw error;
       throw new Error("GitHub API request failed.");
     }
   }
@@ -140,7 +152,7 @@ async function mintAppToken(appId, installation, repoId, pem, permissions, reque
       signal: AbortSignal.timeout(15e3)
     }
   );
-  requireValue(response.status === 201);
+  if (response.status !== 201) throw new GitHubStatusError(response.status);
   const result = object(await json(response));
   requireValue(typeof result.token === "string" && result.token.length > 0);
   return result.token;
@@ -502,7 +514,8 @@ var GitHub = class {
       );
       const pull = await this.pull(ctx, issue.number);
       return { number: issue.number, commentId: comment.id, head: pull.head, base: pull.base };
-    } catch {
+    } catch (error) {
+      if (error instanceof GitHubStatusError) throw new GitHubStatusError(error.status);
       throw new Error("GitHub review request is not authorized.");
     }
   }
@@ -565,12 +578,13 @@ ${marker}`)) {
 
 ${marker}`;
     requireValue(Buffer.byteLength(markedBody, "utf8") <= 65536);
+    const writer = this.app ? new Rest(await this.app.token(), this.request) : this.rest;
     try {
-      const writer = this.app ? new Rest(await this.app.token(), this.request) : this.rest;
       const { data } = await writer.json(path, { body: markedBody });
       requireValue(positiveId(object(data).id));
-    } catch {
+    } catch (error) {
       if (!await this.alreadyPublished(path, marker)) {
+        if (error instanceof GitHubStatusError) throw error;
         throw new Error("GitHub review publication could not be confirmed.");
       }
     }
@@ -941,7 +955,7 @@ async function main() {
       Number(required("HEXYBOT_INSTALLATION_ID")),
       repoId,
       required("HEXYBOT_APP_PRIVATE_KEY"),
-      { issues: "write" }
+      { issues: "write", pull_requests: "read" }
     );
   }
   if (step === "app-check") {
@@ -1009,7 +1023,8 @@ packet=${packet}
 }
 try {
   await main();
-} catch {
+} catch (error) {
+  if (error instanceof GitHubStatusError) console.error(`::error::${error.message}`);
   console.error(
     "::error::HexyBot could not complete the review. Check command authorization, run attempt, PR revision, profile, provider credentials and response format. No approval was issued."
   );

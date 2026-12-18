@@ -13,6 +13,8 @@
 
 [Model profiles and task recovery](docs/orchestration.md) are available. Independent council reviewers and durable sessions for compatible subagents are future work.
 
+GitHub-hosted implementation should plan, apply and verify a bounded patch before opening a draft. Installation policy controls which tasks can proceed automatically. Deployment is disabled by default. Opt-in deployment should dispatch an explicitly configured repository workflow after its required checks and approvals, using that workflow’s existing environment protections.
+
 ## Next verification gates
 
 1. Run the opt-in provider checks and a private Action pilot. Confirm one comment per authorized request and no publication after a revision or permission change.

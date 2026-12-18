@@ -1,5 +1,12 @@
 import type { RawFile } from "./core.ts";
-import { object, positiveId, Rest, requireValue, sameName } from "./github/rest.ts";
+import {
+  GitHubStatusError,
+  object,
+  positiveId,
+  Rest,
+  requireValue,
+  sameName,
+} from "./github/rest.ts";
 import { reviewName } from "./profiles.ts";
 
 export type Context = {
@@ -128,7 +135,8 @@ export class GitHub {
       );
       const pull = await this.pull(ctx, issue.number);
       return { number: issue.number, commentId: comment.id, head: pull.head, base: pull.base };
-    } catch {
+    } catch (error) {
+      if (error instanceof GitHubStatusError) throw new GitHubStatusError(error.status);
       throw new Error("GitHub review request is not authorized.");
     }
   }
@@ -211,12 +219,13 @@ export class GitHub {
     requireValue(sameAuthorization(await this.authorize(ctx), auth));
     const markedBody = `${body}\n\n${marker}`;
     requireValue(Buffer.byteLength(markedBody, "utf8") <= 65_536);
+    const writer = this.app ? new Rest(await this.app.token(), this.request) : this.rest;
     try {
-      const writer = this.app ? new Rest(await this.app.token(), this.request) : this.rest;
       const { data } = await writer.json(path, { body: markedBody });
       requireValue(positiveId(object(data).id));
-    } catch {
+    } catch (error) {
       if (!(await this.alreadyPublished(path, marker))) {
+        if (error instanceof GitHubStatusError) throw error;
         throw new Error("GitHub review publication could not be confirmed.");
       }
     }
