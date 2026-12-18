@@ -167,3 +167,104 @@ test("a trusted preset reaches each reviewer but cannot come from source or over
     assert.equal(count, 1);
   }
 });
+
+test("local Codex subscription is explicit and Jev reserves one adaptive call", async () => {
+  const { routes, preview } = await import("../src/router.ts");
+  const raw = {
+    ...config,
+    codexModel: "gpt-6.1-terra",
+    single: "codex",
+    jev: true,
+    planner: "codex",
+  };
+  assert.equal(preview(routes(raw, "single")).options[0]?.members[0]?.provider, "codex");
+  const balanced = preview(routes(raw, "balanced"));
+  assert.equal(balanced.planner?.provider, "codex");
+  assert.deepEqual(
+    balanced.options.map((p) => p.calls),
+    [3, 4],
+  );
+  assert.deepEqual(
+    preview(routes(raw, "quality")).options.map((p) => p.calls),
+    [3, 4, 5],
+  );
+  assert.equal(preview(routes(raw, "speed")).options[0]?.calls, 1);
+  assert.throws(() => routes({ ...raw, jev: "yes" }, "quality"));
+});
+test("only validated Jev hints reach the planner and failures preserve the evidence", async () => {
+  const { choose } = await import("../src/planner.ts");
+  const { routes } = await import("../src/router.ts");
+  const menu = routes({ ...config, jev: true }, "balanced");
+  const data = { task: "review", files: input.files };
+  for (const bad of [false, true]) {
+    let requests = 0;
+    await choose(
+      menu,
+      "balanced",
+      data,
+      () => async (_, body) => {
+        const payload = JSON.parse(body);
+        assert.deepEqual(payload.input, data);
+        assert.deepEqual(
+          payload.hints,
+          bad ? undefined : { complexity: "low", escalate: "no", change: "docs" },
+        );
+        return '{"scenario":"direct"}';
+      },
+      "synthetic",
+      async () => {
+        requests++;
+        const answer = (choice: string, confidence = 1) => ({ type: "choice", choice, confidence });
+        return Response.json({
+          answers: {
+            complexity: answer(bad ? "invalid" : "low"),
+            specialist: answer("tests", 0.1),
+            escalate: answer("no"),
+            change: answer("docs"),
+          },
+          usage: { input_tokens: 5, output_tokens: 1 },
+        });
+      },
+    );
+    assert.equal(requests, 1);
+  }
+});
+
+test("Jev credit exhaustion warns once without exposing provider text or changing delegation", async () => {
+  const { choose } = await import("../src/planner.ts");
+  const { routes } = await import("../src/router.ts");
+  const menu = routes({ ...config, jev: true }, "balanced");
+  for (const [status, code, expected] of [
+    [402, "", "credits"],
+    [429, "insufficient_quota", "credits"],
+    [429, "rate_limit", "rate limit"],
+    [401, "", "authentication"],
+    [503, "", "unavailable"],
+  ] as const) {
+    let attempts = 0,
+      plans = 0;
+    const warnings: string[] = [];
+    const selected = await choose(
+      menu,
+      "balanced",
+      { task: "issue", title: "Failure", body: "synthetic issue" },
+      () => async (_, payload) => {
+        plans++;
+        assert.equal(JSON.parse(payload).hints, undefined);
+        return '{"scenario":"direct"}';
+      },
+      "synthetic",
+      async () => {
+        attempts++;
+        return Response.json({ error: { code, message: "private text" } }, { status });
+      },
+      (message) => warnings.push(message),
+    );
+    assert.equal(selected.name, "direct");
+    assert.equal(attempts, 1);
+    assert.equal(plans, 1);
+    assert.equal(warnings.length, 1);
+    assert.ok(warnings[0]?.includes(expected));
+    assert.doesNotMatch(warnings.join(""), /private text|synthetic/);
+  }
+});

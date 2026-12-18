@@ -26,7 +26,7 @@ export function ordered(engines: Engine[]): Engine {
 }
 
 // Decide from the HTTP error envelope only. Never interpret assistant text as a retry instruction.
-async function quotaError(response: Response, provider: string) {
+export async function quotaError(response: Response, provider: string) {
   if (response.status === 402) return true;
   if (![400, 403, 429].includes(response.status) || !response.body) return false;
   const reader = response.body.getReader();

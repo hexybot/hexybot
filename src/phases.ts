@@ -122,6 +122,7 @@ export async function phase(task: Action): Promise<string> {
       ? await choose(
           {
             planner: task.router.planner,
+            jev: task.router.jev,
             plans: task.router.plans.filter((p) => !available || p.members.every(available)),
           },
           task.router.mode,

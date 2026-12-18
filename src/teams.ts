@@ -58,13 +58,14 @@ export function setup(env: Record<string, string | undefined>) {
   ok(definitions.length <= 8);
   for (const [name, raw] of definitions) {
     const spec = object(raw);
-    const { mode, planner, choices, maxCalls } = spec;
+    const { mode, planner, choices, maxCalls, jev = false } = spec;
     ok(
       /^[a-z][a-z0-9-]{0,30}$/.test(name) &&
         name !== "council" &&
         !teams.has(name) &&
         !profiles.has(name) &&
-        Object.keys(spec).length === 4 &&
+        typeof jev === "boolean" &&
+        Object.keys(spec).length === (Object.hasOwn(spec, "jev") ? 5 : 4) &&
         (mode === "balanced" || mode === "quality") &&
         typeof planner === "string" &&
         typeof maxCalls === "number" &&
@@ -90,15 +91,15 @@ export function setup(env: Record<string, string | undefined>) {
           }
         );
       })
-      .filter((p) => p.calls + 1 <= cap);
+      .filter((p) => p.calls + 1 + Number(jev) <= cap);
     ok(plans.length);
     const members = [...new Set([lead, ...plans.flatMap((p) => p.members)])];
     routers.set(name, {
       name,
       mode: "adaptive",
       members,
-      calls: 1 + Math.max(...plans.map((p) => p.calls)),
-      router: { mode, planner: lead, plans },
+      calls: 1 + Number(jev) + Math.max(...plans.map((p) => p.calls)),
+      router: { mode, planner: lead, plans, ...(jev ? { jev } : {}) },
     });
   }
   function resolve(job: "draft", explicit?: string): Plan;

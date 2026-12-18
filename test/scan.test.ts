@@ -162,3 +162,18 @@ test("review jobs name separate environments for branch-restricted credentials",
       assert.equal(jobs[phase].environment, `hexybot-${phase}`);
   }
 });
+
+test("review-only enrollment and Jev stay isolated from triage and publishing", async () => {
+  const { parse } = await import("yaml");
+  const { jobs, on } = parse(readFileSync(".github/workflows/hexybot.yml", "utf8"));
+  assert.ok(on.pull_request_target);
+  for (const name of ["prepare", "publish"])
+    assert.match(jobs[name].env.HEXYBOT_ORG_READ_TOKEN, /HEXYBOT_PUBLIC_POLICY.*github.token/);
+  assert.match(jobs.triage.if, /HEXYBOT_GITHUB_ISSUES/);
+  for (const job of ["prepare", "reason", "publish"])
+    assert.match(jobs[job].if, /vars\.HEXYBOT_REVIEW_REPOSITORIES/);
+  assert.doesNotMatch(JSON.stringify(jobs.triage), /HEXYBOT_REVIEW_REPOSITORIES|TYPESAFE_API_KEY/);
+  for (const name of ["prepare", "publish"])
+    assert.doesNotMatch(JSON.stringify(jobs[name]), /TYPESAFE_API_KEY/);
+  assert.match(JSON.stringify(jobs.reason.steps), /secrets\.TYPESAFE_API_KEY/);
+});
