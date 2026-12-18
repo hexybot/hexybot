@@ -133,12 +133,58 @@
     "paths": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 8,
+      "maxItems": 20,
       "uniqueItems": true,
       "items": {
         "type": "string",
         "maxLength": 239,
         "pattern": "^[a-zA-Z0-9_-][a-zA-Z0-9_./-]*$"
+      }
+    },
+    "explore": { "type": "integer", "minimum": 0, "maximum": 4 },
+    "revisions": { "type": "integer", "minimum": 0, "maximum": 2 },
+    "buildRepair": { "type": "boolean", "default": false },
+    "contextPaths": { "$ref": "#/properties/paths", "maxItems": 8 },
+    "deletePaths": { "$ref": "#/properties/paths" },
+    "draftReviewers": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 3,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,30}$" }
+    },
+    "securityUpdate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["alert", "base", "name", "from", "to"],
+      "properties": {
+        "alert": { "$ref": "#/$defs/id" },
+        "base": { "$ref": "#/$defs/commit" },
+        "name": { "type": "string", "pattern": "^(?:@[a-z0-9-]+/)?[a-z0-9][a-z0-9._-]{0,150}$" },
+        "from": { "type": "string", "pattern": "^[0-9]+[.][0-9]+[.][0-9]+$" },
+        "to": { "type": "string", "pattern": "^[0-9]+[.][0-9]+[.][0-9]+$" }
+      }
+    },
+    "knowledge": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "history": { "type": "boolean" },
+        "references": {
+          "type": "array",
+          "maxItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["repo", "repoId", "sha", "paths"],
+            "properties": {
+              "repo": { "$ref": "#/$defs/repo" },
+              "repoId": { "$ref": "#/$defs/id" },
+              "sha": { "$ref": "#/$defs/commit" },
+              "paths": { "$ref": "#/properties/paths", "maxItems": 4 }
+            }
+          }
+        }
       }
     },
     "repairBaseline": {
@@ -304,6 +350,10 @@
     }
   },
   "allOf": [
+    {
+      "if": { "properties": { "mode": { "const": "approval" } } },
+      "else": { "properties": { "paths": { "maxItems": 8 } } }
+    },
     {
       "if": { "required": ["backupModel"] },
       "then": { "properties": { "provider": { "not": { "enum": ["codex", "acp"] } } } }
