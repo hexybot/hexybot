@@ -311,3 +311,55 @@ test("missed takeover events use explicit small tracked lists only", async () =>
   assert.throws(() => recoveryTargets(7, rules, { repoId: 7 }));
   assert.throws(() => recoveryTargets(9, rules, { repoId: 7, recover: true }));
 });
+
+test("owner-authorized conflict and behind repairs carry the full contribution onto the pinned base", async () => {
+  const { takeover } = await import("../src/takeover.ts");
+  for (const conflict of [true, false]) {
+    const f = fixture();
+    Object.assign(f.state.policy, { repair: true });
+    const request: typeof fetch = async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      if (path.endsWith("/pulls/9"))
+        return Response.json({
+          ...pull,
+          draft: false,
+          mergeable: !conflict,
+          mergeable_state: conflict ? "dirty" : "behind",
+        });
+      if (path.endsWith("/files"))
+        return Response.json([
+          {
+            filename: f.state.path,
+            status: "modified",
+            patch: "@@ -1 +1 @@\n-old\n+new",
+            additions: 1,
+            deletions: 1,
+          },
+        ]);
+      if (path.endsWith("/reviews") || path.endsWith("/comments")) return Response.json([]);
+      if (path.endsWith("/check-runs")) return Response.json({ total_count: 0, check_runs: [] });
+      return f.read(url, init);
+    };
+    const result = await takeover({
+      scope,
+      pr: 9,
+      comment: 55,
+      readToken: "read",
+      orgToken: "org",
+      request,
+      disabled: [],
+      rules: { owners: [33], reviewers: [], approvals: 1, checks: [{ app: 17, name: "CI" }] },
+      merge: false,
+      write: async () => assert.fail(),
+      refresh: true,
+      repair: async (task, authorize, goal, refresh) => {
+        assert.equal(task.base, base);
+        assert.equal(refresh, true);
+        assert.match(goal, /\+new/);
+        await authorize();
+        return "draft";
+      },
+    });
+    assert.equal(result.step, "replacement-draft");
+  }
+});

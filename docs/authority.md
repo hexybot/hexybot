@@ -153,4 +153,10 @@ disposable private repository before enabling writes on real work.
 Repair tasks include the failing check names, app IDs, available run IDs
 and conclusions for the pinned head. HexyBot compares this evidence again
 before acting. A changed failure set stops the repair. Raw logs stay out
-of the prompt. Merge conflicts and stale branches still need an owner.
+of the prompt. For small conflicting or behind PRs, enable `refresh` alongside
+`repair` in `HEXYBOT_TAKEOVER` to request a verified replacement draft.
+The policy must cover exactly the modified files, at most eight, and
+the full diff must fit the 3,900-character task limit. A passing default
+branch baseline is required. The original branch stays intact. Compare
+the drafts to check that the replacement preserves the contributor's
+intent and attribution before deciding which PR to merge.

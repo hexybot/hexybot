@@ -88,14 +88,16 @@ async function run() {
     active,
     rules,
     merge: settings.merge === true,
+    refresh: settings.refresh === true,
     write: async () => readToken,
     repair:
       settings.repair === true
-        ? async (task, authorize, goal) => {
+        ? async (task, authorize, goal, refresh) => {
             const p = policy(JSON.parse(e.HEXYBOT_DRAFT_POLICY ?? ""));
             const key = e.HEXYBOT_DRAFT_MODEL_KEY;
             ok(
-              p.enabled &&
+              (!refresh || (p.paths.length === task.paths.length && !p.repairBaseline)) &&
+                p.enabled &&
                 p.repo === repo &&
                 p.repoId === repoId &&
                 p.mode === "approval" &&
@@ -114,9 +116,9 @@ async function run() {
             const report = await draft({
               repo,
               token: readToken,
-              base: task.head,
+              base: refresh ? task.base : task.head,
               taskId: digest([task.key, p.revision, goal]).slice(0, 32),
-              parent: { branch: task.ref, pr, takeover: active },
+              parent: refresh ? undefined : { branch: task.ref, pr, takeover: active },
               paths: p.paths,
               check: p.check,
               repairBaseline: p.repairBaseline,
@@ -158,7 +160,7 @@ async function run() {
       path: config.path,
     });
   }
-  return result.step;
+  return result.url ? `${result.step} · ${result.url}` : result.step;
 }
 try {
   const step = await run();
