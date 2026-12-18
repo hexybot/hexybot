@@ -82,7 +82,7 @@ export function routingPolicy(raw: unknown, profiles: Map<string, GatewayProfile
   const fallbacks = Object.fromEntries(
     Object.entries(object(r.fallbacks === undefined ? {} : r.fallbacks)).map(([name, list]) => {
       ok(
-        get(name).provider !== "acp" &&
+        !("agent" in get(name)) &&
           Array.isArray(list) &&
           list.length > 0 &&
           list.length <= 3 &&
@@ -92,7 +92,7 @@ export function routingPolicy(raw: unknown, profiles: Map<string, GatewayProfile
         name,
         list.map((n) => {
           const profile = get(n);
-          ok(profile.provider !== "acp" && (allowPaidFallback || included.includes(n)));
+          ok(!("agent" in profile) && (allowPaidFallback || included.includes(n)));
           return profile;
         }),
       ] as const;

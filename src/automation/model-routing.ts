@@ -109,7 +109,7 @@ function quality(q: Queue, job: Job, model: string) {
 }
 
 function variants(p: GatewayProfile): GatewayProfile[][] {
-  if (p.provider === "acp") return [[p]];
+  if ("agent" in p) return [[p]];
   if (p.credentials) return p.credentials.map((name) => [{ ...p, credentials: [name] }]);
   return (p.secrets ?? [p.secret]).map((secret) =>
     [p.model, ...(p.backupModel ? [p.backupModel] : [])].map((model) => ({

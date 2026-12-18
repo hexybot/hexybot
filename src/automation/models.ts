@@ -27,7 +27,7 @@ export type GatewayProfile =
       secret?: never;
     }
   | {
-      provider: "acp";
+      provider: "acp" | "claude-code";
       model: string;
       profile: string;
       agent: { executable: string; sha256: string };
@@ -59,7 +59,7 @@ export function gatewayModels(
       );
       route(provider, backupModel);
     }
-    if (provider === "acp") {
+    if (provider === "acp" || provider === "claude-code") {
       ok(credentials === undefined && data.secrets === undefined);
       const agent = object(data.agent);
       const { executable, sha256 } = agent;

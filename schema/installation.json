@@ -184,7 +184,8 @@
             "oauth/meta",
             "oauth/openai",
             "oauth/xai",
-            "acp"
+            "acp",
+            "claude-code"
           ]
         },
         {
@@ -510,7 +511,8 @@
                   "oauth/meta",
                   "oauth/openai",
                   "oauth/xai",
-                  "acp"
+                  "acp",
+                  "claude-code"
                 ]
               }
             }
@@ -536,7 +538,7 @@
           {
             "properties": {
               "provider": {
-                "const": "acp"
+                "enum": ["acp", "claude-code"]
               }
             },
             "required": ["agent"]
@@ -552,7 +554,8 @@
                     "oauth/meta",
                     "oauth/openai",
                     "oauth/xai",
-                    "acp"
+                    "acp",
+                    "claude-code"
                   ]
                 }
               }
@@ -638,7 +641,8 @@
                 "oauth/meta",
                 "oauth/openai",
                 "oauth/xai",
-                "acp"
+                "acp",
+                "claude-code"
               ]
             }
           }
@@ -715,7 +719,7 @@
         "required": ["provider"],
         "properties": {
           "provider": {
-            "const": "acp"
+            "enum": ["acp", "claude-code"]
           }
         }
       },

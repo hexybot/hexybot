@@ -9,25 +9,26 @@ import {
   type vault,
 } from "../codex.ts";
 import { requireValue as ok } from "../github/rest.ts";
-import { defaults } from "../review.ts";
+import { defaults, type Engine } from "../review.ts";
 import { authenticated } from "./dashboard.ts";
 import { type Subscription, subscriptions } from "./subscriptions.ts";
 
 type Entry = {
   name: string;
   kind?: Subscription;
+  agent?: "acp" | "claude-code";
   label?: string;
   models?: string[];
   model: string;
   status: () => Promise<string | undefined>;
-  connect: (
+  connect?: (
     show: (code: string, url?: string) => void,
     signal: AbortSignal,
     current: () => boolean,
     manual: (signal: AbortSignal) => Promise<string>,
     verify?: () => Promise<void>,
   ) => Promise<void>;
-  disconnect: (current: () => boolean) => Promise<void>;
+  disconnect?: (current: () => boolean) => Promise<void>;
   test: (signal: AbortSignal, model: string) => Promise<void>;
 };
 
@@ -45,6 +46,32 @@ export function localSubscriptions(reserve: () => void) {
       "Local login",
     );
   });
+}
+
+export function agentEntry(
+  name: string,
+  agent: "acp" | "claude-code",
+  model: string,
+  reserve: () => void,
+  engine: Engine,
+): Entry {
+  return {
+    name,
+    agent,
+    model,
+    status: async () => "Agent-managed",
+    test: (signal) => testConnection(engine, reserve, signal),
+  };
+}
+
+async function testConnection(engine: Engine, reserve: () => void, signal: AbortSignal) {
+  reserve();
+  const answer = await engine(
+    "Return only the requested text.",
+    "Reply with exactly HEXYBOT_OK",
+    signal,
+  );
+  if (answer.trim() !== "HEXYBOT_OK") throw Error("Unexpected response.");
 }
 
 export function codexEntry(
@@ -72,13 +99,7 @@ export function codexEntry(
       deviceLogin(scope, show, signal, current, manual, verify),
     async test(signal, selected) {
       const engine = codex(selected, [scope]);
-      reserve();
-      const answer = await engine(
-        "Return only the requested text.",
-        "Reply with exactly HEXYBOT_OK",
-        signal,
-      );
-      if (answer.trim() !== "HEXYBOT_OK") throw Error("Unexpected response.");
+      await testConnection(engine, reserve, signal);
     },
   };
 }
@@ -131,6 +152,7 @@ export function codexPanel(
     void (async () => {
       try {
         if (action === "connect") {
+          ok(entry.connect);
           await entry.connect(
             (code, url) => {
               ok(
@@ -234,7 +256,9 @@ export function codexPanel(
           delete state.submit;
         } else {
           ok(action);
-          if (action === "test") ok((await entry.status()) === "connected" && current());
+          if (action === "test")
+            ok((entry.agent || (await entry.status()) === "connected") && current());
+          if (entry.agent) ok(action === "test");
           const model = form.get("model") ?? entry.model;
           ok((entry.models ?? [entry.model]).includes(model));
           start(entry, owner, action, model, session?.verify);
@@ -258,7 +282,18 @@ export function codexPanel(
           const code = mine ? state?.code : undefined;
           const button = (action: string, title: string) =>
             `<button name="action" value="${action}">${title}</button>`;
-          const { title, hint } = subscriptions[entry.kind ?? "codex"];
+          const { title, hint } =
+            entry.agent === "claude-code"
+              ? {
+                  title: "Claude Code",
+                  hint: 'Sign in on the host with <code>claude auth login --claudeai</code> in the isolated client environment. <a href="https://code.claude.com/docs/en/authentication">Setup ↗</a>',
+                }
+              : entry.agent
+                ? {
+                    title: "ACP agent",
+                    hint: "Sign in with the configured agent on the host. See Agent sign-in below.",
+                  }
+                : subscriptions[entry.kind ?? "codex"];
           const connected = status === "connected";
           const url = mine && state?.url;
           const models = entry.models ?? [entry.model];
@@ -272,7 +307,7 @@ export function codexPanel(
           ${url ? `<p><a href="${htmlText(url)}" target="_blank" rel="noopener noreferrer">Open ${title} sign-in ↗</a></p>${code ? `<strong>${code}</strong><p>Confirm this code on the provider page. Keep this tab open.</p>` : ""}` : ""}
           <form method="post" action="${path}"><input type="hidden" name="token" value="${tokenFor(owner)}"><input type="hidden" name="name" value="${entry.name}">
           ${mine && state.submit ? `<label>After approval, <a href="${path}">refresh to check</a>. If the redirect failed, paste the full localhost callback URL here.<input name="callback" type="password" autocomplete="off"></label>${button("callback", "Finish sign-in")}` : ""}
-          ${busy ? (mine ? button("cancel", "Cancel") : "Another administrator is signing in.") : (connected ? choose + button("test", "Test connection · 1 call") : `<small>Default model · ${htmlText(entry.model)}</small><br>`) + button("connect", connected ? `Reconnect ${title}` : `Connect ${title}`)}
+          ${busy ? (mine ? button("cancel", "Cancel") : "Another administrator is signing in.") : entry.agent ? choose + button("test", "Test connection · 1 call") : (connected ? choose + button("test", "Test connection · 1 call") : `<small>Default model · ${htmlText(entry.model)}</small><br>`) + button("connect", connected ? `Reconnect ${title}` : `Connect ${title}`)}
           ${!busy && (connected || status === "reauthentication required") ? `<details><summary>Disconnect</summary>Remove this login for all listed profiles? This leaves provider access intact. ${button("disconnect", "Remove saved login")}</details>` : ""}
           </form></article>`;
         }),
@@ -292,8 +327,8 @@ export function codexPanel(
    <main>${cards.join("") || "<article>To enable subscription sign-in, configure a subscription route, credential names and HEXYBOT_CODEX_SECRET on the gateway.</article>"}</main>
    <details><summary>API keys and coding plans</summary><p>Store keys in your gateway secret manager. Choose a provider to open its setup page.</p>
    <a href="https://commandcode.ai/docs/studio">Command Code ↗</a><a href="https://z.ai/manage-apikey/apikey-list">GLM Coding ↗</a><a href="https://opencode.ai/console">OpenCode Go ↗</a><a href="https://api-docs.deepseek.com/">DeepSeek ↗</a><a href="https://platform.minimax.io/user-center/basic-information/interface-key">MiniMax Coding ↗</a><a href="https://platform.openai.com/api-keys">OpenAI API ↗</a><a href="https://platform.claude.com/settings/keys">Claude API ↗</a></details>
-   <details><summary>Agent sign-in · ACP</summary><p>Sign in on the gateway host using the agent’s own setup. Configure its pinned executable and model in the policy.</p>
-   <a href="https://antigravity.google/docs/cli/acp/">Gemini via Antigravity ↗</a><a href="https://meta-models.github.io/muse-code-sdk/next/guides/editors-acp/">Muse ACP ↗</a></details></html>`);
+   <details><summary>Agent sign-in · Claude Code and ACP</summary><p>Sign in on the gateway host using the agent’s own setup. Configure its pinned executable and model in the policy.</p>
+   <a href="https://code.claude.com/docs/en/authentication">Claude Code ↗</a><a href="https://antigravity.google/docs/cli/acp/">Gemini via Antigravity ↗</a><a href="https://meta-models.github.io/muse-code-sdk/next/guides/editors-acp/">Muse ACP ↗</a></details></html>`);
     } catch {
       res.writeHead(403).end("Request denied. Refresh the page and try again.");
     }

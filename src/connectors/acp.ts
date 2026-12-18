@@ -28,7 +28,7 @@ function strings(value: unknown): string[] {
   return [...value];
 }
 
-async function pinnedExecutable(path: string, sha256: string, signal: AbortSignal) {
+export async function pinnedExecutable(path: string, sha256: string, signal: AbortSignal) {
   const executable = await realpath(path);
   const file = await open(executable, constants.O_RDONLY | constants.O_NONBLOCK);
   try {

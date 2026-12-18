@@ -36,6 +36,7 @@ The gateway uses `triage` for recommendations and `draft` for the implementation
 | DeepSeek                        | `pi/deepseek`                   | `HEXYBOT_PI_API_KEY`        |
 | MiniMax Coding Plan             | `pi/minimax` or `pi/minimax-cn` | `HEXYBOT_PI_API_KEY`        |
 | Codex OAuth                     | `codex`                         | Enroll named accounts below |
+| Claude Code subscription        | `claude-code`                   | Pin the native client       |
 | Antigravity Gemini or Muse Code | `acp`                           | Pin an isolated agent below |
 
 For GitHub Copilot, Kimi Coding, Meta Muse, ChatGPT and Grok, use the [subscription provider IDs and sign-in steps](codex.md#connect-other-subscriptions). The private operator panel supports connection tests and disconnect for each subscription account.
@@ -54,7 +55,7 @@ The gateway can retry a job after HTTP 408, ordinary 429 throttling, 500, 502, 5
 
 ### Rate limits and backup models
 
-Set `"backupModel": "your-approved-model-id"` beside `model` at the top level or in a named gateway API profile. Choose a different model that accepts the same input and output format on the same provider and key. Check its price and access first. Subscription and ACP profiles do not accept this option.
+Set `"backupModel": "your-approved-model-id"` beside `model` at the top level or in a named gateway API profile. Choose a different model that accepts the same input and output format on the same provider and key. Check its price and access first. Subscription and native agent profiles do not accept this option.
 
 On successful API calls the gateway reads paired `x-ratelimit-remaining-requests` and `x-ratelimit-reset-requests` headers, and their `tokens` equivalents. With one request or at most 1,024 tokens left it prefers a healthier model for the next call. If both are low it prefers the primary. Zero blocks that model until reset. If both are blocked, or the only model is blocked, the queue waits for the earliest reset. Reset durations such as `1m30s` must be positive and at most 24 hours. Missing or invalid pairs give no guidance.
 
@@ -109,6 +110,25 @@ node dist/cli.js status codex work /srv/hexy/policy.json
 Names start with a lowercase letter and contain up to 31 lowercase letters, digits or hyphens. Named credentials under `~/.hexybot` use AES-256-GCM with a key derived for the installation, repository and name. Refreshes are serialized and written atomically. Losing the secret requires enrollment again. Status reads local state offline. A rejected refresh or HTTP 401 can mark an account as requiring reauthentication. Repeat login for that name, then retry the stopped job. Use `logout codex work /srv/hexy/policy.json` to remove its local file. Revoke access at the provider separately.
 
 For [local reviews](review.md#local-codex-login), omit the policy path during enrollment and run `node dist/cli.js review --staged --provider codex --credentials work,reserve`. Local names are separate from gateway names. The original unnamed login still uses its existing plaintext file. CI and GitHub Actions cannot use these logins.
+
+## Use a Claude subscription
+
+The `claude-code` gateway adapter calls the unmodified [Claude Code CLI](https://code.claude.com/docs/en/authentication) in print mode. The account owner signs in through the client on the agent host with `claude auth login --claudeai`. Check `claude auth status` in the same isolated environment. The gateway never imports the Claude token. See [Anthropic’s conditions for native client access](https://code.claude.com/docs/en/legal-and-compliance). For API billing use `pi/anthropic`.
+
+Install the client separately and use a dedicated OS user or isolated container per trust boundary. Pin a read-only launcher that sets up the signed-in user’s home, forwards arguments and standard input unchanged and runs the trusted binary. The launcher starts with an empty environment. Keep gateway secrets, host keychains, repository files and the Docker socket inaccessible. Verify the client and launcher again after upgrades. A digest check is not a sandbox.
+
+```json
+{
+  "provider": "claude-code",
+  "model": "sonnet",
+  "agent": {
+    "executable": "/opt/hexy/isolated-claude",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}
+```
+
+Replace the example digest. In **Manage model connections**, find the configured agent profile and select **Test connection**. This uses plan quota. Use a current client supporting safe mode, disabled tools, strict MCP configuration and non-persistent sessions. Managed machine policies can still apply. The adapter limits responses to 48 KiB and waits at most 90 seconds. Authentication, revocation and usage limits stay with Claude Code. Sign out with `claude auth logout` inside that environment. Agent profiles do not automatically rotate accounts.
 
 ## Pin an isolated ACP agent
 

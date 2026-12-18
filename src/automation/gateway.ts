@@ -2,13 +2,14 @@ import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { codex, vault } from "../codex.ts";
 import { acpEngine } from "../connectors/acp.ts";
+import { claudeCode } from "../connectors/claude-code.ts";
 import type { Recovery } from "../connectors/session.ts";
 import { metered, ordered, withQuota } from "../credentials.ts";
 import { mintAppToken } from "../github/app.ts";
 import { requireValue as ok, positiveId } from "../github/rest.ts";
 import { chat, type Usage } from "../review.ts";
 import { agentRecovery } from "./agent-session.ts";
-import { codexEntry, codexPanel } from "./codex-panel.ts";
+import { agentEntry, codexEntry, codexPanel } from "./codex-panel.ts";
 import { dashboard, githubAdmin, operator } from "./dashboard.ts";
 import { acceptDispatch } from "./dispatch.ts";
 import { refreshPlans } from "./linked.ts";
@@ -133,7 +134,7 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
     }
   }
   const accounts = new Map<string, ReturnType<typeof codexEntry>>();
-  if (admin && password && env.HEXYBOT_CODEX_SECRET) {
+  if (admin && password) {
     ok(password !== env.HEXYBOT_CODEX_SECRET);
     for (const profile of [
       ...Object.values(p.routes),
@@ -141,7 +142,24 @@ export async function gateway(q: Queue, current: () => boolean, env: NodeJS.Proc
       ...(p.draftWorkers ?? []),
       ...(p.draftReviewers ?? []),
     ]) {
-      if (!profile?.credentials) continue;
+      if (profile && "agent" in profile) {
+        const id = "agent:" + profile.profile;
+        accounts.set(
+          id,
+          agentEntry(
+            id,
+            profile.provider,
+            profile.model,
+            () => {
+              ok(current());
+              q.reservePanelTest();
+            },
+            gatewayEngine(profile, p.tenant, env),
+          ),
+        );
+        continue;
+      }
+      if (!profile?.credentials || !env.HEXYBOT_CODEX_SECRET) continue;
       for (const [index, name] of profile.credentials.entries()) {
         const key = `${profile.provider.replace("oauth/", "")}:${name}`;
         const label =
@@ -322,7 +340,8 @@ export function gatewayEngine(
       (input, output) => record?.(profile, input, output),
     );
   }
-  if (profile.provider === "acp")
+  if (profile.provider === "claude-code") return claudeCode(profile.agent, profile.model);
+  if ("agent" in profile)
     return acpEngine({ ...profile.agent, args: ["acp"], model: profile.model }, {}, recovery);
   const engines = (profile.secrets ?? [profile.secret]).map((name) => {
     const key =
