@@ -14,3 +14,6 @@ test("rejects missing, negative or nonfinite times", () => {
     assert.throws(() => estimateMinutes(jobs), RangeError);
   }
 });
+test("charges zero minutes when every job is skipped", () => {
+  assert.equal(estimateMinutes([0, 0, 0]), 0);
+});
