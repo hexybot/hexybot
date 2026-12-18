@@ -1,0 +1,62 @@
+name: HexyBot owner takeover
+on:
+  issue_comment:
+    types: [created]
+  workflow_run:
+    workflows: [HexyBot PR follow-up]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  takeover:
+    if: >-
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
+      vars.HEXYBOT_TAKEOVER != '' && vars.HEXYBOT_FOLLOW != '' &&
+      github.run_attempt == '1' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      contains(fromJSON(vars.HEXYBOT_FOLLOW).tracked || fromJSON('[]'), github.event.issue.number || github.event.workflow_run.pull_requests[0].number) &&
+      ((github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+        github.event.comment.user.type == 'User' &&
+        contains(fromJSON('["MEMBER","OWNER","COLLABORATOR"]'), github.event.comment.author_association) &&
+        startsWith(github.event.comment.body, '@hexybot takeover ')) ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.path == '.github/workflows/follow.yml' &&
+        github.event.workflow_run.head_repository.id == github.repository_id &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.pull_requests[0].number && !github.event.workflow_run.pull_requests[1].number))
+    environment: hexybot-takeover
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: hexybot-takeover-${{ github.event.issue.number || github.event.workflow_run.pull_requests[0].number }}
+      cancel-in-progress: false
+    permissions:
+      # Enable actions: write only for an approved release workflow.
+      actions: read
+      contents: write
+      issues: read
+      pull-requests: write
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: hexybot/hexybot
+          ref: 6f1b769fe9fcc1e644de6425081de3dd10901cce
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        if: fromJSON(vars.HEXYBOT_TAKEOVER).repair == true
+      - run: node scripts/takeover.ts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEXYBOT_TAKEOVER: ${{ vars.HEXYBOT_TAKEOVER }}
+          HEXYBOT_FOLLOW: ${{ vars.HEXYBOT_FOLLOW }}
+          HEXYBOT_DISABLE: ${{ vars.HEXYBOT_DISABLE }}
+          HEXYBOT_DRAFT_POLICY: ${{ vars.HEXYBOT_DRAFT_POLICY }}
+          HEXYBOT_DRAFT_MODEL_KEY: ${{ fromJSON(vars.HEXYBOT_TAKEOVER).repair && secrets.HEXYBOT_MODEL_KEY || '' }}
+          HEXYBOT_ORG_READ_TOKEN: ${{ secrets.HEXYBOT_ORG_READ_TOKEN }}

@@ -100,7 +100,7 @@ or marked resolved by takeover.
   It uses the returned merge commit and rechecks the default tip. If the
   merge commit has no green checks yet, dispatch stops. Use protected
   manual release after CI. A dispatch receipt does not prove deployment.
-  Disable Actions write permission if deployment is unused.
+  Enable Actions write permission only for deployment.
 
 GitHub checks and writes are separate calls. Branch protections and
 environment rules must enforce the same requirements independently.
