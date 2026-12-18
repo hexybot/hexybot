@@ -8,13 +8,22 @@ export function estimateMinutes(seconds: number[]): number {
 
 if (import.meta.main) {
   const args = process.argv.slice(2);
-  if (!args.length || args.some((s) => !/^\d+(?:\.\d+)?$/.test(s) || !Number.isFinite(Number(s)))) {
-    console.error("Usage: npm run minutes -- <job-seconds> [job-seconds …]");
+  const json = args[0] === "--json";
+  const durations = json ? args.slice(1) : args;
+  if (
+    !durations.length ||
+    durations.some((s) => !/^\d+(?:\.\d+)?$/.test(s) || !Number.isFinite(Number(s)))
+  ) {
+    console.error("Usage: npm run minutes -- [--json] <job-seconds> [job-seconds …]");
     process.exitCode = 2;
   } else {
-    const minutes = estimateMinutes(args.map(Number));
-    console.log(
-      `${minutes} rounded runner minute(s) for ${args.length} job(s), before allowances. Standard public runners are free.`,
-    );
+    const minutes = estimateMinutes(durations.map(Number));
+    if (json) {
+      console.log(JSON.stringify({ minutes }));
+    } else {
+      console.log(
+        `${minutes} rounded runner minute(s) for ${durations.length} job(s), before allowances. Standard public runners are free.`,
+      );
+    }
   }
 }
