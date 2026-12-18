@@ -63,6 +63,7 @@ test("Codex panel scopes sign-in to an authenticated browser and gates synthetic
   const url = `${origin}/operator/codex`;
   assert.equal((await fetch(url)).status, 401);
   const page = await fetch(url, { headers: { authorization } });
+  assert.equal(page.headers.get("referrer-policy"), "same-origin");
   const cookie = page.headers.get("set-cookie")?.split(";")[0];
   assert.ok(cookie);
   const html = await page.text();
@@ -82,6 +83,10 @@ test("Codex panel scopes sign-in to an authenticated browser and gates synthetic
       redirect: "manual",
     });
   assert.equal((await post("connect", "https://example.invalid")).status, 403);
+  assert.equal((await post("connect", "null")).status, 403);
+  const stale = await post("connect", origin, "work", { token: "expired" });
+  assert.equal(stale.status, 403);
+  assert.match(await stale.text(), /href="\/operator\/codex"/);
   assert.equal((await post("connect", origin, "unknown")).status, 403);
   assert.equal((await post("connect")).status, 303);
   assert.match(await get(), /AAAA-BBBBB/);

@@ -73,6 +73,8 @@ The unnamed local file is plaintext at `~/.hexybot/codex.json` with mode `0600`.
 
 4. From the trusted build, run `node "$HEXYBOT" admin config /srv/hexy/policy.json /srv/hexy/tasks.sqlite` and verify the effective routes. Start the configured service with `node "$HEXYBOT" gateway /srv/hexy/policy.json /srv/hexy/tasks.sqlite` or restart it after changing policy. Verify a single authorized triage request on a disposable installation. This can post a GitHub comment. Check `admin status` and `admin cost` with the same policy and database paths. The local review test below cannot verify a gateway login.
 
+If the panel denies a form submission, reopen the original panel URL in the same browser to load a fresh token. Keep cookies enabled for the loopback address. The panel requires the exact origin and rejects submissions from other sites or opaque origins.
+
 ## Test a local login with a synthetic patch
 
 The final command sends one small diff to Codex and can consume plan quota. The subshell leaves the caller's checkout untouched. Run the following in a POSIX shell with Node 24, Git and `HEXYBOT` set. For named local credentials append `--credentials work,reserve` to the live review command.

@@ -200,13 +200,16 @@ export function codexPanel(
     session?: { origin: string; id: string; verify: () => Promise<void> },
   ) {
     res.setHeader("Cache-Control", "no-store");
-    res.setHeader("Referrer-Policy", "no-referrer");
+    // A no-referrer form can send Origin: null, even to this same server.
+    res.setHeader("Referrer-Policy", "same-origin");
+    let reason = "This request is no longer valid.";
     res.setHeader(
       "Content-Security-Policy",
       "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     );
     try {
       const host = session ? new URL(session.origin).host : `127.0.0.1:${req.socket.localPort}`;
+      reason = "Open the exact panel URL printed at startup.";
       ok(!closed && req.url === path && req.headers.host === host && current());
       if (!session && !authenticated(password, req.headers.authorization)) {
         res.writeHead(401, { "WWW-Authenticate": 'Basic realm="HexyBot"' }).end();
@@ -216,6 +219,7 @@ export function codexPanel(
         session?.id ?? req.headers.cookie?.match(/(?:^|; *)hexy_codex=([a-f0-9]{64})(?:;|$)/)?.[1];
       const owner = cookie ?? random();
       if (req.method === "POST") {
+        reason = "Use the same browser tab and allow cookies for this site.";
         ok(
           cookie &&
             req.headers.origin === (session?.origin ?? `http://${host}`) &&
@@ -228,11 +232,13 @@ export function codexPanel(
         }
         const form = new URLSearchParams(body);
         const token = form.get("token");
+        reason = "This form has expired. Open the panel again to get a fresh form.";
         ok(
           current() &&
             (token === tokenFor(owner) ||
               token === tokenFor(owner, Math.floor(Date.now() / 300000) - 1)),
         );
+        reason = "The account or action is no longer available. Check the current status.";
         const entry = entries.find((e) => e.name === form.get("name"));
         ok(entry);
         const action = form.get("action");
@@ -331,7 +337,11 @@ export function codexPanel(
    <details><summary>Agent sign-in · Claude Code and ACP</summary><p>Sign in on the gateway host using the agent’s own setup. Configure its pinned executable and model in the policy.</p>
    <a href="https://code.claude.com/docs/en/authentication">Claude Code ↗</a><a href="https://antigravity.google/docs/cli/acp/">Gemini via Antigravity ↗</a><a href="https://meta-models.github.io/muse-code-sdk/next/guides/editors-acp/">Muse ACP ↗</a></details></html>`);
     } catch {
-      res.writeHead(403).end("Request denied. Refresh the page and try again.");
+      res
+        .writeHead(403, { "Content-Type": "text/html; charset=utf-8" })
+        .end(
+          `<!doctype html><title>HexyBot · Model connections</title><p>${reason}</p><a href="${path}">Return to model connections</a>`,
+        );
     }
   }
   return {

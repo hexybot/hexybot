@@ -120,7 +120,7 @@ export function githubLogin(
   }
   async function authorize(req: IncomingMessage, res: ServerResponse) {
     res.setHeader("Cache-Control", "no-store");
-    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("Referrer-Policy", req.url === "/operator" ? "same-origin" : "no-referrer");
     res.setHeader(
       "Content-Security-Policy",
       "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
