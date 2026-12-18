@@ -26,7 +26,7 @@ Install the same pinned Action in each repository. Each organization supplies it
 
 Use a new comment containing exactly `@hexybot handle`. On a PR, HexyBot examines the changed lines and recommends a next step. On an issue with triage enabled, it reads the current title and description and posts a recommendation. Both check the human author's current GitHub permission. The hosted triage workflow makes at most one call per execution and checks its existing comment before calling the model again. Inference can repeat if a run stops before publishing. Durable hosted draft approvals remain separate work.
 
-See [model routing](orchestration.md), [the review installer](review.md), and the [gateway settings](gateway.md). Pi handles local Codex authentication today. Hosted workflows support Command Code, OpenAI and the configured subset of Pi API-key providers. Durable delegated sessions are roadmap work. Each installation must opt in to the providers it can use.
+See [model routing](orchestration.md), [the review installer](review.md), [GitHub-hosted draft setup](drafts.md#run-a-draft-entirely-on-github-actions), and the [gateway settings](gateway.md). Pi handles local Codex authentication today. Hosted workflows support Command Code, OpenAI and the configured subset of Pi API-key providers. Durable delegated sessions are roadmap work. Each installation must opt in to the providers it can use.
 
 ## Dependabot and security updates
 

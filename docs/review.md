@@ -30,7 +30,7 @@ The JSON preview includes source code. Keep it out of public logs. An empty inde
 
 ## Pick a provider
 
-Live reviews send selected source to a third party and can consume your subscription or API budget. Use a trusted local checkout and a provider approved for that code. Credentials and access are yours. HexyBot never switches providers on failure.
+Live reviews send selected source to a third party and can consume your subscription or API budget. Use a trusted local checkout and a provider approved for that code. [Browse additional Pi API-key providers and model profiles](orchestration.md#additional-pi-models). Credentials and access are yours. HexyBot never switches providers on failure.
 
 ### Local Codex login
 
