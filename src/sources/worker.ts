@@ -128,6 +128,7 @@ export async function reconcile(
   );
   for (const [name, config] of Object.entries(c.trackers ?? {})) {
     ok(!reserved.includes(id(name)));
+    if (config.qaState !== undefined) ok(c.verification?.length);
     feeds.set(name, {
       list: () => tracker(name, config, env, request, true).list(),
       report: (issue, body) => tracker(name, config, env, request).report(issue, body),
@@ -311,12 +312,19 @@ export async function reconcile(
         return;
       }
       try {
-        await feed.report(
-          issue,
-          verified
-            ? `Required checks passed. Ready for QA: ${url}`
-            : `Verified draft ready for QA: ${url}`,
-        );
+        if (binding.qaState !== undefined) {
+          ok(verified);
+          await tracker(source, binding, env, request).handoff(issue, async () => {
+            await eligible();
+            await ownership();
+          });
+        } else
+          await feed.report(
+            issue,
+            verified
+              ? `Required checks passed. Ready for QA: ${url}`
+              : `Verified draft ready for QA: ${url}`,
+          );
         db.prepare("UPDATE published_trees SET reported=1 WHERE key=?").run(key);
       } catch {
         db.prepare("UPDATE deliveries SET until_ms=? WHERE key=?").run(

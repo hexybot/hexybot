@@ -13,6 +13,7 @@ export type Tracker = Rule & {
   endpoint?: string;
   oauth?: boolean;
   writeEnv?: string;
+  qaState?: string;
   publicLabel?: string;
 };
 export function tracker(
@@ -27,16 +28,20 @@ export function tracker(
   ok(linear || plan || c.kind === "qa");
   for (const field of [name, c.state, c.project, c.tenant, c.label, c.ignore]) id(field);
   if (c.publicLabel !== undefined) ok(![c.label, c.ignore, c.route].includes(id(c.publicLabel)));
+  if (c.qaState !== undefined) {
+    ok((linear || plan) && c.writeEnv && id(c.qaState) !== c.state);
+    if (plan) ok(/^[1-9]\d*$/.test(c.qaState) && positiveId(Number(c.qaState)));
+  }
   if (c.agent !== undefined) id(c.agent);
   if (c.route !== undefined) id(c.route);
   const base = linear
     ? "https://api.linear.app/graphql"
     : https(c.endpoint).href.replace(/\/$/, "");
   const key = secret(env, c.tokenEnv);
-  async function call(path: string, body?: object, write = false, receipt?: string) {
+  async function call(path: string, body?: object, write = false, receipt?: string, patch = false) {
     const token = write ? secret(env, c.writeEnv) : key;
     const response = await send(request, base + path, {
-      method: body ? "POST" : "GET",
+      method: patch ? "PATCH" : body ? "POST" : "GET",
       headers: {
         ...(receipt ? { "Idempotency-Key": receipt } : {}),
         authorization: linear && !c.oauth ? token : `Bearer ${token}`,
@@ -243,5 +248,60 @@ export function tracker(
         receipt,
       );
   }
-  return { list, report };
+  async function handoff(issue: string, authorize: () => Promise<void>) {
+    const state = c.qaState;
+    ok(state && c.writeEnv);
+    id(issue);
+    if (linear) {
+      const data = record(
+        await call("", {
+          query:
+            "query Target($state:String!){ organization { id } workflowState(id:$state){ id type team { id } } }",
+          variables: { state },
+        }),
+      );
+      const target = record(data.workflowState);
+      ok(
+        target.id === state &&
+          target.type === "started" &&
+          c.scope &&
+          record(target.team).id === c.scope,
+      );
+      await authorize();
+      const result = record(
+        await call(
+          "",
+          {
+            query:
+              "mutation Handoff($issue:String!,$state:String!){ issueUpdate(id:$issue,input:{stateId:$state}){ success issue { id state { id } } } }",
+            variables: { issue, state },
+          },
+          true,
+        ),
+      );
+      const update = record(result.issueUpdate);
+      const ticket = record(update.issue);
+      ok(update.success === true && ticket.id === issue && record(ticket.state).id === state);
+      return;
+    }
+    ok(plan && positiveId(Number(issue)));
+    const board = record(await call(`/projects/${c.tenant}`));
+    ok(
+      record(board.project).id === Number(c.project) &&
+        Array.isArray(board.columns) &&
+        board.columns.some(
+          (col) => record(col).id === Number(state) && record(col).stateType === "started",
+        ),
+    );
+    await authorize();
+    const row = record(
+      await call(`/issues/${issue}`, { columnId: Number(state) }, true, undefined, true),
+    );
+    ok(
+      row.id === Number(issue) &&
+        row.projectId === Number(c.project) &&
+        row.columnId === Number(state),
+    );
+  }
+  return { list, report, handoff };
 }

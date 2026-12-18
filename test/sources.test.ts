@@ -951,3 +951,55 @@ test("secret paging keeps the trusted endpoint and hides every value", async () 
   assert.equal(list.length, 2);
   assert.doesNotMatch(JSON.stringify(list), /never expose/);
 });
+
+test("QA state handoff checks Linear team and in-progress status, and Plan project", async () => {
+  let type = "completed",
+    team = "other",
+    writes = 0;
+  const linear = tracker(
+    "inbox",
+    { ...config, kind: "linear", scope: "team", qaState: "testing", writeEnv: "WRITE" },
+    { ...env, WRITE: "write" },
+    async (_, init) => {
+      const body = JSON.parse(String(init?.body));
+      if (body.query.includes("issueUpdate")) {
+        writes++;
+        assert.deepEqual(body.variables, { issue: "abc", state: "testing" });
+        return Response.json({
+          data: { issueUpdate: { success: true, issue: { id: "abc", state: { id: "testing" } } } },
+        });
+      }
+      return Response.json({
+        data: {
+          organization: { id: "workspace" },
+          workflowState: { id: "testing", type, team: { id: team } },
+        },
+      });
+    },
+  );
+  await assert.rejects(linear.handoff("abc", async () => {}));
+  type = "started";
+  await assert.rejects(linear.handoff("abc", async () => {}));
+  assert.equal(writes, 0);
+  team = "team";
+  await linear.handoff("abc", async () => {});
+  assert.equal(writes, 1);
+  const plan = tracker(
+    "plan",
+    { ...config, kind: "itsaplan", project: "42", state: "1", qaState: "7", writeEnv: "WRITE" },
+    { ...env, WRITE: "write" },
+    async (url, init) => {
+      if (String(url).endsWith("/projects/workspace"))
+        return Response.json({ project: { id: 42 }, columns: [{ id: 7, stateType: type }] });
+      assert.ok(String(url).endsWith("/issues/5"));
+      assert.equal(init?.method, "PATCH");
+      assert.deepEqual(JSON.parse(String(init.body)), { columnId: 7 });
+      return Response.json({ id: 5, projectId: 42, columnId: 7 });
+    },
+  );
+  type = "completed";
+  await assert.rejects(plan.handoff("5", async () => {}));
+  type = "started";
+  await plan.handoff("5", async () => {});
+  assert.throws(() => tracker("qa", { ...config, qaState: "done" }, env, fetch));
+});

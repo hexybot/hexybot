@@ -278,7 +278,15 @@ Verification follows draft publication.
 It gates the QA comment. Configure GitHub required checks separately to
 enforce merge protection. Without verification rules the local sandbox
 result alone permits the QA comment. Live device execution, automated
-tracker state transitions and cross-provider task linking remain pilot work.
+cross-provider task linking and live tracker handoff remain pilot work.
+
+For a state change instead of a comment, set a Linear or Plan binding's
+`qaState` to a distinct QA state ID (Plan column ID as a string). This
+requires `writeEnv` and verification suites. The destination must be a
+`started` state in the bound team or project. The worker rechecks ownership
+and eligibility after reading the destination and before writing. Review
+downstream project automations before enabling this. Tracker APIs can race
+concurrent edits and a state change removes the issue from intake.
 
 ## Sparse draft checks
 
