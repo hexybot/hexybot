@@ -796,11 +796,11 @@ function personality(style = "friendly") {
 
 // src/proxy.ts
 import { AsyncLocalStorage } from "node:async_hooks";
-var keys = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"];
+var proxyKeys = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"];
 function proxySettings(provider, env) {
-  const prefix = `HEXYBOT_${provider.toUpperCase().replace(/[-/]/g, "_")}_`;
+  const prefix = proxyPrefix(provider);
   const settings = {};
-  for (const name of keys) {
+  for (const name of proxyKeys) {
     const value = env[prefix + name];
     if (value !== void 0) settings[name] = value;
   }
@@ -821,9 +821,7 @@ async function providerNetwork(provider, work, env = process.env) {
     try {
       for (const value of [httpProxy, httpsProxy]) {
         if (!value) continue;
-        const url = new URL(value);
-        if (!["http:", "https:"].includes(url.protocol) || url.pathname !== "/" || url.search || url.hash)
-          throw Error();
+        validateProxy(value);
       }
       const { EnvHttpProxyAgent, getGlobalDispatcher, setGlobalDispatcher } = await import("undici");
       if (!installed) {
@@ -843,6 +841,14 @@ async function providerNetwork(provider, work, env = process.env) {
     }
   }
   return scope.run(agent, work);
+}
+function proxyPrefix(provider) {
+  return `HEXYBOT_${provider.toUpperCase().replace(/[-/]/g, "_")}_`;
+}
+function validateProxy(value) {
+  const url = new URL(value);
+  if (!["http:", "https:"].includes(url.protocol) || url.pathname !== "/" || url.search || url.hash)
+    throw Error();
 }
 
 // src/review.ts

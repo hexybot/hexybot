@@ -11,6 +11,7 @@ import {
 import { requireValue as ok } from "../github/rest.ts";
 import { defaults, type Engine } from "../review.ts";
 import { authenticated } from "./dashboard.ts";
+import { proxyPanel } from "./proxy-panel.ts";
 import { type Subscription, subscriptions } from "./subscriptions.ts";
 
 type Entry = {
@@ -126,6 +127,9 @@ export function codexPanel(
   entries: Entry[],
   current: () => boolean,
   local = false,
+  proxies: ReturnType<typeof proxyPanel> | undefined = local
+    ? proxyPanel(Object.keys(subscriptions), process.env)
+    : undefined,
 ) {
   const states = new Map<string, State>();
   const key = random();
@@ -240,9 +244,19 @@ export function codexPanel(
               token === tokenFor(owner, Math.floor(Date.now() / 300000) - 1)),
         );
         reason = "The account or action is no longer available. Check the current status.";
+        const action = form.get("action");
+        if (action === "save-proxy" || action === "clear-proxy") {
+          reason =
+            "Check proxy access and enter an HTTP or HTTPS proxy URL. Reopen the panel to try again.";
+          ok(proxies);
+          await session?.verify();
+          ok(current() && !closed);
+          proxies.save(form.get("name") ?? "", form, action === "clear-proxy");
+          res.writeHead(303, { Location: `${path}#proxies` }).end();
+          return;
+        }
         const entry = entries.find((e) => e.name === form.get("name"));
         ok(entry);
-        const action = form.get("action");
         if (action === "disconnect") {
           ok(!states.get(entry.name)?.controller && entry.disconnect);
           await entry.disconnect(() => !closed && current());
@@ -333,6 +347,7 @@ export function codexPanel(
    <p>${local ? "Local logins persist in private plaintext files under ~/.hexybot. Only Codex shares its login with the CLI." : "Each login is encrypted for this installation."} Reconnecting replaces the saved login after approval.</p>
    <p>Each test sends one synthetic prompt and uses quota. No repository data is sent. Model access depends on your plan. Tests leave task routing unchanged.</p>
    <main>${cards.join("") || "<article>To enable subscription sign-in, configure a subscription route, credential names and HEXYBOT_CODEX_SECRET on the gateway.</article>"}</main>
+   <section id="proxies">${proxies?.html(tokenFor(owner)) ?? ""}</section>
    <details><summary>API keys and coding plans</summary><p>Store keys in your gateway secret manager. Choose a provider to open its setup page.</p>
    <a href="https://commandcode.ai/docs/studio">Command Code ↗</a><a href="https://z.ai/manage-apikey/apikey-list">GLM Coding ↗</a><a href="https://opencode.ai/console">OpenCode Go ↗</a><a href="https://api-docs.deepseek.com/">DeepSeek ↗</a><a href="https://platform.minimax.io/user-center/basic-information/interface-key">MiniMax Coding ↗</a><a href="https://platform.openai.com/api-keys">OpenAI API ↗</a><a href="https://platform.claude.com/settings/keys">Claude API ↗</a></details>
    <details><summary>Agent sign-in · Claude Code and ACP</summary><p>Sign in on the gateway host using the agent’s own setup. Configure its pinned executable and model in the policy.</p>

@@ -17,6 +17,7 @@ import { dispatchEngine } from "./model-routing.ts";
 import { type GatewayProfile, tasks } from "./models.ts";
 import { githubLogin } from "./operator-login.ts";
 import type { Policy } from "./policy.ts";
+import { proxyPanel } from "./proxy-panel.ts";
 import type { Job, Queue } from "./queue.ts";
 import { receive, work } from "./service.ts";
 import { accounting } from "./usage.ts";
@@ -82,6 +83,22 @@ export function repositoryGateway(q: Queue, current: () => boolean, env: NodeJS.
   const admin = env.HEXYBOT_DASHBOARD_ADMIN === "true";
   const price = Number(env.HEXYBOT_CALL_MICRO_USD ?? 0);
   ok(Number.isSafeInteger(price) && price >= 0 && price <= 100000000 && (!admin || password));
+  env = { ...env };
+  const profiles = [
+    ...Object.values(p.routes),
+    ...Object.values(p.routing?.fallbacks ?? {}).flat(),
+    ...(p.draftWorkers ?? []),
+    ...(p.draftReviewers ?? []),
+  ];
+  const proxies = proxyPanel(
+    profiles.flatMap((profile) =>
+      profile
+        ? ["agent" in profile ? `${profile.provider}/${profile.profile}` : profile.provider]
+        : [],
+    ),
+    env,
+    { db: q.db, tenant: p.tenant, repo: p.repo },
+  );
   const record = accounting(q, env.HEXYBOT_TOKEN_RATES);
   const dependencies = (job?: Job) => {
     const makeEngine = (profile: GatewayProfile) =>
@@ -136,14 +153,9 @@ export function repositoryGateway(q: Queue, current: () => boolean, env: NodeJS.
   const accounts = new Map<string, ReturnType<typeof codexEntry>>();
   if (admin && password) {
     ok(password !== env.HEXYBOT_CODEX_SECRET);
-    for (const profile of [
-      ...Object.values(p.routes),
-      ...Object.values(p.routing?.fallbacks ?? {}).flat(),
-      ...(p.draftWorkers ?? []),
-      ...(p.draftReviewers ?? []),
-    ]) {
+    for (const profile of profiles) {
       if (profile && "agent" in profile) {
-        const id = "agent:" + profile.profile;
+        const id = `agent:${profile.profile}`;
         accounts.set(
           id,
           agentEntry(
@@ -154,7 +166,7 @@ export function repositoryGateway(q: Queue, current: () => boolean, env: NodeJS.
               ok(current());
               q.reservePanelTest();
             },
-            gatewayEngine(profile, p.tenant, env),
+            (...args) => gatewayEngine(profile, p.tenant, env)(...args),
           ),
         );
         continue;
@@ -194,7 +206,9 @@ export function repositoryGateway(q: Queue, current: () => boolean, env: NodeJS.
     }
   }
   const panel =
-    admin && password ? codexPanel(password, [...accounts.values()], current) : undefined;
+    admin && password
+      ? codexPanel(password, [...accounts.values()], current, false, proxies)
+      : undefined;
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const protectedPath = req.url?.startsWith("/operator");
     const session = login && protectedPath ? await login.authorize(req, res) : undefined;
