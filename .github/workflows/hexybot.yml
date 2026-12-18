@@ -31,9 +31,10 @@ jobs:
     outputs:
       packet: ${{ steps.prepare.outputs.packet }}
       key: ${{ steps.prepare.outputs.key }}
+      provider: ${{ steps.prepare.outputs.provider }}
     steps:
       - id: prepare
-        uses: hexybot/hexybot@dc9e730e32b5332f6a087e68a658251c3afe2de1
+        uses: hexybot/hexybot@190c52e2aa1dc91d704040cfa73c53e38edeca13
         with:
           phase: prepare
           provider: ${{ env.PROVIDER }}
@@ -43,19 +44,42 @@ jobs:
   reason:
     needs: prepare
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     permissions: {}
     outputs:
-      report: ${{ steps.reason.outputs.report }}
+      report: ${{ steps.reason.outputs.report || steps.pi.outputs.report }}
     steps:
       - id: reason
-        uses: hexybot/hexybot@dc9e730e32b5332f6a087e68a658251c3afe2de1
+        if: "!startsWith(needs.prepare.outputs.provider, 'pi/')"
+        uses: hexybot/hexybot@190c52e2aa1dc91d704040cfa73c53e38edeca13
         with:
           phase: reason
           provider: ${{ env.PROVIDER }}
           model: ${{ env.MODEL }}
           packet: ${{ needs.prepare.outputs.packet }}
           model-key: ${{ secrets[needs.prepare.outputs.key] }}
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: startsWith(needs.prepare.outputs.provider, 'pi/')
+        with:
+          repository: hexybot/hexybot
+          ref: 190c52e2aa1dc91d704040cfa73c53e38edeca13
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: startsWith(needs.prepare.outputs.provider, 'pi/')
+        with:
+          node-version-file: .node-version
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        if: startsWith(needs.prepare.outputs.provider, 'pi/')
+      - id: pi
+        if: startsWith(needs.prepare.outputs.provider, 'pi/')
+        run: node src/action.ts
+        env:
+          INPUT_PHASE: reason
+          INPUT_PROVIDER: ${{ env.PROVIDER }}
+          INPUT_MODEL: ${{ env.MODEL }}
+          INPUT_PACKET: ${{ needs.prepare.outputs.packet }}
+          HEXYBOT_REASON_KEY: ${{ secrets[needs.prepare.outputs.key] }}
 
   publish:
     needs: reason
@@ -73,7 +97,7 @@ jobs:
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
-        uses: hexybot/hexybot@dc9e730e32b5332f6a087e68a658251c3afe2de1
+        uses: hexybot/hexybot@190c52e2aa1dc91d704040cfa73c53e38edeca13
         with:
           phase: publish
           provider: ${{ env.PROVIDER }}
@@ -90,21 +114,45 @@ jobs:
       github.run_attempt == '1' &&
       vars.HEXYBOT_ISSUE_TRIAGE == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     concurrency:
       group: hexybot-triage-${{ github.event.issue.number }}
       cancel-in-progress: false
     permissions:
       issues: write
     steps:
-      - env:
+      - if: "!startsWith(env.PROVIDER, 'pi/')"
+        env:
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
-        uses: hexybot/hexybot@dc9e730e32b5332f6a087e68a658251c3afe2de1
+        uses: hexybot/hexybot@190c52e2aa1dc91d704040cfa73c53e38edeca13
         with:
           phase: triage
           provider: ${{ env.PROVIDER }}
           model: ${{ env.MODEL }}
           github-token: ${{ github.token }}
           model-key: ${{ secrets.HEXYBOT_MODEL_KEY }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: startsWith(env.PROVIDER, 'pi/')
+        with:
+          repository: hexybot/hexybot
+          ref: 190c52e2aa1dc91d704040cfa73c53e38edeca13
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: startsWith(env.PROVIDER, 'pi/')
+        with:
+          node-version-file: .node-version
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        if: startsWith(env.PROVIDER, 'pi/')
+      - if: startsWith(env.PROVIDER, 'pi/')
+        run: node src/action.ts
+        env:
+          INPUT_PHASE: triage
+          INPUT_PROVIDER: ${{ env.PROVIDER }}
+          INPUT_MODEL: ${{ env.MODEL }}
+          INPUT_GITHUB-TOKEN: ${{ github.token }}
+          HEXYBOT_REASON_KEY: ${{ secrets.HEXYBOT_MODEL_KEY }}
+          HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
+          HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
+          HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
