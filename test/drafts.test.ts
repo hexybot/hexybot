@@ -299,6 +299,11 @@ test("validates a draft with real offline Docker checks and a simulated publishe
   const { verify } = await import("../src/drafts/sandbox.ts");
   const f = fixture();
   f.options.image = image;
+  f.options.regression = [
+    "node",
+    "-e",
+    `const text=require("node:fs").readFileSync(${JSON.stringify(path)},"utf8").trim();process.exit(text==="before"?42:text==="after"?0:1)`,
+  ];
   f.options.check = [
     "node",
     "-e",
@@ -309,7 +314,7 @@ test("validates a draft with real offline Docker checks and a simulated publishe
   ];
   const result = await runDraft(f.options, async (...args) => {
     await verify(...args);
-    await f.verify(...args);
+    if (args[2] === f.options.check) await f.verify(...args);
   });
   assert.equal(result.tree, f.changed.tree);
   assert.deepEqual(f.checked, ["before\n", "after\n"]);

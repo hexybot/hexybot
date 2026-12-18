@@ -1,0 +1,129 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { approveReview, release } from "../src/governance.ts";
+
+const sha = "d".repeat(40);
+const base = "a".repeat(40);
+const repo = "owner/repo";
+function fixture() {
+  const state = {
+    draft: false,
+    path: "docs/test.md",
+    author: 29,
+    head: sha,
+    base,
+    green: true,
+    existing: false,
+    claims: 0,
+    writes: [] as string[],
+  };
+  const request: typeof fetch = async (url, init) => {
+    const path = new URL(String(url)).pathname.split(repo)[1];
+    const json = (x: unknown, status = 200) => Response.json(x, { status });
+    if (init?.method === "POST") {
+      state.writes.push(String(path));
+      if (path === "/git/refs") return json({}, ++state.claims > 1 ? 422 : 201);
+      if (path === "/pulls/5/reviews") return json({ state: "APPROVED", commit_id: sha }, 200);
+      if (path === "/actions/workflows/99/dispatches") return new Response(null, { status: 204 });
+      return assert.fail("unexpected write");
+    }
+    switch (path) {
+      case "":
+        return json({ id: 7, full_name: repo, default_branch: "main" });
+      case "/commits/main":
+        return json({ sha: state.base });
+      case "/pulls/5":
+        return json({
+          number: 5,
+          state: "open",
+          draft: state.draft,
+          user: { id: state.author, type: "User" },
+          head: { sha: state.head, repo: { id: 7 } },
+          base: { repo: { id: 7 }, sha: state.base, ref: "main" },
+          changed_files: 1,
+        });
+      case "/pulls/5/files":
+        return json([{ filename: state.path, status: "modified" }]);
+      case "/pulls/5/comments":
+        return json([]);
+      case "/pulls/5/reviews":
+        return json([
+          { user: { type: "User", id: 11 }, state: "APPROVED", commit_id: sha },
+          ...(state.existing
+            ? [{ user: { id: 44, type: "Bot" }, commit_id: sha, state: "APPROVED" }]
+            : []),
+        ]);
+      case `/commits/${sha}/check-runs`:
+        return json({
+          total_count: 1,
+          check_runs: [
+            {
+              name: "Checks",
+              head_sha: sha,
+              status: "completed",
+              conclusion: state.green ? "success" : "failure",
+              app: { id: 12 },
+            },
+          ],
+        });
+      case "/actions/workflows/99":
+        return json({ id: 99, path: ".github/workflows/publish.yml", state: "active" });
+      default:
+        return assert.fail(String(path));
+    }
+  };
+  const common = {
+    repo,
+    id: 7,
+    sha,
+    request,
+    token: "read",
+    write: async () => "write",
+    checks: [{ name: "Checks", app: 12 }],
+    enabled: true,
+  };
+  return {
+    state,
+    approve: () =>
+      approveReview({
+        ...common,
+        pr: 5,
+        owners: [11],
+        approvals: 1,
+        reviewers: [],
+        bot: 44,
+        paths: ["docs/test.md"],
+      }),
+    dispatch: () => release({ ...common, workflow: 99, path: ".github/workflows/publish.yml" }),
+  };
+}
+test("explicit green documentation review and existing approval", async () => {
+  const f = fixture();
+  assert.equal(await f.approve(), "approved");
+  f.state.existing = true;
+  assert.equal(await f.approve(), "existing");
+  assert.equal(f.state.writes.length, 1);
+});
+test("reject stale, self-authored, unapproved and unsafe PRs", async () => {
+  for (const change of [
+    { head: base },
+    { draft: true },
+    { green: false },
+    { author: 11 },
+    { author: 44 },
+    { path: ".github/workflows/a.yml" },
+  ]) {
+    const f = fixture();
+    Object.assign(f.state, change);
+    await assert.rejects(f.approve());
+    assert.equal(f.state.writes.length, 0);
+  }
+});
+test("deployment dispatch requires the green tip and claims it once", async () => {
+  const f = fixture();
+  await assert.rejects(f.dispatch());
+  f.state.base = sha;
+  assert.equal(await f.dispatch(), "dispatched");
+  await assert.rejects(f.dispatch());
+  assert.equal(f.state.writes.filter((w) => w.endsWith("dispatches")).length, 1);
+});
