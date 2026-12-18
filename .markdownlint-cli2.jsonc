@@ -1,5 +1,13 @@
 {
-  "globs": ["*.md", "docs/**/*.md", ".github/**/*.md", "#CLAUDE.md", "#GEMINI.md", "assets/*.md"],
+  "globs": [
+    "*.md",
+    "docs/**/*.md",
+    ".github/**/*.md",
+    "#CLAUDE.md",
+    "#GEMINI.md",
+    "#QWEN.md",
+    "assets/*.md"
+  ],
   "config": {
     "MD013": false,
     "MD033": {

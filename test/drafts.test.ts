@@ -221,6 +221,13 @@ test("publishes the verified tree once and replays the existing draft", async ()
   assert.deepEqual(writes, ["/git/blobs", "/git/trees", "/git/commits", "/git/refs", "/pulls"]);
 });
 
+test("drafts cannot edit agent instructions", async () => {
+  const { options, verify } = fixture();
+  for (const path of ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "docs/QWEN.md"]) {
+    await assert.rejects(runDraft({ ...options, paths: [path] }, verify), /protected path/);
+  }
+});
+
 test("stale preimage, symlink and failed verification cause no writes", async () => {
   const badPreimage = fixture();
   badPreimage.options.engine = async () =>

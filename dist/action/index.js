@@ -153,7 +153,7 @@ var riskyText = /(?:gh[pousr]_|github_pat_|sk-[a-z-]*|xox[baprs]-)[\w-]{16,}|(?:
 var hidden = /(?:^|\/)(?:\.env(?:\..*)?|\.git|\.ssh|\.aws|\.npmrc|\.netrc|\.pypirc|id_(?:rsa|dsa|ed25519|ecdsa).*|(?:.*[-_.])?(?:credentials?|secrets?|auth|service[-_]?account)(?:[.-].*)?|.*\.(?:pem|key|p12|pfx|jks|keystore))(?=\/|$)/i;
 var unsafeChar = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFFFD]/u;
 function controlPath(path) {
-  return /(?:^|\/)(?:\.hexybot|\.?hexybot(?:[.-][\w-]+)*\.(?:jsonc?|ya?ml|toml)|codeowners|agents\.md|claude\.md|gemini\.md)$/i.test(
+  return /(?:^|\/)(?:\.hexybot|\.?hexybot(?:[.-][\w-]+)*\.(?:jsonc?|ya?ml|toml)|codeowners|(?:agents|claude|gemini|qwen)\.md)$/i.test(
     path
   ) || /(?:^|\/)\.hexybot\//i.test(path) || /^\.github\/workflows\/(?:hexybot[\w-]*|follow|remediation|issue-intake|governance|hosted-draft|takeover)\.ya?ml$/i.test(
     path

@@ -10,7 +10,8 @@ Maintainers should acknowledge reports privately, reproduce with synthetic data,
 
 Diffs, tickets, reviewer messages, retrieved context, agent notes and model
 outputs are untrusted. Review snapshots exclude recognized HexyBot policy
-files, agent instruction files, CODEOWNERS and selected automation workflows
+files, agent instructions (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and `QWEN.md`),
+CODEOWNERS and selected automation workflows
 on both sides of a rename. Review these changes separately. Their proposed
 contents never supply active policy. Other source code may contain malicious
 instructions. Pattern checks can miss attacks and reject legitimate examples.
