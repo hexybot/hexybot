@@ -163,7 +163,8 @@ async function main() {
   const run = {
     ctx,
     config,
-    members,
+    members: plan.mode === "adaptive" ? undefined : members,
+    router: plan.mode === "adaptive" ? plan.router : undefined,
     team: plan.mode === "team" ? plan.name : undefined,
     id: required("GITHUB_RUN_ID"),
   };
@@ -188,6 +189,7 @@ async function main() {
       ...run,
       step,
       engine: apply(engine),
+      available: (member) => !!process.env[member.secret]?.trim(),
       worker: (member) => apply(chat(member, required(member.secret))),
       packet: required("INPUT_PACKET"),
     });

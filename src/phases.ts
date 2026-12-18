@@ -2,6 +2,7 @@ import { type CallerHint, digest, type RawFile, type Snapshot, snapshot } from "
 import { collect, summarize } from "./council.ts";
 import { type Finding, type InlineComment, renderComment, validateFindings } from "./findings.ts";
 import type { Authorization, Context, GitHub } from "./github.ts";
+import { type Adaptive, choose } from "./planner.ts";
 import type { Profile } from "./profiles.ts";
 import { type Engine, type Route, review } from "./review.ts";
 import { teamEngine } from "./teams.ts";
@@ -37,7 +38,14 @@ function compatibility(input: Snapshot, node: unknown): Finding | undefined {
     suggestion: `Close or revise this types-only PR. Keep @types/node on major ${node} until the runtime migration is verified.`,
   };
 }
-type Action = { id: string; ctx: Context; config: Route; members?: Profile[]; team?: string } & (
+type Action = {
+  id: string;
+  ctx: Context;
+  config: Route;
+  router?: Adaptive;
+  members?: Profile[];
+  team?: string;
+} & (
   | {
       step: "prepare";
       api: Client;
@@ -47,7 +55,13 @@ type Action = { id: string; ctx: Context; config: Route; members?: Profile[]; te
         input: Snapshot,
       ) => Promise<CallerHint[] | undefined>;
     }
-  | { step: "reason"; packet: string; engine: Engine; worker?: (member: Profile) => Engine }
+  | {
+      step: "reason";
+      packet: string;
+      engine: Engine;
+      available?: (member: Profile) => boolean;
+      worker?: (member: Profile) => Engine;
+    }
   | { step: "publish"; report: string; api: Client }
 );
 
@@ -71,6 +85,7 @@ export async function phase(task: Action): Promise<string> {
     config,
     members: task.members,
     team: task.team,
+    router: task.router,
     inlineBotId: ctx.inlineBotId,
   });
   if (task.step === "reason") {
@@ -90,23 +105,37 @@ export async function phase(task: Action): Promise<string> {
       input.callers = callers;
     }
     const incompatible = ctx.handle ? compatibility(input, node) : undefined;
-    if (task.members && !incompatible) {
-      if (!task.worker) throw new Error("Missing worker.");
-      if (task.team)
-        return encode({
-          hash,
-          findings: input.files.length
-            ? await review(input, teamEngine(task.members, task.worker))
-            : [],
-        });
-      return encode({ hash, votes: await collect(input, task.members, task.worker) });
-    }
-    const findings = incompatible
-      ? [incompatible]
-      : input.files.length
-        ? await review(input, task.engine)
-        : [];
-    return encode({ hash, findings });
+    if (incompatible) return encode({ hash, findings: [incompatible] });
+    if (task.router && !input.files.length) return encode({ hash, findings: [] });
+    if (!task.members && !task.router)
+      return encode({ hash, findings: input.files.length ? await review(input, task.engine) : [] });
+    const { worker, available } = task;
+    if (!worker) throw new Error("Missing worker.");
+    const selected = task.router
+      ? await choose(
+          {
+            planner: task.router.planner,
+            plans: task.router.plans.filter((p) => !available || p.members.every(available)),
+          },
+          task.router.mode,
+          { task: "review", files: input.files, callers: input.callers },
+          worker,
+        )
+      : undefined;
+    const members = selected?.members ?? task.members;
+    const first = members?.[0];
+    if (!members || !first) throw new Error("Empty route.");
+    const scenario = selected?.name;
+    const kind = selected?.mode ?? (task.team ? "team" : "council");
+    if (kind === "council")
+      return encode({ hash, scenario, votes: await collect(input, members, worker) });
+    return encode({
+      hash,
+      scenario,
+      findings: input.files.length
+        ? await review(input, kind === "team" ? teamEngine(members, worker) : worker(first))
+        : [],
+    });
   }
   const auth = await task.api.authorize(ctx);
   const raw = await task.api.files(ctx, auth);
@@ -134,20 +163,37 @@ export async function phase(task: Action): Promise<string> {
   const inline: InlineComment[] | undefined = ctx.inlineBotId ? [] : undefined;
   const history = inline && ctx.automatic ? await task.api.threadHistory?.(ctx, auth) : undefined;
   const expected = ctx.handle ? compatibility(input, node) : undefined;
-  if (task.members && !task.team && !expected) {
-    const body = summarize(input, task.members, report.votes, inline, history);
-    await task.api.publish(ctx, auth, `${body}\n\nCommit ${auth.head.slice(0, 12)}`, inline);
+  const routed = task.router && !expected && input.files.length;
+  const selected = routed ? task.router?.plans.find((p) => p.name === report.scenario) : undefined;
+  if (routed ? !selected : report.scenario !== undefined) throw new Error("Invalid review route.");
+  const members = selected?.members ?? task.members;
+  const attribution = selected ? ` · ${task.router?.mode} → ${selected.name}` : "";
+  if (members && !expected && (selected ? selected.mode === "council" : !task.team)) {
+    const body = summarize(input, members, report.votes, inline, history);
+    await task.api.publish(
+      ctx,
+      auth,
+      `${body}\n\nCommit ${auth.head.slice(0, 12)}${attribution}`,
+      inline,
+    );
     return "published";
   }
   const findings = validateFindings({ findings: report.findings }, input);
   if (expected && digest(findings) !== digest([expected]))
     throw new Error("Invalid runtime compatibility report.");
   const body = renderComment(input, findings, undefined, inline, history);
+  const team = selected?.mode === "team" ? selected.name : task.team;
+  const lead = selected?.members[0] ?? config;
   const by = expected
     ? "Runtime compatibility check"
-    : task.team
-      ? `Team ${task.team} · ${task.members?.map((m) => `${m.profile} (${m.provider}/${m.model})`).join(" · ")}`
-      : `${config.provider} · \`${config.model}\``;
-  await task.api.publish(ctx, auth, `${body}\n\nCommit ${auth.head.slice(0, 12)} · ${by}`, inline);
+    : team
+      ? `Team ${team} · ${members?.map((m) => `${m.profile} (${m.provider}/${m.model})`).join(" · ")}`
+      : `${lead.provider} · \`${lead.model}\``;
+  await task.api.publish(
+    ctx,
+    auth,
+    `${body}\n\nCommit ${auth.head.slice(0, 12)} · ${by}${attribution}`,
+    inline,
+  );
   return "published";
 }

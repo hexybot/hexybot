@@ -1,6 +1,6 @@
 # Adaptive model routing
 
-Use the local CLI to try multiple providers on staged changes or a bounded advisory task. Existing reviews, hosted jobs and draft permissions stay unchanged. A planner can select one operator-defined scenario. It cannot create profiles, execute tools, authorize work or publish results.
+Try multiple providers on staged changes, GitHub pull requests or a local advisory task. Existing routes stay unchanged until configured. A planner can select one operator-defined scenario. It cannot create profiles, execute tools, authorize work or publish results.
 
 ## Choose a mode
 
@@ -25,6 +25,26 @@ Dry runs show the configured menu without checking credentials. For a live call,
 A solo scenario uses one worker call. A council runs two or three independent calls in parallel. A team lead assigns work, one or two specialists answer in parallel and the lead synthesizes their notes. Add one planner call in adaptive modes. Invalid choices, timeouts and malformed results stop the run. There is no implicit fallback. Output includes the selected scenario, members, planner and call count.
 
 Staged reviews use the existing filtered snapshot and finding validation. Other tasks produce local advisory text. Councils return separate opinions in member order. Teams return one synthesis. A draft task produces a proposed plan only. Use the existing [verified draft workflow](drafts.md) for approved changes.
+
+## GitHub-hosted review routing
+
+The [hosted example](../examples/hosted-router.json) keeps ordinary reviews and PR handling on DeepSeek Flash. It adds two optional review commands. Use an Action revision containing the router and pin all review steps and the Pi source checkout to the same revision. A pinned older Action cannot read the new settings. Check other workflows that share the orchestration variable before enabling it.
+
+```sh
+node dist/cli.js orchestration examples/hosted-router.json --github
+```
+
+This prints repository variable assignments for inspection. It makes no changes to GitHub. Supply the DeepSeek key as `HEXYBOT_MODEL_KEY` in the reason environment. The optional OpenAI worker uses `HEXYBOT_MODEL_KEY_FAST`. Remove that profile and the extended team if this destination is outside the repository's policy.
+
+- `@hexybot review balanced` lets Flash choose Flash, Pro, their independent council or a Pro-led team. The budget includes planning and allows at most four calls.
+- `@hexybot review quality` also allows a five-call team with Pro leading Flash and Luna.
+- `@hexybot review default` goes directly to the base profile. Choose another named profile to skip planning with that model.
+
+Each entry under `HEXYBOT_ORCHESTRATION.routers` specifies a mode, planner profile, maximum call count and list of existing profiles, teams or the configured council. Entries cannot reference another router. Set `routes.review` or `routes.handle` to a router name to use it for ordinary reviews or PR handling. The review route also applies to automatic reviews when enabled. Issue triage and draft execution remain separate.
+
+Preparation selects the planner and the union of eligible worker credentials. Only the reason job needs model keys. It drops choices with missing worker credentials before planning. A missing planner key, empty menu, invalid selection or failed worker stops the review. The filtered patch goes to the planner and selected reviewers. No model runs on an empty patch or when the built-in runtime compatibility check supplies the answer.
+
+Publication rechecks authorization, revision, effective routing policy, scenario membership and finding locations. The comment names the selected route. To roll back, remove the router entries and restore fixed routes. The local and hosted configuration formats differ because hosted choices refer to the existing [named teams and profiles](orchestration.md#named-teams-and-task-routing).
 
 ## Evaluate structured decisions
 

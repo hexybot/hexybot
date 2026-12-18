@@ -38,9 +38,9 @@ and return one review. Named teams can also propose a patch for an approved
 issue. [Configure models and routing](docs/orchestration.md#named-teams-and-task-routing)
 before using these optional commands.
 
-For local work, [preview adaptive routing](docs/router.md) across approved
-providers or compare Jev, Flash and Luna on synthetic triage tasks. Hosted
-jobs keep their configured routes.
+[Adaptive routing](docs/router.md) lets a planner choose a single reviewer,
+council or team for local and GitHub-hosted PR reviews. It is opt-in.
+Compare Jev, Flash and Luna locally on synthetic triage tasks.
 
 ## Try a local review
 
