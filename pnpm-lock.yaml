@@ -14,6 +14,9 @@ importers:
       '@earendil-works/pi-ai':
         specifier: 1.10.0
         version: 1.10.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@7.30.5)(ws@8.23.3)
+      libsodium-wrappers:
+        specifier: 0.8.4
+        version: 0.8.4
       undici:
         specifier: 7.30.5
         version: 7.30.5
@@ -794,6 +797,12 @@ packages:
   katex@0.19.1:
     resolution: {integrity: sha512-jG8uKntjSEcm2EpQOh0XturpPuuC9r3Sq5HLHdsFdWZT27E672SF19QEi+of0/YeOy15lDgRhKvr5614uRrEfA==}
     hasBin: true
+
+  libsodium-wrappers@0.8.4:
+    resolution: {integrity: sha512-mu8aAWucZjTB5O/BtGXtW4e1agy7uHxNYG7zPthmmD1jU43LCDmSWZLN4JhflbdPXj3yDO4lxM1O9hLDgIOXDw==}
+
+  libsodium@0.8.4:
+    resolution: {integrity: sha512-lMcYaRi0zcs7tarATsQUYC7rstliIXZuoq0c6zXSgNtSNtdvBgkSegjWhpMJAXzKX3SUSwIp7+zEsob+j3LuRw==}
 
   linkify-it@6.1.2:
     resolution: {integrity: sha512-cSnsAHdN6l53Dnq8OWZhivjOtShE/c39QDt891RYmA8KLN9Wt8szHE63V8Z7b2tTADnFnp5/i/Y07DHRzEUnTQ==}
@@ -1803,6 +1812,12 @@ snapshots:
   katex@0.19.1:
     dependencies:
       commander: 15.1.0
+
+  libsodium-wrappers@0.8.4:
+    dependencies:
+      libsodium: 0.8.4
+
+  libsodium@0.8.4: {}
 
   linkify-it@6.1.2:
     dependencies:

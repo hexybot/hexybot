@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { json } from "../connectors/http.ts";
 import { object, requireValue as ok } from "../github/rest.ts";
+import type { actionsSecrets } from "./actions-secrets.ts";
 import type { Policy } from "./policy.ts";
 
 const random = () => randomBytes(32).toString("hex");
@@ -16,6 +17,7 @@ export function githubLogin(
   client: string,
   secret: string,
   request: typeof fetch = fetch,
+  publisher?: ReturnType<typeof actionsSecrets>,
 ) {
   const base = new URL(origin);
   ok(
@@ -161,7 +163,22 @@ export function githubLogin(
         return;
       }
       await verify(id);
-      return { id, origin, verify: () => verify(id) };
+      const secrets = publisher && {
+        html: publisher.html,
+        async save(name: string, value: string, current: () => boolean, destination: string) {
+          await verify(id);
+          const session = sessions.get(id);
+          ok(session);
+          return publisher.save(
+            session.token,
+            name,
+            value,
+            () => current() && sessions.get(id) === session && session.expires > Date.now(),
+            destination,
+          );
+        },
+      };
+      return { id, origin, verify: () => verify(id), secrets };
     } catch {
       res
         .writeHead(403, { "Content-Type": "text/html; charset=utf-8" })

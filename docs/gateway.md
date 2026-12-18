@@ -745,3 +745,13 @@ line replacement locally without inference and checks the resulting bytes
 again before publication. Keep the policy private. Run the scanner again
 on the draft to establish whether the alert is fixed. HexyBot never closes
 or dismisses the alert.
+
+## Save to GitHub Actions
+
+**Manage model connections → Save to GitHub Actions** is optional. Enable GitHub sign-in, `HEXYBOT_DASHBOARD_ADMIN=true` and `HEXYBOT_GITHUB_ACTIONS_SECRETS=true`. Restart after changing configuration. Approve only the [GitHub App permissions](https://docs.github.com/en/rest/actions/secrets) for destinations you need.
+
+- **Repository** requires repository Secrets write and repository admin access. Use this for a private repository on GitHub Free. This also works for a personal repository.
+- **Organization** requires organization Secrets write, Members read and an active organization owner who administers this repository. Only the current repository receives access by default. To share one value, set `HEXYBOT_ACTIONS_ORG_REPOSITORIES=701,702` to up to 100 approved numeric IDs including this repository. Use the same list on each participating gateway. The panel refuses to rotate existing secrets with different grants. Manage grant changes in GitHub. [GitHub Free excludes private repositories from organization secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets).
+- **Protected environments** remain the recommended home for sensitive review credentials. A repository or organization secret can be used outside the protected job. Use GitHub’s environment settings for branch restrictions. A same-name environment secret overrides a repository secret, which in turn overrides an organization secret.
+
+Choose a destination and a configured model key or provider proxy. Enter a new value. The panel rechecks access and encrypts it with GitHub’s public key before sending it under your GitHub session. Saving replaces that secret, leaves gateway credentials unchanged and shows the workflow mapping. Check the trusted workflow before use. Never put the App private key or gateway state secret in this form. Basic password and local sessions have no publishing access.

@@ -201,7 +201,20 @@ export function codexPanel(
   async function handle(
     req: IncomingMessage,
     res: ServerResponse,
-    session?: { origin: string; id: string; verify: () => Promise<void> },
+    session?: {
+      origin: string;
+      id: string;
+      verify: () => Promise<void>;
+      secrets?: {
+        html: (token: string) => string;
+        save: (
+          name: string,
+          value: string,
+          current: () => boolean,
+          destination: string,
+        ) => Promise<string>;
+      };
+    },
   ) {
     const nonce = random();
     res.setHeader("Cache-Control", "no-store");
@@ -245,6 +258,23 @@ export function codexPanel(
         );
         reason = "The account or action is no longer available. Check the current status.";
         const action = form.get("action");
+        if (action === "publish-secret") {
+          reason =
+            "Could not confirm the GitHub save. Check the value, organization ownership, existing repository access, App permissions and GitHub Actions settings before retrying.";
+          ok(session?.secrets);
+          const result = await session.secrets.save(
+            form.get("name") ?? "",
+            form.get("value") ?? "",
+            () => !closed && current(),
+            form.get("destination") ?? "",
+          );
+          res
+            .writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
+            .end(
+              `<!doctype html><title>GitHub Actions · HexyBot</title><p>${result}</p><a href="${path}">Return to model connections</a>`,
+            );
+          return;
+        }
         if (action === "save-proxy" || action === "clear-proxy") {
           reason =
             "Check proxy access and enter an HTTP or HTTPS proxy URL. Reopen the panel to try again.";
@@ -347,6 +377,7 @@ export function codexPanel(
    <p>${local ? "Local logins persist in private plaintext files under ~/.hexybot. Only Codex shares its login with the CLI." : "Each login is encrypted for this installation."} Reconnecting replaces the saved login after approval.</p>
    <p>Each test sends one synthetic prompt and uses quota. No repository data is sent. Model access depends on your plan. Tests leave task routing unchanged.</p>
    <main>${cards.join("") || "<article>To enable subscription sign-in, configure a subscription route, credential names and HEXYBOT_CODEX_SECRET on the gateway.</article>"}</main>
+   ${session?.secrets?.html(tokenFor(owner)) ?? ""}
    <section id="proxies">${proxies?.html(tokenFor(owner)) ?? ""}</section>
    <details><summary>API keys and coding plans</summary><p>Store keys in your gateway secret manager. Choose a provider to open its setup page.</p>
    <a href="https://commandcode.ai/docs/studio">Command Code ↗</a><a href="https://z.ai/manage-apikey/apikey-list">GLM Coding ↗</a><a href="https://opencode.ai/console">OpenCode Go ↗</a><a href="https://api-docs.deepseek.com/">DeepSeek ↗</a><a href="https://platform.minimax.io/user-center/basic-information/interface-key">MiniMax Coding ↗</a><a href="https://platform.openai.com/api-keys">OpenAI API ↗</a><a href="https://platform.claude.com/settings/keys">Claude API ↗</a></details>

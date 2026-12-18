@@ -8,6 +8,7 @@ import { metered, ordered, withQuota } from "../credentials.ts";
 import { mintAppToken } from "../github/app.ts";
 import { requireValue as ok, positiveId } from "../github/rest.ts";
 import { chat, type Usage } from "../review.ts";
+import { actionsSecrets } from "./actions-secrets.ts";
 import { agentRecovery } from "./agent-session.ts";
 import { agentEntry, codexEntry, codexPanel } from "./codex-panel.ts";
 import { dashboard, githubAdmin, operator } from "./dashboard.ts";
@@ -73,8 +74,35 @@ export function repositoryGateway(q: Queue, current: () => boolean, env: NodeJS.
         !env.HEXYBOT_DASHBOARD_PASSWORD &&
         ![secret, env.HEXYBOT_STATE_SECRET, env.HEXYBOT_CODEX_SECRET].includes(clientSecret),
     );
+  const profiles = [
+    ...Object.values(p.routes),
+    ...Object.values(p.routing?.fallbacks ?? {}).flat(),
+    ...(p.draftWorkers ?? []),
+    ...(p.draftReviewers ?? []),
+  ];
+  const providers = profiles.flatMap((profile) =>
+    profile
+      ? ["agent" in profile ? `${profile.provider}/${profile.profile}` : profile.provider]
+      : [],
+  );
+  const publisher =
+    env.HEXYBOT_GITHUB_ACTIONS_SECRETS === "true" &&
+    env.HEXYBOT_DASHBOARD_ADMIN === "true" &&
+    origin
+      ? actionsSecrets(
+          p,
+          providers,
+          profiles.flatMap((profile) =>
+            profile?.secret ? (profile.secrets ?? [profile.secret]) : [],
+          ),
+          fetch,
+          env.HEXYBOT_ACTIONS_ORG_REPOSITORIES?.split(",").map(Number),
+        )
+      : undefined;
   const login =
-    origin && client && clientSecret ? githubLogin(p, origin, client, clientSecret) : undefined;
+    origin && client && clientSecret
+      ? githubLogin(p, origin, client, clientSecret, fetch, publisher)
+      : undefined;
   const bind = env.HEXYBOT_CONTAINER === "true" ? "0.0.0.0" : "127.0.0.1";
   ok(bind === "127.0.0.1" || !env.HEXYBOT_DASHBOARD_PASSWORD);
   const password = login ? randomBytes(32).toString("hex") : env.HEXYBOT_DASHBOARD_PASSWORD;
@@ -84,21 +112,7 @@ export function repositoryGateway(q: Queue, current: () => boolean, env: NodeJS.
   const price = Number(env.HEXYBOT_CALL_MICRO_USD ?? 0);
   ok(Number.isSafeInteger(price) && price >= 0 && price <= 100000000 && (!admin || password));
   env = { ...env };
-  const profiles = [
-    ...Object.values(p.routes),
-    ...Object.values(p.routing?.fallbacks ?? {}).flat(),
-    ...(p.draftWorkers ?? []),
-    ...(p.draftReviewers ?? []),
-  ];
-  const proxies = proxyPanel(
-    profiles.flatMap((profile) =>
-      profile
-        ? ["agent" in profile ? `${profile.provider}/${profile.profile}` : profile.provider]
-        : [],
-    ),
-    env,
-    { db: q.db, tenant: p.tenant, repo: p.repo },
-  );
+  const proxies = proxyPanel(providers, env, { db: q.db, tenant: p.tenant, repo: p.repo });
   const record = accounting(q, env.HEXYBOT_TOKEN_RATES);
   const dependencies = (job?: Job) => {
     const makeEngine = (profile: GatewayProfile) =>
