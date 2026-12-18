@@ -15,6 +15,7 @@ type Request = {
   approval?: string;
   policy: unknown;
   readToken: string;
+  gitWriteToken?: string;
   request?: typeof fetch;
   token: () => Promise<string>;
   prepareImage: (image: string) => Promise<void>;
@@ -119,6 +120,7 @@ export async function hostedDraft(input: Request) {
     image: config.image,
     check: config.check,
     token: await input.token(),
+    gitWriteToken: input.gitWriteToken,
     signal: AbortSignal.timeout(8 * 60_000),
     authorize,
     request,

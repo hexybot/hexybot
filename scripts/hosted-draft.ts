@@ -32,6 +32,7 @@ async function main() {
   if (required("GITHUB_EVENT_NAME") !== "workflow_dispatch") throw new Error("Dispatch required.");
   const settings: unknown = JSON.parse(required("HEXYBOT_DRAFT_POLICY"));
   const p = policy(settings);
+  const gitWriteToken = process.env.HEXYBOT_GIT_WRITE_TOKEN;
   let token: string | undefined;
   try {
     const result = await hostedDraft({
@@ -43,6 +44,7 @@ async function main() {
       issue: Number(required("HEXYBOT_ISSUE")),
       approval: process.env.HEXYBOT_APPROVAL || undefined,
       policy: settings,
+      gitWriteToken,
       readToken: required("GH_TOKEN"),
       engine: (system, data, signal) =>
         chat(p.routes.draft, required("HEXYBOT_DRAFT_MODEL_KEY"))(system, data, signal),
@@ -53,7 +55,7 @@ async function main() {
           p.installation,
           p.repoId,
           required("HEXYBOT_APP_PRIVATE_KEY"),
-          { contents: "write", pull_requests: "write" },
+          { contents: gitWriteToken ? "read" : "write", pull_requests: "write" },
         );
         return token;
       },
@@ -72,7 +74,12 @@ async function main() {
 
 try {
   await main();
-} catch {
+} catch (error) {
+  const location =
+    error instanceof Error
+      ? error.stack?.match(/src\/(?:drafts\/|github\/)?[a-z-]+\.ts:\d+:\d+/g)
+      : undefined;
+  if (location) console.error(location.slice(0, 4).join(" "));
   console.error(
     "Hosted draft stopped. Check the approver, default branch, issue revision, safety policy, model, verifier and App permissions.",
   );

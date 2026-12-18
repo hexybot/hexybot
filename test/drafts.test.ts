@@ -315,3 +315,46 @@ test("validates a draft with real offline Docker checks and a simulated publishe
   assert.deepEqual(f.checked, ["before\n", "after\n"]);
   assert.ok(f.writes.includes("/pulls"));
 });
+
+test("routes Git writes to the workflow token and PR creation to the App", async () => {
+  const f = fixture();
+  const request = f.options.request;
+  assert.ok(request);
+  f.options.gitWriteToken = "workflow";
+  f.options.request = async (url, init) => {
+    const write = init?.method === "POST" && String(url).includes("/git/");
+    assert.equal(
+      new Headers(init?.headers).get("authorization"),
+      write ? "Bearer workflow" : "Bearer test-token",
+    );
+    return request(url, init);
+  };
+  await runDraft(f.options, f.verify);
+});
+
+test("accepts only direct sibling links to tracked regular files", async () => {
+  const { readFiles } = await import("../src/drafts/tree.ts");
+  for (const target of ["doc.md", "../doc.md", "/doc.md", "alias.md", "missing.md"]) {
+    const files = new Map(
+      ["doc.md", "alias.md"].map((path) => {
+        const bytes = Buffer.from(path === "doc.md" ? "text" : target);
+        return [
+          path,
+          {
+            path,
+            bytes,
+            mode: path === "doc.md" ? "100644" : "120000",
+            sha: gitHash("blob", bytes),
+          },
+        ] as const;
+      }),
+    );
+    const result = readFiles(async (path) => {
+      const file = [...files.values()].find((f) => path.endsWith(f.sha));
+      assert.ok(file);
+      return { sha: file.sha, encoding: "base64", content: file.bytes.toString("base64") };
+    }, files);
+    if (target === "doc.md") await result;
+    else await assert.rejects(result);
+  }
+});

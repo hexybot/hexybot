@@ -25,9 +25,9 @@ sensitive data and files that can weaken the fixed check. Pattern matching
 cannot identify every embedded secret.
 
 The worker reads GitHub trees and verifies blob and tree hashes. It supports up
-to 256 regular files, 512 tree entries, 256 KiB per blob, 4 MiB for the full tree,
+to 256 files, 512 tree entries, 2 MiB per blob, 8 MiB for the full tree,
 and eight approved targets up to 32 KiB each. The complete snapshot must fit
-these limits. Symlinks, submodules, unsafe paths, case collisions and truncated
+these limits. Only direct sibling symlinks to tracked regular files are allowed, and links cannot be edited. Other links, submodules, unsafe paths, case collisions and truncated
 trees are rejected. The verifier sees tracked file bytes directly, without
 checkout filters, Git metadata, or fetched dependencies.
 
@@ -79,7 +79,7 @@ objects. Use a small pilot repository that fits the tree limits above.
 2. Give the installed GitHub App contents and pull requests write permissions
    for this repository. Configure `HEXYBOT_APP_ID` and
    `HEXYBOT_APP_PRIVATE_KEY`. Set `HEXYBOT_DRAFT_MODEL_KEY` for the selected draft
-   provider. Installation scope comes from the validated policy.
+   provider. For repositories where the App only has contents read access, see the installed HexyBot workflow. Its approved job grants contents write to the workflow token and supplies it as `HEXYBOT_GIT_WRITE_TOKEN` only for Git object and ref creation. The App opens the PR, which allows normal PR checks to run. Installation scope comes from the validated policy.
 3. Dispatch **HexyBot verified draft** on the default branch with an open issue
    number. Leave approval blank. The job summary shows the selected model, paths,
    base and approval digest. This run makes no model call and mints no write token.

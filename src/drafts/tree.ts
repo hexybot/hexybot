@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
-import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { object, requireValue } from "../github/rest.ts";
 
 export type File = { path: string; mode: string; sha: string; bytes: Buffer };
 export const shaPattern = /^[a-f0-9]{40}(?![\s\S])/;
-export const maxFile = 256 * 1024;
+export const maxFile = 2 * 1024 * 1024;
+export const maxTree = 8 * 1024 * 1024;
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 export function gitHash(type: "blob" | "tree", bytes: Buffer): string {
@@ -89,12 +90,12 @@ export async function loadTree(get: (path: string) => Promise<unknown>, sha: str
     requireValue(typeof mode === "string");
     seen.set(path.toLowerCase(), mode);
     if (mode === "040000" && type === "tree") continue;
-    requireValue(type === "blob" && (mode === "100644" || mode === "100755"));
+    requireValue(type === "blob" && (mode === "100644" || mode === "100755" || mode === "120000"));
     requireValue(
       typeof bytes === "number" && Number.isInteger(bytes) && bytes >= 0 && bytes <= maxFile,
     );
     size += bytes;
-    requireValue(size <= 4 * 1024 * 1024 && files.size < 256);
+    requireValue(size <= maxTree && files.size < 256);
     files.set(path, { path, mode, sha: entrySha, bytes: Buffer.alloc(bytes) });
   }
   for (const path of seen.keys()) {
@@ -123,6 +124,14 @@ export async function readFiles(get: (path: string) => Promise<unknown>, files: 
     file.bytes = bytes;
     blobs.set(file.sha, bytes);
   }
+  for (const file of files.values()) {
+    if (file.mode !== "120000") continue;
+    const target = sourceText(file.bytes);
+    safePath(target);
+    requireValue(!target.includes("/"));
+    const sibling = files.get(join(dirname(file.path), target));
+    requireValue(sibling && sibling.mode !== "120000");
+  }
 }
 
 export function sourceText(bytes: Buffer): string {
@@ -139,6 +148,10 @@ export async function materialize(root: string, files: Iterable<File>) {
     const path = join(root, file.path);
     await mkdir(dirname(path), { recursive: true, mode: 0o755 });
     for (let dir = dirname(path); dir !== root; dir = dirname(dir)) await chmod(dir, 0o755);
+    if (file.mode === "120000") {
+      await symlink(sourceText(file.bytes), path);
+      continue;
+    }
     await writeFile(path, file.bytes, { flag: "wx", mode: file.mode === "100755" ? 0o755 : 0o644 });
     await chmod(path, file.mode === "100755" ? 0o755 : 0o644);
   }

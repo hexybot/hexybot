@@ -11,6 +11,7 @@ import {
   gitHash,
   loadTree,
   materialize,
+  maxTree,
   readFiles,
   safePath,
   secretPath,
@@ -28,6 +29,7 @@ export type Options = {
   image: string;
   check: string[];
   token: string;
+  gitWriteToken?: string;
   engine: Engine;
   authorize: () => Promise<void>;
   signal: AbortSignal;
@@ -42,7 +44,7 @@ export type Options = {
 
 type Api = ReturnType<typeof github>;
 
-function github({ repo, token, signal, request = fetch, authorize }: Options) {
+function github({ repo, token, gitWriteToken, signal, request = fetch, authorize }: Options) {
   return async (path: string, body?: object, missing?: 404 | 422): Promise<unknown> => {
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
     deadline.throwIfAborted();
@@ -54,7 +56,7 @@ function github({ repo, token, signal, request = fetch, authorize }: Options) {
       redirect: "error",
       headers: {
         Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${body && path.startsWith("/git/") ? (gitWriteToken ?? token) : token}`,
         "X-GitHub-Api-Version": "2022-11-28",
         ...(body && { "Content-Type": "application/json" }),
       },
@@ -76,7 +78,7 @@ function github({ repo, token, signal, request = fetch, authorize }: Options) {
           const { done, value } = await reader.read();
           if (done) break;
           length += value.byteLength;
-          requireValue(length <= 1024 * 1024);
+          requireValue(length <= (path.startsWith("/git/blobs/") ? 3 : 1) * 1024 * 1024);
           parts.push(value);
         }
       } finally {
@@ -252,7 +254,7 @@ function changes(
     requireValue(checkedText(file, token).trim().length > 0);
     edits.push(file);
   }
-  requireValue(edits.length > 0 && total <= 4 * 1024 * 1024);
+  requireValue(edits.length > 0 && total <= maxTree);
   return edits;
 }
 
@@ -362,7 +364,8 @@ export async function runDraft(
   await requireFresh(api, target, base);
   const baseTree = await commitTree(api, base);
   const baseline = await loadTree(api, baseTree);
-  for (const path of allowed) requireValue(baseline.has(path));
+  for (const path of allowed)
+    requireValue(baseline.has(path) && baseline.get(path)?.mode !== "120000");
   await readFiles(api, baseline);
   const existing = await readRef(api, branch);
   if (existing && options.checkpoint?.fresh)
