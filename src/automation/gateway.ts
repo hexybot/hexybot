@@ -16,7 +16,7 @@ import { dashboard, githubAdmin, operator } from "./dashboard.ts";
 import { acceptDispatch } from "./dispatch.ts";
 import { jobSlots } from "./gateway-resources.ts";
 import { duePlans } from "./linked.ts";
-import { dispatchEngine } from "./model-routing.ts";
+import { dispatchEngine, recordVerdict } from "./model-routing.ts";
 import { type GatewayProfile, tasks } from "./models.ts";
 import { githubLogin } from "./operator-login.ts";
 import type { Policy } from "./policy.ts";
@@ -88,6 +88,7 @@ export function repositoryGateway(
   const profiles = [
     ...Object.values(p.routes),
     p.repairProfile,
+    ...(p.repairLadder ?? []),
     ...Object.values(p.routing?.fallbacks ?? {}).flat(),
     ...(p.draftWorkers ?? []),
     ...(p.draftReviewers ?? []),
@@ -135,9 +136,13 @@ export function repositoryGateway(
   });
   const record = accounting(q, env.HEXYBOT_TOKEN_RATES);
   const dependencies = (job?: Job) => {
+    // A solo draft generates sequentially. Only its final response supplies the patch.
+    let responseRow = 0;
     const makeEngine = (profile: GatewayProfile) =>
       job
-        ? managedEngine(q, job, profile, env)
+        ? managedEngine(q, job, profile, env, (row) => {
+            responseRow = row;
+          })
         : gatewayEngine(profile, p.tenant, env, undefined, record);
     const taskEngines = Object.fromEntries(
       tasks.flatMap((task) => {
@@ -155,6 +160,10 @@ export function repositoryGateway(
       engine,
       taskEngines,
       draftEngine,
+      repairLadder: p.repairLadder?.map(makeEngine),
+      verdict: job
+        ? (result: "verified" | "regression") => recordVerdict(q, job, responseRow, result)
+        : undefined,
       repairEngine: p.repairProfile ? makeEngine(p.repairProfile) : undefined,
       reviewers: p.draftReviewers?.map(makeEngine),
       workerEngines: p.draftWorkers?.map(makeEngine),
@@ -502,17 +511,29 @@ export function gatewayEngine(
   return ordered(engines);
 }
 
-export function managedEngine(q: Queue, job: Job, profile: GatewayProfile, env: NodeJS.ProcessEnv) {
-  return dispatchEngine(q, job, profile, env, (candidate, observe, record) =>
-    gatewayEngine(
-      candidate,
-      q.p.tenant,
-      env,
-      env.HEXYBOT_ACP_RESUME === "true" && candidate.provider === "acp"
-        ? agentRecovery(q, job, candidate.profile)
-        : undefined,
-      record,
-      observe,
-    ),
+export function managedEngine(
+  q: Queue,
+  job: Job,
+  profile: GatewayProfile,
+  env: NodeJS.ProcessEnv,
+  onResponse?: (row: number) => void,
+) {
+  return dispatchEngine(
+    q,
+    job,
+    profile,
+    env,
+    (candidate, observe, record) =>
+      gatewayEngine(
+        candidate,
+        q.p.tenant,
+        env,
+        env.HEXYBOT_ACP_RESUME === "true" && candidate.provider === "acp"
+          ? agentRecovery(q, job, candidate.profile)
+          : undefined,
+        record,
+        observe,
+      ),
+    onResponse,
   );
 }

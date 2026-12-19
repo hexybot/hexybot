@@ -31,9 +31,9 @@ const env = {
   }),
 };
 const window = { zone: "Asia/Hong_Kong", start: "22:00", end: "06:00" };
-function setup(t: TestContext, routing: unknown = {}) {
+function setup(t: TestContext, routing: unknown = {}, maxCalls = base.maxCalls) {
   const dir = mkdtempSync(join(tmpdir(), "capacity-"));
-  const p = policy({ ...base, routing });
+  const p = policy({ ...base, routing, maxCalls });
   const open = () => new Queue(join(dir, "db"), p, "s".repeat(40));
   const q = open();
   t.after(() => {
@@ -314,4 +314,93 @@ test("operator shows scoped first-pass completion and cost per completion withou
       html.includes("0.000200"),
   );
   assert.ok(!html.includes("private"));
+});
+
+test("approved escalation binds a distinct model at each revision and rejects indirect rerouting", () => {
+  const raw = {
+    ...base,
+    mode: "approval",
+    paths: ["a.ts"],
+    image: `node@sha256:${"a".repeat(64)}`,
+    check: ["test"],
+    revisions: 1,
+    repairLadder: ["other"],
+  };
+  const p = policy(raw);
+  assert.equal(p.repairLadder?.[0]?.model, "two");
+  assert.notEqual(p.revision, policy({ ...raw, repairLadder: undefined }).revision);
+  for (const change of [
+    { mode: "automatic" },
+    { repairProfile: "other" },
+    { revisions: 2 },
+    { maxCalls: 1 },
+    { repairLadder: ["default"] },
+    { backupModel: "backup" },
+    { routing: { included: ["default"], fallbacks: { other: ["default"] } } },
+    {
+      profiles: { other: { provider: "openai", model: "one", secret: "HEXYBOT_MODEL_KEY_OTHER" } },
+    },
+  ]) {
+    assert.throws(() => policy({ ...raw, ...change }));
+  }
+});
+
+test("draft learning attributes a regression and repair separately and ignores other tenants and unverified replies", async (t) => {
+  const { q } = setup(
+    t,
+    { learn: true, fallbacks: { default: ["other"] }, allowPaidFallback: true },
+    20,
+  );
+  const unpriced = { ...env, HEXYBOT_TOKEN_RATES: undefined };
+  const { draftCalibration, recordVerdict } = await import("../src/automation/model-routing.ts");
+  const seen: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    seen.push(JSON.parse(String(init.body)).model);
+    return reply();
+  });
+  for (let i = 0; i < 5; i++) {
+    const id = q.enqueue("draft", { number: i + 2 }, String(i + 30));
+    const job = q.claim();
+    assert.ok(job);
+    const run = async (profile: typeof q.p.routes.draft) => {
+      let row = 0;
+      await managedEngine(q, job, profile, unpriced, (n) => {
+        row = n;
+      })("system", "data", AbortSignal.timeout(1000), async () => {});
+      return row;
+    };
+    const primary = await run(q.p.routes.draft);
+    const other = q.p.routing?.fallbacks.default?.[0];
+    assert.ok(other);
+    const repair = await run(other);
+    recordVerdict(q, job, primary, "regression");
+    recordVerdict(q, job, repair, "verified");
+    assert.throws(() => recordVerdict(q, job, primary, "verified"));
+    await run(other);
+    q.finish(job, "done", {});
+    q.db
+      .prepare(
+        "INSERT INTO inference VALUES('other',?,'draft','openai/one','default',?,1,1,1,0,'verified')",
+      )
+      .run(id, Date.now());
+  }
+  assert.deepEqual(draftCalibration(q, "openai/one"), { samples: 5, passed: 0, quality: 0.4 });
+  assert.deepEqual(draftCalibration(q, "command-code/two"), {
+    samples: 5,
+    passed: 5,
+    quality: 0.9,
+  });
+  const panel = await import("../src/automation/dashboard.ts");
+  const html = panel.dashboard(q, "x".repeat(40), panel.githubAdmin);
+  assert.ok(html?.includes("Draft verification") && html.includes("0.40") && html.includes("0.90"));
+  q.enqueue("draft", { number: 33 }, "final");
+  const final = q.claim();
+  assert.ok(final);
+  await managedEngine(q, final, q.p.routes.draft, unpriced)(
+    "system",
+    "data",
+    AbortSignal.timeout(1000),
+    async () => {},
+  );
+  assert.equal(seen.at(-1), "two");
 });

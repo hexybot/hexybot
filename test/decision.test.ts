@@ -138,7 +138,9 @@ test("offline routing replay covers all advisory tasks with no credentials", asy
   const report = JSON.parse(
     execFileSync(process.execPath, ["scripts/bench-router.ts"], { encoding: "utf8", env: {} }),
   );
-  assert.equal(report.cases, 12);
+  assert.equal(report.cases, 114);
+  assert.equal(Object.keys(report.tasks).length, 9);
+  assert.equal(report.panda, undefined);
   assert.equal(report.providerCalls, 0);
   assert.equal(report.misses, 0);
 });

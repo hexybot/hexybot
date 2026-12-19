@@ -3,6 +3,7 @@ import { instructionOverride, riskyText, unsafeChar, unsafeGuidance } from "../c
 import { requireValue as ok } from "../github/rest.ts";
 import { adminNav, adminStyle } from "./admin-ui.ts";
 import { decisions, inbox } from "./inbox.ts";
+import { draftCalibration } from "./model-routing.ts";
 import type { Queue } from "./queue.ts";
 
 function htmlText(value: unknown) {
@@ -75,6 +76,16 @@ function modelActivity(q: Queue) {
     CASE WHEN min(priced)=1 THEN sum(cost)*1.0/nullif(sum(status='done'),0) END unit
     FROM jobs GROUP BY kind,model ORDER BY max(recent) DESC LIMIT 50`)
     .all(q.p.tenant, now - 7 * 86400000);
+  const calibration = q.p.routing?.learn
+    ? q.db
+        .prepare(`SELECT DISTINCT i.model FROM inference i JOIN work w USING(tenant,id)
+  WHERE i.tenant=? AND w.revision=? AND i.kind='draft' AND i.result IN ('verified','regression') LIMIT 50`)
+        .all(q.p.tenant, q.p.revision)
+        .map((row) => {
+          const { samples, passed, quality } = draftCalibration(q, String(row.model));
+          return [row.model, samples, passed, quality.toFixed(2)];
+        })
+    : [];
   const usd = (n: unknown) => (n == null ? "unknown" : (Number(n) / 1e6).toFixed(6));
   const date = (n: number) => new Date(n).toISOString();
   const spend = q.spending();
@@ -131,6 +142,7 @@ function modelActivity(q: Queue) {
        )}`
      : ""
  }
+ ${calibration.length ? `<h3>Draft verification · current policy</h3><p>Up to 30 checked candidates per model. Fewer than five use the 0.80 prior.</p>${table(["Model", "Checked", "Passed", "Smoothed pass rate"], calibration)}` : ""}
  ${rows.length ? table(["Model", "Smoothed ms", "Requests", "Tokens", "Plan remaining", "Balance", "Unavailable until"], rows) : ""}
  ${
    calls.length

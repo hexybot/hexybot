@@ -43,6 +43,7 @@ export function policy(input: unknown) {
     "profiles",
     "routing",
     "repairProfile",
+    "repairLadder",
     "draftWorkers",
     "draftPartitions",
     "draftReviewers",
@@ -232,7 +233,21 @@ export function policy(input: unknown) {
   const repairProfile =
     c.repairProfile === undefined ? undefined : select(profiles, c.repairProfile);
   if (repairProfile) ok(revisions > 0 && !c.draftReviewers);
+  let repairLadder: GatewayProfile[] | undefined;
+  if (c.repairLadder !== undefined) {
+    const names = texts(c.repairLadder);
+    ok(
+      revisions > 0 &&
+        names.length === revisions &&
+        !repairProfile &&
+        !c.draftReviewers &&
+        !fix &&
+        !c.securityUpdate,
+    );
+    repairLadder = names.map((name) => select(profiles, name));
+  }
   const result = {
+    ...(repairLadder ? { repairLadder } : {}),
     ...(repairProfile ? { repairProfile } : {}),
     ...(specBots ? { trustedSpecBots: specBots } : {}),
     ...(c.tracking === undefined ? {} : { tracking }),
@@ -288,6 +303,15 @@ export function policy(input: unknown) {
     draft: select(profiles, routes.draft),
   };
   if (repairProfile) ok(repairProfile.profile !== selected.draft.profile);
+  if (repairLadder) {
+    const sequence = [selected.draft, ...repairLadder];
+    ok(new Set(sequence.map((p) => `${p.provider}/${p.model}`)).size === sequence.length);
+    for (const p of sequence)
+      ok(
+        !("backupModel" in p && p.backupModel) &&
+          !Object.hasOwn(result.routing?.fallbacks ?? {}, p.profile),
+      );
+  }
   const names = c.draftWorkers;
   if (names !== undefined)
     ok(

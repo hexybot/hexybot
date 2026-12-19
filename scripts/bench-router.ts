@@ -1,62 +1,74 @@
-import { execFileSync } from "node:child_process";
+import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { snapshot } from "../src/core.ts";
 import { simulate } from "../src/decision.ts";
+import { profileBatch, summary } from "../src/panda.ts";
 import { routes } from "../src/router.ts";
+import { cases } from "./router-cases.ts";
 
-const cases = [
-  ["issue", "Summarize a request for a new button.", "chat_simple", "solo"],
-  ["qa", "Summarize reproduction steps from a QA report.", "docs_writing", "solo"],
-  ["ci", "Investigate an intermittent timeout in a build job.", "devops_infra", "council"],
-  ["maintenance", "List the pending dependency updates.", "chat_simple", "solo"],
-  ["draft", "Plan the addition of a file upload API with tests.", "planning", "council"],
-  ["agent", "Diagnose a worker that repeats failed edits.", "bugfix", "council"],
-  ["feedback", "Summarize a review comment.", "chat_simple", "solo"],
-  ["release", "Write release notes for an export option.", "docs_writing", "solo"],
-  ["review", "Review a single documentation fix.", "code_review", "solo", "README.md"],
-  [
-    "review",
-    "Review a billing change for duplicate charges.",
-    "code_review",
-    "council",
-    "billing.ts",
-  ],
-  ["review", "Check migration rollback safety.", "code_review", "council", "migration.ts"],
-  ["review", "Review a refactor across six modules.", "code_review", "team", "a,b,c,d,e,f"],
-] as const;
 const config = JSON.parse(
   readFileSync(new URL("../examples/router.json", import.meta.url), "utf8"),
 );
 const menu = routes(config, "auto");
-const results = cases.map(([task, text, category, expected, paths]) => {
-  const files = paths?.split(",").map((path) => ({ path }));
-  const input = files ? { task, files } : { task, title: text, body: "" };
-  const ranked = simulate(menu.plans, "auto", input);
-  const chosen = ranked.ranking[0];
+const results = cases.map(({ task, title, body = "", paths, expected, category }) => {
+  const input = paths
+    ? snapshot(
+        paths.map((path) => ({ path, patch: "@@ -0,0 +1 @@\n+export const enabled = true;" })),
+      )
+    : { task, input: { title, body } };
+  if ("files" in input) assert.equal(input.files.length, paths?.length);
+  const data =
+    "files" in input ? { task, files: input.files } : { task, title, body, candidates: [] };
+  const { ranking, signals } = simulate(menu.plans, "auto", data);
+  const chosen = ranking[0];
+  assert.ok(chosen);
   return {
     task,
     expected,
-    actual: chosen?.kind,
-    calls: chosen?.calls,
-    text,
     category,
-    files: files?.length ?? 0,
+    actual: chosen.kind,
+    calls: chosen.calls,
+    risk: signals.risk,
+    summary: summary(input),
   };
 });
-const panda = process.argv[2]
-  ? JSON.parse(
-      execFileSync(process.argv[2], ["-I", "scripts/profile-panda.py", process.argv[3] ?? ""], {
-        input: JSON.stringify(results),
-        encoding: "utf8",
-        timeout: 60000,
-      }),
-    )
-  : undefined;
+function compare(python: string, artifacts: string) {
+  const start = performance.now();
+  const profiles = profileBatch(
+    results.map((r) => r.summary),
+    python,
+    artifacts,
+    true,
+  );
+  const elapsedMs = Math.round(performance.now() - start);
+  const durations = profiles.map((p) => p.ms).sort((a, b) => a - b);
+  const matches = results.filter((r, i) => profiles[i]?.category === r.category);
+  const agreements = results.filter((r, i) => profiles[i]?.suggestedKind === r.actual);
+  const sensitive = results.filter(
+    (r, i) => r.risk === "sensitive" && profiles[i]?.suggestedKind === "solo",
+  );
+  return {
+    categoryMatches: matches.length,
+    kindAgreements: agreements.length,
+    sensitiveSoloSuggestions: sensitive.length,
+    samples: profiles.length,
+    medianMs: durations[Math.floor(durations.length / 2)],
+    p95Ms: durations[Math.ceil(durations.length * 0.95) - 1],
+    elapsedMs,
+  };
+}
+const [python, artifacts] = process.argv.slice(2);
+assert.ok(process.argv.length === 2 || (process.argv.length === 4 && python && artifacts));
 console.log(
   JSON.stringify({
     cases: results.length,
     providerCalls: 0,
+    tasks: results.reduce<Record<string, number>>((counts, r) => {
+      counts[r.task] = (counts[r.task] ?? 0) + 1;
+      return counts;
+    }, {}),
     misses: results.filter((r) => r.actual !== r.expected).length,
-    workerCalls: results.reduce((s, r) => s + (r.calls ?? 0), 0),
-    panda,
+    workerCalls: results.reduce((s, r) => s + r.calls, 0),
+    panda: python && artifacts ? compare(python, artifacts) : undefined,
   }),
 );

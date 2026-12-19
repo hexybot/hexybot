@@ -965,3 +965,73 @@ test("only a rejected attempt invokes the separately approved repair engine", as
   assert.equal(repairs, 1);
   assert.equal(runs, 3);
 });
+
+test("a verified escalation resumes at the saved rung and never labels restored responses", async () => {
+  const f = fixture();
+  const calls: number[] = [],
+    outcomes: string[] = [];
+  let saved: string | undefined;
+  f.options.revisions = 2;
+  f.options.checkpoint = {
+    restore: () => saved,
+    save: (a) => {
+      saved = a;
+    },
+    fresh: false,
+    publishing: () => {},
+  };
+  f.options.verdict = (result) => outcomes.push(result);
+  const engine = f.options.engine;
+  f.options.repairLadder = [1, 2].map((i) => async (...args) => {
+    calls.push(i);
+    return engine(...args);
+  });
+  let runs = 0;
+  await assert.rejects(
+    runDraft(f.options, async () => {
+      if (++runs === 2) throw new RegressionObserved();
+      if (runs === 3) throw Error("sandbox offline");
+    }),
+    /sandbox offline/,
+  );
+  assert.deepEqual(calls, [1]);
+  assert.deepEqual(outcomes, ["regression"]);
+  assert.deepEqual(f.writes, []);
+  await runDraft(f.options, async () => {
+    if (++runs === 5) throw new RegressionObserved();
+  });
+  assert.deepEqual(calls, [1, 2]);
+  assert.deepEqual(outcomes, ["regression", "verified"]);
+});
+
+test("exhausted ladder cannot spend another repair on retry", async () => {
+  const f = fixture();
+  let saved: string | undefined;
+  f.options.revisions = 1;
+  f.options.checkpoint = {
+    restore: () => saved,
+    save: (a) => {
+      saved = a;
+    },
+    fresh: false,
+    publishing: () => {},
+  };
+  let repairs = 0;
+  f.options.repairLadder = [
+    async (...args) => {
+      repairs++;
+      return f.options.engine(...args);
+    },
+  ];
+  for (let n = 0; n < 2; n++) {
+    let checks = 0;
+    await assert.rejects(
+      runDraft(f.options, async () => {
+        if (++checks > 1) throw new RegressionObserved();
+      }),
+      RegressionObserved,
+    );
+  }
+  assert.equal(repairs, 1);
+  assert.deepEqual(f.writes, []);
+});

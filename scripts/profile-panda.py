@@ -23,18 +23,20 @@ model = artifact("model.int8.onnx", "b52d463905808efd892c91917e3010985359e259fe7
 options = ort.SessionOptions()
 options.intra_op_num_threads = 2
 session = ort.InferenceSession(model, options, providers=["CPUExecutionProvider"])
-cases = json.load(sys.stdin)
-elapsed = []
-hits = 0
-for i, case in enumerate(cases * 6):
+tokenizer.enable_truncation(max_length=heads["max_len"])
+profiles = []
+for case in json.load(sys.stdin):
     start = time.perf_counter()
-    seq = tokenizer.encode(f"[ctx] langs=typescript files_in_scope={case['files']}\n[task] {case['text']}")
-    logits = session.run(["category"], {"input_ids": np.array([seq.ids], dtype=np.int64),
-                                      "attention_mask": np.array([seq.attention_mask], dtype=np.int64)})[0]
-    label = heads["label_order"]["categories"][int(logits.argmax())]
-    if i < len(cases):
-        hits += int(label == case["category"])
-    else:
-        elapsed.append(1000 * (time.perf_counter() - start))
-print(json.dumps(dict(categoryMatches=hits, samples=len(elapsed), medianMs=np.median(elapsed),
-                      p95Ms=np.percentile(elapsed, 95))))
+    seq = tokenizer.encode(f"[ctx] files_in_scope={case['files']}\n[task] {case['text'].strip()}")
+    category, ordinal = session.run(
+        ["category", "difficulty"],
+        {"input_ids": np.array([seq.ids], dtype=np.int64),
+         "attention_mask": np.array([seq.attention_mask], dtype=np.int64)},
+    )
+    label = heads["label_order"]["categories"][int(category.argmax())]
+    # Expected ordinal level = 1 + sum of the nine conditional survival products.
+    logits = ordinal[0].astype(np.float64) / heads["temperatures"]["difficulty"]
+    difficulty = 1 + np.cumprod(1 / (1 + np.exp(-logits))).sum()
+    profiles.append(dict(category=label, difficulty=round(float(difficulty), 2),
+                         ms=round(1000 * (time.perf_counter() - start), 3)))
+print(json.dumps(profiles, allow_nan=False))

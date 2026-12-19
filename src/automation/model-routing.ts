@@ -110,7 +110,31 @@ function budget(q: Queue, job: Job, micros: number | null, now: number) {
   return 0;
 }
 
+export function recordVerdict(q: Queue, job: Job, row: number, result: "verified" | "regression") {
+  q.guard(job);
+  ok(q.p.routing?.learn && job.kind === "draft" && !q.p.draftWorkers && !q.p.draftReviewers);
+  ok(
+    q.db
+      .prepare(
+        "UPDATE inference SET result=? WHERE tenant=? AND id=? AND rowid=? AND kind='draft' AND result='ok'",
+      )
+      .run(result, q.p.tenant, job.id, row).changes === 1,
+  );
+}
+export function draftCalibration(q: Queue, model: string) {
+  const row = q.db
+    .prepare(`SELECT count(*) n,sum(result='verified') good FROM
+    (SELECT i.result FROM inference i JOIN work w USING(tenant,id)
+    WHERE i.tenant=? AND w.revision=? AND i.kind='draft' AND i.model=? AND i.result IN ('verified','regression')
+    ORDER BY i.at DESC,i.rowid DESC LIMIT 30)`)
+    .get(q.p.tenant, q.p.revision, model);
+  ok(row);
+  const samples = Number(row.n),
+    passed = Number(row.good);
+  return { samples, passed, quality: samples >= 5 ? (passed + 4) / (samples + 5) : 0.8 };
+}
 function quality(q: Queue, job: Job, model: string) {
+  if (job.kind === "draft") return draftCalibration(q, model).quality;
   const row = q.db
     .prepare(`SELECT count(*) n, sum(status='done') good FROM
  (SELECT DISTINCT w.id,w.status FROM inference i JOIN work w USING(tenant,id)
@@ -146,6 +170,7 @@ export function dispatchEngine(
   primary: GatewayProfile,
   env: NodeJS.ProcessEnv,
   build: Build,
+  onResponse?: (row: number) => void,
 ) {
   const { tenant, routing: r } = q.p;
   const rates = tokenRates(env.HEXYBOT_TOKEN_RATES);
@@ -317,6 +342,7 @@ export function dispatchEngine(
         const answer = await specialize(r?.cards?.[v.profile], engine)(system, data, signal);
         signal.throwIfAborted();
         result = "ok";
+        onResponse?.(row);
         const elapsed = performance.now() - started;
         Object.assign(h, hints, {
           failures: 0,

@@ -66,6 +66,8 @@ export type Options = {
   gitWriteToken?: string;
   engine: Engine;
   repairEngine?: Engine;
+  repairLadder?: Engine[];
+  verdict?: (result: "verified" | "regression") => void;
   authorize: () => Promise<void>;
   signal: AbortSignal;
   request?: typeof fetch;
@@ -272,6 +274,7 @@ async function generate(
   rejected?: string,
   concerns?: string[],
   contextTree = base,
+  rung = 0,
 ) {
   const files = [...allowed].map((path) => {
     const file = base.get(path);
@@ -307,7 +310,14 @@ async function generate(
     options.check,
     ...(options.additionalChecks ?? []),
   ]);
-  const cached = rejected === undefined ? options.checkpoint?.restore(key) : undefined;
+  let cached = rejected === undefined ? options.checkpoint?.restore(key) : undefined;
+  // A resumed gateway ladder must not regain spent revisions.
+  if (options.repairLadder && cached !== undefined) {
+    requireValue(/^[0-2]:/.test(cached));
+    rung = Number(cached[0]);
+    requireValue(rung <= options.repairLadder.length);
+    cached = cached.slice(2);
+  }
   const payload =
     rejected === undefined
       ? data
@@ -390,8 +400,9 @@ async function generate(
     seen.add(path);
   }
   changes(base, candidate, allowed, options.token, options.createPaths, options.deletePaths);
-  if (cached === undefined) options.checkpoint?.save(answer, key);
-  return { candidate, answer, data };
+  if (cached === undefined)
+    options.checkpoint?.save(options.repairLadder ? `${rung}:${answer}` : answer, key);
+  return { candidate, answer, data, rung, generated: cached === undefined };
 }
 
 function changes(
@@ -710,8 +721,28 @@ export async function prepareDraft(input: Options, verify: Verify) {
   const revisions = options.revisions ?? 0;
   requireValue(Number.isSafeInteger(revisions) && revisions >= 0 && revisions <= 2);
   if (!existing) options.progress?.("generating");
-  async function propose(rejected?: string, concerns?: string[]) {
-    if (!batches) return generate(options, baseline, allowed, rejected, concerns);
+  if (options.repairLadder)
+    requireValue(
+      !batches &&
+        !options.reviewers &&
+        !options.repairEngine &&
+        revisions > 0 &&
+        options.repairLadder.length === revisions,
+    );
+  async function propose(rejected?: string, concerns?: string[], rung = 0) {
+    if (!batches) {
+      const repairEngine = options.repairLadder?.[rung - 1] ?? options.repairEngine;
+      if (rejected !== undefined && options.repairLadder) requireValue(repairEngine);
+      return generate(
+        { ...options, repairEngine },
+        baseline,
+        allowed,
+        rejected,
+        concerns,
+        baseline,
+        rung,
+      );
+    }
     const previous: string[] = rejected ? JSON.parse(rejected) : [];
     const answers: string[] = [];
     let candidate = new Map(baseline);
@@ -740,7 +771,7 @@ export async function prepareDraft(input: Options, verify: Verify) {
       await authorize();
       candidate = await solve(candidate, solver, image, signal, token);
     }
-    return { answer: JSON.stringify(answers), candidate, data: "" };
+    return { answer: JSON.stringify(answers), candidate, data: "", rung, generated: false };
   }
   const resumed = existing ? await commitTree(api, existing, base, marker) : undefined;
   let attempt = resumed
@@ -748,6 +779,8 @@ export async function prepareDraft(input: Options, verify: Verify) {
         candidate: await loadTree(api, resumed.tree, options.buildPaths),
         answer: "",
         data: "",
+        rung: 0,
+        generated: false,
       }
     : await propose();
   if (existing) {
@@ -764,7 +797,7 @@ export async function prepareDraft(input: Options, verify: Verify) {
       requireValue(treeHash(resolved.values()) === treeHash(attempt.candidate.values()));
     }
   }
-  for (let n = 0; ; n++) {
+  for (let n = attempt.rung; ; n++) {
     changes(
       baseline,
       attempt.candidate,
@@ -786,6 +819,8 @@ export async function prepareDraft(input: Options, verify: Verify) {
       else if (!(error instanceof RegressionObserved)) throw error;
       failed = true;
     }
+    if (attempt.generated && !options.reviewers && !concerns.length)
+      options.verdict?.(failed ? "regression" : "verified");
     if (!failed && !existing && options.reviewers) {
       options.progress?.("reviewing");
       const data = JSON.stringify({
@@ -820,7 +855,7 @@ export async function prepareDraft(input: Options, verify: Verify) {
     if (existing || n >= revisions) throw new RegressionObserved();
     await requireFresh(api, target, base, primary);
     options.progress?.("revising");
-    attempt = await propose(attempt.answer, concerns);
+    attempt = await propose(attempt.answer, concerns, n + 1);
   }
   const { candidate } = attempt;
   const patch = changes(

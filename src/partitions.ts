@@ -1,4 +1,5 @@
 import { digest, riskyText } from "./core.ts";
+import { sourceText } from "./drafts/tree.ts";
 import { object, requireValue as ok } from "./github/rest.ts";
 import type { Engine } from "./review.ts";
 import type { TeamSteps } from "./teams.ts";
@@ -18,7 +19,7 @@ export function partitionEngine(groups: string[][], engines: Engine[], steps?: T
     ok(Array.isArray(files) && files.length === paths.length);
     const original = new Map(files.map((f) => [object(f).path, object(f)]));
     ok(paths.every((p) => original.has(p)));
-    const binding = digest(["partition-v1", groups, system, data]);
+    const binding = digest(["partition-v2", groups, system, data]);
     const results = await Promise.allSettled(
       groups.map(async (group, i) => {
         const run = engines[i];
@@ -53,6 +54,9 @@ export function partitionEngine(groups: string[][], engines: Engine[], steps?: T
               !seen.has(path) &&
               before === original.get(path)?.before &&
               typeof content === "string" &&
+              content.trim().length > 0 &&
+              Buffer.byteLength(content) <= 32768 &&
+              sourceText(Buffer.from(content)) === content &&
               !riskyText.test(content),
           );
           seen.add(path);

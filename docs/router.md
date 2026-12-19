@@ -135,10 +135,43 @@ Set `recovery` in the local router or on a hosted balanced or quality router to 
 
 For independent approval drafts, set `draftWorkers` to one or two other profiles and `draftPartitions` to disjoint path lists in lead then worker order, for example `[["src/a.ts"],["src/b.ts"]]`. Cover all approved paths exactly once. Use existing files only, without extra context, knowledge, exploration, revisions, reviewers or workflows. Each worker receives a separate file snapshot and proposes full replacements. The parent checks original blobs and ownership, combines edits and runs normal validation and publication checks. Valid worker responses up to 16 KiB can resume on identical input. Workers receive no Git checkout.
 
+### Escalate verified drafts in the approval gateway
+
+Use this policy fragment with three already authorized profiles. Put the least expensive suitable profile first and choose the repair order explicitly. Each destination can receive the task and a rejected patch. Confirm the providers and their data policies before enabling this.
+
+```json
+{
+  "routes": { "draft": "default" },
+  "revisions": 2,
+  "repairLadder": ["pro", "expert"],
+  "routing": { "learn": true }
+}
+```
+
+Supply one distinct provider/model pair per step including the initial draft. The ladder must contain exactly one or two names matching `revisions`. It excludes backup models and fallback lists for those profiles, `repairProfile`, workers, reviewers and fixed security repairs. Hosted drafts and follow-up repairs reject gateway-only repair settings. For a single reusable repair profile with ordinary capacity routing, keep `repairProfile`. Its approved fallbacks can select the original model.
+
+Only a verifier regression or an explicitly enabled build repair advances the ladder. Infrastructure failures stop that run. Each call still needs current authorization, capacity, daily call budget and any configured spending allowance. Set `maxCalls` high enough for intake, exploration and repairs. A saved candidate retains its step on retry. An explicit restart discards the checkpoint. Failed requests before a candidate is saved may incur charges again under the normal retry policy.
+
+With `routing.learn` enabled, the gateway dashboard shows checked solo draft candidates by actual model, tenant and current policy revision. A passing candidate credits its own response. A verifier regression counts against that response even if the next repair succeeds. Cached patches, infrastructure errors, build diagnostics, reviewer votes and team responses supply no labels. The draft ranking uses the latest 30 labeled attempts per model, starting at 0.80 and switching to (passes + 4) / (samples + 5) after five samples. This estimate affects eligible choices only and cannot reorder a pinned ladder. Check coverage still determines what a pass means.
+
 ### Evaluate before rollout
 
-Run `node scripts/bench-router.ts` to replay synthetic examples without credentials. Worker calls are projections. Local planned runs include an offline auto recommendation in `shadow`. Compare it with the actual selection. The authenticated gateway dashboard shows profile settings, recent attempts, smoothed successful call duration and seven-day completion and estimated cost by model and task. A job can count toward multiple models. A first attempt refers to a queue attempt and can include repair calls. Completion does not prove correctness. Learning remains opt-in and uses tenant-local completion history with a prior for small samples.
+Run `node scripts/bench-router.ts` to replay synthetic examples without credentials. Worker calls are projections. Local planned runs include an offline auto recommendation in `shadow`. Compare it with the actual selection. The authenticated gateway dashboard shows profile settings, recent attempts, smoothed successful call duration and seven-day completion and estimated cost by model and task. A job can count toward multiple models. A first attempt refers to a queue attempt and can include repair calls. Completion does not prove correctness. Other task kinds still use tenant-local completion history when learning is enabled.
 
 For the optional offline comparison, use [PandaOrchestrator at the evaluated revision](https://github.com/aicodeking/PandaOrchestrator/tree/83e408c794ef1d09b6d13b6ad8734e984f552402) and a separate Python 3.12 environment with numpy 2.5.5, onnxruntime 1.32.0 and tokenizers 0.22.2. Run `node scripts/bench-router.ts /path/to/venv/bin/python /path/to/PandaOrchestrator/artifacts/panda-router-v4`. The script checks artifact hashes. Category matches and scenario matches measure different decisions. Neither result establishes production quality.
+
+The replay covers 114 synthetic cases across nine tasks. It reports projected worker calls, routing mismatches, category matches, agreement with the difficulty mapping, sensitive changes suggested for solo review and latency. Per-case timings exclude model startup. Total elapsed time includes the helper process.
+
+To compare one local route, set absolute paths to a trusted interpreter and the pinned artifacts. Keep the bundled CLI and its sibling scripts directory together.
+
+```sh
+export HEXYBOT_PANDA_PYTHON=/path/to/venv/bin/python
+export HEXYBOT_PANDA_ARTIFACTS=/path/to/PandaOrchestrator/artifacts/panda-router-v4
+node dist/cli.js route auto examples/router.json issue examples/shadow.json --dry-run --panda
+```
+
+The optional `panda` field reports category, expected difficulty and a proposed mapping to solo below 4, council from 4 to below 7 and team from 7. These thresholds are experimental. The field cannot affect routing, budgets or publication. Omit `--dry-run` only for an authorized live route with a trusted configuration. Shadow profiling runs after a successful dispatch. Missing configuration, invalid output, hash mismatch or a five-second timeout returns an unavailable flag. Omit `--panda` to disable it.
+
+The local helper receives a title and up to 1,200 body characters or staged review risk, file count and size. It excludes candidates, raw diffs and paths. It uses isolated Python with an empty environment, checks the three artifacts and truncates to 512 tokens. No Panda server or outcome database is used. Keep the interpreter and helper trusted, as local isolation does not sandbox arbitrary executables.
 
 Proposed rollout gates include collecting independently verified fixes, human-confirmed false positives and representative cost and latency samples before promoting a learned profiler or changing defaults. Do not infer these labels from a successful model response. Roll back by removing optional settings and restoring the previous named routes.

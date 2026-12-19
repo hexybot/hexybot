@@ -485,3 +485,14 @@ test("peer drafts recheck the publisher and bind the signed envelope to owner ap
   f.state.beforeWrite = () => {};
   assert.ok((await f.run(preview.approval)).url);
 });
+
+test("hosted previews reject gateway-only repair profiles", async () => {
+  const f = fixture(1, undefined, 2);
+  Object.assign(f.policy, {
+    revisions: 1,
+    repairProfile: "deep",
+    profiles: { deep: { provider: "openai", model: "deep", secret: "HEXYBOT_MODEL_KEY_DEEP" } },
+  });
+  await assert.rejects(f.run());
+  assert.equal(f.state.writes, 0);
+});

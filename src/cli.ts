@@ -10,8 +10,8 @@ import { count } from "./presentation.ts";
 import { chat, defaults, isPiProvider, review, route } from "./review.ts";
 
 const help = `HexyBot · advisory review
-  hexybot route MODE CONFIG.json --staged [--dry-run]
-  hexybot route MODE CONFIG.json TASK INPUT.json [--dry-run]
+  hexybot route MODE CONFIG.json --staged [--dry-run] [--panda]
+  hexybot route MODE CONFIG.json TASK INPUT.json [--dry-run] [--panda]
   hexybot recipes list
   hexybot recipes try CONFIG.json
   hexybot recipes run CONFIG.json [EVIDENCE.json] [--github]
@@ -57,6 +57,7 @@ function options() {
         restart: { type: "boolean" },
         staged: { type: "boolean" },
         "dry-run": { type: "boolean" },
+        panda: { type: "boolean" },
         json: { type: "boolean" },
         provider: { type: "string" },
         model: { type: "string" },
@@ -107,7 +108,7 @@ async function main() {
     }
     const [, mode, file, task, path] = args;
     if (
-      !only("staged", "dry-run") ||
+      !only("staged", "dry-run", "panda") ||
       !mode ||
       !file ||
       (v.staged ? args.length !== 3 : args.length !== 5)
@@ -118,6 +119,8 @@ async function main() {
     const input = v.staged
       ? snapshot(stagedFiles(process.cwd()))
       : { task: task ?? "", input: load(path) };
+    const shadowResult = async () =>
+      v.panda ? { panda: (await import("./panda.ts")).pandaShadow(input) } : {};
     if (v["dry-run"]) {
       const { simulate, isMode } = await import("./decision.ts");
       const menu = routes(config, mode);
@@ -131,6 +134,7 @@ async function main() {
       console.log(
         JSON.stringify({
           ...preview(menu),
+          ...(await shadowResult()),
           ...(isMode(mode) ? { simulation: simulate(menu.plans, mode, data) } : {}),
         }),
       );
@@ -151,8 +155,8 @@ async function main() {
       menu.plans.some((p) => p.members.some((m) => m.subscription)) || menu.planner?.subscription;
     const signedIn = connected && (await account("status").catch(() => undefined)) === "connected";
     console.log(
-      JSON.stringify(
-        await dispatch(
+      JSON.stringify({
+        ...(await dispatch(
           config,
           mode,
           input,
@@ -160,8 +164,9 @@ async function main() {
           (p) => (p.subscription ? !!signedIn : !!process.env[p.secret]?.trim()),
           readPersonality(process.env.HEXYBOT_PERSONALITY || undefined),
           health,
-        ),
-      ),
+        )),
+        ...(await shadowResult()),
+      }),
     );
     return 0;
   }
