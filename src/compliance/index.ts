@@ -62,6 +62,7 @@ export function configure(value: unknown) {
     "owner",
     "exceptions",
     "custom",
+    "release",
   ]);
   if (!flag(c.enabled, false)) return;
   const selected = frameworks(c.frameworks);
@@ -100,7 +101,7 @@ export function configure(value: unknown) {
     },
     30,
   );
-  return {
+  const policy = {
     frameworks: selected,
     custom,
     exceptions,
@@ -115,29 +116,88 @@ export function configure(value: unknown) {
       codeGeneration: flag(options.codeGeneration),
     },
   };
+  const release = c.release === undefined ? undefined : releasePolicy(c.release, policy);
+  return { ...policy, release };
+}
+
+type Scope = { include: string[]; exclude: string[]; frameworks: Framework[] };
+function releasePolicy(value: unknown, policy: Scope) {
+  const { artifact, sbom, requirements = [] } = fields(value, ["artifact", "sbom", "requirements"]);
+  ok(sbom === undefined || sbom === "SPDX" || sbom === "CycloneDX");
+  ok(typeof artifact === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,159}$/.test(artifact));
+  function file(value: unknown, type: "code" | "docs") {
+    ok(
+      typeof value === "string" &&
+        /^[\w./-]+$/.test(value) &&
+        kind(policy, value) === type &&
+        !/\.json$/i.test(value),
+    );
+    return value;
+  }
+  const rows = list(requirements, (item) => {
+    const { id, framework, control, document, design, implementation, test } = fields(item, [
+      "id",
+      "framework",
+      "control",
+      "document",
+      "design",
+      "implementation",
+      "test",
+    ]);
+    ok(typeof id === "string" && /^[a-zA-Z][\w.-]{0,47}\/[a-zA-Z][\w.-]{0,47}$/.test(id));
+    const [selected] = frameworks([framework]);
+    ok(selected && policy.frameworks.includes(selected));
+    ok(
+      typeof control === "string" &&
+        /^[a-zA-Z0-9][a-zA-Z0-9_. ()/-]{0,63}$/.test(control) &&
+        control.trim() === control,
+    );
+    ok(implementation !== test && document !== design);
+    return {
+      id,
+      framework: selected,
+      control,
+      document: file(document, "docs"),
+      design: design === undefined ? undefined : file(design, "docs"),
+      implementation: file(implementation, "code"),
+      test: file(test, "code"),
+    };
+  });
+  ok(new Set(rows.map((r) => r.id)).size === rows.length);
+  return { artifact, sbom, requirements: rows };
 }
 export type Policy = NonNullable<ReturnType<typeof configure>>;
 export function parseConfig(bytes: Buffer) {
   ok(bytes.length <= 32768);
+  return configure(strictJson(bytes));
+}
+export function strictJson(bytes: Buffer): unknown {
   const text = new TextDecoder("utf8", { fatal: true }).decode(bytes);
   // Validate JSON first, then count member names before and after parsing.
   // This catches repeated keys including escaped aliases without evaluating YAML.
   const parsed = JSON.parse(text);
-  const names = [...text.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?/g)].filter((match) => match[1]);
-  function count(v: unknown): number {
-    if (!v || typeof v !== "object") return 0;
-    return (
-      (Array.isArray(v) ? 0 : Object.keys(v).length) +
-      Object.values(v).reduce((n: number, item) => n + count(item), 0)
-    );
+  let names = 0,
+    quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    if (quoted && text[i] === "\\") i++;
+    else if (text[i] === '"') quoted = !quoted;
+    else if (!quoted && text[i] === ":") names++;
   }
-  ok(count(parsed) === names.length);
-  return configure(parsed);
+  function count(v: unknown, depth = 0): number {
+    ok(depth <= 64);
+    if (typeof v === "number") ok(Number.isFinite(v));
+    if (!v || typeof v !== "object") return 0;
+    let n = Array.isArray(v) ? 0 : Object.keys(v).length;
+    for (const item of Object.values(v)) n += count(item, depth + 1);
+    return n;
+  }
+  ok(count(parsed) === names);
+  return parsed;
 }
 function matches(paths: string[], path: string) {
   return paths.some((p) => (p.endsWith("/") ? path.startsWith(p) : path === p));
 }
-export function kind(policy: Policy, path: string) {
+export function kind(policy: Scope, path: string) {
   if (protectedPath(path)) return;
   if ((policy.include.length && !matches(policy.include, path)) || matches(policy.exclude, path))
     return;
@@ -296,7 +356,12 @@ export function feedback(report: Report) {
       `${additional.length} additional matches (${additional.filter((f) => f.severity === "high").length} high severity). Run the private scan for locations and fixes.`,
     );
   }
-  if (!findings.length) out.push("No matches in the checked lines.");
+  if (!findings.length && report.checks.length) out.push("No matches in the checked lines.");
+  if (report.frameworks.some(({ id }) => id === "SLSA" || id === "SPDX" || id === "CycloneDX"))
+    out.push(
+      "This patch review provides release guidance only for SLSA and SBOM profiles. Verify the built artifact separately with a configured `compliance release-gate`.",
+    );
+
   out.push(report.limits);
   return out.join("\n\n");
 }

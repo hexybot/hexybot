@@ -12,6 +12,8 @@ Copy [the example](../examples/compliance.json) to `.hexybot/config.json` in a r
 | `NIST-800-53` | `nist-800-53`         | Check access enforcement, audit event fields and protected connections. [NIST SP 800-53 Rev. 5](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final)                                                                                           |
 | `OWASP-ASVS`  | `owasp-asvs`          | Follow inputs to authorization decisions, transport and error handling. Check examples against actual API responses. [ASVS 5.0.0](https://owasp.org/www-project-application-security-verification-standard/)                                  |
 
+The release profiles add three built-in skills. `SLSA` selects `slsa` for build provenance, `SPDX` selects `spdx` for package inventories and `CycloneDX` selects `cyclonedx` for component inventories. These profiles provide code and documentation guidance. Enable the [release evidence check](release-evidence.md) separately for deterministic artifact verification.
+
 Run `hexybot compliance list` for the versioned catalog, detailed guidance and the fixed rules with their control mappings. Teams can also select a named [review skill](knowledge.md#import-a-review-skill) independently. To add an internal control, use `custom` to map its ID to a catalog rule. One finding lists all its selected framework and internal control references.
 
 ## Review changes and proposals
@@ -41,6 +43,8 @@ Set `include` and `exclude` to exact paths or directory prefixes ending in a sla
 To track an exception, add the finding's `fingerprint`, an `owner`, a `ticket` and an `expires` date in `YYYY-MM-DD` format to `exceptions`. The exemption applies to matching lines in the same file and expires at the start of that UTC date. Keep the approval and rationale on the linked ticket. Changing the matched line or rule version can require a new exception. Use the private report to check expiring and expired exceptions.
 
 ## Release evidence and gates
+
+For signed provenance, software inventory and requirement-to-test links, see [Verify a release](release-evidence.md). Without a release policy, the following commands compare repository evidence only.
 
 Run `hexybot compliance release BASE_SHA HEAD_SHA` with full commit IDs to compare trees under the same base policy. Save its JSON output in a private location for release evidence. The journal records scheduled and explicit baseline scans. `scan`, `release`, `record`, `history` and a due audit can print paths and exception metadata. Avoid sending their output to shared CI logs. `gate` prints counts and its decision. For enforcement, set the base policy to `review.mode: gate` and run `hexybot compliance gate BASE_SHA HEAD_SHA` with a trusted HexyBot build. A trusted CI workflow can require this command through existing branch protections. The command returns 2 for new high-severity fixed matches or expired high-severity exceptions, 3 for incomplete coverage and 1 for absent policy or invalid input. Advisory mode reports findings. Keep the CLI and workflow revision outside the candidate tree and use a trusted checkout with both Git objects available.
 
