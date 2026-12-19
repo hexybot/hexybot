@@ -11,6 +11,11 @@ to run and maintain it.
 | [Self-hosted GitHub App gateway](gateway.md)                      | Run persistent conversations, owner approvals, retries, repository dashboards, scoped integrations and linked work. The separate Actions workflows remain available. | App, credentials, private storage, webhook and dashboard hosting, and isolated verification |
 | [HexyBot Cloud preview](https://hexybot.savage-apps.workers.dev/) | Sign in with GitHub, select repositories and try test checkout. Job execution and paid access are outside the public preview.                                        | Use the preview in your browser                                                             |
 
+For a company-owned installation, follow the [company deployment guide](company-hosting.md).
+The [Cloudflare Worker pilot](native-gateway.md) can dispatch an approved
+GitHub Actions job from your account. The Node gateway provides a browser
+dashboard and persistent queues.
+
 The [optional webhook relay](self-hosting.md#optional-github-app-relay) wakes
 a GitHub Actions workflow. The [tracker worker](sources.md) automates
 external intake independently of the gateway. Use [separate instances](gateway.md#run-gateways-for-multiple-organizations)
@@ -31,7 +36,10 @@ The private HexyBot Cloud service handles managed operations including
 customer onboarding, billing, access grants, provisioning and centralized
 account administration. Self-hosted instances use their own GitHub App,
 repository policies, model accounts and storage. Their operation needs no
-HexyBot Cloud account or subscription.
+HexyBot Cloud account or subscription. A separate mobile client can use a service API. The self-hosted
+operator path is the public browser dashboard.
 
-The [HexyBot Community License](licensing.md) governs use and distribution of
-the public source.
+[AGPL-3.0-only](licensing.md) governs the public source. The managed business
+charges for hosting, operations and support. Preview prices are test prices.
+Before enabling paid runs, validate demand with a time-boxed managed pilot
+and measure accepted drafts, maintainer time saved and operating cost.
