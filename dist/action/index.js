@@ -4062,12 +4062,15 @@ function checkSupport(value, knowledge) {
   }
   return response;
 }
-async function review(input, engine, style, focus = priorities(input), reportGaps, findingLimit = 10) {
+function extendedHostedReview(route2) {
+  return route2.provider === "command-code" && route2.model === "deepseek/deepseek-v4.1-flash";
+}
+async function review(input, engine, style, focus = priorities(input), reportGaps, findingLimit = 10, timeoutMs = 9e4) {
   const criteria = input.compliance ? " Apply these additional review criteria only to zero-based file indices " + input.compliance.indices.join(", ") + ". " + guidance(input.compliance.ids) : "";
   const gapInstructions = reportGaps ? ' The supplied hunks have been validated. Normal hunk boundaries and omitted unchanged lines do not imply a truncated diff. If a missing source definition or caller prevents a concrete review judgment, add "contextGaps" to the JSON object using unique values from ["missing-source","missing-caller"]. Omit the field if no such gap affects the review.' : "";
   const system = `${personality(style).review}${criteria} ${findingLimit === 10 ? instructions : instructions.replace("at most 10 entries", findingLimit === 1 ? "at most 1 entry" : `at most ${findingLimit} entries`)}${gapInstructions}${focus ? ` ${focus} ${sweep}` : ""}`;
   if (!input.files.length) throw new Error("Nothing to review.");
-  const signal = AbortSignal.timeout(9e4);
+  const signal = AbortSignal.timeout(timeoutMs);
   const knowledge = input.knowledge?.evidence;
   const invoke = (system2, data, signal2) => {
     const scope2 = input.knowledge && approvedTools.get(input.knowledge)?.restrict(data, "default");
@@ -4132,7 +4135,7 @@ function chat(config, key, transport2 = fetch, record2, env = process.env, scope
           model: config.model,
           stream: false,
           ...cmd ? {
-            max_tokens: scope2 === "hosted-review" && config.model === "deepseek/deepseek-v4.1-flash" ? 8192 : 4096
+            max_tokens: scope2 === "hosted-review" && extendedHostedReview(config) ? 8192 : 4096
           } : {
             max_completion_tokens: 4096,
             store: false,
@@ -5777,7 +5780,7 @@ ${block.join("\n")}`
   flush();
   return slices;
 }
-async function reviewBatches(input, engine, maxCalls, style, warn) {
+async function reviewBatches(input, engine, maxCalls, style, warn, route2) {
   const batches = [];
   let skipped = false;
   for (const file of input.files) {
@@ -5812,7 +5815,14 @@ ${part.patch}`,
   const findings = [];
   const queue = batches.map((files) => ({ files, retry: false }));
   let calls = queue.length;
+  const deadline = Date.now() + 26e4;
+  const requestMs = route2 && extendedHostedReview(route2) ? 13e4 : 9e4;
   while (queue.length) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      skipped = true;
+      break;
+    }
     const wave = queue.splice(0, 2);
     const results2 = await Promise.allSettled(
       wave.map(async ({ files, retry }) => {
@@ -5826,7 +5836,8 @@ ${part.patch}`,
           (values) => {
             for (const gap of values) gaps.add(gap);
           },
-          retry ? 1 : 2
+          retry ? 1 : 2,
+          Math.min(requestMs, remaining)
         );
       })
     );
@@ -6236,7 +6247,8 @@ async function phase(task) {
         worker(batchWorker),
         callBudget,
         style,
-        task.reviewerFailed
+        task.reviewerFailed,
+        batchWorker
       );
       return encode({ hash: hash2, scenario: batchProfile?.name, ...result2 });
     }
@@ -6292,7 +6304,9 @@ async function phase(task) {
           kind2 === "team" ? teamEngine(members2, worker) : worker(first),
           style,
           void 0,
-          reportGaps
+          reportGaps,
+          10,
+          task.hostedRecovery && kind2 === "solo" && extendedHostedReview(first) ? 13e4 : 9e4
         );
       } catch (error) {
         const backup = availablePlans.find(

@@ -24,7 +24,14 @@ import type { Personality } from "./personality.ts";
 import { type Adaptive, choose } from "./planner.ts";
 import { details } from "./presentation.ts";
 import type { Profile } from "./profiles.ts";
-import { type Engine, OutputLimitError, ReviewFailure, type Route, review } from "./review.ts";
+import {
+  type Engine,
+  extendedHostedReview,
+  OutputLimitError,
+  ReviewFailure,
+  type Route,
+  review,
+} from "./review.ts";
 import { reviewBatchBytes, reviewBatches } from "./review-batches.ts";
 import { teamEngine } from "./teams.ts";
 import { TransientRequestError } from "./transient.ts";
@@ -253,6 +260,7 @@ export async function phase(task: Action): Promise<string> {
         callBudget,
         style,
         task.reviewerFailed,
+        batchWorker,
       );
       return encode({ hash, scenario: batchProfile?.name, ...result });
     }
@@ -313,6 +321,8 @@ export async function phase(task: Action): Promise<string> {
           style,
           undefined,
           reportGaps,
+          10,
+          task.hostedRecovery && kind === "solo" && extendedHostedReview(first) ? 130_000 : 90_000,
         );
       } catch (error) {
         const backup = availablePlans.find(

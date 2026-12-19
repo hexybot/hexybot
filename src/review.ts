@@ -115,6 +115,10 @@ function checkSupport(value: unknown, knowledge: NonNullable<Snapshot["knowledge
   }
   return response;
 }
+export function extendedHostedReview(route: Route) {
+  return route.provider === "command-code" && route.model === "deepseek/deepseek-v4.1-flash";
+}
+
 export async function review(
   input: Snapshot,
   engine: Engine,
@@ -122,6 +126,7 @@ export async function review(
   focus = priorities(input),
   reportGaps?: (gaps: ContextGap[]) => void,
   findingLimit = 10,
+  timeoutMs = 90_000,
 ) {
   const criteria = input.compliance
     ? " Apply these additional review criteria only to zero-based file indices " +
@@ -134,7 +139,7 @@ export async function review(
     : "";
   const system = `${personality(style).review}${criteria} ${findingLimit === 10 ? instructions : instructions.replace("at most 10 entries", findingLimit === 1 ? "at most 1 entry" : `at most ${findingLimit} entries`)}${gapInstructions}${focus ? ` ${focus} ${sweep}` : ""}`;
   if (!input.files.length) throw new Error("Nothing to review.");
-  const signal = AbortSignal.timeout(90_000);
+  const signal = AbortSignal.timeout(timeoutMs);
   const knowledge = input.knowledge?.evidence;
   const invoke: Engine = (system, data, signal) => {
     const scope = input.knowledge && approvedTools.get(input.knowledge)?.restrict(data, "default");
@@ -223,10 +228,7 @@ export function chat(
           stream: false,
           ...(cmd
             ? {
-                max_tokens:
-                  scope === "hosted-review" && config.model === "deepseek/deepseek-v4.1-flash"
-                    ? 8192
-                    : 4096,
+                max_tokens: scope === "hosted-review" && extendedHostedReview(config) ? 8192 : 4096,
               }
             : {
                 max_completion_tokens: 4096,
