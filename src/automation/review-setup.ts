@@ -151,33 +151,47 @@ export async function reviewChecks(repo: Repo, read: Reader, quick = false) {
       );
       const { parse } = await import("yaml");
       const jobs = object(object(parse(Buffer.from(file.content, "base64").toString("utf8"))).jobs);
-      const phases = ["prepare", "reason", "publish"].map((stage) => {
+      const references = ["prepare", "reason", "publish", "triage"].flatMap((stage) => {
+        if (stage === "triage" && !Object.hasOwn(jobs, stage)) return [];
         const steps = object(jobs[stage]).steps;
         ok(Array.isArray(steps) && steps.length <= 100);
-        return steps.flatMap((value) => {
-          const { uses } = object(value);
-          return typeof uses === "string" && uses.toLowerCase().startsWith("hexybot/hexybot@")
-            ? [uses.slice("hexybot/hexybot@".length)]
+        const refs = steps.flatMap((value, index) => {
+          const { uses, with: inputs } = object(value);
+          const label = `${stage} step ${index + 1}`;
+          if (typeof uses !== "string") return [];
+          if (uses.toLowerCase().startsWith("hexybot/hexybot@"))
+            return [{ label, pin: uses.slice("hexybot/hexybot@".length), action: true }];
+          if (!uses.toLowerCase().startsWith("actions/checkout@") || inputs === undefined)
+            return [];
+          const { repository, ref } = object(inputs);
+          if (typeof repository === "string" && repository.includes("${{"))
+            throw new Error("Dynamic checkout repository");
+          return typeof repository === "string" && repository.toLowerCase() === "hexybot/hexybot"
+            ? [{ label, pin: typeof ref === "string" ? ref : "", action: false }]
             : [];
         });
+        return refs.filter(({ action }) => action).length === 1
+          ? refs
+          : [{ label: stage, pin: "", action: true }, ...refs];
       });
-      const pin = phases[0]?.[0];
-      if (
-        pin &&
-        /^[a-f0-9]{40}$/.test(pin) &&
-        phases.every((refs) => refs.length === 1 && refs[0] === pin)
-      )
+      if (references.some(({ pin }) => pin.includes("${{")))
+        throw new Error("Dynamic workflow pin");
+      const pin = references[0]?.pin;
+      const mismatches = references.filter(
+        (ref) => !/^[a-f0-9]{40}$/.test(ref.pin) || ref.pin !== pin,
+      );
+      if (mismatches.length)
         add(
           "Review pin",
-          "pass",
-          `All phases use ${pin}. Run the installed-workflow pilot to verify it.`,
+          "fix",
+          `Use one full HexyBot revision throughout the workflow. Check ${mismatches.map(({ label }) => label).join(", ")}.`,
           "actions",
         );
       else
         add(
           "Review pin",
-          "fix",
-          "Pin prepare, reason and publish to one HexyBot revision.",
+          "pass",
+          `All inspected HexyBot references use ${pin}. Run the installed-workflow pilot to verify it.`,
           "actions",
         );
     } catch {

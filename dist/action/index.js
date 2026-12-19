@@ -1477,6 +1477,7 @@ __export(quality_exports, {
   buildRepositoryMap: () => buildRepositoryMap,
   restoreRepositoryMap: () => restoreRepositoryMap
 });
+import { isAbsolute, relative, resolve, sep } from "node:path";
 function object2(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Invalid diagnostics object");
@@ -1512,6 +1513,15 @@ function buildContext(evidence) {
   }
   return { chunks: chunks2, bytes, budget, selected };
 }
+function invocationStatuses(invocations) {
+  if (invocations === void 0) return [];
+  return array(invocations, 10).map((invocation) => {
+    const status = object2(invocation).executionSuccessful;
+    if (status !== void 0 && typeof status !== "boolean")
+      throw new Error("Invalid SARIF invocation status");
+    return status;
+  });
+}
 function importDiagnostics(input, current, evidence) {
   const data = object2(input);
   if ("findings" in data) {
@@ -1523,7 +1533,12 @@ function importDiagnostics(input, current, evidence) {
     });
   }
   if (data.version !== "2.1.0") throw new Error("Expected generic findings or SARIF 2.1.0");
-  const entries = array(data.runs, 10).flatMap((run) => array(object2(run).results ?? [], 10));
+  const entries = array(data.runs, 10).flatMap((value) => {
+    const run = object2(value);
+    if (invocationStatuses(run.invocations).includes(false))
+      throw new Error("SARIF scanner did not complete");
+    return array(run.results ?? [], 10);
+  });
   const findings = array(entries, 10).map((entry) => {
     const result2 = object2(entry);
     const locations = array(result2.locations, 1);
@@ -1561,13 +1576,108 @@ function importDiagnostics(input, current, evidence) {
     source: "sarif"
   }));
 }
-async function analyze(files, input) {
+function localSarif(data, current, evidence, root) {
+  const findings = [];
+  const scanners = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const value of array(data.runs, 10)) {
+    const run = object2(value);
+    const name = object2(object2(run.tool).driver).name;
+    if (typeof name !== "string" || !/^[a-z0-9][a-z0-9 ._-]{0,79}$/i.test(name) || riskyText.test(name))
+      throw new Error("Invalid SARIF tool name");
+    const attempts = invocationStatuses(run.invocations);
+    const scanner = {
+      tool: name,
+      status: attempts.length && attempts.every((attempt) => attempt === true) ? "complete" : "unknown",
+      offDiff: 0,
+      duplicates: 0,
+      omitted: 0
+    };
+    scanners.push(scanner);
+    if (attempts.includes(false)) {
+      scanner.status = "failed";
+      continue;
+    }
+    for (const entry of array(run.results ?? [], 1e3)) {
+      const result2 = object2(entry);
+      const locations = result2.locations === void 0 ? [] : array(result2.locations, 100);
+      const location2 = locations.length === 1 ? object2(locations[0]) : void 0;
+      if (!location2?.physicalLocation) {
+        scanner.omitted++;
+        continue;
+      }
+      const physical = object2(location2.physicalLocation);
+      if (physical.region === void 0) {
+        scanner.omitted++;
+        continue;
+      }
+      const artifact = object2(physical.artifactLocation);
+      if (typeof artifact.uri !== "string" || artifact.uri.length > 1500 || artifact.index !== void 0 || /[:?#]/.test(artifact.uri) || artifact.uriBaseId !== void 0 && !(/^semgrep(?: oss| ce)?$/i.test(name) && artifact.uriBaseId === "%SRCROOT%"))
+        throw new Error("Unsupported local SARIF path");
+      const uri = decodeURIComponent(artifact.uri);
+      const absolute = isAbsolute(uri);
+      const path = absolute ? relative(root, uri).split(sep).join("/") : uri;
+      if (!path || isAbsolute(path) || /[\\:]/.test(path) || unsafeChar.test(path) || path.split("/").some((part) => !part || part === "." || part === "..") || absolute && (artifact.uriBaseId !== void 0 || resolve(root, path) !== uri))
+        throw new Error("SARIF path is outside the checkout or ambiguous");
+      const region = object2(physical.region);
+      const start = Number(region.startLine);
+      const end = Number(region.endLine ?? region.startLine);
+      if (typeof region.startLine !== "number" || region.endLine !== void 0 && typeof region.endLine !== "number" || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start)
+        throw new Error("Invalid SARIF region");
+      if (end - start >= 100 || findings.length >= 10) {
+        scanner.omitted++;
+        continue;
+      }
+      const rows = evidence.get(path);
+      let grounded = !!rows;
+      for (let line = start; grounded && line <= end; line++) {
+        grounded = rows?.has(line) === true;
+      }
+      if (!grounded) {
+        if (current.skipped.some((file) => file.path === path)) scanner.omitted++;
+        else scanner.offDiff++;
+        continue;
+      }
+      const uriPath = path.split("/").map(encodeURIComponent).join("/");
+      const normalized = {
+        ...result2,
+        locations: [{ physicalLocation: { artifactLocation: { uri: uriPath }, region } }]
+      };
+      const [finding] = importDiagnostics(
+        { version: "2.1.0", runs: [{ results: [normalized] }] },
+        current,
+        evidence
+      );
+      if (!finding) continue;
+      const rule = result2.ruleId;
+      const safeRule = typeof rule === "string" && /^[\w./:-]{1,160}$/.test(rule) && !riskyText.test(rule) ? rule : void 0;
+      const key = JSON.stringify([
+        name,
+        safeRule,
+        finding,
+        end,
+        region.startColumn,
+        region.endColumn
+      ]);
+      if (seen.has(key)) {
+        scanner.duplicates++;
+        continue;
+      }
+      seen.add(key);
+      findings.push({ ...finding, tool: name, ...safeRule ? { rule: safeRule } : {} });
+    }
+    if (scanner.omitted && scanner.status === "complete") scanner.status = "partial";
+  }
+  return { findings, scanners };
+}
+async function analyze(files, input, checkoutRoot) {
   if (new Set(files.map(({ path }) => path)).size !== files.length) {
     throw new Error("Duplicate changed file path");
   }
   const current = snapshot([...files].sort((a, b) => a.path > b.path ? 1 : -1));
   const evidence = new Map(current.files.map(({ path, patch }) => [path, addedRows(patch)]));
-  const findings = input === void 0 ? [] : importDiagnostics(input, current, evidence);
+  const local = checkoutRoot && input !== void 0 && object2(input).version === "2.1.0" ? localSarif(object2(input), current, evidence, checkoutRoot) : void 0;
+  const findings = local?.findings ?? (input === void 0 ? [] : importDiagnostics(input, current, evidence));
   const context2 = buildContext(evidence);
   let scannedLines = 0;
   let diagnosticsOmitted = 0;
@@ -1598,10 +1708,12 @@ async function analyze(files, input) {
   }
   return {
     fingerprint: current.digest,
+    ...local ? { scanners: local.scanners } : {},
     findings: findings.map((finding) => ({
       ...finding,
       fingerprint: digest([
         finding.source,
+        ...finding.tool ? [finding.tool] : [],
         finding.rule ?? finding.title,
         finding.path,
         finding.line,
@@ -1609,7 +1721,7 @@ async function analyze(files, input) {
       ])
     })).sort((a, b) => a.fingerprint > b.fingerprint ? 1 : a.fingerprint < b.fingerprint ? -1 : 0),
     coverage: {
-      complete: !current.skipped.length && !diagnosticsOmitted && context2.selected === scannedLines,
+      complete: !current.skipped.length && !diagnosticsOmitted && context2.selected === scannedLines && (!local || local.scanners.length > 0 && local.scanners.every(({ status }) => status === "complete")),
       reviewedFiles: current.files.length,
       skipped: current.skipped,
       scannedLines,
@@ -5066,7 +5178,7 @@ function setup(env) {
   function fixed(job, plan2) {
     return job !== "draft" && selected.has(plan2.name) ? { ...plan2, verify: true, calls: plan2.calls + 1 } : plan2;
   }
-  function resolve(job, explicit) {
+  function resolve2(job, explicit) {
     const name = explicit ?? routes[job] ?? "default";
     requireValue(typeof name === "string");
     const adaptive = routers.get(name);
@@ -5082,11 +5194,11 @@ function setup(env) {
     requireValue(job !== "draft" || routes.draft === void 0);
     return fixed(job, { name, mode: "solo", members: [select(profiles, name)], calls: 1 });
   }
-  resolve("review");
-  resolve("handle");
-  const draft = routes.draft === void 0 ? void 0 : resolve("draft");
+  resolve2("review");
+  resolve2("handle");
+  const draft = routes.draft === void 0 ? void 0 : resolve2("draft");
   return {
-    resolve,
+    resolve: resolve2,
     draft,
     teams: [...teams.values()].map((plan2) => fixed("review", plan2))
   };

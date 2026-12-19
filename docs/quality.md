@@ -41,12 +41,20 @@ Generic JSON uses a single `findings` array of up to ten items with exactly
 `high`, `medium`, or `low` for severity. Evidence must quote a nonempty
 substring of the changed line at the supplied location.
 
-SARIF 2.1.0 accepts up to ten total results across up to ten runs. Each result
-needs one physical location with a repository-relative URI and a line region.
-Every line in the specified range must be added in the snapshot. Use a plain
-`message.text` and one of the SARIF levels `error`, `warning`, `note`,
-or `none`. HexyBot takes evidence from the staged line. Indexed locations and
-URI bases are unsupported. Invalid or ungrounded imports fail the invocation.
+The staged CLI accepts SARIF 2.1.0 from up to ten runs and 1,000 results
+per run within the existing 1 MiB file limit. It retains up to ten changed-line
+findings, including scanner and rule identifiers when supplied. Pass reports
+from a trusted scanner run against the staged code. The CLI matches relative
+paths, absolute paths under the working directory and Semgrep's
+`%SRCROOT%` against the staged snapshot. It does not use paths to read files.
+
+The `scanners` field reports tool status and counts off-diff, duplicate and
+omitted findings. Reports omit results with no single physical location or
+with ranges longer than 100 lines. Missing invocation status stays unknown. An explicitly failed
+scanner supplies no findings and makes coverage incomplete. Invalid report
+structure still stops the command. The diagnostics context for hosted reviews
+continues to accept the strict format with up to ten results, repo-relative
+paths without URI bases, and a snapshot digest.
 
 ## Optional repository map API
 
