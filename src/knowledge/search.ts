@@ -1,4 +1,4 @@
-import { https, json, record, secret, send } from "../connectors/http.ts";
+import { json, record, secret, send } from "../connectors/http.ts";
 import { digest, instructionOverride, riskyText } from "../core.ts";
 import { requireValue as ok } from "../github/rest.ts";
 import type { Scope } from "./policy.ts";
@@ -58,12 +58,28 @@ export type SearchMonitor = {
   record: (name: string, result: string, start: number, micros: number) => void | Promise<void>;
 };
 export class SearchCache {
+  private loading = new Map<string, Promise<Hit[]>>();
   private rows = new Map<string, { until: number; hits: Hit[] }>();
   monitor?: SearchMonitor;
   observe(monitor: SearchMonitor) {
     const cache = this.fresh();
     cache.rows = this.rows;
-    cache.monitor = monitor;
+    cache.loading = this.loading;
+    const local = this.monitor;
+    cache.monitor = local
+      ? {
+          reserve: async (provider) => {
+            const localPrice = await local.reserve(provider);
+            if (!Number.isFinite(localPrice)) return Infinity;
+            return monitor.reserve(provider);
+          },
+          record: async (...args) => {
+            await Promise.allSettled(
+              [local, monitor].map(async (observer) => observer.record(...args)),
+            );
+          },
+        }
+      : monitor;
     return cache;
   }
   fresh() {
@@ -81,13 +97,52 @@ export class SearchCache {
     for (const [key, row] of this.rows) if (row.until <= now) this.rows.delete(key);
     const saved = this.rows.get(id);
     if (saved) return saved.hits;
-    const hits = await load();
-    if (hits.length) {
-      const oldest = this.rows.keys().next().value;
-      if (this.rows.size >= 128 && oldest) this.rows.delete(oldest);
-      this.rows.set(id, { until: this.now() + seconds * 1000, hits });
+    const pending = this.loading.get(id);
+    if (pending) return pending;
+    const loading = (async () => {
+      const hits = await load();
+      if (hits.length) {
+        const oldest = this.rows.keys().next().value;
+        if (this.rows.size >= 128 && oldest) this.rows.delete(oldest);
+        this.rows.set(id, { until: this.now() + seconds * 1000, hits });
+      }
+      return hits;
+    })();
+    this.loading.set(id, loading);
+    try {
+      return await loading;
+    } finally {
+      this.loading.delete(id);
     }
-    return hits;
+  }
+}
+
+async function beforeDeadline<T>(deadline: AbortSignal, run: () => T | Promise<T>) {
+  deadline.throwIfAborted();
+  let onAbort: () => void = () => {};
+  const expired = new Promise<never>((_, reject) => {
+    onAbort = () => reject(new LookupLimit());
+    deadline.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([expired, Promise.resolve().then(run)]);
+  } finally {
+    deadline.removeEventListener("abort", onAbort);
+  }
+}
+
+export async function recordSearch(
+  monitor: SearchMonitor | undefined,
+  deadline: AbortSignal,
+  ...entry: Parameters<SearchMonitor["record"]>
+) {
+  if (!monitor || deadline.aborted) return;
+  try {
+    await beforeDeadline(AbortSignal.any([deadline, AbortSignal.timeout(250)]), () =>
+      monitor.record(...entry),
+    );
+  } catch {
+    // Activity reporting must not change the lookup outcome.
   }
 }
 
@@ -114,8 +169,11 @@ async function results(provider: Provider, key: string, query: string, request: 
     return record(record(await json(res)).web).results;
   }
   if (provider === "searxng" || provider === "custom") {
-    const url = https(key);
-    url.search = new URLSearchParams({ q: query, format: "json", limit: "3" }).toString();
+    const url = URL.parse(key);
+    ok(url?.protocol === "https:" && !url.username && !url.password && !url.hash);
+    url.searchParams.set("q", query);
+    url.searchParams.set("format", "json");
+    url.searchParams.set("limit", "3");
     return record(await json(await send(request, url, { headers: { Accept: "application/json" } })))
       .results;
   }
@@ -156,7 +214,8 @@ async function results(provider: Provider, key: string, query: string, request: 
         }),
       ),
     );
-    if (provider === "firecrawl") return record(response.data).web;
+    if (provider === "firecrawl")
+      return Array.isArray(response.data) ? response.data : record(response.data).web;
     return provider === "serper" ? response.organic : response.results;
   }
   const exa = provider === "exa";
@@ -244,6 +303,7 @@ export async function search(
   env: NodeJS.ProcessEnv,
   request: () => typeof fetch,
   cache: SearchCache,
+  deadline: AbortSignal,
 ) {
   const providers: Provider[] = [];
   let limited = false;
@@ -256,7 +316,7 @@ export async function search(
       let loaded = false;
       const hits = await cache.read(id, options.cacheSeconds, async () => {
         const fetcher = request();
-        const price = (await cache.monitor?.reserve(provider)) ?? 0;
+        const price = (await beforeDeadline(deadline, () => cache.monitor?.reserve(provider))) ?? 0;
         if (!Number.isFinite(price)) throw new LookupLimit();
         loaded = true;
         let status = "failure";
@@ -265,10 +325,10 @@ export async function search(
           status = rows.length ? "ok" : "empty";
           return rows;
         } finally {
-          await cache.monitor?.record(provider, status, start, price);
+          await recordSearch(cache.monitor, deadline, provider, status, start, price);
         }
       });
-      if (!loaded) await cache.monitor?.record(provider, "hit", start, 0);
+      if (!loaded) await recordSearch(cache.monitor, deadline, provider, "hit", start, 0);
       if (!hits.length) continue;
       providers.push(provider);
       // Reciprocal rank fusion. Scores are comparable across engines even

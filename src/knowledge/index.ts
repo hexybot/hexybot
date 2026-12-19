@@ -3,7 +3,15 @@ import { deepWiki, mcp } from "../connectors/mcp.ts";
 import type { Snapshot } from "../core.ts";
 import { requireValue as ok } from "../github/rest.ts";
 import { type Kind, labels, type Plan } from "./policy.ts";
-import { engines, excerpt, LookupLimit, type Provider, SearchCache, search } from "./search.ts";
+import {
+  engines,
+  excerpt,
+  LookupLimit,
+  type Provider,
+  recordSearch,
+  SearchCache,
+  search,
+} from "./search.ts";
 
 export {
   localKnowledge,
@@ -173,6 +181,7 @@ export async function research(
               env,
               requestForLookup,
               cache,
+              deadline,
             )
           : {
               text:
@@ -203,7 +212,9 @@ export async function research(
     } catch (error) {
       usage.push({ kind, status: error instanceof LookupLimit ? "limit" : "unavailable" });
     } finally {
-      await cache.monitor?.record(
+      await recordSearch(
+        cache.monitor,
+        deadline,
         "source." + entry.id,
         usage.at(-1)?.status ?? "unavailable",
         start,

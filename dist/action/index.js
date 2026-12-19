@@ -605,6 +605,30 @@ function searchOptions({
   );
   return { providers: providers2, mode, cacheSeconds, domains };
 }
+async function beforeDeadline(deadline, run) {
+  deadline.throwIfAborted();
+  let onAbort = () => {
+  };
+  const expired = new Promise((_, reject) => {
+    onAbort = () => reject(new LookupLimit());
+    deadline.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([expired, Promise.resolve().then(run)]);
+  } finally {
+    deadline.removeEventListener("abort", onAbort);
+  }
+}
+async function recordSearch(monitor, deadline, ...entry) {
+  if (!monitor || deadline.aborted) return;
+  try {
+    await beforeDeadline(
+      AbortSignal.any([deadline, AbortSignal.timeout(250)]),
+      () => monitor.record(...entry)
+    );
+  } catch {
+  }
+}
 function excerpt(value, key) {
   requireValue(
     typeof value === "string" && value.trim() && !riskyText.test(value) && !instructionOverride(value)
@@ -624,8 +648,11 @@ async function results(provider, key, query, request) {
     return record(record(await json(res2)).web).results;
   }
   if (provider === "searxng" || provider === "custom") {
-    const url = https(key);
-    url.search = new URLSearchParams({ q: query, format: "json", limit: "3" }).toString();
+    const url = URL.parse(key);
+    requireValue(url?.protocol === "https:" && !url.username && !url.password && !url.hash);
+    url.searchParams.set("q", query);
+    url.searchParams.set("format", "json");
+    url.searchParams.set("limit", "3");
     return record(await json(await send(request, url, { headers: { Accept: "application/json" } }))).results;
   }
   if (provider === "jina") {
@@ -665,7 +692,8 @@ async function results(provider, key, query, request) {
         })
       )
     );
-    if (provider === "firecrawl") return record(response.data).web;
+    if (provider === "firecrawl")
+      return Array.isArray(response.data) ? response.data : record(response.data).web;
     return provider === "serper" ? response.organic : response.results;
   }
   const exa = provider === "exa";
@@ -730,7 +758,7 @@ async function snippets(domains, provider, key, query, request) {
   }
   return [...hits.values()];
 }
-async function search(options, scope2, query, env, request, cache) {
+async function search(options, scope2, query, env, request, cache, deadline) {
   const providers2 = [];
   let limited = false;
   const ranked = /* @__PURE__ */ new Map();
@@ -742,7 +770,7 @@ async function search(options, scope2, query, env, request, cache) {
       let loaded = false;
       const hits = await cache.read(id2, options.cacheSeconds, async () => {
         const fetcher = request();
-        const price = await cache.monitor?.reserve(provider) ?? 0;
+        const price = await beforeDeadline(deadline, () => cache.monitor?.reserve(provider)) ?? 0;
         if (!Number.isFinite(price)) throw new LookupLimit();
         loaded = true;
         let status = "failure";
@@ -751,10 +779,10 @@ async function search(options, scope2, query, env, request, cache) {
           status = rows.length ? "ok" : "empty";
           return rows;
         } finally {
-          await cache.monitor?.record(provider, status, start, price);
+          await recordSearch(cache.monitor, deadline, provider, status, start, price);
         }
       });
-      if (!loaded) await cache.monitor?.record(provider, "hit", start, 0);
+      if (!loaded) await recordSearch(cache.monitor, deadline, provider, "hit", start, 0);
       if (!hits.length) continue;
       providers2.push(provider);
       for (const [index, hit] of hits.entries()) {
@@ -805,12 +833,26 @@ var init_search = __esm({
     LookupLimit = class extends Error {
     };
     SearchCache = class _SearchCache {
+      loading = /* @__PURE__ */ new Map();
       rows = /* @__PURE__ */ new Map();
       monitor;
       observe(monitor) {
         const cache = this.fresh();
         cache.rows = this.rows;
-        cache.monitor = monitor;
+        cache.loading = this.loading;
+        const local = this.monitor;
+        cache.monitor = local ? {
+          reserve: async (provider) => {
+            const localPrice = await local.reserve(provider);
+            if (!Number.isFinite(localPrice)) return Infinity;
+            return monitor.reserve(provider);
+          },
+          record: async (...args) => {
+            await Promise.allSettled(
+              [local, monitor].map(async (observer) => observer.record(...args))
+            );
+          }
+        } : monitor;
         return cache;
       }
       fresh() {
@@ -828,13 +870,23 @@ var init_search = __esm({
         for (const [key, row] of this.rows) if (row.until <= now) this.rows.delete(key);
         const saved = this.rows.get(id2);
         if (saved) return saved.hits;
-        const hits = await load();
-        if (hits.length) {
-          const oldest = this.rows.keys().next().value;
-          if (this.rows.size >= 128 && oldest) this.rows.delete(oldest);
-          this.rows.set(id2, { until: this.now() + seconds * 1e3, hits });
+        const pending = this.loading.get(id2);
+        if (pending) return pending;
+        const loading = (async () => {
+          const hits = await load();
+          if (hits.length) {
+            const oldest = this.rows.keys().next().value;
+            if (this.rows.size >= 128 && oldest) this.rows.delete(oldest);
+            this.rows.set(id2, { until: this.now() + seconds * 1e3, hits });
+          }
+          return hits;
+        })();
+        this.loading.set(id2, loading);
+        try {
+          return await loading;
+        } finally {
+          this.loading.delete(id2);
         }
-        return hits;
       }
     };
   }
@@ -1434,7 +1486,8 @@ async function research(plan2, env, request = fetch, cache = new SearchCache(), 
         [entry.pkg, entry.version, entry.topic].filter(Boolean).join(" "),
         env,
         requestForLookup,
-        cache
+        cache,
+        deadline
       ) : {
         text: kind === "diagnostics" ? await diagnostics(input, env) : await lookup(
           entry,
@@ -1461,7 +1514,9 @@ async function research(plan2, env, request = fetch, cache = new SearchCache(), 
     } catch (error) {
       usage.push({ kind, status: error instanceof LookupLimit ? "limit" : "unavailable" });
     } finally {
-      await cache.monitor?.record(
+      await recordSearch(
+        cache.monitor,
+        deadline,
         "source." + entry.id,
         usage.at(-1)?.status ?? "unavailable",
         start,
