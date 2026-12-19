@@ -199,7 +199,7 @@ function handoff(repo: string, job: Record<string, unknown>) {
       : href
         ? "Check the current PR head, reviews and required CI"
         : job.status === "held"
-          ? "Resume from mobile or cancel this draft"
+          ? "Cancel this held draft"
           : job.status === "failed" && job.publishing
             ? "Inspect the GitHub branch and PR before retrying"
             : job.status === "failed"
@@ -272,7 +272,7 @@ export function dashboard(
         json_extract(w.payload,'$.number') AS number,
         json_extract(w.payload,'$.actor.comment') AS approvalComment,
         json_extract(w.payload,'$.base') AS base,
-        json_extract(w.payload,'$.tree') AS tree,
+        coalesce(json_extract(w.payload,'$.draftOutcome.publication.tree'), json_extract(w.payload,'$.tree')) AS tree,
         json_extract(w.payload,'$.url') AS url,
         json_extract(w.payload,'$.draftOutcome.publication.head') AS publishedHead,
         json_extract(w.payload,'$.waitingGate') AS waitingGate,

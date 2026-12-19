@@ -2009,8 +2009,14 @@ test("draft handoff connects approval and verified tree to live GitHub checks", 
   send(true);
   await drain();
   assert.equal(calls.drafts, 1);
+  const retained = "a".repeat(40);
+  q.db
+    .prepare(
+      "UPDATE work SET payload=json_set(json_remove(payload,'$.tree'),'$.draftOutcome.publication.tree',?) WHERE kind='draft'",
+    )
+    .run(retained);
   const html = dashboard(q, "unused", githubAdmin) ?? "";
   assert.match(html, /https:\/\/github.com\/org\/repo\/issues\/5#issuecomment-123/);
   assert.match(html, /https:\/\/github.com\/org\/repo\/pull\/33\/checks/);
-  assert.match(html, /Verified tree/);
+  assert.ok(html.includes(`Verified tree <code>${retained}</code>`));
 });
