@@ -4064,7 +4064,7 @@ async function review(input, engine, style, focus = priorities(input), reportGap
     throw new ReviewFailure("The model returned invalid or ungrounded findings.");
   }
 }
-function chat(config, key, transport2 = fetch, record2, env = process.env) {
+function chat(config, key, transport2 = fetch, record2, env = process.env, scope2) {
   const request = (input, init) => providerNetwork(config.provider, () => transport2(input, init), env);
   if (!key.trim()) throw new ReviewFailure("Missing model key.");
   if (isPiProvider(config.provider)) {
@@ -4092,7 +4092,9 @@ function chat(config, key, transport2 = fetch, record2, env = process.env) {
         body: JSON.stringify({
           model: config.model,
           stream: false,
-          ...cmd ? { max_tokens: 4096 } : {
+          ...cmd ? {
+            max_tokens: scope2 === "hosted-review" && config.model === "deepseek/deepseek-v4.1-flash" ? 8192 : 4096
+          } : {
             max_completion_tokens: 4096,
             store: false,
             response_format: { type: "json_object" }
@@ -6300,7 +6302,7 @@ async function phase(task) {
       auth,
       `## Review failed
 
-HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the \`reason\` job in GitHub Actions for details. A maintainer can request a fresh review with \`/hexybot review\`.`,
+HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the \`reason\` job in [this workflow run](https://github.com/${ctx.repo}/actions/runs/${id2}) for details. A maintainer can request a fresh review with \`/hexybot review\`.`,
       void 0,
       false
     );
@@ -7215,7 +7217,8 @@ async function main() {
     id: required("GITHUB_RUN_ID")
   };
   if (step === "reason") {
-    const engine = (system, data, signal) => chat(config, process.env.HEXYBOT_REASON_KEY ?? required("INPUT_MODEL-KEY"))(
+    const hostedChat = (route2, key) => chat(route2, key, fetch, void 0, process.env, "hosted-review");
+    const engine = (system, data, signal) => hostedChat(config, process.env.HEXYBOT_REASON_KEY ?? required("INPUT_MODEL-KEY"))(
       system,
       data,
       signal
@@ -7237,7 +7240,7 @@ async function main() {
       engine: retryReviewRequest(apply(engine)),
       reviewerFailed: (error) => console.warn(`::warning::${reviewFailureMessage(error)}`),
       available: (member) => !!process.env[member.secret]?.trim(),
-      worker: (member) => retryReviewRequest(apply(chat(member, required(member.secret)))),
+      worker: (member) => retryReviewRequest(apply(hostedChat(member, required(member.secret)))),
       packet: required("INPUT_PACKET")
     });
     appendFileSync(required("GITHUB_OUTPUT"), `report=${report3}

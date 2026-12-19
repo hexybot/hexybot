@@ -789,6 +789,7 @@ test("a failed hosted review publishes a revision-bound notice", async () => {
   assert.equal(posted, "");
   await phase({ ...notice, api: client });
   assert.match(posted, /Review failed/);
+  assert.ok(posted.includes("(https://github.com/test/project/actions/runs/1)"));
   assert.match(posted, /aaaaaaaaaaaa/);
 });
 
