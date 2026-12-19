@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 const pins = {
-  follow: "472319851585511b19e9d3728b57648c83d41730",
+  follow: "053c85dd2eaa604356d0cd1cc803d93af9cfc7bb",
   "hosted-draft": "b0232eb94a337f52e9ff3514a630b56ae08d09e3",
 };
 export function pinPlan(
