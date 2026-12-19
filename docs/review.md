@@ -12,7 +12,7 @@ Use [compliance review](compliance.md) to opt a repository into framework-specif
 
 Use `hexybot doctor --json` to read local provider configuration status in a
 script. It reports the Node version, Codex login file presence and whether
-API keys are configured. The check stays offline and prints no credentials.
+Command Code, OpenAI and Pi API keys are configured. The check stays offline and prints no credentials.
 
 ## Build once
 

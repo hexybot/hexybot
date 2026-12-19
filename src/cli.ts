@@ -397,12 +397,22 @@ async function main() {
   }
   if (command === "doctor" && only("json") && args.length === 1) {
     const codexLoginFile = (await import("./codex.ts")).loggedIn() ? "present" : "absent";
-    const commandCode = process.env.CMD_API_KEY?.trim() ? "configured" : "unconfigured";
-    const openAI = process.env.OPENAI_API_KEY?.trim() ? "configured" : "unconfigured";
+    const state = (value: string | undefined) => (value?.trim() ? "configured" : "unconfigured");
+    const commandCode = state(process.env.CMD_API_KEY);
+    const openAI = state(process.env.OPENAI_API_KEY);
+    const pi = state(process.env.HEXYBOT_PI_API_KEY);
+    const keyStatus = (value: ReturnType<typeof state>) =>
+      value === "configured" ? "set" : "unset";
     console.log(
       v.json
-        ? JSON.stringify({ node: process.versions.node, codexLoginFile, commandCode, openAI })
-        : `Node ${process.versions.node}\nCodex login file ${codexLoginFile}\nCommand Code key ${commandCode === "configured" ? "set" : "unset"}\nOpenAI key ${openAI === "configured" ? "set" : "unset"}`,
+        ? JSON.stringify({ node: process.versions.node, codexLoginFile, commandCode, openAI, pi })
+        : [
+            `Node ${process.versions.node}`,
+            `Codex login file ${codexLoginFile}`,
+            `Command Code key ${keyStatus(commandCode)}`,
+            `OpenAI key ${keyStatus(openAI)}`,
+            `Pi API key ${keyStatus(pi)}`,
+          ].join("\n"),
     );
     return 0;
   }
