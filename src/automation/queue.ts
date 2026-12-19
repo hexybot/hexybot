@@ -37,6 +37,12 @@ export type Job = {
   created: number;
 };
 
+export class CancelledDraftError extends Error {
+  constructor() {
+    super("The matching draft was cancelled. Update the request and get a fresh approval.");
+  }
+}
+
 export class Queue {
   private readonly file: string;
   private readonly pool?: DatabasePool;
@@ -612,12 +618,15 @@ export class Queue {
         this.alert(id, proposal.payload.number, "rejected");
         if (closure) this.insert("comment", closure, job.id);
       }
-      if (decision !== "reject")
-        this.insert(
+      if (decision !== "reject") {
+        const next = this.insert(
           decision === "approve" ? "draft" : "triage",
           { ...proposal.payload, ...extra, proposal: id },
           id,
         );
+        if (decision === "approve" && this.get(next)?.status === "cancelled")
+          throw new CancelledDraftError();
+      }
       this.db
         .prepare("UPDATE work SET status='done',until=0,lease='' WHERE tenant=? AND id=?")
         .run(this.p.tenant, job.id);
@@ -704,7 +713,7 @@ export class Queue {
       ok(
         this.db
           .prepare(
-            "UPDATE work SET status='cancelled',lease='',until=0 WHERE tenant=? AND id=? AND status IN ('waiting','queued','running','failed')",
+            "UPDATE work SET status='cancelled',lease='',until=0 WHERE tenant=? AND id=? AND status IN ('waiting','queued','running','failed','held')",
           )
           .run(this.p.tenant, id).changes,
       );
@@ -818,7 +827,7 @@ export class Queue {
       .prepare(`SELECT count(*) FILTER(WHERE status='failed') AS failed,
     count(*) FILTER(WHERE status='running' AND until<=?) AS expired,
     count(*) FILTER(WHERE status='queued' AND until<=? AND created<=?) AS overdue,
-    count(*) FILTER(WHERE status IN ('waiting','queued') AND revision<>?) AS stale
+    count(*) FILTER(WHERE status IN ('waiting','queued','held') AND revision<>?) AS stale
     FROM work WHERE tenant=?`)
       .get(now, now, now - 900000, this.p.revision, this.p.tenant);
     ok(counts);

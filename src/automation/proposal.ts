@@ -15,6 +15,7 @@ export function proposalText(
     task?: unknown;
     evidenceHash: string;
     instruction?: unknown;
+    answer?: unknown;
   },
 ) {
   const {
@@ -30,6 +31,8 @@ export function proposalText(
   } = input;
   const body = [recommendationText(recommendation, message, p.personality)];
   if (typeof instruction === "string") body.push(`**Requested change** · ${safeText(instruction)}`);
+  if (typeof input.answer === "string")
+    body.push(`**Clarified scope** · ${safeText(input.answer)}`);
   const source =
     task === "ci"
       ? "CI run metadata"

@@ -7,6 +7,7 @@ import { dashboard, githubAdmin } from "../src/automation/dashboard.ts";
 import { policy } from "../src/automation/policy.ts";
 import { Queue } from "../src/automation/queue.ts";
 import { gitHash } from "../src/drafts/tree.ts";
+import { TransientRequestError } from "../src/transient.ts";
 
 const config = {
   repo: "org/repo",
@@ -80,6 +81,7 @@ function setup(
   security = false,
   scanner = false,
   planCheckbox = false,
+  overrides: Record<string, unknown> = {},
 ) {
   const p = policy({
     ...config,
@@ -127,6 +129,7 @@ function setup(
     check: ["node", "--test"],
     notify: "webhook",
     autoLabel: "small",
+    ...overrides,
   });
   const dir = mkdtempSync(join(tmpdir(), "hex-flow-"));
   const q = new Queue(join(dir, "store"), p, "a".repeat(36));
@@ -543,7 +546,6 @@ test("ambiguous and rate-limited App token responses keep generic status guidanc
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const pem = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
   for (const { status, message } of [
-    { status: 403, message: "You have exceeded a secondary rate limit." },
     { status: 403, message: "Forbidden" },
     { status: 422, message: "Validation Failed" },
   ]) {
@@ -1865,4 +1867,134 @@ test("the typed plan request can recover a failed checkbox job once", async (t) 
   assert.equal(q.get(request)?.status, "waiting");
   assert.equal(q.cost(), 2);
   assert.equal(calls.drafts, 0);
+});
+
+test("a draft retains answers from both clarification rounds", async (t) => {
+  const { q, calls, send, comment, drain } = setup(t);
+  calls.answer = "clarify";
+  send();
+  await drain();
+  for (const [verb, response, answer] of [
+    ["answer", "clarify", " Preserve ordering"],
+    ["answer", "accept", " Allow empty values"],
+    ["approve", "accept", ""],
+  ] as const) {
+    comment.id++;
+    comment.body = `@hexybot ${verb} ${q.sign(String(q.list("waiting")[0]?.id))}${answer}`;
+    calls.answer = response;
+    send(true);
+    await drain();
+  }
+  assert.equal(calls.drafts, 1);
+  assert.match(calls.goal, /Preserve ordering\nAllow empty values$/);
+});
+
+test("a held draft can be cancelled", (t) => {
+  const { q } = setup(t);
+  const id = q.enqueue("draft", { number: 5 }, "fixture");
+  q.db.prepare("UPDATE work SET status='held' WHERE id=?").run(id);
+  q.cancel(id);
+  assert.equal(q.get(id)?.status, "cancelled");
+});
+
+test("a cancelled draft leaves a duplicate approval visibly failed", async (t) => {
+  const { q, calls, send, comment, drain, run } = setup(t);
+  const first = send();
+  assert.ok(first);
+  await drain();
+  comment.body = `@hexybot approve ${q.sign(first)}`;
+  send(true);
+  await run();
+  const draft = q.list("queued").find((row) => row.kind === "draft");
+  assert.ok(draft);
+  q.cancel(String(draft.id));
+  comment.id++;
+  comment.body = "@hexybot triage";
+  const next = send(true);
+  assert.ok(next);
+  await drain();
+  comment.id++;
+  comment.body = `@hexybot approve ${q.sign(next)}`;
+  send(true);
+  await drain();
+  assert.equal(calls.drafts, 0);
+  assert.equal(q.get(next)?.status, "waiting");
+  const failure = q.list("failed").find((row) => row.kind === "decision");
+  assert.match(String(failure?.failure), /matching draft was cancelled/);
+});
+
+test("an owner can reject an old proposal after the base moves", async (t) => {
+  const { q, calls, send, comment, drain } = setup(t);
+  const id = send();
+  assert.ok(id);
+  await drain();
+  calls.changed = true;
+  comment.body = `@hexybot reject ${q.sign(id)}`;
+  send(true);
+  await drain();
+  assert.equal(q.get(id)?.status, "rejected");
+  assert.equal(calls.drafts, 0);
+});
+
+test("App token throttling and service outages are retryable", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const pem = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
+  for (const request of [
+    async () =>
+      Response.json({ message: "You have exceeded a secondary rate limit." }, { status: 403 }),
+    async () => {
+      throw new TypeError("request failed");
+    },
+    async () => {
+      throw new DOMException("timeout", "TimeoutError");
+    },
+  ]) {
+    await assert.rejects(
+      installationToken(policy(config), "comment", 25, pem, request),
+      TransientRequestError,
+    );
+  }
+  for (const status of [429, 503, 403]) {
+    await assert.rejects(
+      installationToken(
+        policy(config),
+        "comment",
+        25,
+        pem,
+        async () => new Response(null, { status, headers: { "retry-after": "30" } }),
+      ),
+      TransientRequestError,
+    );
+  }
+});
+
+test("approval preserves diagnostics eligibility from triage", async (t) => {
+  const overrides = {
+    diagnostics: [
+      {
+        service: "trigger",
+        prefix: "src/",
+        required: false,
+        endpoint: "https://fixture.invalid",
+        tool: "read",
+      },
+    ],
+  };
+  const manual = setup(t, "approval", false, false, false, false, false, false, false, overrides);
+  manual.repository.private = true;
+  const id = manual.send();
+  assert.ok(id);
+  await manual.drain();
+  manual.comment.body = `@hexybot approve ${manual.q.sign(id)}`;
+  manual.send(true);
+  await manual.drain();
+  assert.equal(manual.calls.drafts, 1);
+  assert.doesNotMatch(manual.calls.goal, /Untrusted diagnostics/);
+
+  const auto = setup(t, "automatic", false, false, false, false, false, false, false, overrides);
+  auto.repository.private = true;
+  auto.send();
+  await auto.drain();
+  assert.equal(auto.calls.drafts, 1);
+  assert.match(auto.calls.goal, /Untrusted diagnostics/);
 });

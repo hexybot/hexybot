@@ -134,6 +134,61 @@ export async function reviewChecks(repo: Repo, read: Reader, quick = false) {
       "settings/variables/actions",
     );
   if (quick) return checks;
+  if (flow?.state === "active") {
+    try {
+      const path = flow.path;
+      ok(typeof path === "string" && /^\.github\/workflows\/[\w.-]+\.ya?ml$/.test(path));
+      ok(repo.defaultBranch);
+      const file = object(
+        await read(
+          `repos/${repo.repo}/contents/${path}?ref=${encodeURIComponent(repo.defaultBranch)}`,
+        ),
+      );
+      ok(
+        file.encoding === "base64" &&
+          typeof file.content === "string" &&
+          file.content.length <= 64_000,
+      );
+      const { parse } = await import("yaml");
+      const jobs = object(object(parse(Buffer.from(file.content, "base64").toString("utf8"))).jobs);
+      const phases = ["prepare", "reason", "publish"].map((stage) => {
+        const steps = object(jobs[stage]).steps;
+        ok(Array.isArray(steps) && steps.length <= 100);
+        return steps.flatMap((value) => {
+          const { uses } = object(value);
+          return typeof uses === "string" && uses.toLowerCase().startsWith("hexybot/hexybot@")
+            ? [uses.slice("hexybot/hexybot@".length)]
+            : [];
+        });
+      });
+      const pin = phases[0]?.[0];
+      if (
+        pin &&
+        /^[a-f0-9]{40}$/.test(pin) &&
+        phases.every((refs) => refs.length === 1 && refs[0] === pin)
+      )
+        add(
+          "Review pin",
+          "pass",
+          `All phases use ${pin}. Run the installed-workflow pilot to verify it.`,
+          "actions",
+        );
+      else
+        add(
+          "Review pin",
+          "fix",
+          "Pin prepare, reason and publish to one HexyBot revision.",
+          "actions",
+        );
+    } catch {
+      add(
+        "Review pin",
+        "unknown",
+        "Could not verify the default-branch workflow contents.",
+        "actions",
+      );
+    }
+  }
   const envs = await collection("environments", "environments");
   const settings = "settings/environments";
   for (const stage of ["prepare", "reason", "publish"]) {

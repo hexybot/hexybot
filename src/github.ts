@@ -99,15 +99,18 @@ function rawFile(value: unknown): RawFile {
 export class GitHub {
   private readonly rest: Rest;
   private readonly request: typeof fetch;
+  private readonly receiptAppId?: number;
   private readonly app?: { id: number; token: () => Promise<string> };
 
   constructor(
     token: string,
     privateRequest: typeof fetch = fetch,
     app?: { id: number; token: () => Promise<string> },
+    receiptAppId = app?.id,
   ) {
     this.request = privateRequest;
     this.app = app;
+    this.receiptAppId = receiptAppId;
     this.rest = new Rest(token, privateRequest);
   }
 
@@ -520,9 +523,9 @@ export class GitHub {
               comment.commit_id === review.head &&
               comment.state === "COMMENTED"
             : user.login === "github-actions[bot]" ||
-              (this.app &&
+              (this.receiptAppId &&
                 comment.performed_via_github_app &&
-                object(comment.performed_via_github_app).id === this.app.id)) &&
+                object(comment.performed_via_github_app).id === this.receiptAppId)) &&
           user.type === "Bot" &&
           typeof comment.body === "string" &&
           comment.body.endsWith(`\n\n${marker}`)

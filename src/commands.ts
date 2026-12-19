@@ -75,7 +75,7 @@ function admin(q: Queue, op?: string, id?: string) {
     case "rollback":
       q.stop();
       for (const row of q.list())
-        if (["queued", "waiting", "running", "failed"].includes(String(row.status)))
+        if (["queued", "waiting", "running", "failed", "held"].includes(String(row.status)))
           q.cancel(String(row.id));
       break;
     case "delete":

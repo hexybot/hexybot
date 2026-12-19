@@ -1,5 +1,6 @@
 import { sign } from "node:crypto";
 import { json } from "../connectors/http.ts";
+import { checkTransientStatus, TransientRequestError } from "../transient.ts";
 import { GitHubStatusError, object, requireValue as ok, positiveId } from "./rest.ts";
 
 export class AppInstallationAccessError extends GitHubStatusError {
@@ -46,9 +47,16 @@ export async function mintAppToken(
       redirect: "error",
       signal: AbortSignal.timeout(15000),
     },
-  );
+  ).catch((error: unknown) => {
+    if (
+      error instanceof TypeError ||
+      (error instanceof DOMException && error.name === "TimeoutError")
+    )
+      throw new TransientRequestError("Could not reach the GitHub App token service.");
+    throw error;
+  });
   if (response.status !== 201) {
-    const rateLimited =
+    let rateLimited =
       response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after");
     let accessDenied = [401, 404].includes(response.status);
     if ([403, 422].includes(response.status) && !rateLimited) {
@@ -56,6 +64,8 @@ export async function mintAppToken(
       const message = await json(response)
         .then((data) => object(data).message)
         .catch(() => undefined);
+      if (response.status === 403 && typeof message === "string")
+        rateLimited = /\bsecondary rate limit\b/i.test(message);
       accessDenied =
         typeof message === "string" &&
         [
@@ -68,6 +78,9 @@ export async function mintAppToken(
     }
     if (accessDenied && !rateLimited)
       throw new AppInstallationAccessError(response.status, permissions);
+    if (response.status === 403 && rateLimited)
+      throw new TransientRequestError("GitHub App token mint was rate limited.");
+    checkTransientStatus(response.status);
     throw new GitHubStatusError(response.status, "App token mint");
   }
   const result = object(await json(response));

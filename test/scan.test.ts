@@ -283,3 +283,17 @@ test("cross-browser smoke tests require an enrolled checkout job and explicit op
   for (const step of steps) assert.equal(step.if, "vars.HEXYBOT_BROWSER_MATRIX == 'true'");
   assert.equal(steps[1].env.HEXYBOT_BROWSER_MATRIX, "1");
 });
+
+test("draft previews install the locked tools before loading the script", async () => {
+  const { parse } = await import("yaml");
+  for (const dir of [".github/workflows", "examples"]) {
+    const { jobs } = parse(readFileSync(`${dir}/hosted-draft.yml`, "utf8"));
+    const steps: { run?: string; uses?: string }[] = jobs.preview.steps;
+    const setup = steps.findIndex((step) => step.uses?.startsWith("actions/setup-node@"));
+    const install = steps.findIndex(
+      (step) => step.run === "npm ci --ignore-scripts --no-audit --no-fund",
+    );
+    const run = steps.findIndex((step) => step.run === "node scripts/hosted-draft.ts");
+    assert.ok(setup >= 0 && setup < install && install < run, dir);
+  }
+});

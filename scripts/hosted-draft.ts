@@ -217,6 +217,9 @@ async function main() {
         details(
           "Draft details",
           `Base \`${result.base}\``,
+          `Verifier \`${result.verifier}\``,
+          `Verification suites · ${result.verificationSuites}`,
+          `Acceptance criteria · ${result.acceptanceCriteria.join(", ") || "none"}`,
           ...(result.url ? [`Approval digest \`${result.approval}\``] : []),
           `Read-only context · ${list(result.contextPaths)}`,
           team

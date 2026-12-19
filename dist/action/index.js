@@ -2370,6 +2370,7 @@ init_core();
 
 // src/github/app.ts
 init_http();
+init_transient();
 init_rest();
 import { sign } from "node:crypto";
 var AppInstallationAccessError = class extends GitHubStatusError {
@@ -2400,12 +2401,18 @@ async function mintAppToken(appId, installation, repoId, pem, permissions, reque
       redirect: "error",
       signal: AbortSignal.timeout(15e3)
     }
-  );
+  ).catch((error) => {
+    if (error instanceof TypeError || error instanceof DOMException && error.name === "TimeoutError")
+      throw new TransientRequestError("Could not reach the GitHub App token service.");
+    throw error;
+  });
   if (response.status !== 201) {
-    const rateLimited = response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after");
+    let rateLimited = response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after");
     let accessDenied = [401, 404].includes(response.status);
     if ([403, 422].includes(response.status) && !rateLimited) {
       const message = await json(response).then((data) => object(data).message).catch(() => void 0);
+      if (response.status === 403 && typeof message === "string")
+        rateLimited = /\bsecondary rate limit\b/i.test(message);
       accessDenied = typeof message === "string" && [
         "resource not accessible by integration",
         "this installation has been suspended",
@@ -2417,6 +2424,9 @@ async function mintAppToken(appId, installation, repoId, pem, permissions, reque
     }
     if (accessDenied && !rateLimited)
       throw new AppInstallationAccessError(response.status, permissions);
+    if (response.status === 403 && rateLimited)
+      throw new TransientRequestError("GitHub App token mint was rate limited.");
+    checkTransientStatus(response.status);
     throw new GitHubStatusError(response.status, "App token mint");
   }
   const result2 = object(await json(response));
@@ -3578,10 +3588,12 @@ function rawFile(value) {
 var GitHub = class {
   rest;
   request;
+  receiptAppId;
   app;
-  constructor(token, privateRequest = fetch, app) {
+  constructor(token, privateRequest = fetch, app, receiptAppId = app?.id) {
     this.request = privateRequest;
     this.app = app;
+    this.receiptAppId = receiptAppId;
     this.rest = new Rest(token, privateRequest);
   }
   async authorize(ctx) {
@@ -3874,7 +3886,7 @@ ${marker}`;
         const comment = object(value);
         if (!comment.user) continue;
         const user = object(comment.user);
-        if ((review2 ? user.id === review2.bot && comment.commit_id === review2.head && comment.state === "COMMENTED" : user.login === "github-actions[bot]" || this.app && comment.performed_via_github_app && object(comment.performed_via_github_app).id === this.app.id) && user.type === "Bot" && typeof comment.body === "string" && comment.body.endsWith(`
+        if ((review2 ? user.id === review2.bot && comment.commit_id === review2.head && comment.state === "COMMENTED" : user.login === "github-actions[bot]" || this.receiptAppId && comment.performed_via_github_app && object(comment.performed_via_github_app).id === this.receiptAppId) && user.type === "Bot" && typeof comment.body === "string" && comment.body.endsWith(`
 
 ${marker}`)) {
           return true;
@@ -6246,7 +6258,12 @@ async function main() {
       id: Number(appId),
       token: async () => appToken ??= await mint(Number(object(event.repository).id))
     } : void 0;
-    const api = new GitHub(required("INPUT_GITHUB-TOKEN"), fetch, app);
+    const api = new GitHub(
+      required("INPUT_GITHUB-TOKEN"),
+      fetch,
+      app,
+      appId ? Number(appId) : void 0
+    );
     if (step === "prepare") {
       const graph = process.env.HEXYBOT_REVIEW_GRAPH;
       let lookupKeys2 = [];

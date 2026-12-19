@@ -116,7 +116,7 @@ function fixture(appId?: number) {
     wire,
     appId ? { id: appId, token: async () => "app-token" } : undefined,
   );
-  return { state, client, posts: () => posts };
+  return { state, client, wire, posts: () => posts };
 }
 
 test("authorizes the exact created comment and snapshots the complete pinned PR", async () => {
@@ -854,4 +854,48 @@ test("a later push recovers coverage after an incomplete review and a lost POST 
   assert.deepEqual(await run(head, "synchronize", prior), ["other.ts", "omitted.ts"]);
   assert.equal(posts(), 2);
   assert.match(String((state.comments[1] as { body: string }).body), /hexybot-coverage:complete/);
+});
+
+test("prepare and publish agree on the previous App-authored review", async () => {
+  const { client, state, wire, posts } = fixture(32);
+  const prior = "c".repeat(40);
+  const live = { ...pull, draft: false, changed_files: 2 };
+  state.pull = live;
+  const first = state.files[0];
+  assert.ok(first);
+  state.files.push({ ...first, filename: "other.ts" });
+  state.comments.push({
+    body: `Summary\n\n<!-- hexybot-coverage:complete -->\n\n<!-- hexybot-review:0:${prior}:${base} -->`,
+    user: { type: "Bot", login: "hexybot[bot]" },
+    performed_via_github_app: { id: 32 },
+  });
+  const job = {
+    id: head,
+    config: { provider: "openai" as const, model: "fake" },
+    ctx: {
+      ...ctx,
+      automatic: true,
+      event: { ...ctx.event, action: "synchronize", before: prior, pull_request: live },
+    },
+  };
+  const packet = await phase({
+    ...job,
+    step: "prepare",
+    api: new GitHub("synthetic", wire, undefined, 32),
+  });
+  const report = await phase({
+    ...job,
+    step: "reason",
+    packet,
+    engine: async (_system, data) => {
+      const files = JSON.parse(data);
+      assert.deepEqual(
+        files.map((file: { path: string }) => file.path),
+        ["other.ts"],
+      );
+      return '{"findings":[]}';
+    },
+  });
+  await phase({ ...job, step: "publish", api: client, report });
+  assert.equal(posts(), 1);
 });
