@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout } from "node:timers/promises";
 import { guidance } from "./compliance/catalog.ts";
 import type { Snapshot } from "./core.ts";
 import { type ContextGap, contextGaps, validateFindings } from "./findings.ts";
@@ -6,7 +7,13 @@ import { object, requireValue as ok } from "./github/rest.ts";
 import { type Personality, personality } from "./personality.ts";
 import { priorities, sweep } from "./perspectives.ts";
 import { providerNetwork } from "./proxy.ts";
-import { checkTransientStatus, TransientRequestError } from "./transient.ts";
+import { checkTransientStatus, TransientRequestError, TransientStatusError } from "./transient.ts";
+
+export class ReviewFailure extends Error {
+  constructor(message: string) {
+    super(message);
+  }
+}
 
 export type Engine = (
   system: string,
@@ -14,6 +21,34 @@ export type Engine = (
   signal: AbortSignal,
   beforeFallback?: () => Promise<void>,
 ) => Promise<string>;
+// A retry shares the original review deadline. A rate-limited key needs a
+// separate approved route or a fresh request after the limit clears.
+export function retryReviewRequest(
+  engine: Engine,
+  pause: (signal: AbortSignal) => Promise<void> = (signal) =>
+    setTimeout(1000, undefined, { signal }),
+): Engine {
+  return async (system, data, signal) => {
+    try {
+      return await engine(system, data, signal);
+    } catch (error) {
+      if (!(error instanceof TransientStatusError) || error.status === 429) throw error;
+      signal.throwIfAborted();
+      await pause(signal);
+      signal.throwIfAborted();
+      return engine(system, data, signal);
+    }
+  };
+}
+
+export function reviewFailureMessage(error: unknown) {
+  if (error instanceof ReviewFailure || error instanceof TransientStatusError) return error.message;
+  if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError"))
+    return "Model request timed out.";
+  if (error instanceof TransientRequestError) return "Model provider was temporarily unavailable.";
+  return "Review configuration, input or model route could not be verified.";
+}
+
 export const piProviders = [
   "anthropic",
   "cerebras",
@@ -111,7 +146,8 @@ export async function review(
         )
       : await engine(system, JSON.stringify(input.files), signal);
   signal.throwIfAborted();
-  if (Buffer.byteLength(content) > 48 * 1024) throw new Error("Review response exceeds limit.");
+  if (Buffer.byteLength(content) > 48 * 1024)
+    throw new ReviewFailure("Model response exceeded the review limit.");
   try {
     const result = object(JSON.parse(content));
     // Patch completeness is established by the snapshot parser and its skipped-file records.
@@ -126,7 +162,7 @@ export async function review(
     reportGaps?.(gaps);
     return findings;
   } catch {
-    throw new Error("The model returned invalid or ungrounded findings.");
+    throw new ReviewFailure("The model returned invalid or ungrounded findings.");
   }
 }
 
@@ -144,7 +180,7 @@ export function chat(
 ): Engine {
   const request: typeof fetch = (input, init) =>
     providerNetwork(config.provider, () => transport(input, init), env);
-  if (!key.trim()) throw new Error("Missing model key.");
+  if (!key.trim()) throw new ReviewFailure("Missing model key.");
   if (isPiProvider(config.provider)) {
     return async (system, data, signal) =>
       (await import("./pi.ts")).piChat(
@@ -186,8 +222,10 @@ export function chat(
           ],
         }),
       });
+      if (!response.ok) void response.body?.cancel().catch(() => {});
       checkTransientStatus(response.status);
-      if (!response.ok || !response.body) throw new Error();
+      if (!response.ok) throw new ReviewFailure(`Model provider returned HTTP ${response.status}.`);
+      if (!response.body) throw new ReviewFailure("Model provider returned an empty response.");
       const chunks: Uint8Array[] = [];
       let length = 0;
       for await (const chunk of response.body) {
@@ -207,6 +245,8 @@ export function chat(
       ) {
         record(config, usage.prompt_tokens, usage.completion_tokens);
       }
+      if (choice?.finish_reason === "length")
+        throw new ReviewFailure("Model provider reached its output token limit.");
       if (
         choice?.finish_reason !== "stop" ||
         choice.message?.refusal ||
@@ -215,12 +255,10 @@ export function chat(
         throw new Error();
       return choice.message.content;
     } catch (error) {
-      if (error instanceof TransientRequestError) throw error;
+      if (error instanceof TransientRequestError || error instanceof ReviewFailure) throw error;
       if (error instanceof Error && error.name === "TimeoutError")
         throw new DOMException("Provider request timed out.", "TimeoutError");
-      throw new Error(
-        "Provider request failed, timed out, was refused or returned incomplete output.",
-      );
+      throw new ReviewFailure("Model provider request failed or returned an unusable response.");
     }
   };
 }

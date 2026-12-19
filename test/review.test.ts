@@ -86,3 +86,31 @@ test("chat preserves provider timeouts without forwarding transport details", as
     message: "Provider request timed out.",
   });
 });
+
+test("hosted provider retries one temporary server failure and respects the original signal", async () => {
+  const { retryReviewRequest } = await import("../src/review.ts");
+  const { checkTransientStatus } = await import("../src/transient.ts");
+  const deadline = new AbortController();
+  let calls = 0;
+  const result = await retryReviewRequest(
+    async (_system, _data, signal) => {
+      assert.equal(signal, deadline.signal);
+      if (++calls === 1) checkTransientStatus(503);
+      return "ok";
+    },
+    () => Promise.resolve(),
+  )("", "", deadline.signal);
+  assert.equal(result, "ok");
+  assert.equal(calls, 2);
+  await assert.rejects(
+    retryReviewRequest(
+      async () => {
+        calls++;
+        checkTransientStatus(429);
+        return "unexpected";
+      },
+      () => Promise.resolve(),
+    )("", "", deadline.signal),
+  );
+  assert.equal(calls, 3);
+});

@@ -54,7 +54,7 @@ This prints repository variable assignments for inspection. It makes no changes 
 
 Each entry under `HEXYBOT_ORCHESTRATION.routers` specifies a mode, planner profile, maximum call count and list of existing profiles, teams or the configured council. Entries cannot reference another router. Set `routes.review` or `routes.handle` to a router name to use it for ordinary reviews or PR handling. The review route also applies to automatic reviews when enabled. Issue triage and draft execution remain separate.
 
-Preparation selects the planner and the union of eligible worker credentials. Only the reason job needs model keys. It drops choices with missing worker credentials before planning. A missing required planner key, empty menu or failed worker stops the review. Invalid selections stop the review unless recovery is configured. The filtered patch goes to the planner and selected reviewers. No model runs on an empty patch or when the built-in runtime compatibility check supplies the answer.
+Preparation selects the planner and the union of eligible worker credentials. Only the reason job needs model keys. It drops choices with missing worker credentials before planning. A missing required planner key or empty menu stops the review. Invalid selections stop the review unless recovery is configured. The filtered patch goes to the planner and selected reviewers. No model runs on an empty patch or when the built-in runtime compatibility check supplies the answer.
 
 Publication rechecks authorization, revision, effective routing policy, scenario membership and finding locations. The comment names the selected route. To roll back, remove the router entries and restore fixed routes. The CLI and GitHub Actions configuration formats differ because hosted choices refer to the existing [named teams and profiles](orchestration.md#named-teams-and-task-routing).
 
@@ -131,7 +131,16 @@ Use this optional fragment at the root of a local router, in GitHub Actions orch
 
 Task and size limits filter local choices and GitHub Actions adaptive menus before inference. Fixed GitHub Actions commands remain separate grants. The gateway includes prompt overhead in its byte estimate. Cost is an integer relative weight per call. Quality ranges from 0 to 100. These hints influence ranking and never grant budget. Councils favor distinct model IDs within a scenario kind and retain the highest severity and attribution when evidence, suggestions and replacements match at the same location. Teams use their lead for synthesis. Worker roles are explorer, architect, implementer, debugger, tests, compatibility, security, documentation, critic and verifier.
 
-Set `recovery` in the local router or on a balanced or quality router in GitHub Actions to an approved solo scenario name. A transient planner failure, timeout or invalid decision can switch once to that eligible scenario. Credential failures and worker errors stop. In an approval gateway with revisions enabled, set `repairProfile` to a different approved profile to handle rejected patches within the revision budget. This option excludes draft reviewers and draft workers.
+Set `recovery` in the local router or on a balanced or quality router in GitHub Actions to an approved solo scenario name. A transient planner failure, timeout or invalid decision can switch once to that eligible scenario. Planner credential failures stop. In an approval gateway with revisions enabled, set `repairProfile` to a different approved profile to handle rejected patches within the revision budget. This option excludes draft reviewers and draft workers.
+
+On GitHub Actions, a failed solo reviewer can also switch once to the configured
+recovery scenario if it differs from the failed scenario, its credentials and
+input limits allow the review, and the router budget has room. Use a separately
+approved provider and credential for recovery from a provider-wide outage.
+A transient HTTP server failure or HTTP timeout allows one transport retry
+within the original request deadline. HTTP 429 does not retry on the same
+request. The router call budget counts model steps, including the recovery
+step, while a transport retry can add one HTTP request to a step.
 
 For independent approval drafts, set `draftWorkers` to one or two other profiles and `draftPartitions` to disjoint path lists in lead then worker order, for example `[["src/a.ts"],["src/b.ts"]]`. Cover all approved paths exactly once. Use existing files only, without extra context, knowledge, exploration, revisions, reviewers or workflows. Each worker receives a separate file snapshot and proposes full replacements. The parent checks original blobs and ownership, combines edits and runs normal validation and publication checks. Valid worker responses up to 16 KiB can resume on identical input. Workers receive no Git checkout.
 

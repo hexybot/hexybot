@@ -12,7 +12,7 @@ import type { Personality } from "./personality.ts";
 import { specialist } from "./perspectives.ts";
 import { details } from "./presentation.ts";
 import { type Profile, select } from "./profiles.ts";
-import { type Engine, review } from "./review.ts";
+import { type Engine, ReviewFailure, review } from "./review.ts";
 export function council(profiles: Map<string, Profile>, names: unknown) {
   ok(
     Array.isArray(names) &&
@@ -30,6 +30,7 @@ export async function collect(
   style?: Personality,
   advisor = false,
   reportGaps?: (gaps: ContextGap[]) => void,
+  failed?: (index: number, error: unknown) => void,
 ) {
   ok(members.length >= 2 && members.length <= 3);
   if (!input.files.length) return members.map(() => []);
@@ -40,39 +41,54 @@ export async function collect(
     for (const gap of values) gaps.add(gap);
     reportGaps?.(values);
   };
+  async function attempt(index: number, run: () => Promise<Finding[]>) {
+    try {
+      return await run();
+    } catch (error) {
+      if (!failed) throw error;
+      failed(index, error);
+      return null;
+    }
+  }
   const votes = await Promise.all(
     engines.map((engine, i) =>
-      review(input, engine, style, specialist(i, engines.length), recordGaps),
+      attempt(i, () => review(input, engine, style, specialist(i, engines.length), recordGaps)),
     ),
   );
   if (third) {
     const location = ({ path, line }: Finding) => JSON.stringify([path, line]);
     const counts = new Map<string, number>();
     for (const vote of votes)
-      for (const key of new Set(vote.map(location))) counts.set(key, (counts.get(key) ?? 0) + 1);
+      for (const key of new Set((vote ?? []).map(location)))
+        counts.set(key, (counts.get(key) ?? 0) + 1);
     const disputed = new Set([...counts].filter(([, n]) => n === 1).map(([key]) => key));
-    if (!disputed.size && !gaps.size) return [...votes, null];
-    const advise = worker(third);
-    const extra = await review(
-      input,
-      (system, data, signal) =>
-        disputed.size
-          ? advise(
-              system +
-                " Independently review only disputed locations listed in the untrusted input.",
-              JSON.stringify({
-                review: JSON.parse(data),
-                disputed: [...disputed].map((k) => JSON.parse(k)),
-              }),
-              signal,
-            )
-          : advise(system, data, signal),
-      style,
-      disputed.size ? undefined : specialist(2, members.length),
-      reportGaps,
-    );
-    votes.push(extra.filter((f) => !disputed.size || disputed.has(location(f))));
+    if (!disputed.size && !gaps.size && votes.every((vote) => vote !== null))
+      return [...votes, null];
+    const extra = await attempt(2, () => {
+      const advise = worker(third);
+      return review(
+        input,
+        (system, data, signal) =>
+          disputed.size
+            ? advise(
+                system +
+                  " Independently review only disputed locations listed in the untrusted input.",
+                JSON.stringify({
+                  review: JSON.parse(data),
+                  disputed: [...disputed].map((k) => JSON.parse(k)),
+                }),
+                signal,
+              )
+            : advise(system, data, signal),
+        style,
+        disputed.size ? undefined : specialist(2, members.length),
+        reportGaps,
+      );
+    });
+    votes.push(extra?.filter((f) => !disputed.size || disputed.has(location(f))) ?? null);
   }
+  if (votes.every((vote) => vote === null))
+    throw new ReviewFailure("All council reviewers failed.");
   return votes;
 }
 

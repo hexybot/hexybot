@@ -2,7 +2,7 @@ import { allowed, isMode, type Mode, planned, simulate, supports } from "./decis
 import { object, requireValue as ok } from "./github/rest.ts";
 import type { Profile } from "./profiles.ts";
 import { quotaError } from "./provider-credentials.ts";
-import type { Engine } from "./review.ts";
+import { type Engine, ReviewFailure } from "./review.ts";
 import { shadow } from "./shadow.ts";
 import type { Plan } from "./teams.ts";
 import { TransientRequestError } from "./transient.ts";
@@ -15,6 +15,7 @@ type Menu = {
   plans: Plan[];
 };
 export type Adaptive = {
+  maxCalls?: number;
   recovery?: string;
   jev?: boolean;
   mode: Mode;
@@ -124,7 +125,10 @@ export async function choose(
     } catch (error) {
       if (!received && !(error instanceof TransientRequestError) && !signal.aborted) throw error;
       const fallback = options.plans.find((p) => p.mode === "solo" && p.name === options.recovery);
-      if (!fallback) throw error;
+      if (!fallback) {
+        if (received) throw new ReviewFailure("Model planner returned an invalid route decision.");
+        throw error;
+      }
       warn("Planner unavailable or invalid decision. Using the approved solo recovery route.");
       selected = fallback;
     }

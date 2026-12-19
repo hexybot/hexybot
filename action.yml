@@ -22,6 +22,10 @@ inputs:
   packet:
     description: Output of the trusted prepare job
     required: false
+  review-failed:
+    description: Publish a failure notice using the prepare packet when the reason job failed
+    required: false
+    default: "false"
   report:
     description: Output of the reason job
     required: false

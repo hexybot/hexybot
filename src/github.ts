@@ -26,6 +26,7 @@ import { selectHints } from "./quality/hints.ts";
 export type Context = {
   peer?: PeerGrant;
   automatic?: boolean;
+  reviewFailure?: boolean;
   since?: string;
   access?: (pull: Record<string, unknown>) => Promise<string>;
   profile?: string;

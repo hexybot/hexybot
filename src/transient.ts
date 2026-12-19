@@ -6,15 +6,15 @@ export class TransientRequestError extends Error {
   }
 }
 
-class TransientTimeoutError extends TransientRequestError {
-  override name = "TimeoutError";
+export class TransientStatusError extends TransientRequestError {
+  readonly status: number;
+  constructor(status: number) {
+    super(`Service returned HTTP ${status}.`);
+    this.status = status;
+    if (status === 408 || status === 504) this.name = "TimeoutError";
+  }
 }
 
 export function checkTransientStatus(status: number) {
-  if (status === 408 || status === 504) {
-    throw new TransientTimeoutError("A service request timed out.");
-  }
-  if ([429, 500, 502, 503].includes(status)) {
-    throw new TransientRequestError("A service is temporarily unavailable.");
-  }
+  if ([408, 429, 500, 502, 503, 504].includes(status)) throw new TransientStatusError(status);
 }

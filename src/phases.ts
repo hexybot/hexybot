@@ -24,8 +24,9 @@ import type { Personality } from "./personality.ts";
 import { type Adaptive, choose } from "./planner.ts";
 import { details } from "./presentation.ts";
 import type { Profile } from "./profiles.ts";
-import { type Engine, type Route, review } from "./review.ts";
+import { type Engine, ReviewFailure, type Route, review } from "./review.ts";
 import { teamEngine } from "./teams.ts";
+import { TransientRequestError } from "./transient.ts";
 import { reconcile, verifyCandidates } from "./verification.ts";
 
 type Client = Pick<GitHub, "authorize" | "files" | "publish"> &
@@ -61,6 +62,7 @@ function compatibility(input: Snapshot, node: unknown): Finding | undefined {
 }
 type Action = {
   knowledge?: KnowledgePlan;
+  hostedRecovery?: boolean;
   compliance?: boolean;
   verify?: boolean;
   style?: Personality;
@@ -85,6 +87,7 @@ type Action = {
   | {
       step: "reason";
       packet: string;
+      reviewerFailed?: (error: unknown) => void;
       credentials?: NodeJS.ProcessEnv;
       liveScope?: () => Promise<unknown>;
       request?: typeof fetch;
@@ -92,7 +95,7 @@ type Action = {
       available?: (member: Profile) => boolean;
       worker?: (member: Profile) => Engine;
     }
-  | { step: "publish"; report: string; api: Client }
+  | { step: "publish"; report: string; api: Client; failure?: boolean }
 );
 
 function encode(value: unknown) {
@@ -113,6 +116,7 @@ export async function phase(task: Action): Promise<string> {
   if (task.verify && task.router) throw new Error("Verification requires a fixed route.");
   const run = digest({
     verify: task.verify,
+    hostedRecovery: task.hostedRecovery,
     repo: ctx.repo,
     id,
     actor: ctx.actor,
@@ -221,16 +225,20 @@ export async function phase(task: Action): Promise<string> {
     const { worker: baseWorker, available } = task;
     if (!baseWorker) throw new Error("Missing worker.");
     const worker = (p: Profile) => specialize(p.card, baseWorker(p));
+    const routeInput = { task: "review", files: input.files, callers: input.callers };
+    const availablePlans = allowed(task.router?.plans ?? [], routeInput).filter(
+      (p) => !available || p.members.every(available),
+    );
     const selected = task.router
       ? await choose(
           {
             planner: task.router.planner,
             recovery: task.router.recovery,
             jev: task.router.jev,
-            plans: task.router.plans.filter((p) => !available || p.members.every(available)),
+            plans: availablePlans,
           },
           task.router.mode,
-          { task: "review", files: input.files, callers: input.callers },
+          routeInput,
           baseWorker,
         )
       : undefined;
@@ -240,33 +248,73 @@ export async function phase(task: Action): Promise<string> {
     const scenario = selected?.name;
     const kind = selected?.mode ?? (task.team ? "team" : "council");
     if (kind === "council") {
-      const votes = await collect(input, members, worker, style, task.advisor, reportGaps);
+      const failed: number[] = [];
+      const votes = await collect(
+        input,
+        members,
+        worker,
+        style,
+        task.advisor,
+        reportGaps,
+        task.hostedRecovery
+          ? (index, error) => {
+              failed.push(index);
+              task.reviewerFailed?.(error);
+            }
+          : undefined,
+      );
       return encode({
         hash,
         usage,
         gaps: [...gaps].sort(),
         scenario,
         votes,
+        ...(failed.length ? { failed: failed.sort((a, b) => a - b) } : {}),
         ...(await checked(
           votes.map((vote) => vote ?? []),
           () => worker(first),
         )),
       });
     }
-    const findings = input.files.length
-      ? await review(
+    let activeScenario = scenario;
+    let findings: Finding[] = [];
+    if (input.files.length) {
+      try {
+        findings = await review(
           input,
           kind === "team" ? teamEngine(members, worker) : worker(first),
           style,
           undefined,
           reportGaps,
+        );
+      } catch (error) {
+        const backup = availablePlans.find(
+          (p) => p.name === task.router?.recovery && p.mode === "solo" && p.name !== scenario,
+        )?.members[0];
+        const reservedCalls = 2 + Number(!!task.router?.planner) + Number(!!task.router?.jev);
+        if (
+          !task.hostedRecovery ||
+          kind !== "solo" ||
+          !backup ||
+          reservedCalls > (task.router?.maxCalls ?? 0) ||
+          !(
+            error instanceof ReviewFailure ||
+            error instanceof TransientRequestError ||
+            (error instanceof Error && error.name === "TimeoutError")
+          )
         )
-      : [];
+          throw error;
+        task.reviewerFailed?.(error);
+        gaps.clear();
+        findings = await review(input, worker(backup), style, undefined, reportGaps);
+        activeScenario = task.router?.recovery;
+      }
+    }
     return encode({
       hash,
       usage,
       gaps: [...gaps].sort(),
-      scenario,
+      scenario: activeScenario,
       findings,
       ...(await checked([findings], () => worker(first))),
     });
@@ -332,6 +380,19 @@ export async function phase(task: Action): Promise<string> {
   // Reconstruct the line map from GitHub. Only the findings cross the model boundary.
   const report = decode(task.report);
   if (hash !== report.hash) throw new Error("Stale review.");
+  if (task.failure) {
+    if (report.job !== run) throw new Error("Stale review request.");
+    await task.api.publish(
+      { ...ctx, reviewFailure: true },
+      auth,
+      `## Review failed
+
+HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the \`reason\` job in GitHub Actions for details. A maintainer can request a fresh review with \`/hexybot review\`.`,
+      undefined,
+      false,
+    );
+    return "published";
+  }
   const checks = policy ? feedback(inspectPatch(policy, input)) : "";
   const inline: InlineComment[] | undefined = ctx.inlineBotId ? [] : undefined;
   const history = inline && ctx.automatic ? await task.api.threadHistory?.(ctx, auth) : undefined;
@@ -366,10 +427,26 @@ export async function phase(task: Action): Promise<string> {
   if (members && !expected && (selected ? selected.mode === "council" : !task.team)) {
     if (!Array.isArray(report.votes) || report.votes.length !== members.length)
       throw new Error("Invalid votes.");
+    const failed: unknown = report.failed ?? [];
+    if (
+      !Array.isArray(failed) ||
+      new Set(failed).size !== failed.length ||
+      failed.length >= members.length ||
+      (failed.length && !task.hostedRecovery) ||
+      !failed.every(
+        (i) => Number.isInteger(i) && i >= 0 && i < members.length && report.votes[i] === null,
+      )
+    )
+      throw new Error("Invalid failed reviewers.");
     const votes = report.votes.map((findings: unknown, index: number) => {
-      if (findings === null && task.advisor && members.length === 3 && index === 2) return null;
+      if (
+        findings === null &&
+        (failed.includes(index) || (task.advisor && members.length === 3 && index === 2))
+      )
+        return null;
       return validateFindings({ findings }, input);
     });
+    if (votes.every((vote: Finding[] | null) => vote === null)) throw new Error("No review votes.");
     const { kept, summary, insufficient } = verified(
       votes.map((vote: Finding[] | null) => vote ?? []),
     );
@@ -382,13 +459,14 @@ export async function phase(task: Action): Promise<string> {
       {
         style,
         insufficient,
+        failedReviewers: failed.length,
         gaps,
         github,
         footer: checks,
         trace: [attribution, summary].filter(Boolean).join("\n\n"),
       },
     );
-    await task.api.publish(ctx, auth, body, inline, complete(insufficient));
+    await task.api.publish(ctx, auth, body, inline, !failed.length && complete(insufficient));
     return "published";
   }
   const findings = validateFindings({ findings: report.findings }, input);
