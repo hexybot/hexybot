@@ -68,5 +68,15 @@ test("multi-gateway projects only enrolled knowledge credentials from the curren
   assert.equal(repo.BRAVE_SEARCH_API_KEY, "shared");
   assert.equal(repo.CONTEXT7_API_KEY, undefined);
   assert.deepEqual(Object.keys(JSON.parse(repo.HEXYBOT_MCP_CONNECTIONS ?? "{}")), ["a"]);
+  for (const setting of ["{", JSON.stringify({ ownerId: 12, repoId: 99, use: {} })]) {
+    const local: NodeJS.ProcessEnv = { HEXYBOT_REPOSITORY_KNOWLEDGE: setting };
+    resolve(8, local, 34);
+    assert.equal(local.HEXYBOT_KNOWLEDGE, undefined);
+    assert.equal(local.HEXYBOT_MCP_CONNECTIONS, undefined);
+    assert.equal(local.BRAVE_SEARCH_API_KEY, undefined);
+    const healthy: NodeJS.ProcessEnv = {};
+    resolve(8, healthy, 34);
+    assert.equal(healthy.HEXYBOT_KNOWLEDGE, catalog);
+  }
   assert.throws(() => resolve(8, { HEXYBOT_KNOWLEDGE: "{}" }, 34));
 });

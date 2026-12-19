@@ -25,9 +25,19 @@ export function hosting(source: NodeJS.ProcessEnv) {
     // Filter at startup as well as at point of use. The gateway checks live
     // ownership and visibility before a request and before publication.
     const scope = { ownerId, repoId, private: true };
-    const plans = (["work", "question"] as const).map((task) =>
-      planKnowledge(config, scope, task, undefined, repositorySettings(repo)),
-    );
+    const select = (override?: unknown) =>
+      (["work", "question"] as const).map((task) =>
+        planKnowledge(config, scope, task, undefined, override),
+      );
+    let plans;
+    try {
+      plans = select(repositorySettings(repo));
+    } catch (error) {
+      if (!repo.HEXYBOT_REPOSITORY_KNOWLEDGE) throw error;
+      // Never silently apply the installation defaults after a rejected opt-out.
+      console.warn("Knowledge disabled for repository " + repoId + " due to invalid selection.");
+      return;
+    }
     const entries = plans.flatMap((plan) => plan.entries);
     if (!entries.length) return;
     repo.HEXYBOT_KNOWLEDGE = catalog;

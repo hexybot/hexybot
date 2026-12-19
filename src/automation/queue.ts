@@ -668,6 +668,10 @@ export class Queue {
     ok(saved.input === input);
     return saved.patch;
   }
+  isPublishing(job: Job) {
+    this.guard(job);
+    return this.checkpoint(job.id)?.publishing === 1;
+  }
   fresh(job: Job) {
     this.guard(job);
     return this.checkpoint(job.id)?.fresh === 1;

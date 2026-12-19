@@ -62,6 +62,7 @@ export type Options = {
   additionalChecks?: string[][];
   guidance?: string[];
   supplemental?: string;
+  resumeCommit?: string;
   token: string;
   gitWriteToken?: string;
   engine: Engine;
@@ -639,6 +640,7 @@ export async function prepareDraft(input: Options, verify: Verify) {
   }
   await readFiles(api, baseline);
   const existing = await readRef(api, branch);
+  if (options.resumeCommit !== undefined) requireValue(existing === options.resumeCommit);
   if (existing && options.checkpoint?.fresh)
     throw new Error("Task branch already exists. Resume publication instead.");
   if (options.regression) {

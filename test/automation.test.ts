@@ -173,6 +173,10 @@ function setup(
     messages: [] as string[],
     notices: [] as string[],
     drafts: 0,
+    interrupt: false,
+    branchExists: false,
+    interruptedId: "",
+    resumed: "",
     goal: "",
     permission: "admin",
     answer: "accept",
@@ -190,6 +194,13 @@ function setup(
   };
   const request: typeof fetch = async (url, init) => {
     const path = String(url).replace("https://api.github.com/repos/org/repo", "");
+    if (path === "/git/ref/heads/hexybot/draft-" + calls.interruptedId)
+      return calls.branchExists
+        ? Response.json({
+            ref: "refs/heads/hexybot/draft-" + calls.interruptedId,
+            object: { type: "commit", sha: "f".repeat(40) },
+          })
+        : new Response(null, { status: 404 });
     if (path === "/issues/5/events?per_page=100") return Response.json([]);
     if (path === "https://api.github.com/graphql")
       return Response.json({
@@ -335,6 +346,12 @@ function setup(
         await opts.authorize();
         if (team) assert.equal(await opts.engine("draft", "{}", opts.signal), "final");
         calls.goal = opts.goal + (opts.supplemental ?? "");
+        if (calls.interrupt) {
+          calls.interruptedId = opts.taskId;
+          opts.checkpoint?.publishing();
+          throw Error("lost acknowledgement");
+        }
+        calls.resumed = opts.resumeCommit ?? "";
         calls.drafts++;
         return { tree: "c".repeat(40), url: "https://github.com/org/repo/pull/33" };
       },
@@ -1282,3 +1299,36 @@ test("owner annotations reference a numbered plan step and require a fresh appro
   assert.equal(q.get(proposed)?.status, "waiting");
   assert.equal(calls.drafts, 0);
 });
+
+for (const exists of [true, false])
+  test(
+    "interrupted approval with changed knowledge reconciles only an existing branch " + exists,
+    async (t) => {
+      const { q, repository, comment, send, drain, extra, calls } = setup(t, "approval");
+      repository.private = true;
+      extra.HEXYBOT_KNOWLEDGE = JSON.stringify({
+        ownerId: 12,
+        repositories: { 7: {} },
+        sources: { guide: { kind: "skill", builtin: "performance", tasks: ["work"] } },
+        defaults: { guide: "guide" },
+      });
+      comment.body = "@hexybot fix";
+      const id = send(true);
+      assert.ok(id);
+      await drain();
+      comment.id++;
+      comment.body = "@hexybot approve " + q.sign(id);
+      calls.interrupt = true;
+      send(true);
+      await drain();
+      assert.ok(calls.interruptedId);
+      calls.interrupt = false;
+      calls.branchExists = exists;
+      delete extra.HEXYBOT_KNOWLEDGE;
+      q.retry(calls.interruptedId);
+      await drain();
+      assert.equal(q.get(calls.interruptedId)?.status, exists ? "done" : "failed");
+      assert.equal(calls.resumed, exists ? "f".repeat(40) : "");
+      assert.equal(calls.drafts, Number(exists));
+    },
+  );
