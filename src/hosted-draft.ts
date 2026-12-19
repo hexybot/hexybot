@@ -41,6 +41,14 @@ type Request = {
   outcome?: Parameters<typeof draft>[0]["outcome"];
 };
 
+export class QaEvidenceGoalLimit extends Error {
+  constructor() {
+    super(
+      "Ticket and QA evidence exceed the hosted draft goal limit of 3,900 characters. Shorten the notes or ticket.",
+    );
+  }
+}
+
 export async function hostedDraft(input: Request) {
   const external = typeof input.issue === "object" ? input.issue : undefined;
   const label = typeof input.issue === "number" ? input.issue : input.issue.label;
@@ -166,9 +174,11 @@ export async function hostedDraft(input: Request) {
     ]
       .filter(Boolean)
       .join("\n");
+    const goalTooLong = goal.length > 3900;
+    if (evidence && goalTooLong) throw new QaEvidenceGoalLimit();
     ok(
       goal.trim() &&
-        goal.length <= 3900 &&
+        !goalTooLong &&
         !riskyText.test(goal) &&
         !instructionOverride(goal) &&
         !unsafeChar.test(goal.replace(/[\r\n\t]/g, "")) &&

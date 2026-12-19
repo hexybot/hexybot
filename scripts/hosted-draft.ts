@@ -11,7 +11,7 @@ import { type Recovery, resume } from "../src/drafts/recovery.ts";
 import { mintAppToken, revokeAppToken } from "../src/github/app.ts";
 import { OwnershipHold } from "../src/github/ownership.ts";
 import { acknowledge } from "../src/github/reactions.ts";
-import { hostedDraft } from "../src/hosted-draft.ts";
+import { hostedDraft, QaEvidenceGoalLimit } from "../src/hosted-draft.ts";
 import { details } from "../src/presentation.ts";
 import { chat, route } from "../src/review.ts";
 import { setup, teamEngine } from "../src/teams.ts";
@@ -223,7 +223,9 @@ try {
       : undefined;
   if (location) console.error(location.slice(0, 4).join(" "));
   console.error(
-    "I couldn’t confirm draft publication. Check for an existing draft first, then verify the approval, current base and configured checks before retrying.",
+    error instanceof QaEvidenceGoalLimit
+      ? error.message
+      : "I couldn’t confirm draft publication. Check for an existing draft first, then verify the approval, current base and configured checks before retrying.",
   );
   process.exitCode = 1;
 }

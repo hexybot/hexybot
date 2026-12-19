@@ -267,6 +267,19 @@ test("private QA evidence stays out of previews and is bound to manual approval"
   assert.match(f.state.goal, /Reviewed QA evidence\nAndroid test build/);
 });
 
+test("QA evidence fits within the hosted draft goal budget", async () => {
+  const f = fixture();
+  const overhead = "Update minimum\n\nReviewed QA evidence\n".length;
+  f.state.body = "x".repeat(3900 - overhead - 6);
+  const preview = await f.run(undefined, undefined, undefined, 5, "t".repeat(6));
+  assert.equal(preview.qaEvidenceIncluded, true);
+  await assert.rejects(
+    f.run(undefined, undefined, undefined, 5, "t".repeat(7)),
+    /Ticket and QA evidence exceed the hosted draft goal limit/,
+  );
+  assert.equal(f.state.writes, 0);
+});
+
 test("GitHub defaults ignore unused trackers and explicit selections never fall through", () => {
   assert.equal(draftSource("5", {}), 5);
   assert.equal(draftSource("5", { HEXYBOT_TRACKERS: "bad" }), 5);

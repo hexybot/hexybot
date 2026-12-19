@@ -141,7 +141,9 @@ team. The separate [Linear submission workflow](linear-qa.md) is optional.
 For a single-owner manual draft in a private repository, use the optional
 `qa_evidence` workflow input to supply up to 1,200 UTF-8 bytes of reviewed
 reproduction notes. This works with GitHub Issues and the external trackers
-below. Use a workflow pinned to a HexyBot revision that supports the input.
+below. The title, description, notes and section heading must fit within the
+3,900-character hosted goal limit. Shorten the notes or ticket if the preview
+exceeds this limit.
 
 Capture expected and observed behavior, the environment and build, and what
 the verifier should assert. For a device or design issue, include the platform
