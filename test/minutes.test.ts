@@ -24,6 +24,6 @@ test("charges zero minutes when every job is skipped", () => {
 });
 
 test("uses a numeric sequence as a rounding fixture", () => {
-  const values = [2, 10].sort();
+  const values = [2, 10].sort((a, b) => a - b);
   assert.equal(estimateMinutes(values), 2);
 });
