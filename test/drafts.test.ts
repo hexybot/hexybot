@@ -26,7 +26,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { RegressionObserved, type Verify } from "../src/drafts/sandbox.ts";
 import { gitHash } from "../src/drafts/tree.ts";
-import { type Options, runDraft, targetPasses } from "../src/drafts/workflow.ts";
+import { type Options, RepeatedCandidate, runDraft, targetPasses } from "../src/drafts/workflow.ts";
 
 const base = "a".repeat(40);
 const head = "b".repeat(40);
@@ -563,13 +563,23 @@ test("full tree verification supports over 256 files", async () => {
   );
 });
 
-test("candidate regression retries from original inputs with the rejected patch", async () => {
+function repairFixture() {
   const f = fixture();
+  const engine = f.options.engine;
+  f.options.engine = async (...args) => {
+    const result = await engine(...args);
+    return JSON.parse(args[1]).rejected ? result : result.replace("after", "broken");
+  };
+  return f;
+}
+
+test("candidate regression retries from original inputs with the rejected patch", async () => {
+  const f = repairFixture();
   f.options.revisions = 1;
   const engine = f.options.engine;
   let calls = 0;
   f.options.engine = async (...args) => {
-    if (calls++) assert.equal(JSON.parse(args[1]).rejected.edits[0].content, "after\n");
+    if (calls++) assert.equal(JSON.parse(args[1]).rejected.edits[0].content, "broken\n");
     return engine(...args);
   };
   let runs = 0;
@@ -673,6 +683,42 @@ test("a verified rename needs separate removal and creation grants", async () =>
   }
 });
 
+test("rejected trees stop revisions even across edit formats and intervening attempts", async () => {
+  for (const cycle of [false, true]) {
+    const f = fixture();
+    f.options.revisions = 2;
+    let policyChecks = 0;
+    f.options.verifyCandidate = () => {
+      policyChecks++;
+    };
+    let calls = 0;
+    f.options.engine = async () => {
+      calls++;
+      const edit =
+        calls === 1
+          ? { content: "after\n" }
+          : cycle && calls === 2
+            ? { content: "other\n" }
+            : { hunks: [{ find: "before", replace: "after" }] };
+      return JSON.stringify({ edits: [{ path, before: f.original.blob, ...edit }] });
+    };
+    await assert.rejects(
+      runDraft(f.options, async (...args) => {
+        await f.verify(...args);
+        if (f.checked.length > 1) throw new RegressionObserved();
+      }),
+      RepeatedCandidate,
+    );
+    assert.equal(calls, cycle ? 3 : 2);
+    assert.equal(policyChecks, cycle ? 2 : 1);
+    assert.deepEqual(
+      f.checked,
+      cycle ? ["before\n", "after\n", "other\n"] : ["before\n", "after\n"],
+    );
+    assert.deepEqual(f.writes, []);
+  }
+});
+
 test("revision budget never retries infrastructure failures or publishes a red tree", async () => {
   for (const regression of [true, false]) {
     const f = fixture();
@@ -684,13 +730,27 @@ test("revision budget never retries infrastructure failures or publishes a red t
           throw regression ? new RegressionObserved() : new Error("sandbox unavailable");
       }),
     );
-    assert.equal(runs, regression ? 4 : 2);
+    assert.equal(runs, 2);
     assert.deepEqual(f.writes, []);
   }
 });
 
-test("independent candidate reviewers can request a bounded revision followed by fresh checks", async () => {
+test("a repeated candidate cannot clear a reviewer concern by polling again", async () => {
   const f = fixture();
+  f.options.revisions = 1;
+  let reviews = 0;
+  f.options.reviewers = [
+    async () => JSON.stringify({ concern: reviews++ ? "" : "Missing boundary case" }),
+    async () => JSON.stringify({ concern: "" }),
+  ];
+  await assert.rejects(runDraft(f.options, f.verify), /repeated a rejected candidate/);
+  assert.equal(reviews, 1);
+  assert.equal(f.checked.length, 2);
+  assert.deepEqual(f.writes, []);
+});
+
+test("independent candidate reviewers can request a bounded revision followed by fresh checks", async () => {
+  const f = repairFixture();
   f.options.revisions = 1;
   let reviews = 0;
   f.options.reviewers = [
@@ -731,7 +791,7 @@ test("target probes verify the pinned baseline without publication", async () =>
 });
 
 test("approved exploration can search, inspect and retry failed builds with bounded evidence", async () => {
-  const f = fixture();
+  const f = repairFixture();
   f.options.explore = 2;
   f.options.contextPaths = ["src/"];
   f.options.revisions = 1;
@@ -951,7 +1011,7 @@ test("sample paginated history for verified writes and reject a changed commit o
 });
 
 test("only a rejected attempt invokes the separately approved repair engine", async () => {
-  const f = fixture();
+  const f = repairFixture();
   f.options.revisions = 1;
   let repairs = 0,
     runs = 0;
@@ -986,7 +1046,8 @@ test("a verified escalation resumes at the saved rung and verifies the restored 
   const engine = f.options.engine;
   f.options.repairLadder = [1, 2].map((i) => async (...args) => {
     calls.push(i);
-    return engine(...args);
+    const answer = await engine(...args);
+    return i === 1 ? answer.replace("after", "partial") : answer;
   });
   let runs = 0;
   await assert.rejects(

@@ -17,6 +17,33 @@ See the [pilot gates and remaining work](docs/readiness.md) before installation.
 
 [HexyBot’s voice and communication](docs/communication.md) now have synthetic coverage for four presets, scope-specific approvals, advisory coverage, draft summaries and handoffs. The next pilot should verify a managed draft conversation, review limits and tracker status delivery on the published revision. Existing workflow pins still need an explicit upgrade.
 
+## Harness improvement plan
+
+The verified draft pilot remains the priority. These phases propose how to
+measure and improve the work around each model call. Use synthetic tasks
+and fake providers first. Keep authorization, verification and publication
+under independent control.
+
+1. **Observe and prevent wasted work (in progress).** [Draft revisions](docs/drafts.md#context-and-revisions)
+   now stop on a repeated rejected tree within a run. Next, report structured
+   task outcomes, classify failures, distinguish stalled agents from slow
+   checks, and record elapsed time, context use and estimated cost by phase.
+   Extend [gateway routing metrics](docs/router.md) to track first-attempt
+   success, successful repairs and cost per verified draft across runtimes.
+2. **Learn from outcomes (proposed).** Turn recurring failures into synthetic
+   regression cases and short retrospectives. Benchmark prompts, context
+   selection and tool sets against held-out tasks. Keep approved repository
+   lessons scoped to their installation. Exclude private prompts and raw logs.
+3. **Adapt execution (proposed).** Evaluate when to retrieve more context,
+   consult a specialist or escalate to another approved model. Compare
+   reviewer roles by unique confirmed defects and false positives. Exercise
+   recovery across crashes and permission changes without duplicate writes.
+4. **Optimize continuously (proposed).** Generate alternative configurations
+   and replay them offline against the same tasks and model versions. Compare
+   edit formats, including line anchors, and consider model adapters only
+   after establishing a baseline. Require human review before changing
+   defaults. Reject variants that weaken isolation or publication checks.
+
 ## Future orchestration
 
 [Model profiles and task recovery](docs/orchestration.md) are available. [Council reviews](docs/orchestration.md#council-review) support two or three named profiles. [Named teams](docs/orchestration.md#named-teams-and-task-routing) support a lead and one or two specialists for reviews and approved drafts. [Named local ACP sessions](docs/acp.md#resume-an-interrupted-review) support retry and restart. [Gateway ACP recovery](docs/gateway.md#resume-an-interrupted-gateway-agent) supports interrupted prompts on compatible agents.

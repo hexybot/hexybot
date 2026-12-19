@@ -156,6 +156,8 @@ Code). Use a GitHub App token with appropriate refresh for PR workflows.
 The worker processes at most one draft per pass. SQLite retains task hashes,
 attempts, verification receipts and PR links. The default budget is six
 attempts per UTC day and three per task. Keep the database across restarts.
+A worker summary with action `blocked` and reason `repeated-candidate` means
+a revision reproduced a tree rejected earlier in the same run.
 Investigate a blocked or uncertain write before manual recovery. A published
 ticket will not automatically open a second draft after edits.
 

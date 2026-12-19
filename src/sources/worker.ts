@@ -3,7 +3,7 @@ import { https, id, secret, send } from "../connectors/http.ts";
 import { digest } from "../core.ts";
 import { draft } from "../drafts/index.ts";
 import { verify } from "../drafts/sandbox.ts";
-import { targetPasses } from "../drafts/workflow.ts";
+import { RepeatedCandidate, targetPasses } from "../drafts/workflow.ts";
 import { requireValue as ok } from "../github/rest.ts";
 import { interruptible } from "../github/work.ts";
 import { chat, route } from "../review.ts";
@@ -639,10 +639,14 @@ export async function reconcile(
           url,
         });
       }
-    } catch {
+    } catch (error) {
       if (finish("failed").changes && ran && goal && scope)
         await status("Work blocked. No verified draft is available. Review the worker summary.");
-      summary.push({ ...item, ...(decision ?? { action: "blocked" }) });
+      const blocked =
+        error instanceof RepeatedCandidate
+          ? { action: "blocked", reason: "repeated-candidate" }
+          : { action: "blocked" };
+      summary.push({ ...item, ...(decision ?? blocked) });
     }
   }
   return summary;
