@@ -246,7 +246,10 @@ export async function phase(task: Action): Promise<string> {
         gaps: [...gaps].sort(),
         scenario,
         votes,
-        ...(await checked(votes, () => worker(first))),
+        ...(await checked(
+          votes.map((vote) => vote ?? []),
+          () => worker(first),
+        )),
       });
     }
     const findings = input.files.length
@@ -363,15 +366,26 @@ export async function phase(task: Action): Promise<string> {
   if (members && !expected && (selected ? selected.mode === "council" : !task.team)) {
     if (!Array.isArray(report.votes) || report.votes.length !== members.length)
       throw new Error("Invalid votes.");
-    const { kept, summary, insufficient } = verified(
-      report.votes.map((findings: unknown) => validateFindings({ findings }, input)),
-    );
-    const body = summarize(input, members, kept, inline, history, {
-      style,
-      insufficient,
-      gaps,
-      trace: [commit + attribution, summary].filter(Boolean).join("\n\n"),
+    const votes = report.votes.map((findings: unknown, index: number) => {
+      if (findings === null && task.advisor && members.length === 3 && index === 2) return null;
+      return validateFindings({ findings }, input);
     });
+    const { kept, summary, insufficient } = verified(
+      votes.map((vote: Finding[] | null) => vote ?? []),
+    );
+    const body = summarize(
+      input,
+      members,
+      kept.map((vote, index) => (votes[index] === null ? null : vote)),
+      inline,
+      history,
+      {
+        style,
+        insufficient,
+        gaps,
+        trace: [commit + attribution, summary].filter(Boolean).join("\n\n"),
+      },
+    );
     await task.api.publish(
       ctx,
       auth,

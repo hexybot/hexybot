@@ -74,6 +74,7 @@ jobs:
       - id: prepare
         env:
           HEXYBOT_REVIEW_GRAPH: ${{ vars.HEXYBOT_REVIEW_GRAPH }}
+          HEXYBOT_REVIEW_CALLER_SOURCE: ${{ vars.HEXYBOT_REVIEW_CALLER_SOURCE }}
         uses: hexybot/hexybot@f939e12835385c65e7b7bf5b2c3e6f9b5e1ff1d9
         with:
           phase: prepare

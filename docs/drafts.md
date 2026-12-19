@@ -423,3 +423,16 @@ recognized exception classes or TS and E error codes with approved paths and lin
 the author. The worker scans at most 32 KiB of output and discards the raw
 text. Timeouts, Docker errors and unexpected baseline failures stop the run.
 The candidate must still pass every configured check before publication.
+
+### Reuse exploration evidence
+
+A read can return a reference to text already supplied in the same request.
+The reference preserves the requested line range and consumes the same
+inspection turn. Exact repeated reads still end exploration.
+
+On a revision using the same fixed route, the latest applicable read of up
+to 4 KiB can accompany the rejected patch if it adds context. The excerpt
+comes from the pinned base and stays within the existing input cap.
+Checkpoints can retain a read reference and recover its excerpt from the
+approved base when it fits the checkpoint and request limits. Alternate
+repair routes receive the original task input and rejected patch.

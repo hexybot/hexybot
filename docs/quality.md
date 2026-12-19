@@ -300,3 +300,19 @@ increasing duplicates, false positives, clean-case noise, unsupported claims,
 total latency or cost. At least one measure besides latency must improve.
 Repeat trials to account for timing variation. The comparison is advisory
 and cannot change prompts, routing or publication settings.
+
+### Repeat the harness benchmarks
+
+Run `node scripts/bench-harness.ts 3` on each revision with the same Node
+version and frozen dependencies. The JSON contains context bytes and
+coverage, simulated routing and calls, scanner controls, and an empty
+reviewer control with input size for both the baseline and evidence prompts.
+Project CI runs one repetition. Each local repetition runs the same fixtures in fresh
+processes without provider calls. Save output outside the repository.
+Compare timings across multiple runs on the same machine.
+
+For model quality, use the paired review variants in
+`scripts/eval-review.ts` with a pinned approved model and independently
+graded reports. Compare verified outcomes and known false positives before
+changing prompts, context selection or routing. The offline harness
+benchmark does not measure live inference quality or cost.

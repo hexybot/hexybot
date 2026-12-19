@@ -468,3 +468,29 @@ test("a stalled hosted reservation is bounded by the lookup deadline", async () 
     clearTimeout(abort);
   }
 });
+
+test("an advisor with two clean reviews is shown as skipped", async () => {
+  const { collect, summarize } = await import("../src/council.ts");
+  const members = ["one", "two", "three"].map((profile) => ({
+    profile,
+    model: profile,
+    secret: "KEY",
+    provider: "openai" as const,
+  }));
+  const calls: string[] = [];
+  const votes = await collect(
+    diff,
+    members,
+    (member) => async () => {
+      calls.push(member.profile);
+      return '{"findings":[]}';
+    },
+    undefined,
+    true,
+  );
+  assert.deepEqual(calls, ["one", "two"]);
+  assert.deepEqual(votes, [[], [], null]);
+  const body = summarize(diff, members, votes);
+  assert.match(body, /2 perspectives · 2 distinct model IDs/);
+  assert.match(body, /`three` · skipped/);
+});

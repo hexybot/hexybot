@@ -986,7 +986,16 @@ The gateway and GitHub Actions draft job match all configured targets before gen
 slash selects a directory. Other paths match exactly. Up to eight profiles
 may contribute up to four reference files and three extra commands in total.
 The commands run after the primary check on both trees in isolated containers.
-A failed extra check blocks publication. Instructions and files are untrusted
+A failed extra check blocks publication.
+To associate a mandatory candidate check with an acceptance criterion, use
+`"criteria": [{"id":"preserve-zero","check":["node","--test","test/zero.test.js"]}]`
+in a matching workflow profile. Up to three distinct IDs may apply to a
+draft. Each trusted command runs on the candidate after the normal checks.
+A failure blocks publication. Exit 42 identifies a reproducible failure to
+the repair pass by criterion ID. The draft names the configured criteria
+that passed on the verified tree. Criteria cover the behaviors the operator
+configured. Other issue requirements still need maintainer review.
+Instructions and files are untrusted
 context for drafts and questions. They cannot grant write access or change
 commands. To include history and shared references in drafts too, set
 `knowledge.drafts` to true. Existing model input limits still apply. Manual dispatch in GitHub Actions rejects gateway-only

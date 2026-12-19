@@ -381,6 +381,7 @@ export async function hostedDraft(input: Request) {
       ? [...(config.workflow?.guidance ?? []), guidance(settings.frameworks)]
       : config.workflow?.guidance,
     additionalChecks: config.workflow?.checks,
+    criteria: config.workflow?.criteria,
     createPaths: config.createPaths,
     deletePaths: config.deletePaths,
     regression: input.repair?.rule.probe,
