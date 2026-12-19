@@ -798,6 +798,7 @@ export async function prepareDraft(input: Options, verify: Verify) {
       requireValue(treeHash(resolved.values()) === treeHash(attempt.candidate.values()));
     }
   }
+  const rejectedTrees = new Set<string>();
   for (let n = attempt.rung; ; n++) {
     changes(
       baseline,
@@ -809,6 +810,8 @@ export async function prepareDraft(input: Options, verify: Verify) {
       solver?.locks,
     );
     options.verifyCandidate?.(baseline, attempt.candidate);
+    if (rejectedTrees.size && rejectedTrees.has(treeHash(attempt.candidate.values())))
+      throw new RegressionObserved("Draft revision repeated a rejected candidate");
     const concerns: string[] = [];
     let failed = false;
     try {
@@ -855,6 +858,7 @@ export async function prepareDraft(input: Options, verify: Verify) {
     if (!failed && !concerns.length) break;
     if (existing || n >= revisions) throw new RegressionObserved();
     await requireFresh(api, target, base, primary);
+    rejectedTrees.add(treeHash(attempt.candidate.values()));
     options.progress?.("revising");
     attempt = await propose(attempt.answer, concerns, n + 1);
   }

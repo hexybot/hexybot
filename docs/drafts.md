@@ -307,7 +307,11 @@ repository and a trusted verifier. Each setting affects the policy revision.
   many additional attempts per run. Reserve enough calls for the initial
   patch and revisions. The default is zero. A trusted candidate check
   reporting regression exit 42 triggers a revision. [Gateway reviewers](gateway.md#review-candidates-before-publication) can also request a revision. The model receives
-  the rejected patch and original inputs. Raw logs stay local. Infrastructure
+  the rejected patch and original inputs. If a revision produces any tree
+  already rejected by checks or reviewers in this run, HexyBot stops before
+  repeating the checks or reviews and publishes nothing. This applies even
+  when the edit format changes or another attempt intervenes. A restored
+  candidate still needs fresh verification on a new run. Raw logs stay local. Infrastructure
   errors and failed authorization stop the run. The final tree must pass.
 - For a gateway proposal or manually dispatched hosted draft, allow removal
   by listing an existing file in both `paths` and `deletePaths` in approval
