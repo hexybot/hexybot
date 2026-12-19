@@ -282,7 +282,7 @@ of at least three distinct recent PRs produces a fixed reminder. The reminder
 expires when the oldest contributing observation reaches 90 days. Recompile
 after corrections or expiry. Remove obsolete private inputs separately.
 
-Hosted review models receive only predefined guidance. Dismissals prompt
+Review models in GitHub Actions receive only predefined guidance. Dismissals prompt
 extra verification. No finding is automatically hidden. Owner or repository
 mismatches stop inference. No comments are harvested and no shared memory
 service is required.

@@ -36,6 +36,11 @@ For a guide change, start with `npm run docs`. Add new guides to the [documentat
 3. Run `npm run format` and inspect the diff. Stage new files so the link checker sees them. Run `npm run check`. For workflow changes, also run [actionlint](https://github.com/rhysd/actionlint).
 4. Include any rebuilt `dist/action` changes with their sources. For dependency updates, keep `bun.lock`, `package-lock.json` and `pnpm-lock.yaml` in sync. Review `git diff --cached` and run `git diff --cached --check` before committing.
 
+For a new engineering capability, document the public installation path
+and test it from the public checkout with operator-supplied configuration and
+synthetic dependencies. Keep [HexyBot Cloud service operations](docs/deployment-options.md)
+outside that path.
+
 ## Commits and pull requests
 
 Keep each commit focused. Use a short imperative summary for commits and PR titles, such as `Skip renamed instruction files during review`. A prefix like `fix(review):` is optional. Use the body to explain why the change matters when the diff alone leaves that unclear.

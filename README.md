@@ -16,6 +16,13 @@
 
 Start with local or GitHub review. When you need help implementing a change, an authorized maintainer can approve a bounded issue and receive a draft PR with verification results. HexyBot can track the PR's checks and reviews and report the next decision. GitHub Actions can run this workflow without an always-on HexyBot server.
 
+Use the CLI or GitHub Actions with your own credentials. Add the self-hosted
+gateway for persistent queues, conversations and administration. HexyBot
+Cloud is our optional managed service. The public project provides the
+engineering capabilities across both deployments.
+
+[Compare deployment options](docs/deployment-options.md)
+
 [Verified draft handoff](docs/handoff.md) · [Pilot readiness](docs/readiness.md) · [Project website](https://hexybot.github.io/)
 
 Inspect the patch before you share it. HexyBot can spot common JavaScript and TypeScript mistakes offline or send selected changes to a model for a broader review. Each finding points to an added line and suggests a fix.

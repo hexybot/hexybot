@@ -87,7 +87,7 @@ sign-in on the configured dashboard host. Use `GET /healthz` as a process
 liveness check. It exposes no repository or database details and does not
 probe GitHub, model providers or the sandbox.
 
-The hosted edition can package the gateway in the same image as its private
+HexyBot Cloud can package the gateway in the same image as its private
 admission module. The module supplies an operator-controlled installation and
 repository grant to the shared gateway. Self-hosting uses repository policy
 and GitHub authorization without a paid entitlement.
@@ -145,6 +145,35 @@ The signed installation and repository IDs select webhook work independently
 of the dashboard. Removing a repository pauses its queue. Suspending an
 installation pauses all its queues.
 
+### Run gateways for multiple organizations
+
+Run a separate instance for each GitHub owner and installation. Each instance
+has its own App, credentials, policy directory, data volume and HTTPS hostname.
+The same public image can serve every instance.
+
+1. Build the public image from the repository root with
+   `docker build -f deploy/gateway.Dockerfile -t hexybot-gateway .`.
+2. Copy [gateways.compose.yml](../deploy/gateways.compose.yml) into a private
+   deployment directory. Create `alpha/policies` and `beta/policies` next to
+   the file and put each organization's policies in its own directory. Make
+   those files readable by container UID 1000.
+3. Create `alpha/gateway.env` and `beta/gateway.env` in that directory with
+   mode 0600. Use the App, webhook, OAuth and prefixed repository settings
+   above, with separate values per organization. Preserve PEM line breaks
+   with a single-quoted multiline value in the Compose environment file.
+   Keep the internal listener at its default port of 8484.
+4. Run `docker compose -f gateways.compose.yml up -d` from that private
+   directory. Route each HTTPS hostname to its own loopback port in the
+   example. Register each hostname's `/github` webhook and
+   `/operator/callback` OAuth callback on its App.
+5. Check each `/healthz`, deliver a signed ping through the corresponding
+   GitHub App, and sign in to confirm the expected repository inventory
+   before enabling work. For a rollback, use
+   `docker compose -f gateways.compose.yml stop` to preserve both volumes.
+
+Use separate hosts when organizations need isolation from each other's host
+administrators. Both containers in this example share a trusted host.
+
 ### Shared resource limits
 
 | Environment variable         | Default | Scope                                                                                                                 |
@@ -171,7 +200,7 @@ the new gateway. Restart after adding or changing policies. Budgets apply
 per repository. All share a process and App key, so use separate
 deployments for mutually untrusted operators.
 
-### Self-hosted and hosted gateway settings
+### Self-hosted and HexyBot Cloud gateway settings
 
 The multi-repository Node gateway defaults to `HEXYBOT_HOSTING=self-hosted`.
 It needs no subscription, billing connection or HexyBot account. Use your own
@@ -199,7 +228,7 @@ model key is inherited. Keep state, subscription encryption and admin settings
 separate per repository. The gateway cannot read GitHub Actions secrets.
 To roll back, restore the previous repository keys and gateway version and restart.
 
-**Proposal for paid hosting**. Bind a customer to verified installations.
+**HexyBot Cloud production proposal**. Bind a customer to verified installations.
 Use a separate gateway process and storage per customer behind Cloudflare,
 with GitHub login and repository authorization on every dashboard request.
 Use separate Linear workspace credentials and signed webhook routes per
@@ -338,7 +367,7 @@ trusted verifier remain required.
 Use this option with a single author and no `draftWorkers`. Allow at least
 `(1 + revisions) * (1 + reviewer count)` model calls per draft plus
 triage, retries and credential fallback. Gateway reservations enforce the
-daily cap. Hosted workflows reject this gateway-only setting.
+daily cap. GitHub Actions workflows reject this gateway-only setting.
 
 ## Track linked issues and stacked PRs
 
@@ -897,14 +926,14 @@ already in `contextPaths` and a target in `src/` is in `paths`.
 }
 ```
 
-The gateway and hosted draft runner match all configured targets before generation. A trailing
+The gateway and GitHub Actions draft job match all configured targets before generation. A trailing
 slash selects a directory. Other paths match exactly. Up to eight profiles
 may contribute up to four reference files and three extra commands in total.
 The commands run after the primary check on both trees in isolated containers.
 A failed extra check blocks publication. Instructions and files are untrusted
 context for drafts and questions. They cannot grant write access or change
 commands. To include history and shared references in drafts too, set
-`knowledge.drafts` to true. Existing model input limits still apply. Hosted dispatch rejects gateway-only
+`knowledge.drafts` to true. Existing model input limits still apply. Manual dispatch in GitHub Actions rejects gateway-only
 security rules and draft knowledge retrieval.
 
 ### Private source corrections
