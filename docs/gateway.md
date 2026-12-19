@@ -375,17 +375,24 @@ Linear issue.
 {
   "3/7#5": {
     "source": "linear",
-    "id": "11111111-1111-4111-8111-111111111111"
+    "id": "11111111-1111-4111-8111-111111111111",
+    "sharedSummary": "The duplicate occurs when two records share a timestamp."
   }
 }
 ```
 
-Use `linear`, `trello` or `itsaplan` with the canonical ticket ID. Configure
-only mappings whose ticket content is appropriate for the repository's
-readers and configured model provider. Question and plan prompts can include
-the mapped ticket's title and description as untrusted context, up to 1,600
-characters of encoded content. Missing, ineligible or oversized mapped
-tickets leave the regular answer available and suppress the follow-up offer.
+Use `linear`, `trello` or `itsaplan` with the canonical ticket ID. Write
+the `sharedSummary` for the repository's readers and its configured model
+provider. HexyBot verifies the live ticket's scope and eligibility and gives
+the model only the operator-approved summary and source, up to 1,600 UTF-8
+bytes as JSON. The raw title and description stay out of the prompt.
+When the ticket revision or mapping changes, HexyBot excludes previous
+ticket-backed answers from the new context. An old checkbox cannot start a
+plan against the new mapping.
+
+If a configured lookup or summary is invalid or unavailable, HexyBot logs
+the installation, repository and GitHub issue identifiers for the operator.
+It answers using the available issue context and skips the follow-up offer.
 Public repositories and PR discussions skip these lookups. The gateway
 does not follow arbitrary links in issue text.
 
