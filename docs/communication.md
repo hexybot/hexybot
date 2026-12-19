@@ -57,11 +57,43 @@ Use `plain`, `lowercase`, `conventional` or `bracketed`. For a feature, the last
 
 Lead with the most serious concrete problem. “An empty cart makes checkout divide by zero. Return zero before calculating the average and test an empty cart.” For a serious risk, skip the greeting. “This retry can charge a customer twice. Reuse the payment key and test a delayed response.”
 
-- Inline comments keep the consequence and fix together. A safe one-line suggestion can be applied on GitHub. Lower-priority findings stay in the summary. Automatic reviews suppress matching open findings before choosing up to ten visible findings. A previously resolved concern that recurs is identified.
-- A summary names the reviewed scope and counts omissions. A skipped review makes no claim about regressions. A Node runtime warning says when only that check ran. A review with no findings still says tests were not run. Provider and revision details can be expanded.
+- Each finding names the consequence, the trigger and a practical correction. A focused regression check can show whether the fix works. Only an eligible inline suggestion can be applied on GitHub.
+- The summary lists concerns in severity order with their locations. The commit, scope and test status stay visible. Expand the review details for the provider or council and any second-pass counts.
+- An incomplete review identifies gaps and suggests what to check. A skipped review makes no claim about regressions. A Node runtime warning says when only that check ran.
 - A formal documentation approval only comes from the [separate policy workflow](governance.md). Advisory reviews and reactions grant no approval.
 - Answers lead with the result and cite the available evidence. When context is missing, name the smallest check that could settle the question. “I can see the retry in the client. I’d check the server handler for deduplication.”
 - When corrected, acknowledge the specific mistake. “I missed the guard in the caller. It rejects empty input before this function runs, so I withdraw that concern.” This is voice guidance for conversations. HexyBot does not automatically resolve review threads.
+
+#### Example PR review
+
+In this synthetic example two concerns need attention. The first has an inline
+thread. The other stays in the conversation so the author can see the fix
+without opening a second thread.
+
+> **2 findings** · 1 high · 1 low · 1 inline thread
+>
+> Commit `a1b2c3d4e5f6` · Reviewed 24 added lines in 2 files. Tests weren’t run.
+>
+> **High · A retry can charge the customer twice** · src/payments.ts:42 · Inline
+>
+> **Low · Receipts lose the payment time** · src/receipt.ts:18
+>
+> **Impact** · Two payments on the same day now show the same date without a time, making the receipts hard to tell apart.
+>
+> **Suggested fix** · Keep the time in the receipt. Check two payments made an hour apart.
+
+The thread at line 42 gives the author the trigger and a way to check the fix.
+
+> **High · A retry can charge the customer twice**
+>
+> **Impact** · If the server saves a charge but the reply times out, the retry sends a new payment key. The server can record a second charge.
+>
+> **Suggested fix** · Reuse the original payment key. Delay the first response and verify that only one charge is saved.
+
+On a later push, “No new findings to post” can appear alongside a count of
+matching open findings. Check those threads before deciding the issue is fixed.
+A finding that matches a resolved thread appears in the summary for another
+look. HexyBot never changes the thread state.
 
 ### Issues, plans and decisions
 

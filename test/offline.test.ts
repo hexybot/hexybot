@@ -112,3 +112,35 @@ test("offline review uses the PR merge commit's first parent when the base advan
   assert.match(summary, /candidate\.ts:1/);
   assert.doesNotMatch(summary, /base-only\.ts/);
 });
+
+test("the offline summary groups repeated diagnostics and preserves every location without source", async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "hex-output-"));
+  t.after(() => rmSync(cwd, { force: true, recursive: true }));
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        ...args,
+      ],
+      { cwd, encoding: "utf8" },
+    ).trim();
+  git("init", "-q");
+  git("commit", "--allow-empty", "-qm", "base");
+  writeFileSync(join(cwd, "a.ts"), "if (hidden = 0) run();\nif (hidden = 1) run();\n");
+  writeFileSync(join(cwd, "b.ts"), "if (hidden = 0) run();\n[4, 13].sort();\n");
+  git("add", ".");
+  git("commit", "-qm", "example");
+  const result = await offline(cwd, "workflow_dispatch", {}, git("rev-parse", "HEAD"));
+  assert.match(result, /4 findings/);
+  assert.match(result, /Medium · Condition assigns a value/);
+  assert.equal(result.match(/Use a comparison/g)?.length, 1);
+  for (const label of ["a.ts:1", "a.ts:2", "b.ts:1", "b.ts:2"]) assert.ok(result.includes(label));
+  assert.doesNotMatch(result, /hidden|4, 13/);
+  assert.match(result, /Tests weren’t run/);
+});

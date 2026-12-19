@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { severityLabel } from "./findings.ts";
 import { object, requireValue as ok } from "./github/rest.ts";
 import { committedFiles } from "./local/staged.ts";
 import { count } from "./presentation.ts";
@@ -58,7 +59,7 @@ export async function offline(cwd: string, eventName: string, event: unknown, he
   const lines = [
     title,
     "",
-    `\`${base.slice(0, 12)}\` → \`${head.slice(0, 12)}\` · JavaScript and TypeScript · No model calls`,
+    `\`${base.slice(0, 12)}\` → \`${head.slice(0, 12)}\` · JavaScript and TypeScript · No model calls · Tests weren’t run by this scan.`,
     "",
     `${count(reviewedFiles, "file")} reviewed · ${count(scannedLines, "added line")} · ${count(findings.length, "finding")}`,
     "",
@@ -67,9 +68,16 @@ export async function offline(cwd: string, eventName: string, event: unknown, he
   if (!reviewedFiles)
     lines.push("", "**Review skipped.** No eligible JavaScript or TypeScript files were analyzed.");
   if (skipped || diagnosticsOmitted) lines.push("", "**Coverage is incomplete.**");
+  const groups = new Map<string, string[]>();
   for (const f of findings) {
     const path = /^[\w./ -]+$/.test(f.path) ? f.path : "[hidden]";
-    lines.push("", `- \`${path}:${f.line}\` — ${f.title}. ${f.suggestion}`);
+    const message = `**${severityLabel[f.severity]} · ${f.title}**\n\n**Suggested fix** · ${f.suggestion}`;
+    const locations = groups.get(message) ?? [];
+    locations.push(`\`${path}:${f.line}\``);
+    groups.set(message, locations);
+  }
+  for (const [message, locations] of groups) {
+    lines.push("", message, "", locations.join(" · "));
   }
   return lines.join("\n");
 }
