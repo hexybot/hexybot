@@ -124,3 +124,41 @@ jobs:
           DESIGN_ATTEMPT: ${{ needs.capture.outputs.attempt }}
           DESIGN_REPORT: ${{ needs.capture.outputs.report }}
         run: node scripts/design-evidence.ts publish
+
+  gate:
+    if: >-
+      vars.HEXYBOT_DESIGN_REVIEW == 'true' &&
+      vars.HEXYBOT_DESIGN_GATE != '' &&
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id))
+    needs: capture
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: hexybot-design-gate-${{ inputs.head }}
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      checks: write
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "24"
+      - name: Apply approved design assertions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESIGN_GATE: ${{ vars.HEXYBOT_DESIGN_GATE }}
+          DESIGN_PULL: ${{ inputs.pull }}
+          DESIGN_SCENARIO: ${{ inputs.scenario }}
+          DESIGN_EXPECTED_HEAD: ${{ inputs.head }}
+          DESIGN_BASE: ${{ needs.capture.outputs.base }}
+          DESIGN_ARTIFACT: ${{ needs.capture.outputs.artifact }}
+          DESIGN_ATTEMPT: ${{ needs.capture.outputs.attempt }}
+          DESIGN_REPORT: ${{ needs.capture.outputs.report }}
+        run: node scripts/design-evidence.ts gate

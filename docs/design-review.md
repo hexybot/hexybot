@@ -119,12 +119,31 @@ the number of accessibility rules triggered. Use the pinned Playwright CLI
 DOM snapshots and request data. Use synthetic fixtures and share the bundle
 only with authorized repository readers.
 
+## Opt-in merge gate
+
+For a stable named scenario, set `HEXYBOT_DESIGN_GATE` to a policy such as
+`{"scenario":"preferences-mobile","noNewOverflow":true,"maxChangedPixels":120}`.
+Set one or more assertions. `noNewOverflow` rejects an overflow introduced
+by the PR. `noNewBrowserErrors` rejects an increased error count.
+`maxChangedPixels` sets an inclusive limit measured against the current
+default-branch capture. Use a scenario with trusted fixtures and a stable
+rendering environment.
+
+Dispatch the approved scenario against the current head. The gate publishes
+**HexyBot design gate** on that commit, and only for a PR targeting the
+current default branch. Verify the check on a pilot PR before requiring it
+in a GitHub rule. Choose GitHub Actions as the expected source and require
+the branch to be up to date. Dispatch again when the head changes. A skipped
+or failed capture cannot supply a new passing check. When changing gate
+policy, rerun affected PRs before relying on earlier results. Removing the
+repository variable disables new gate checks. Update any branch rule that
+requires the gate separately.
+
 ## Proposed extensions
 
 Issue intake can propose a
 new ticket for owner approval and send approved media through
-[Linear file uploads][linear-media]. A repository can separately opt into
-blocking checks for stable assertions with owner-approved baselines.
+[Linear file uploads][linear-media].
 
 [github-media]: https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli
 [github-app-media]: https://github.com/cli/cli/issues/14309

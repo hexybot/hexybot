@@ -1,4 +1,4 @@
-import { designTarget, publishEvidence } from "../src/github/design-evidence.ts";
+import { designTarget, publishDesignGate, publishEvidence } from "../src/github/design-evidence.ts";
 import { GitHubStatusError, object, requireValue as ok } from "../src/github/rest.ts";
 
 try {
@@ -18,7 +18,7 @@ try {
     );
   } else {
     ok(
-      process.argv[2] === "publish" &&
+      (process.argv[2] === "publish" || process.argv[2] === "gate") &&
         env.DESIGN_REPORT &&
         env.DESIGN_BASE &&
         env.DESIGN_EXPECTED_HEAD,
@@ -34,24 +34,28 @@ try {
         run === Number(env.GITHUB_RUN_ID) &&
         attempt === Number(env.DESIGN_ATTEMPT),
     );
-    await publishEvidence(
-      {
-        ...repo,
-        pull,
-        scenario: requestedScenario || undefined,
-        chromatic: env.DESIGN_CHROMATIC || undefined,
-        issue: env.DESIGN_ISSUE ? Number(env.DESIGN_ISSUE) : undefined,
-        base: env.DESIGN_BASE,
-        head: env.DESIGN_EXPECTED_HEAD,
-      },
-      {
-        ...report,
-        run,
-        attempt,
-        artifact: Number(env.DESIGN_ARTIFACT),
-      },
-      token,
-    );
+    const scope = {
+      ...repo,
+      pull,
+      scenario: requestedScenario || undefined,
+      base: env.DESIGN_BASE,
+      head: env.DESIGN_EXPECTED_HEAD,
+    };
+    const evidence = { ...report, run, attempt, artifact: Number(env.DESIGN_ARTIFACT) };
+    if (process.argv[2] === "gate") {
+      ok(env.DESIGN_GATE);
+      await publishDesignGate(scope, evidence, JSON.parse(env.DESIGN_GATE), token);
+    } else {
+      await publishEvidence(
+        {
+          ...scope,
+          issue: env.DESIGN_ISSUE ? Number(env.DESIGN_ISSUE) : undefined,
+          chromatic: env.DESIGN_CHROMATIC || undefined,
+        },
+        evidence,
+        token,
+      );
+    }
   }
 } catch (error) {
   if (error instanceof GitHubStatusError) console.error(error.message);

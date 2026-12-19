@@ -16,7 +16,7 @@ const count = (value: unknown): value is number =>
 
 export function designTarget(scope: Repository, token: string, request: typeof fetch = fetch) {
   const api = github(scope, token, request);
-  async function revisions(pull: number) {
+  async function revisions(pull: number, defaultBaseOnly = false) {
     ok(positiveId(pull));
     const repo = object(await api.get(""));
     ok(
@@ -37,6 +37,11 @@ export function designTarget(scope: Repository, token: string, request: typeof f
         sha(base.sha) &&
         sha(head.sha),
     );
+    if (defaultBaseOnly) {
+      ok(typeof repo.default_branch === "string" && base.ref === repo.default_branch);
+      const current = object(await api.get(`/commits/${encodeURIComponent(repo.default_branch)}`));
+      ok(current.sha === base.sha);
+    }
     return { base: base.sha, head: head.sha };
   }
   return { api, revisions };
@@ -102,6 +107,137 @@ export async function chromaticEvidence(
   return result;
 }
 
+async function verifiedArtifact(
+  get: (path: string) => Promise<unknown>,
+  scope: Scope,
+  input: unknown,
+) {
+  const { run, attempt, artifact } = object(input);
+  ok(positiveId(run) && positiveId(attempt) && positiveId(artifact));
+  const media = object(await get(`/actions/artifacts/${artifact}`));
+  const workflow = object(media.workflow_run);
+  const expiry = Date.parse(String(media.expires_at));
+  ok(
+    media.id === artifact &&
+      media.name === `hexybot-design-${scope.pull}-${attempt}` &&
+      media.expired === false &&
+      expiry > Date.now() &&
+      workflow.id === run &&
+      workflow.repository_id === scope.repoId,
+  );
+  return {
+    url: `https://github.com/${scope.repo}/actions/runs/${run}/artifacts/${artifact}`,
+    expiry,
+  };
+}
+
+function measurements(input: unknown) {
+  const { width, height, changedPixels } = object(input);
+  ok(
+    positiveId(width) &&
+      width >= 240 &&
+      width <= 2560 &&
+      positiveId(height) &&
+      height >= 240 &&
+      height <= 2560 &&
+      count(changedPixels) &&
+      changedPixels <= width * height,
+  );
+  return {
+    width,
+    height,
+    changedPixels,
+    before: observation(object(input).before),
+    after: observation(object(input).after),
+  };
+}
+
+export async function publishDesignGate(
+  scope: Scope,
+  input: unknown,
+  config: unknown,
+  token: string,
+  request: typeof fetch = fetch,
+) {
+  const policy = object(config);
+  const { scenario, noNewOverflow, noNewBrowserErrors, maxChangedPixels } = policy;
+  ok(
+    Object.keys(policy).every((key) =>
+      ["scenario", "noNewOverflow", "noNewBrowserErrors", "maxChangedPixels"].includes(key),
+    ) &&
+      typeof scenario === "string" &&
+      /^[a-z0-9][a-z0-9-]{0,39}$/.test(scenario) &&
+      (noNewOverflow === undefined || typeof noNewOverflow === "boolean") &&
+      (noNewBrowserErrors === undefined || typeof noNewBrowserErrors === "boolean") &&
+      (maxChangedPixels === undefined || count(maxChangedPixels)) &&
+      (noNewOverflow || noNewBrowserErrors || maxChangedPixels !== undefined),
+  );
+  if (scope.scenario !== scenario) return;
+  const { before, after, changedPixels } = measurements(input);
+  const failures = [];
+  if (noNewOverflow && !before.overflow && after.overflow)
+    failures.push("New horizontal overflow.");
+  if (noNewBrowserErrors && after.errors > before.errors)
+    failures.push("More browser errors than the baseline.");
+  if (count(maxChangedPixels) && changedPixels > maxChangedPixels) {
+    failures.push(
+      `${changedPixels} pixels changed, exceeding the approved limit of ${maxChangedPixels}.`,
+    );
+  }
+  const { api, revisions } = designTarget(scope, token, request);
+  const fresh = async () => {
+    const current = await revisions(scope.pull, true);
+    ok(current.base === scope.base && current.head === scope.head);
+  };
+  await fresh();
+  const { url } = await verifiedArtifact(api.get, scope, input);
+  const name = "HexyBot design gate";
+  const externalId = `hexybot-design-gate-v1:${scope.head}`;
+  const query = new URLSearchParams({ check_name: name, filter: "all", per_page: "100" });
+  const checkRuns = object(await api.get(`/commits/${scope.head}/check-runs?${query}`)).check_runs;
+  const matches = objectList(checkRuns).filter(
+    (run) =>
+      run.name === name &&
+      run.head_sha === scope.head &&
+      run.external_id === externalId &&
+      run.app &&
+      object(run.app).slug === "github-actions",
+  );
+  ok(matches.length <= 1);
+  const previous = matches[0];
+  if (previous) ok(positiveId(previous.id));
+  await fresh();
+
+  const path = previous ? `/check-runs/${previous.id}` : "/check-runs";
+  const result = await request(`https://api.github.com/repos/${scope.repo}${path}`, {
+    method: previous ? "PATCH" : "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name,
+      ...(!previous && { head_sha: scope.head }),
+      external_id: externalId,
+      details_url: url,
+      status: "completed",
+      conclusion: failures.length ? "failure" : "success",
+      output: {
+        title: `Design gate for ${scenario}`,
+        summary: [
+          `Compared base \`${scope.base}\` with head \`${scope.head}\`.`,
+          ...(failures.length
+            ? failures.map((failure) => `- ${failure}`)
+            : ["The configured assertions passed."]),
+        ].join("\n\n"),
+      },
+    }),
+  });
+  await result.body?.cancel();
+  if (result.status !== (previous ? 200 : 201)) {
+    throw new GitHubStatusError(result.status, "design gate write");
+  }
+}
+
 export async function publishEvidence(
   scope: Scope,
   input: unknown,
@@ -109,7 +245,7 @@ export async function publishEvidence(
   request: typeof fetch = fetch,
 ) {
   const { api, revisions } = designTarget(scope, token, request);
-  const { run, attempt, artifact, width, height, changedPixels, files = [] } = object(input);
+  const { files = [] } = object(input);
   const mediaNames = new Map([
     ["after.webm", "head recording"],
     ["trace.zip", "head trace"],
@@ -121,23 +257,9 @@ export async function publishEvidence(
       new Set(files).size === files.length &&
       files.every((name) => mediaNames.has(name)),
   );
-  ok(
-    positiveId(run) &&
-      positiveId(attempt) &&
-      positiveId(artifact) &&
-      positiveId(width) &&
-      width >= 240 &&
-      width <= 2560 &&
-      positiveId(height) &&
-      height >= 240 &&
-      height <= 2560 &&
-      count(changedPixels) &&
-      changedPixels <= width * height,
-  );
   ok(scope.issue === undefined || (positiveId(scope.issue) && scope.issue !== scope.pull));
   ok(scope.scenario === undefined || /^[a-z0-9][a-z0-9-]{0,39}$/.test(scope.scenario));
-  const before = observation(object(input).before),
-    after = observation(object(input).after);
+  const { width, height, changedPixels, before, after } = measurements(input);
   const fresh = async () => {
     const current = await revisions(scope.pull);
     ok(current.base === scope.base && current.head === scope.head);
@@ -150,17 +272,7 @@ export async function publishEvidence(
   await fresh();
   await checkIssue();
 
-  const media = object(await api.get(`/actions/artifacts/${artifact}`));
-  const workflow = object(media.workflow_run);
-  const expiry = Date.parse(String(media.expires_at));
-  ok(
-    media.id === artifact &&
-      media.name === `hexybot-design-${scope.pull}-${attempt}` &&
-      media.expired === false &&
-      expiry > Date.now() &&
-      workflow.id === run &&
-      workflow.repository_id === scope.repoId,
-  );
+  const { url, expiry } = await verifiedArtifact(api.get, scope, input);
 
   const chromatic =
     scope.chromatic === undefined
@@ -180,7 +292,7 @@ export async function publishEvidence(
     "",
     `${changedPixels} pixels changed. Review the affected UI before accepting a visual change.`,
     "",
-    `[Download screenshots, diff and report](https://github.com/${scope.repo}/actions/runs/${run}/artifacts/${artifact}) · Expires ${new Date(expiry).toISOString().slice(0, 10)}.`,
+    `[Download screenshots, diff and report](${url}) · Expires ${new Date(expiry).toISOString().slice(0, 10)}.`,
     ...(files.length
       ? [`Also includes ${files.map((name) => mediaNames.get(name)).join(", ")}.`]
       : []),
