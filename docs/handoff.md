@@ -34,6 +34,10 @@ Record the workflow pins, run IDs, draft and tested revisions, checks, remaining
    verifier outcomes, first-pass success, model usage and human interventions
    to decide whether it improves the workflow.
 
-## Proposed follow-on work
+## Find a draft in the gateway
 
-Show these same links and reasons in the existing operator view. Start with decisions that a maintainer must make, including approval, blocked checks and ambiguous recovery. A task waiting for CI needs a status and evidence link. Surface it as an exception only when someone needs to act.
+Open **Recent work** in the repository operator dashboard and expand the job.
+The details link the issue, owner approval when supplied as a comment, draft
+PR and live GitHub checks. The verified tree and published head describe the
+recorded publication. Open the PR to inspect its current head and reviews.
+For interrupted publication, inspect the branch and existing PR before retrying.
