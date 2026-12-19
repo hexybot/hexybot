@@ -244,10 +244,11 @@ export class ReceiptStore {
     if (existing && existing.issue !== issue) return reply(400);
     if (existing?.accepted === 1) return reply(204);
 
+    const transport = this.transport;
     const request: typeof fetch = (url, init) => {
       const headers = new Headers(init?.headers);
       headers.set("user-agent", "HexyBot-Native-Gateway");
-      return this.transport(url, { ...init, headers });
+      return transport(url, { ...init, headers });
     };
     let token: string | undefined;
     try {

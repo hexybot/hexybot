@@ -201,7 +201,8 @@ test("Actions dispatch fences a comment across restarts and ambiguous responses"
   let recovered = false;
   let failWrite = false;
   let refuseToken = false;
-  const request: typeof fetch = async (input, init) => {
+  const request: typeof fetch = async function (this: unknown, input, init) {
+    assert.equal(this, undefined);
     const url = new URL(String(input));
     assert.equal(url.origin, "https://api.github.com");
     assert.equal(init?.redirect, "error");
