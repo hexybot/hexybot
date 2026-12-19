@@ -60,6 +60,33 @@ metadata and sends QA content only to Linear's API. Keep the Linear team
 private and review its integrations and automations for downstream sharing.
 GitHub and Linear access settings can change after validation.
 
+## Copy approved design screenshots
+
+To let the same allowlisted staff submit screenshots into the configured
+private team, set `"designMedia": true` in `HEXYBOT_LINEAR_QA_POLICY`.
+Review the proposed issue text and the individual PNGs first. Dispatch
+the same event with the optional `evidence` field:
+
+```json
+{
+  "run_id": 123,
+  "artifact_id": 456,
+  "pull": 7,
+  "attempt": 1,
+  "files": ["before.png", "after.png", "diff.png"]
+}
+```
+
+Get the run and artifact IDs from the private artifact link and use the
+attempt number from that capture. The source workflow must be installed as
+`.github/workflows/design-review.yml` in the same repository. HexyBot only
+accepts the selected images from a successful default-branch run. The
+selected PNGs must total at most 256 KiB. Use only synthetic fixtures
+approved for that private Linear team's audience. Linear ingests the PNGs
+from [embedded image data](https://linear.app/developers/how-to-upload-a-file-to-linear)
+into its private storage. The issue can be retried with the original
+request ID without creating a second issue.
+
 ## Offline verification
 
 ```sh

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { linearQa, type QaProvider } from "../src/linear-qa.ts";
+import { linearQa, type QaProvider, verifyDesignMediaArtifact } from "../src/linear-qa.ts";
 
 const policy = {
   repositoryId: 12,
@@ -98,4 +98,76 @@ test("attempts creation once per run and omits provider error details", async ()
     { message: "Linear QA creation could not be confirmed." },
   );
   assert.equal(attempts, 1);
+});
+
+test("attaches only approved private design images and preserves issue idempotency", async () => {
+  const { provider, writes } = fixture();
+  const mediaEvent = {
+    ...event,
+    client_payload: {
+      ...event.client_payload,
+      evidence: { run_id: 83, artifact_id: 21, pull: 9, attempt: 1, files: ["after.png"] },
+    },
+  };
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/wcAAgAB/7KGSiMAAAAASUVORK5CYII=",
+    "base64",
+  );
+  let mediaReads = 0;
+  const withMedia = {
+    ...provider,
+    evidence: async () => {
+      mediaReads++;
+      return [png];
+    },
+    create: async (input: Parameters<QaProvider["create"]>[0]) => {
+      assert.match(input.description, /!\[Head screenshot\]\(data:image\/png;base64,/);
+      return provider.create(input);
+    },
+  };
+  await assert.rejects(linearQa(mediaEvent, policy, withMedia));
+  const mediaPolicy = { ...policy, designMedia: true };
+  await assert.rejects(
+    linearQa({ ...mediaEvent, sender: { id: 99, type: "User" } }, mediaPolicy, withMedia),
+  );
+  assert.equal(mediaReads, 0);
+  assert.equal(await linearQa(mediaEvent, mediaPolicy, withMedia), "reconciled");
+  assert.equal(await linearQa(mediaEvent, mediaPolicy, withMedia), "existing");
+  assert.equal(mediaReads, 1);
+  assert.equal(writes(), 1);
+});
+
+test("accepts media only from the successful default-branch design workflow in the approved repository", () => {
+  const approved = {
+    repositoryId: 12,
+    media: { run: 83, artifact: 21, pull: 9, attempt: 1, files: ["after.png" as const] },
+  };
+  const data = {
+    repo: { ...event.repository, full_name: "demo/qa", archived: false, default_branch: "main" },
+    artifact: {
+      id: 21,
+      name: "hexybot-design-9-1",
+      expired: false,
+      size_in_bytes: 400,
+      workflow_run: { id: 83, repository_id: 12 },
+    },
+    run: {
+      id: 83,
+      repository: { id: 12 },
+      head_repository: { id: 12 },
+      head_branch: "main",
+      path: ".github/workflows/design-review.yml",
+      event: "workflow_dispatch",
+      conclusion: "success",
+    },
+  };
+  assert.deepEqual(verifyDesignMediaArtifact(approved, "demo/qa", data), approved.media);
+  for (const invalid of [
+    { ...data, artifact: { ...data.artifact, expired: true } },
+    { ...data, artifact: { ...data.artifact, workflow_run: { id: 83, repository_id: 13 } } },
+    { ...data, run: { ...data.run, path: ".github/workflows/other.yml" } },
+    { ...data, run: { ...data.run, head_branch: "feature" } },
+  ]) {
+    assert.throws(() => verifyDesignMediaArtifact(approved, "demo/qa", invalid));
+  }
 });
