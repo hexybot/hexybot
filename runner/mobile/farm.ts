@@ -1,11 +1,14 @@
 import { spawnSync } from "node:child_process";
 
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
+
 function command([profile, project, model, version, ...extra]: readonly string[]): [
   string,
   string[],
 ] {
   if (profile === "sauce" && (project === "ios" || project === "android") && model === undefined) {
-    return ["saucectl", ["run", "--config", `.sauce/${project}.yml`]];
+    return ["saucectl", ["run", "--config", `.sauce/${project}.yml`, "--select-suite", "hexybot"]];
   }
   if (
     (profile === "firebase-ios" || profile === "firebase-android") &&
@@ -40,12 +43,35 @@ function command([profile, project, model, version, ...extra]: readonly string[]
 type Execute = (
   file: string,
   args: string[],
-  options: { shell: false; timeout: number; stdio: "ignore"; killSignal: "SIGKILL" },
+  options: { cwd: string; shell: false; timeout: number; stdio: "ignore"; killSignal: "SIGKILL" },
 ) => { status: number | null; error?: Error };
 
-export function runFarm(profile: readonly string[], execute: Execute = spawnSync) {
+export function runFarm(
+  profile: readonly string[],
+  execute: Execute = spawnSync,
+  cwd = process.cwd(),
+  env: NodeJS.ProcessEnv = {},
+) {
   const [file, args] = command(profile);
+  if (env.GITHUB_ACTIONS === "true" && env.GITHUB_RUN_ATTEMPT !== "1") {
+    const { GITHUB_RUN_ID: id, GITHUB_RUN_ATTEMPT: attempt } = env;
+    if (!id || !attempt || env.HEXYBOT_FARM_RECONCILED !== `${id}:${attempt}`)
+      throw Error("Before retrying, reconcile prior device sessions and approve this run attempt.");
+  }
+  if (file === "gcloud") {
+    const build = join(cwd, "build");
+    const names = profile[0] === "firebase-ios" ? ["xctest.zip"] : ["app.apk", "test.apk"];
+    if (
+      !lstatSync(build, { throwIfNoEntry: false })?.isDirectory() ||
+      names.some((name) => {
+        const stat = lstatSync(join(build, name), { throwIfNoEntry: false });
+        return !stat?.isFile() || stat.nlink !== 1;
+      })
+    )
+      throw Error("Invalid Firebase staging directory or artifact");
+  }
   const result = execute(file, args, {
+    cwd,
     shell: false,
     timeout: 30 * 60_000,
     stdio: "ignore",
@@ -59,7 +85,7 @@ export function runFarm(profile: readonly string[], execute: Execute = spawnSync
 
 if (import.meta.main) {
   try {
-    runFarm(process.argv.slice(2));
+    runFarm(process.argv.slice(2), spawnSync, process.cwd(), process.env);
     console.log("Device farm passed");
   } catch (error) {
     console.error(error instanceof Error ? error.message : "Device farm failed");

@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { runFarm } from "../runner/mobile/farm.ts";
 
-test("farm profiles wait for the selected suite and use a fixed artifact layout", () => {
+test("farm profiles wait for the selected suite and use a fixed artifact layout", (t) => {
+  const dir = stage(t);
+
   for (const [profile, expected] of [
     [
       ["firebase-android", "demo-project", "Pixel2", "30"],
@@ -40,21 +42,26 @@ test("farm profiles wait for the selected suite and use a fixed artifact layout"
     ],
     [
       ["sauce", "ios"],
-      ["saucectl", "run", "--config", ".sauce/ios.yml"],
+      ["saucectl", "run", "--config", ".sauce/ios.yml", "--select-suite", "hexybot"],
     ],
     [
       ["sauce", "android"],
-      ["saucectl", "run", "--config", ".sauce/android.yml"],
+      ["saucectl", "run", "--config", ".sauce/android.yml", "--select-suite", "hexybot"],
     ],
   ] as const) {
     let calls = 0;
-    runFarm(profile, (file, args, options) => {
-      calls++;
-      assert.deepEqual([file, ...args], expected);
-      assert.equal(options.shell, false);
-      assert.ok(options.timeout > 0);
-      return { status: 0 };
-    });
+    runFarm(
+      profile,
+      (file, args, options) => {
+        calls++;
+        assert.deepEqual([file, ...args], expected);
+        assert.equal(options.shell, false);
+        assert.ok(options.timeout > 0);
+        assert.equal(options.cwd, dir);
+        return { status: 0 };
+      },
+      dir,
+    );
     assert.equal(calls, 1);
   }
 });
@@ -118,4 +125,58 @@ exit ${code}
     assert.doesNotMatch(result.stdout + result.stderr, /private/);
     assert.match(result.stdout + result.stderr, code === 0 ? /Device farm passed/ : /exit 10/);
   }
+});
+
+function stage(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), "farm-stage-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, "build"));
+  for (const name of ["app.apk", "test.apk", "xctest.zip"])
+    writeFileSync(join(dir, "build", name), "fixture");
+  return dir;
+}
+test("Firebase rejects linked files, linked build roots and directories before upload", {
+  skip: process.platform === "win32",
+}, (t) => {
+  for (const path of ["build/app.apk", "build/test.apk", "build", "directory"]) {
+    const dir = stage(t);
+    const target = join(dir, path === "directory" ? "build/test.apk" : path);
+    rmSync(target, { recursive: true });
+    if (path === "directory") mkdirSync(target);
+    else
+      symlinkSync(
+        path === "build" ? join(stage(t), "build") : join(dir, "build/xctest.zip"),
+        target,
+      );
+    let calls = 0;
+    assert.throws(
+      () =>
+        runFarm(
+          ["firebase-android", "demo-project", "Pixel2", "30"],
+          () => {
+            calls++;
+            return { status: 0 };
+          },
+          dir,
+        ),
+      /staging/,
+    );
+    assert.equal(calls, 0);
+  }
+});
+test("Actions reruns require reconciliation even on a fresh runner", () => {
+  let calls = 0;
+  const execute = () => {
+    calls++;
+    return { status: 0 };
+  };
+  const env = { GITHUB_ACTIONS: "true", GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "2" };
+  for (const receipt of [undefined, "123:1", "456:2"])
+    assert.throws(
+      () => runFarm(["sauce", "ios"], execute, ".", { ...env, HEXYBOT_FARM_RECONCILED: receipt }),
+      /reconcile/,
+    );
+  assert.equal(calls, 0);
+  runFarm(["sauce", "ios"], execute, ".", { ...env, HEXYBOT_FARM_RECONCILED: "123:2" });
+  assert.equal(calls, 1);
 });

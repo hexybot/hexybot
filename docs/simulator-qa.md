@@ -103,7 +103,9 @@ equivalent. Check the device type in the catalog before committing a profile.
 Stage [Android instrumentation](https://docs.cloud.google.com/sdk/gcloud/reference/firebase/test/android/run)
 APKs at `build/app.apk` and `build/test.apk`, or an
 [iOS XCTest bundle](https://docs.cloud.google.com/sdk/gcloud/reference/firebase/test/ios/run)
-at `build/xctest.zip`.
+at `build/xctest.zip`. The runner rejects linked build directories and
+linked or non-regular files. Prevent concurrent writes to the staging
+directory throughout validation and upload.
 
 ```sh
 node runner/mobile/farm.ts firebase-android "$PROJECT" "$ANDROID_MODEL" "$API_LEVEL"
@@ -114,7 +116,8 @@ node runner/mobile/farm.ts firebase-ios "$PROJECT" "$IOS_MODEL" "$IOS_VERSION"
 
 Start with the [native suite examples](https://docs.saucelabs.com/mobile-apps/automated-testing/espresso-xcuitest/).
 Place the reviewed config in `.sauce/android.yml` or `.sauce/ios.yml`.
-Point it at the staged app and tests, select explicit devices and limit
+Name the selected suite `hexybot` in each config. The runner passes
+`--select-suite hexybot`. Point it at the staged app and tests, select explicit devices and limit
 concurrency. Require [synchronous execution](https://docs.saucelabs.com/dev/cli/saucectl/run/)
 with failures propagated. Disable dry runs, retries and asynchronous mode.
 Supply `SAUCE_USERNAME` and `SAUCE_ACCESS_KEY` only to that step.
@@ -157,6 +160,16 @@ workflow ID and match the farm job name exactly.
    private provider dashboard before rerunning. A remote job may still be
    running and accruing charges. Limit device minutes and data retention per
    installation. App binaries, test data and captures may leave GitHub.
+
+Actions reruns are blocked by default, even on a fresh host. Before
+retrying, check all earlier sessions for that run and wait for completion
+or cancel them and confirm termination. Only then set the protected
+environment variable `HEXYBOT_FARM_RECONCILED` to the run ID and next
+attempt separated by a colon (for example `123:2`). Pass it to the step
+from operator-controlled storage. Never generate it automatically from
+the workflow context. This is a manual confirmation. The runner cannot
+cancel remote sessions or detect duplicates across new dispatches or
+local invocations. Apply the same reconciliation procedure there.
 
 The evidence link opens the Actions attempt. Provider media stays with
 the provider. Overlapping verification rules require all matched workflows
