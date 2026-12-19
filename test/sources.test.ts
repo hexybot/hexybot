@@ -460,6 +460,7 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
     }
     if (url.endsWith("/dispatches")) {
       calls++;
+      assert.equal(new Headers(init?.headers).get("x-github-api-version"), "2026-03-10");
       assert.deepEqual(JSON.parse(String(init?.body)), {
         ref: "main",
         inputs: { candidate_sha: head },

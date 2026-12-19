@@ -82,9 +82,9 @@ revision and deployment approvals.
 }
 ```
 
-This prepares the [governance workflow](governance.md) and returns a
-`HEXYBOT_GOVERNANCE` value with release dispatch disabled. Review the
-workflow and check that the numeric repository, workflow, check producer
+This prepares the release job from the [governance workflow](governance.md)
+and returns a `HEXYBOT_GOVERNANCE` value with release dispatch disabled.
+Review the workflow and check that the numeric repository, workflow, check producer
 and operator IDs match GitHub. Install the variable and protect the release
 environment, then explicitly enable dispatch if desired. Leave dispatch
 disabled when connecting a pipeline for evidence only. Use the existing

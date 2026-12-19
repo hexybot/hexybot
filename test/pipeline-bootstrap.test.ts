@@ -137,6 +137,12 @@ test("pipeline setup discovers committed candidates and prepares reviewable file
     assert.deepEqual(plan.verification.find((binding) => binding.path === path)?.jobs, [job.name]);
   }
   const releaseWorkflow = parse(plan.files[".github/workflows/hexybot-governance.yml"] ?? "");
+  assert.deepEqual(Object.keys(releaseWorkflow.jobs), ["release"]);
+  assert.deepEqual(releaseWorkflow.jobs.release, parse(template).jobs.release);
+  const dispatch = releaseWorkflow.on.workflow_dispatch.inputs;
+  assert.deepEqual(dispatch.operation.options, ["release"]);
+  assert.equal(dispatch.operation.default, "release");
+  assert.equal(dispatch.pr, undefined);
   assert.equal(releaseWorkflow.jobs.release.environment, "hexybot-release");
   assert.equal(plan.governance?.release.enabled, false);
   assert.throws(() => readFileSync(join(root, ios)));

@@ -381,7 +381,8 @@ jobs without production credentials. Use read-only permissions, disposable
 runners and disabled checkout credential persistence. Never dispatch a release
 or signing workflow. The worker pins the returned run ID and checks the
 default-branch revision. A missing dispatch receipt blocks automatic retries. GitHub.com's
-`2026-03-10` workflow dispatch API returns a run ID on success. A lost
+`2026-03-10` workflow dispatch API always returns a run ID on success and
+removed the legacy `return_run_details` request parameter. A lost
 receipt or unexpected empty response reports `dispatch-uncertain`.
 If the receipt points to a run on a different workflow revision from the
 one approved at dispatch time, HexyBot reports `dispatch-ref-changed`.

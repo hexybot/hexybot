@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { parse, stringify } from "yaml";
 import { secretPath } from "../drafts/tree.ts";
 import { object, requireValue as ok, positiveId } from "../github/rest.ts";
 import { inspectWorkflow } from "../sources/discovery.ts";
@@ -66,6 +67,26 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 `;
+}
+
+function releaseWorkflow(template: string) {
+  const workflow = object(parse(template, { maxAliasCount: 0 }));
+  const trigger = object(object(workflow.on).workflow_dispatch);
+  const { operation, sha, apply } = object(trigger.inputs);
+  return stringify({
+    ...workflow,
+    on: {
+      workflow_dispatch: {
+        ...trigger,
+        inputs: {
+          operation: { ...object(operation), options: ["release"], default: "release" },
+          sha,
+          apply,
+        },
+      },
+    },
+    jobs: { release: object(object(workflow.jobs).release) },
+  });
 }
 
 export function bootstrapPipelines(
@@ -239,7 +260,7 @@ export function bootstrapPipelines(
       release: { enabled: false, workflow, path, checks: selectedChecks },
     };
     ok(typeof governanceTemplate === "string" && governanceTemplate.length > 0);
-    files[".github/workflows/hexybot-governance.yml"] = governanceTemplate;
+    files[".github/workflows/hexybot-governance.yml"] = releaseWorkflow(governanceTemplate);
   }
   if (apply) {
     ok(git("rev-parse", "--verify", "HEAD^{commit}").trim() === head);
