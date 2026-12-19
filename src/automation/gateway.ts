@@ -137,11 +137,11 @@ export function repositoryGateway(
   const record = accounting(q, env.HEXYBOT_TOKEN_RATES);
   const dependencies = (job?: Job) => {
     // A solo draft generates sequentially. Only its final response supplies the patch.
-    let responseRow = 0;
+    let responseId: string | undefined;
     const makeEngine = (profile: GatewayProfile) =>
       job
         ? managedEngine(q, job, profile, env, (row) => {
-            responseRow = row;
+            responseId = row;
           })
         : gatewayEngine(profile, p.tenant, env, undefined, record);
     const taskEngines = Object.fromEntries(
@@ -161,8 +161,9 @@ export function repositoryGateway(
       taskEngines,
       draftEngine,
       repairLadder: p.repairLadder?.map(makeEngine),
+      responseId: () => responseId,
       verdict: job
-        ? (result: "verified" | "regression") => recordVerdict(q, job, responseRow, result)
+        ? (result: "verified" | "regression") => recordVerdict(q, job, result)
         : undefined,
       repairEngine: p.repairProfile ? makeEngine(p.repairProfile) : undefined,
       reviewers: p.draftReviewers?.map(makeEngine),
@@ -516,7 +517,7 @@ export function managedEngine(
   job: Job,
   profile: GatewayProfile,
   env: NodeJS.ProcessEnv,
-  onResponse?: (row: number) => void,
+  onResponse?: (row: string) => void,
 ) {
   return dispatchEngine(
     q,

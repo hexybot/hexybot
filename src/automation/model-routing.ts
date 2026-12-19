@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { digest } from "../core.ts";
 import { capacity, Exhausted } from "../credentials.ts";
 import { scoreCard, specialize, supports } from "../decision.ts";
@@ -110,16 +111,14 @@ function budget(q: Queue, job: Job, micros: number | null, now: number) {
   return 0;
 }
 
-export function recordVerdict(q: Queue, job: Job, row: number, result: "verified" | "regression") {
+export function recordVerdict(q: Queue, job: Job, result: "verified" | "regression") {
   q.guard(job);
   ok(q.p.routing?.learn && job.kind === "draft" && !q.p.draftWorkers && !q.p.draftReviewers);
-  ok(
-    q.db
-      .prepare(
-        "UPDATE inference SET result=? WHERE tenant=? AND id=? AND rowid=? AND kind='draft' AND result='ok'",
-      )
-      .run(result, q.p.tenant, job.id, row).changes === 1,
-  );
+  // Older checkpoints have no attribution. Once labeled, a replay never changes the verdict.
+  q.db
+    .prepare(`UPDATE inference SET result=? WHERE tenant=? AND id=? AND kind='draft' AND result='ok'
+    AND response=(SELECT response FROM checkpoints WHERE tenant=? AND id=?)`)
+    .run(result, q.p.tenant, job.id, q.p.tenant, job.id);
 }
 export function draftCalibration(q: Queue, model: string) {
   const row = q.db
@@ -170,7 +169,7 @@ export function dispatchEngine(
   primary: GatewayProfile,
   env: NodeJS.ProcessEnv,
   build: Build,
-  onResponse?: (row: number) => void,
+  onResponse?: (row: string) => void,
 ) {
   const { tenant, routing: r } = q.p;
   const rates = tokenRates(env.HEXYBOT_TOKEN_RATES);
@@ -280,7 +279,7 @@ export function dispatchEngine(
     while (true) {
       const chosen = await choose();
       const { v, model, slot, h, rate, micros, index, included } = chosen;
-      let row = 0;
+      const row = randomUUID();
       let hints: ReturnType<typeof capacity> | undefined;
       const engine = build(
         v,
@@ -299,7 +298,7 @@ export function dispatchEngine(
               ? Math.ceil(input * rate.input + output * rate.output)
               : null;
           q.db
-            .prepare("UPDATE inference SET input=?,output=?,micros=? WHERE tenant=? AND rowid=?")
+            .prepare("UPDATE inference SET input=?,output=?,micros=? WHERE tenant=? AND response=?")
             .run(input, output, cost, tenant, row);
           account(route, input, output);
         },
@@ -321,20 +320,19 @@ export function dispatchEngine(
           if (Number.isFinite(wait)) throw new Deferred(wait);
           throw Error("Task spending limit reached.");
         }
-        row = Number(
-          q.db
-            .prepare("INSERT INTO inference VALUES(?,?,?,?,?,?,?,NULL,NULL,?,'pending')")
-            .run(
-              tenant,
-              job.id,
-              job.kind,
-              model,
-              v.profile,
-              at,
-              micros,
-              Number(index > 0 || v.profile !== primary.profile || v.model !== primary.model),
-            ).lastInsertRowid,
-        );
+        q.db
+          .prepare("INSERT INTO inference VALUES(?,?,?,?,?,?,?,NULL,NULL,?,'pending',?)")
+          .run(
+            tenant,
+            job.id,
+            job.kind,
+            model,
+            v.profile,
+            at,
+            micros,
+            Number(index > 0 || v.profile !== primary.profile || v.model !== primary.model),
+            row,
+          );
       });
       const started = performance.now();
       let result = "failed";
@@ -370,7 +368,7 @@ export function dispatchEngine(
         throw error;
       } finally {
         q.db
-          .prepare("UPDATE inference SET result=? WHERE tenant=? AND rowid=?")
+          .prepare("UPDATE inference SET result=? WHERE tenant=? AND response=?")
           .run(result, tenant, row);
         if (result !== "failed" && result !== "exhausted") save(q, slot, model, h);
       }

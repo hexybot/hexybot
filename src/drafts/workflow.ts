@@ -402,7 +402,7 @@ async function generate(
   changes(base, candidate, allowed, options.token, options.createPaths, options.deletePaths);
   if (cached === undefined)
     options.checkpoint?.save(options.repairLadder ? `${rung}:${answer}` : answer, key);
-  return { candidate, answer, data, rung, generated: cached === undefined };
+  return { candidate, answer, data, rung };
 }
 
 function changes(
@@ -771,7 +771,7 @@ export async function prepareDraft(input: Options, verify: Verify) {
       await authorize();
       candidate = await solve(candidate, solver, image, signal, token);
     }
-    return { answer: JSON.stringify(answers), candidate, data: "", rung, generated: false };
+    return { answer: JSON.stringify(answers), candidate, data: "", rung };
   }
   const resumed = existing ? await commitTree(api, existing, base, marker) : undefined;
   let attempt = resumed
@@ -780,7 +780,6 @@ export async function prepareDraft(input: Options, verify: Verify) {
         answer: "",
         data: "",
         rung: 0,
-        generated: false,
       }
     : await propose();
   if (existing) {
@@ -819,7 +818,7 @@ export async function prepareDraft(input: Options, verify: Verify) {
       else if (!(error instanceof RegressionObserved)) throw error;
       failed = true;
     }
-    if (attempt.generated && !options.reviewers && !concerns.length)
+    if (!existing && !batches && !options.reviewers && !concerns.length)
       options.verdict?.(failed ? "regression" : "verified");
     if (!failed && !existing && options.reviewers) {
       options.progress?.("reviewing");

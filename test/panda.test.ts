@@ -73,5 +73,6 @@ test("summaries omit source, paths and candidate text, retaining bounded task co
     task: "issue",
     input: { title: "Example", body: `${"a".repeat(3000)}end`, candidates: ["private"] },
   });
+  assert.doesNotMatch(advice.text, /private/);
   assert.ok(advice.text.length < 1600 && advice.text.endsWith("end"));
 });

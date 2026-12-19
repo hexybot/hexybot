@@ -245,7 +245,7 @@ test("learning uses completed work of the same tenant and task kind", async (t) 
     q.db.prepare("UPDATE work SET status='failed' WHERE tenant=? AND id=?").run(q.p.tenant, id);
     q.db
       .prepare(
-        "INSERT INTO inference VALUES(?,?,'triage','command-code/two','other',?,10,1,1,0,'ok')",
+        "INSERT INTO inference VALUES(?,?,'triage','command-code/two','other',?,10,1,1,0,'ok',NULL)",
       )
       .run(q.p.tenant, id, Date.now());
   }
@@ -332,6 +332,7 @@ test("approved escalation binds a distinct model at each revision and rejects in
   for (const change of [
     { mode: "automatic" },
     { repairProfile: "other" },
+    { draftWorkers: ["other"] },
     { revisions: 2 },
     { maxCalls: 1 },
     { repairLadder: ["default"] },
@@ -363,7 +364,7 @@ test("draft learning attributes a regression and repair separately and ignores o
     const job = q.claim();
     assert.ok(job);
     const run = async (profile: typeof q.p.routes.draft) => {
-      let row = 0;
+      let row = "";
       await managedEngine(q, job, profile, unpriced, (n) => {
         row = n;
       })("system", "data", AbortSignal.timeout(1000), async () => {});
@@ -373,14 +374,16 @@ test("draft learning attributes a regression and repair separately and ignores o
     const other = q.p.routing?.fallbacks.default?.[0];
     assert.ok(other);
     const repair = await run(other);
-    recordVerdict(q, job, primary, "regression");
-    recordVerdict(q, job, repair, "verified");
-    assert.throws(() => recordVerdict(q, job, primary, "verified"));
+    q.save(job, "key", "first", primary);
+    recordVerdict(q, job, "regression");
+    q.save(job, "key", "second", repair);
+    recordVerdict(q, job, "verified");
+    recordVerdict(q, job, "regression");
     await run(other);
     q.finish(job, "done", {});
     q.db
       .prepare(
-        "INSERT INTO inference VALUES('other',?,'draft','openai/one','default',?,1,1,1,0,'verified')",
+        "INSERT INTO inference VALUES('other',?,'draft','openai/one','default',?,1,1,1,0,'verified',NULL)",
       )
       .run(id, Date.now());
   }
@@ -403,4 +406,54 @@ test("draft learning attributes a regression and repair separately and ignores o
     async () => {},
   );
   assert.equal(seen.at(-1), "two");
+});
+
+test("a full ladder checkpoint keeps its response identity through vacuum, reopening and repeated verification", async (t) => {
+  const { q, open } = setup(t, { learn: true });
+  const { recordVerdict, draftCalibration } = await import("../src/automation/model-routing.ts");
+  q.enqueue("draft", { number: 44 }, "retry");
+  const job = q.claim();
+  assert.ok(job);
+  t.mock.method(globalThis, "fetch", async () => reply());
+  let response = "";
+  const run = managedEngine(q, job, q.p.routes.draft, env, (id) => {
+    response = id;
+  });
+  await run("system", "first", AbortSignal.timeout(2000), async () => {});
+  await run("system", "second", AbortSignal.timeout(2000), async () => {});
+  const patch = "1:" + "a".repeat(196608);
+  q.save(job, "key", patch, response);
+  q.db.exec("DELETE FROM inference WHERE rowid=1; VACUUM");
+  const next = open();
+  try {
+    assert.equal(next.restore(job, "key"), patch);
+    recordVerdict(next, job, "verified");
+    recordVerdict(next, job, "regression");
+    assert.deepEqual(draftCalibration(next, "openai/one"), { samples: 1, passed: 1, quality: 0.8 });
+  } finally {
+    next.close();
+  }
+});
+
+test("v3 checkpoints upgrade without guessing an originating response", async (t) => {
+  const { q, open } = setup(t, { learn: true });
+  q.enqueue("draft", { number: 44 }, "legacy");
+  const job = q.claim();
+  assert.ok(job);
+  q.save(job, "key", "original");
+  q.db.exec(`DROP INDEX inference_response;
+ ALTER TABLE inference DROP COLUMN response;
+ ALTER TABLE checkpoints DROP COLUMN response;
+ INSERT INTO inference VALUES('2/1','legacy','draft','openai/one','default',1,1,1,1,0,'ok');
+ PRAGMA user_version=3;`);
+  const next = open();
+  try {
+    assert.equal(next.restore(job, "key"), "original");
+    const { recordVerdict } = await import("../src/automation/model-routing.ts");
+    recordVerdict(next, job, "verified");
+    assert.equal(next.db.prepare("SELECT result FROM inference").get()?.result, "ok");
+    assert.equal(next.db.prepare("PRAGMA user_version").get()?.user_version, 4);
+  } finally {
+    next.close();
+  }
 });

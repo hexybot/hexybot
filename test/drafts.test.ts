@@ -966,7 +966,7 @@ test("only a rejected attempt invokes the separately approved repair engine", as
   assert.equal(runs, 3);
 });
 
-test("a verified escalation resumes at the saved rung and never labels restored responses", async () => {
+test("a verified escalation resumes at the saved rung and verifies the restored candidate", async () => {
   const f = fixture();
   const calls: number[] = [],
     outcomes: string[] = [];
@@ -1001,7 +1001,7 @@ test("a verified escalation resumes at the saved rung and never labels restored 
     if (++runs === 5) throw new RegressionObserved();
   });
   assert.deepEqual(calls, [1, 2]);
-  assert.deepEqual(outcomes, ["regression", "verified"]);
+  assert.deepEqual(outcomes, ["regression", "regression", "verified"]);
 });
 
 test("exhausted ladder cannot spend another repair on retry", async () => {

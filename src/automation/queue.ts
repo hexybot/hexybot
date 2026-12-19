@@ -58,7 +58,7 @@ export class Queue {
     this.p = p;
     this.secret = secret;
     const version = Number(this.db.prepare("PRAGMA user_version").get()?.user_version);
-    if (version > 3) {
+    if (version > 4) {
       this.close();
       throw new Error("Unsupported HexyBot database version.");
     }
@@ -85,7 +85,15 @@ export class Queue {
     WHEN NEW.status IN ('done','rejected','cancelled') BEGIN
     INSERT OR REPLACE INTO completed VALUES(NEW.tenant,NEW.id,unixepoch()*1000); END;
   INSERT OR IGNORE INTO completed SELECT tenant,id,unixepoch()*1000 FROM work WHERE status IN ('done','rejected','cancelled');
-  PRAGMA user_version=3;`);
+  `);
+    if (version < 4)
+      this.tx(() => {
+        if (Number(this.db.prepare("PRAGMA user_version").get()?.user_version) === 4) return;
+        this.db.exec(`ALTER TABLE inference ADD COLUMN response TEXT;
+        CREATE UNIQUE INDEX inference_response ON inference(response);
+        ALTER TABLE checkpoints ADD COLUMN response TEXT;
+        PRAGMA user_version=4;`);
+      });
   }
   close() {
     if (this.closed) return;
@@ -669,15 +677,18 @@ export class Queue {
     this.guard(job);
     return this.checkpoint(job.id)?.fresh === 1;
   }
-  save(job: Job, input: string, patch: string) {
+  save(job: Job, input: string, patch: string, response?: string) {
     this.tx(() => {
       this.guard(job);
-      ok(job.kind === "draft" && Buffer.byteLength(patch) <= 196608);
+      ok(
+        job.kind === "draft" &&
+          Buffer.byteLength(patch) <= 196608 + (/^[0-2]:/.test(patch) ? 2 : 0),
+      );
       this.db
         .prepare(
-          "INSERT INTO checkpoints(tenant,id,input,patch) VALUES(?,?,?,?) ON CONFLICT(tenant,id) DO UPDATE SET input=excluded.input,patch=excluded.patch",
+          "INSERT INTO checkpoints(tenant,id,input,patch,response) VALUES(?,?,?,?,?) ON CONFLICT(tenant,id) DO UPDATE SET input=excluded.input,patch=excluded.patch,response=excluded.response",
         )
-        .run(this.p.tenant, job.id, input, patch);
+        .run(this.p.tenant, job.id, input, patch, response ?? null);
     });
   }
   publishing(job: Job) {
@@ -715,7 +726,7 @@ export class Queue {
       );
       this.db
         .prepare(
-          "INSERT INTO checkpoints(tenant,id,fresh) VALUES(?,?,1) ON CONFLICT(tenant,id) DO UPDATE SET input=NULL,patch=NULL,fresh=1",
+          "INSERT INTO checkpoints(tenant,id,fresh) VALUES(?,?,1) ON CONFLICT(tenant,id) DO UPDATE SET input=NULL,patch=NULL,response=NULL,fresh=1",
         )
         .run(this.p.tenant, id);
     });

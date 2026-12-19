@@ -42,6 +42,7 @@ type Deps = {
   draftEngine?: Engine;
   repairEngine?: Engine;
   repairLadder?: Engine[];
+  responseId?: () => string | undefined;
   verdict?: (result: "verified" | "regression") => void;
   reviewers?: Engine[];
   workerEngines?: Engine[];
@@ -780,7 +781,15 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       signal: AbortSignal.timeout(600000),
       checkpoint: {
         restore: (key) => q.restore(job, key),
-        save: (patch, key) => q.save(job, key, patch),
+        save: (patch, key) =>
+          q.save(
+            job,
+            key,
+            patch,
+            p.routing?.learn && !p.draftWorkers && !p.draftReviewers
+              ? deps.responseId?.()
+              : undefined,
+          ),
         publishing: () => q.publishing(job),
         fresh: q.fresh(job),
       },
