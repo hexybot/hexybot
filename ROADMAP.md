@@ -16,7 +16,8 @@ Keep GitHub-only installation viable. Every engineering capability shipped
 in HexyBot Cloud must have a supported path in the public project with
 operator-supplied infrastructure and credentials. Cloud adds managed
 operations. See [deployment options](docs/deployment-options.md) for the
-boundary and release checks.
+boundary and release checks. Use the [company deployment guide](docs/company-hosting.md)
+to pilot the workflow under an organization’s own accounts.
 
 See the [pilot gates and remaining work](docs/readiness.md) before installation.
 

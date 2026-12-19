@@ -1,6 +1,6 @@
 {
   "name": "hexybot-native-intake",
-  "main": "../src/native-intake.ts",
+  "main": "./src/native-intake.ts",
   "compatibility_date": "2026-12-19",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,

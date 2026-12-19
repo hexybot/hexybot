@@ -4,7 +4,7 @@ New here? Try the [offline example](README.md#try-it-offline), correct a confusi
 
 For larger changes, check the [roadmap](ROADMAP.md) and [open issues](https://github.com/hexybot/hexybot/issues) first. Use the [issue forms](https://github.com/hexybot/hexybot/issues/new/choose) to agree on the outcome with a maintainer before you start. If someone is already working on it, ask where you can help. [Report vulnerabilities privately](SECURITY.md).
 
-Contributions are offered under the [HexyBot Community License 1.0](LICENSE). Review the [rules for forks, attribution and paid access](docs/licensing.md).
+Contributions to the public project are offered under [AGPL-3.0-only](LICENSE). See the [license guide](docs/licensing.md).
 
 ## Set up once
 

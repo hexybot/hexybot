@@ -7,11 +7,18 @@ available during evaluation.
 
 ## Try signed intake
 
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/hexybot/hexybot)
+
+This installs the intake Worker in your Cloudflare account. Create a
+dedicated GitHub App and configure its secrets after deployment. Keep using
+the [Node gateway](gateway.md) if you need the operator dashboard or durable
+job execution outside GitHub Actions.
+
 Use a separate Worker and synthetic data. The configuration does not include
 secrets or repository routes.
 
 ```sh
-wrangler deploy --config deploy/native-intake.wrangler.jsonc --dry-run
+wrangler deploy --dry-run
 ```
 
 From the same account, deploy the dedicated pilot Worker and enter a unique
@@ -19,9 +26,9 @@ webhook secret of at least 32 characters at the secret prompt. At the second
 prompt, paste the synthetic repository route as compact JSON.
 
 ```sh
-wrangler deploy --config deploy/native-intake.wrangler.jsonc
-wrangler secret put HEXYBOT_WEBHOOK_SECRET --config deploy/native-intake.wrangler.jsonc
-wrangler secret put HEXYBOT_ROUTES --config deploy/native-intake.wrangler.jsonc
+wrangler deploy
+wrangler secret put HEXYBOT_WEBHOOK_SECRET
+wrangler secret put HEXYBOT_ROUTES
 ```
 
 ```json
