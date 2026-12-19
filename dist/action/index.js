@@ -4325,9 +4325,13 @@ function assess(issue) {
 `)[1]?.split("\n### ")[0]?.trim();
     return !!answer && answer.length >= 10 && answer !== "_No response_";
   };
+  const classificationBody = body.replace(
+    /### Smallest reproduction\n[\s\S]*?(?=\n### |$)/g,
+    (section) => section.replace(/\b(click|tap|press)[ \t]+(?:on[ \t]+)?["‘“']?add[ \t]+item\b/gi, "$1 item")
+  );
   const feature = /^\[(feature|enhancement)\]/i.test(issue.title) || /### What would success look like\?|\b(?:add|introduce|support for|new (?:feature|option)|feature request)\b/i.test(
     `${title}
-${body}`.replace(/\bgit[ \t]+add\b/gi, "git")
+${classificationBody}`.replace(/\bgit[ \t]+add\b/gi, "git")
   );
   const bug = /^\[bug\]/i.test(issue.title) || /### Smallest reproduction/i.test(body);
   const label2 = feature ? "enhancement" : bug ? "bug" : "question";

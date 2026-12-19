@@ -168,7 +168,7 @@ HEXYBOT_BROWSER_MATRIX=1 node --test test/browser-matrix.test.ts
 For the same smoke test in the enrolled [checkout pilot](goal-qa.md), set
 the repository variable `HEXYBOT_BROWSER_MATRIX` to `true`. This adds engine
 installation and fixture tests to the pilot and raises its timeout from
-five to fifteen minutes. Application checks still need
+ten to fifteen minutes. Application checks still need
 their own scenarios and job. Remove the variable and omit `browsers` to roll
 back to Chromium.
 

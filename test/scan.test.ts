@@ -273,7 +273,7 @@ test("cross-browser smoke tests require an enrolled checkout job and explicit op
   const workflow = parse(readFileSync(".github/workflows/goal-qa.yml", "utf8"));
   assert.ok(workflow.on.pull_request.paths.includes("test/browser-matrix.test.ts"));
   const job = workflow.jobs.checkout;
-  assert.match(job["timeout-minutes"], /HEXYBOT_BROWSER_MATRIX.*15.*5/);
+  assert.match(job["timeout-minutes"], /HEXYBOT_BROWSER_MATRIX == 'true' && 15 \|\| 10 \}\}$/);
   assert.match(job.if, /HEXYBOT_REPOSITORIES/);
   const steps = job.steps.filter(
     (step: { run?: string }) =>

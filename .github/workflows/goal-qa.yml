@@ -8,6 +8,13 @@ on:
       - runner/goal/**
       - runner/goal-qa.mjs
       - runner/browser.mjs
+      - runner/browser-repair.*
+      - examples/browser-repair.json
+      - src/intake.ts
+      - src/drafts/sandbox.ts
+      - src/drafts/workflow.ts
+      - test/browser-repair.test.ts
+      - test/drafts.test.ts
       - runner/mobile/evidence.ts
       - runner/design/package.json
       - runner/design/package-lock.json
@@ -24,7 +31,7 @@ jobs:
       endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
       contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id))
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ vars.HEXYBOT_BROWSER_MATRIX == 'true' && 15 || 5 }}
+    timeout-minutes: ${{ vars.HEXYBOT_BROWSER_MATRIX == 'true' && 15 || 10 }}
     env:
       HEXYBOT_PLAYWRIGHT: ${{ github.workspace }}/runner/design/node_modules/playwright
     steps:
@@ -36,7 +43,12 @@ jobs:
           node-version: "24"
       - run: npm ci --prefix runner/design --ignore-scripts --no-audit --no-fund
       - run: runner/design/node_modules/.bin/playwright install --with-deps --only-shell chromium
-      - run: node --test test/goal-qa.test.ts
+      - run: node --test test/goal-qa.test.ts test/browser-repair.test.ts
+      - name: Exercise issue repair with a simulated author and publisher
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          docker build -f runner/browser-repair.Dockerfile -t hexybot-browser:smoke runner
+          HEXYBOT_BROWSER_REPAIR_IMAGE=hexybot-browser:smoke node --test --test-name-pattern="matching issue triggers" test/drafts.test.ts
       - run: node runner/goal-qa.mjs > checkout-report.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

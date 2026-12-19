@@ -34,23 +34,28 @@ const branch = "hexybot/draft-123abc";
 const marker = "HexyBot draft 123abc";
 const path = "source.txt";
 
-function snapshot(text: string, sparse = false) {
+function snapshot(text: string, sparse = false, name = path) {
   const bytes = Buffer.from(text);
   const blob = gitHash("blob", bytes);
   const tree = gitHash(
     "tree",
     Buffer.concat([
       ...(sparse ? [Buffer.from("100644 credentials.ts\0"), Buffer.alloc(20, 17)] : []),
-      Buffer.from("100644 source.txt\0"),
+      Buffer.from(`100644 ${name}\0`),
       Buffer.from(blob, "hex"),
     ]),
   );
   return { bytes, blob, tree };
 }
 
-function fixture(sparse = false, history = false) {
-  const original = snapshot("before\n", sparse);
-  const changed = snapshot("after\n", sparse);
+function fixture(
+  sparse = false,
+  history = false,
+  file = { path, before: "before\n", after: "after\n" },
+) {
+  const { path } = file;
+  const original = snapshot(file.before, sparse, path);
+  const changed = snapshot(file.after, sparse, path);
   const writes: string[] = [];
   const checked: string[] = [];
   let branchExists = false;
@@ -79,10 +84,10 @@ function fixture(sparse = false, history = false) {
     signal: new AbortController().signal,
     engine: async (_system, input) => {
       assert.deepEqual(JSON.parse(input).files, [
-        { path, before: original.blob, content: "before\n" },
+        { path, before: original.blob, content: file.before },
       ]);
       authorization = false;
-      return JSON.stringify({ edits: [{ path, before: original.blob, content: "after\n" }] });
+      return JSON.stringify({ edits: [{ path, before: original.blob, content: file.after }] });
     },
     authorize: async () => {
       authorization = true;
@@ -113,10 +118,7 @@ function fixture(sparse = false, history = false) {
             return json({ sha: changed.tree }, 201);
           case "/git/commits":
             message = body.message;
-            assert.equal(
-              message,
-              `${history ? "chore: update" : "Update"} source.txt\n\n${marker}`,
-            );
+            assert.equal(message, `${history ? "chore: update" : "Update"} ${path}\n\n${marker}`);
             assert.deepEqual(body, { message, tree: changed.tree, parents: [base] });
             return json({ sha: head }, 201);
           case "/git/refs":
@@ -125,17 +127,18 @@ function fixture(sparse = false, history = false) {
             return json({}, 201);
           case "/pulls":
             assert.deepEqual(body, {
-              title: history ? "update source.txt" : "Update source.txt",
+              title: history ? `update ${path}` : `Update ${path}`,
               body: body.body,
               head: branch,
               base: "main",
               draft: true,
             });
+            assert.ok(body.body.includes(`Updated \`${path}\``));
             assert.match(
               body.body,
               history
-                ? /### Summary[\s\S]*Updated `source\.txt`[\s\S]*### Tests/
-                : /## What changed[\s\S]*Updated `source\.txt`[\s\S]*## Verification/,
+                ? /### Summary[\s\S]*Updated[\s\S]*### Tests/
+                : /## What changed[\s\S]*Updated[\s\S]*## Verification/,
             );
             assert.ok(body.body.includes(changed.tree) && body.body.includes(base));
             assert.ok(body.body.includes(marker) && body.body.includes("<details>"));
@@ -1415,4 +1418,51 @@ test("hosted progress includes both Git tree ID formats at publication", async (
     assert.ok(!draftProgress("verifying", tree).includes(tree));
     assert.ok(!draftProgress("publishing", `${tree}\n`).includes("Verified Git tree"));
   }
+});
+
+test("a matching issue triggers browser reproduction before repair and verified publication", {
+  skip: !process.env.HEXYBOT_BROWSER_REPAIR_IMAGE && !process.env.HEXYBOT_PLAYWRIGHT,
+}, async () => {
+  const { confirmedBug } = await import("../src/intake.ts");
+  const { verify } = await import("../src/drafts/sandbox.ts");
+  const rule = JSON.parse(await readFile("examples/browser-repair.json", "utf8"));
+  const issue = {
+    title: "[Bug] Saving reports the wrong result",
+    body: "### Smallest reproduction\nPress Save on the home page\n### Expected and actual behavior\nSaving shows Lost instead of Saved",
+  };
+  const goal = confirmedBug(issue, rule, "");
+  assert.ok(goal);
+  assert.equal(goal, rule.goal);
+  const page = (value: string) =>
+    `<button onclick="document.querySelector('output').textContent='${value}'">Save</button><output>Ready</output>\n`;
+  const f = fixture(false, false, { path: rule.path, before: page("Lost"), after: page("Saved") });
+  f.options.goal = goal;
+  f.options.regression = rule.probe;
+  f.options.check = ["node", "-e", "require('node:fs').accessSync('index.html')"];
+  const image = process.env.HEXYBOT_BROWSER_REPAIR_IMAGE;
+  const events: string[] = [];
+  const author = f.options.engine;
+  f.options.engine = async (...args) => {
+    assert.deepEqual(events, ["reproduced", "check"]);
+    events.push("repair");
+    return author(...args);
+  };
+  await runDraft(f.options, async (root, pinned, command, signal) => {
+    assert.equal(f.writes.length, 0);
+    const regression = command === f.options.regression;
+    try {
+      if (image) await verify(root, image, command, signal);
+      else if (regression) {
+        const modulePath = "../runner/browser-repair.mjs";
+        const { probe } = await import(modulePath);
+        if ((await probe(root, JSON.parse(rule.probe[2]))) === 42) throw new RegressionObserved();
+      } else await f.verify(root, pinned, command, signal);
+    } catch (error) {
+      if (error instanceof RegressionObserved) events.push("reproduced");
+      throw error;
+    }
+    events.push(regression ? "fixed" : "check");
+  });
+  assert.deepEqual(events, ["reproduced", "check", "repair", "check", "fixed"]);
+  assert.deepEqual(f.writes, ["/git/blobs", "/git/trees", "/git/commits", "/git/refs", "/pulls"]);
 });

@@ -39,6 +39,9 @@ See the [pilot gates and remaining work](docs/readiness.md) before installation.
 
 The [checkout QA pilot](docs/goal-qa.md) compares bounded browser exploration
 with goal-driven discovery and independent replay on GitHub-hosted Ubuntu.
+The [browser repair probe](docs/goal-qa.md#reproduce-a-reported-browser-bug)
+connects approved static page regressions to issue intake and verified drafts.
+A real issue and live publication remain pilot work.
 
 The verified draft pilot remains the priority. These phases propose how to
 measure and improve the work around each model call. Use synthetic tasks

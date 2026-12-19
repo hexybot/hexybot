@@ -201,6 +201,7 @@ An operator can replace the known bad blob in a repair rule with a fixed
 regression. HexyBot requires that result before inference, runs the normal
 checks on both trees and requires the probe to pass on the candidate.
 Use a trusted verifier outside the edit scope. No commands come from reporters.
+For a static application, see [browser issue repairs](goal-qa.md#reproduce-a-reported-browser-bug).
 
 The verified follow-up workflow requires `HEXYBOT_REMEDIATION` with the
 installation policy in `policy`, the draft bot's numeric user ID in `author`

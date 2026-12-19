@@ -1,0 +1,10 @@
+{
+  "signature": "Saving shows Lost instead of Saved",
+  "path": "index.html",
+  "goal": "Fix the Save button so the visible output reads Saved after saving.",
+  "probe": [
+    "node",
+    "/opt/hexybot/browser-repair.mjs",
+    "{\"root\":\".\",\"entry\":\"index.html\",\"steps\":[\"Save\"],\"output\":\"output\",\"initial\":\"Ready\",\"actual\":\"Lost\",\"expected\":\"Saved\"}"
+  ]
+}
