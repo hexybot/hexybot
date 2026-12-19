@@ -6,7 +6,11 @@ function command([profile, project, model, version, ...extra]: readonly string[]
   string,
   string[],
 ] {
-  if (profile === "sauce" && (project === "ios" || project === "android") && model === undefined) {
+  if (
+    profile === "sauce" &&
+    (project === "ios" || project === "android" || project === "web") &&
+    model === undefined
+  ) {
     return [
       "saucectl",
       [
@@ -49,7 +53,9 @@ function command([profile, project, model, version, ...extra]: readonly string[]
       ],
     ];
   }
-  throw Error("Expected sauce ios|android or firebase-ios|firebase-android PROJECT MODEL VERSION");
+  throw Error(
+    "Expected sauce ios|android|web or firebase-ios|firebase-android PROJECT MODEL VERSION",
+  );
 }
 
 type Execute = (
