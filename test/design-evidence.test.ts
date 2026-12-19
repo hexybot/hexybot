@@ -1,0 +1,86 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { publishEvidence } from "../src/github/design-evidence.ts";
+
+test("publishes once, updates its own summary, and rejects stale or revoked evidence", async () => {
+  const base = "a".repeat(40);
+  const head = "b".repeat(40);
+  const repo = "test/design";
+  const scope = { repo, repoId: 1, pull: 2, issue: 6, base, head };
+  const evidence = {
+    run: 3,
+    attempt: 1,
+    artifact: 4,
+    width: 375,
+    height: 800,
+    before: { overflow: false, errors: 0 },
+    after: { overflow: true, errors: 0 },
+    changedPixels: 100,
+  };
+  let currentHead = head;
+  let privateRepo = true;
+  let loseIssueWrite = true;
+  const comments = new Map<number, Record<string, unknown>>();
+  const writes: string[] = [];
+  const request: typeof fetch = async (url, init) => {
+    const path = new URL(String(url)).pathname.replace(`/repos/${repo}`, "");
+    if (path === "")
+      return Response.json({
+        id: 1,
+        full_name: repo,
+        private: privateRepo,
+        visibility: privateRepo ? "private" : "public",
+        archived: false,
+      });
+    if (path === "/pulls/2")
+      return Response.json({
+        number: 2,
+        state: "open",
+        base: { repo: { id: 1 }, sha: base },
+        head: { repo: { id: 1 }, sha: currentHead },
+      });
+    if (path === "/issues/6") return Response.json({ number: 6, state: "open" });
+    if (path === "/actions/artifacts/4")
+      return Response.json({
+        id: 4,
+        name: "hexybot-design-2-1",
+        expired: false,
+        expires_at: "2099-01-01T00:00:00Z",
+        workflow_run: { id: 3, repository_id: 1 },
+      });
+    if (init?.method === "POST" || init?.method === "PATCH") {
+      const body = JSON.parse(String(init.body)).body;
+      const id = path === "/issues/6/comments" || path === "/issues/comments/8" ? 8 : 7;
+      comments.set(id, { id, body, user: { login: "github-actions[bot]", type: "Bot" } });
+      writes.push(`${init.method} ${path}`);
+      if (id === 8 && loseIssueWrite) {
+        loseIssueWrite = false;
+        throw Error("Response lost after write");
+      }
+      return Response.json({}, { status: init.method === "POST" ? 201 : 200 });
+    }
+    if (path === "/issues/2/comments" || path === "/issues/6/comments") {
+      return Response.json([
+        { id: 1, body: "<!-- hexybot-design-v1 pr-2 -->", user: { login: "someone" } },
+        ...[comments.get(path === "/issues/2/comments" ? 7 : 8)].filter(Boolean),
+      ]);
+    }
+    throw Error(`Unexpected GitHub request ${path}`);
+  };
+  await assert.rejects(publishEvidence(scope, evidence, "synthetic", request));
+  assert.deepEqual(writes, ["POST /issues/2/comments", "POST /issues/6/comments"]);
+  assert.match(String(comments.get(7)?.body), /Horizontal overflow \| No \| Yes/);
+  assert.match(String(comments.get(7)?.body), /actions\/runs\/3\/artifacts\/4/);
+  await publishEvidence(scope, evidence, "synthetic", request);
+  assert.equal(writes.length, 2);
+  await publishEvidence(scope, { ...evidence, changedPixels: 101 }, "synthetic", request);
+  assert.deepEqual(writes.slice(2), ["PATCH /issues/comments/7", "PATCH /issues/comments/8"]);
+  assert.match(String(comments.get(7)?.body), /101 pixels changed/);
+  assert.match(String(comments.get(8)?.body), /101 pixels changed/);
+  currentHead = "c".repeat(40);
+  await assert.rejects(publishEvidence(scope, evidence, "synthetic", request));
+  currentHead = head;
+  privateRepo = false;
+  await assert.rejects(publishEvidence(scope, evidence, "synthetic", request));
+  assert.equal(writes.length, 4);
+});

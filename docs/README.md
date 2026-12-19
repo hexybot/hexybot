@@ -21,6 +21,7 @@ GitHub automation is in preview. Read [pilot evidence and remaining checks](read
 
 ## Review code
 
+- [Design review and browser evidence](design-review.md) runs a private, opt-in comparison with screenshots and an advisory PR summary.
 - [Codex login and recovery](codex.md) covers local accounts, unattended use and a synthetic test. [ACP](acp.md) connects a separately installed review agent.
 - See [model profiles, councils and teams](orchestration.md) for who sees the patch and how many model calls to expect. [Adaptive routing](router.md) lets a planner choose among approved options.
 - [Compliance review](compliance.md) covers framework skills, code and documentation checks, and private evidence history.

@@ -18,16 +18,19 @@ const types = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".avif": "image/avif",
+  ".woff": "font/woff",
   ".woff2": "font/woff2",
   ".ico": "image/x-icon",
 };
 const origin = "https://fixture.invalid";
 
-async function compare(browser, png, golden) {
+async function compare(browser, png, golden, visualDiff) {
   // Decode the two PNGs in a clean context, independent of application scripts.
   const page = await browser.newPage();
-  return page.evaluate(
-    async ([actual, expected]) => {
+  const { diff, ...report } = await page.evaluate(
+    async ([actual, expected, renderDiff]) => {
       const read = async (data) => {
         const img = new Image();
         img.src = `data:image/png;base64,${data}`;
@@ -47,27 +50,71 @@ async function compare(browser, png, golden) {
         top = a.height,
         right = -1,
         bottom = -1;
+      const pixels = renderDiff ? new ImageData(a.width, a.height) : undefined;
       for (let i = 0; i < a.data.length; i += 4) {
         if (Math.max(...[0, 1, 2, 3].map((c) => Math.abs(a.data[i + c] - b.data[i + c]))) <= 8)
           continue;
         const x = (i / 4) % a.width,
           y = Math.floor(i / 4 / a.width);
+        pixels?.data.set([208, 0, 96, 255], i);
         changedPixels++;
         left = Math.min(x, left);
         right = Math.max(x, right);
         top = Math.min(y, top);
         bottom = Math.max(y, bottom);
       }
+      let diff;
+      if (pixels) {
+        const canvas = document.createElement("canvas");
+        canvas.width = a.width;
+        canvas.height = a.height;
+        canvas.getContext("2d").putImageData(pixels, 0, 0);
+        diff = canvas.toDataURL("image/png").split(",")[1];
+      }
       return {
+        diff,
         changedPixels,
         bounds: changedPixels
           ? { left, top, width: right - left + 1, height: bottom - top + 1 }
           : null,
       };
     },
-    [png, golden].map((b) => b.toString("base64")),
+    [png.toString("base64"), golden.toString("base64"), visualDiff],
   );
+  return { ...report, ...(diff && { diffPng: Buffer.from(diff, "base64") }) };
 }
+async function scanAccessibility(page, axePath) {
+  const source = await readFile(axePath, "utf8");
+  const session = await page.context().newCDPSession(page);
+  try {
+    const { frameTree } = await session.send("Page.getFrameTree");
+    const { executionContextId } = await session.send("Page.createIsolatedWorld", {
+      frameId: frameTree.frame.id,
+      worldName: "hexybot-accessibility",
+    });
+    const { result, exceptionDetails } = await session.send("Runtime.evaluate", {
+      contextId: executionContextId,
+      expression: `${source}\n; (async () => {
+        const { violations } = await globalThis.axe.run({ resultTypes: ["violations"] });
+        return [...new Set(violations.map(({ id }) => id))].sort();
+      })()`,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    const ruleIds = result.value;
+    assert(
+      !exceptionDetails &&
+        Array.isArray(ruleIds) &&
+        ruleIds.length <= 200 &&
+        ruleIds.every((id) => typeof id === "string" && /^[a-z0-9-]{1,80}$/.test(id)),
+      "Accessibility scan failed",
+    );
+    return ruleIds;
+  } finally {
+    await session.detach();
+  }
+}
+
 export async function inspect({
   root,
   entry = "index.html",
@@ -76,6 +123,10 @@ export async function inspect({
   height = 800,
   explore = 8,
   golden,
+  visualDiff = false,
+  axePath,
+  strictAssets = false,
+  countConsoleErrors = false,
   ocr,
   maxPixels = 0,
 }) {
@@ -98,6 +149,7 @@ export async function inspect({
   });
   let errors = 0,
     overflow = false,
+    unavailableAssets = 0,
     changedControls = 0;
   const launch = async () => {
     const context = await browser.newContext({
@@ -108,8 +160,8 @@ export async function inspect({
     context.setDefaultTimeout(3500);
     await context.routeWebSocket("**/*", (socket) => socket.close());
     await context.route("**/*", async (route) => {
+      const url = new URL(route.request().url());
       try {
-        const url = new URL(route.request().url());
         const name = decodeURIComponent(url.pathname.slice(1)) || "index.html";
         const type = types[extname(name)];
         assert(
@@ -123,11 +175,15 @@ export async function inspect({
         await route.fulfill({ path: file, contentType: type });
       } catch {
         errors++;
+        if (url.origin === origin) unavailableAssets++;
         await route.abort().catch(() => {});
       }
     });
     const page = await context.newPage();
     page.on("pageerror", () => errors++);
+    page.on("console", (message) => {
+      if (countConsoleErrors && message.type() === "error") errors++;
+    });
     page.on("popup", (p) => p.close().catch(() => {}));
     await page.goto(new URL(entry, origin).href);
     return page;
@@ -202,6 +258,7 @@ export async function inspect({
       else throw Error("Unknown browser step");
     }
     const png = await capture(page);
+    assert(!strictAssets || !unavailableAssets, "Fixture assets could not be loaded");
     let textMismatch = false;
     if (ocr) {
       const normalize = (value) =>
@@ -225,9 +282,13 @@ export async function inspect({
         required.some((s) => !actual.includes(normalize(s))) ||
         forbidden.some((s) => actual.includes(normalize(s)));
     }
-    const diff = golden ? await compare(browser, png, golden) : { changedPixels: 0, bounds: null };
+    const accessibility = axePath ? await scanAccessibility(page, axePath) : undefined;
+    const diff = golden
+      ? await compare(browser, png, golden, visualDiff)
+      : { changedPixels: 0, bounds: null };
     return {
       png,
+      ...(accessibility && { accessibility }),
       explored,
       changedControls,
       errors,
@@ -247,7 +308,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     for (const scenario of config.cases) {
       const root = await realpath(resolve("/workspace", scenario.root ?? "."));
       assert(root === "/workspace" || root.startsWith("/workspace/"));
-      const { png, ...report } = await inspect({
+      const { png, diffPng, ...report } = await inspect({
         ...scenario,
         root,
         golden: scenario.golden ? await readFile(scenario.golden) : undefined,
