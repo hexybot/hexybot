@@ -1,5 +1,11 @@
 import type { Snapshot } from "./core.ts";
-import { type Finding, type InlineComment, renderComment, validateFindings } from "./findings.ts";
+import {
+  type ContextGap,
+  type Finding,
+  type InlineComment,
+  renderComment,
+  validateFindings,
+} from "./findings.ts";
 import { requireValue as ok } from "./github/rest.ts";
 import type { Personality } from "./personality.ts";
 import { specialist } from "./perspectives.ts";
@@ -22,13 +28,16 @@ export async function collect(
   worker: (member: Profile) => Engine,
   style?: Personality,
   advisor = false,
+  reportGaps?: (gaps: ContextGap[]) => void,
 ) {
   ok(members.length >= 2 && members.length <= 3);
   if (!input.files.length) return members.map(() => []);
   const engines = members.map(worker);
   const third = advisor && engines.length === 3 ? engines.pop() : undefined;
   const votes = await Promise.all(
-    engines.map((engine, i) => review(input, engine, style, specialist(i, engines.length))),
+    engines.map((engine, i) =>
+      review(input, engine, style, specialist(i, engines.length), reportGaps),
+    ),
   );
   if (third) {
     const location = ({ path, line }: Finding) => JSON.stringify([path, line]);
@@ -52,6 +61,7 @@ export async function collect(
           : third(system, data, signal),
       style,
       disputed.size ? undefined : specialist(2, members.length),
+      reportGaps,
     );
     votes.push(extra.filter((f) => !disputed.size || disputed.has(location(f))));
   }
@@ -64,7 +74,7 @@ export function summarize(
   votes: unknown,
   inline?: InlineComment[],
   history?: ReadonlyMap<string, boolean>,
-  display?: { style?: Personality; trace?: string },
+  display?: { style?: Personality; trace?: string; insufficient?: number; gaps?: ContextGap[] },
 ) {
   ok(Array.isArray(votes) && votes.length === members.length);
   const severity = ["high", "medium", "low"];

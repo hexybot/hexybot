@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { snapshot } from "../src/core.ts";
 import { GitHub } from "../src/github.ts";
+import { phase } from "../src/phases.ts";
 
 const repo = "example/project";
 const head = "a".repeat(40);
@@ -553,6 +554,12 @@ test("a push narrows review only after a bot review of its exact parent and base
     body: `Review\n\n<!-- hexybot-review:0:${prior}:${base} -->`,
     user: { type: "Bot", login: "github-actions[bot]" },
   });
+  // A publication receipt from an older or partial run cannot establish coverage.
+  assert.equal((await client.files(request, authorization)).length, 1);
+  state.comments.push({
+    body: `Review\n\n<!-- hexybot-coverage:complete -->\n\n<!-- hexybot-review:0:${prior}:${base} -->`,
+    user: { type: "Bot", login: "github-actions[bot]" },
+  });
   assert.equal((await client.files(request, authorization)).length, 0);
 });
 
@@ -801,4 +808,50 @@ test("review feedback is scoped to the authorized revision and selected lines", 
   assert.equal(requests, 1);
   data.baseRefOid = head;
   assert.deepEqual(await client.reviewFeedback(ctx, auth, input), []);
+});
+
+test("a later push recovers coverage after an incomplete review and a lost POST response", async () => {
+  const { client, state, posts } = fixture();
+  const prior = "c".repeat(40);
+  const file = (filename: string, size: number) => ({
+    filename,
+    additions: 1,
+    deletions: 0,
+    patch: `@@ -0,0 +1 @@\n+// ${"x".repeat(size)}`,
+  });
+  const run = async (sha: string, action: string, before?: string) => {
+    const live = { ...pull, draft: false, head: { ...pull.head, sha }, changed_files: 2 };
+    state.pull = live;
+    const job = {
+      id: sha,
+      config: { provider: "openai" as const, model: "fake" },
+      ctx: {
+        ...ctx,
+        automatic: true,
+        event: { ...ctx.event, action, before, pull_request: live },
+      },
+    };
+    const packet = await phase({ ...job, step: "prepare", api: client });
+    const reviewed: string[] = [];
+    const report = await phase({
+      ...job,
+      step: "reason",
+      packet,
+      engine: async (_system, data) => {
+        reviewed.push(...JSON.parse(data).map((entry: { path: string }) => entry.path));
+        return '{"findings":[]}';
+      },
+    });
+    for (let i = 0; i < 2; i++) await phase({ ...job, step: "publish", api: client, report });
+    return reviewed;
+  };
+  state.files = [file("other.ts", 30_000), file("omitted.ts", 22_000)];
+  assert.deepEqual(await run(prior, "opened"), ["other.ts"]);
+  assert.equal(posts(), 1);
+  assert.doesNotMatch(String((state.comments[0] as { body: string }).body), /hexybot-coverage/);
+
+  state.files = [file("other.ts", 10), file("omitted.ts", 22_000)];
+  assert.deepEqual(await run(head, "synchronize", prior), ["other.ts", "omitted.ts"]);
+  assert.equal(posts(), 2);
+  assert.match(String((state.comments[1] as { body: string }).body), /hexybot-coverage:complete/);
 });

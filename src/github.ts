@@ -40,6 +40,7 @@ export type Authorization = {
   commentId: number;
 };
 
+const completeCoverage = "<!-- hexybot-coverage:complete -->";
 const maxFiles = 100;
 const pageSize = 100;
 const maxCommentPages = 10;
@@ -249,16 +250,18 @@ export class GitHub {
     requireValue(
       after.head === auth.head && after.base === auth.base && after.count === before.count,
     );
+    delete ctx.since;
     if (ctx.automatic) {
       const event = object(ctx.event);
       const previous = event.before;
       if (event.action === "synchronize" && sha(previous) && previous !== auth.head) {
         const root = repositoryPath(ctx.repo);
         const marker = `<!-- hexybot-review:0:${previous}:${auth.base} -->`;
+        const coverage = `${completeCoverage}\n\n${marker}`;
         const reviewed =
-          (await this.alreadyPublished(`${root}/issues/${auth.number}/comments`, marker)) ||
+          (await this.alreadyPublished(`${root}/issues/${auth.number}/comments`, coverage)) ||
           (ctx.inlineBotId &&
-            (await this.alreadyPublished(`${root}/pulls/${auth.number}/reviews`, marker, {
+            (await this.alreadyPublished(`${root}/pulls/${auth.number}/reviews`, coverage, {
               bot: ctx.inlineBotId,
               head: previous,
             })));
@@ -570,6 +573,7 @@ export class GitHub {
     auth: Authorization,
     body: string,
     comments?: InlineComment[],
+    fullCoverage = false,
   ): Promise<void> {
     requireValue(sameAuthorization(await this.authorize(ctx), auth));
     let target: { bot: number; head: string } | undefined;
@@ -610,7 +614,8 @@ export class GitHub {
         return;
     }
     requireValue(sameAuthorization(await this.authorize(ctx), auth));
-    const markedBody = `${ctx.since ? `Limited to PR files changed since ${ctx.since.slice(0, 12)}.\n\n` : ""}${body}\n\n${marker}`;
+    const coverage = ctx.automatic && !ctx.since && fullCoverage ? `${completeCoverage}\n\n` : "";
+    const markedBody = `${ctx.since ? `Limited to PR files changed since ${ctx.since.slice(0, 12)}.\n\n` : ""}${body}\n\n${coverage}${marker}`;
     requireValue(Buffer.byteLength(markedBody, "utf8") <= 65_536);
     const writer = this.app ? new Rest(await this.app.token(), this.request) : this.rest;
     try {

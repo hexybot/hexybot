@@ -100,6 +100,7 @@ test("a fresh verifier filters only validated candidates, binds configuration an
   assert.match(posted, /Zero units/);
   assert.doesNotMatch(posted, /Keep decimals/);
   assert.match(posted, /1 insufficient/);
+  assert.match(posted, /^## Review incomplete/m);
   for (const bad of [
     [yes],
     [yes, yes],
@@ -207,4 +208,64 @@ test("independent council advice still passes through the configured verifier", 
   assert.ok(advised);
   await phase({ ...run, step: "publish", report, api });
   await assert.rejects(phase({ ...run, advisor: false, step: "publish", report, api }));
+});
+
+test("missing source context is visible even when the primary model reports no findings", async () => {
+  const settings = { ...job, verify: false };
+  const packet = await phase({ ...settings, step: "prepare", api });
+  const report = await phase({
+    ...settings,
+    step: "reason",
+    packet,
+    engine: async () => '{"findings":[],"contextGaps":["missing-source"]}',
+  });
+  await phase({
+    ...settings,
+    step: "publish",
+    report,
+    api: {
+      ...api,
+      publish: async (_ctx, _auth, body, _inline, complete) => {
+        assert.match(body, /^## Review incomplete/);
+        assert.match(body, /Source required to verify the change was missing/);
+        assert.doesNotMatch(body, /spot a concrete regression/);
+        assert.equal(complete, false);
+      },
+    },
+  });
+});
+
+test("the publisher rechecks the full source quote before rendering a replacement", async () => {
+  const settings = { ...job, verify: false, ctx: { ...job.ctx, inlineBotId: 123 } };
+  const packet = await phase({ ...settings, step: "prepare", api });
+  const sourceQuote = "return (units || 1) * Math.floor(price)";
+  const report = await phase({
+    ...settings,
+    step: "reason",
+    packet,
+    engine: async () =>
+      JSON.stringify({ findings: [{ ...a, sourceQuote, replacement: "return units * price" }] }),
+  });
+  const altered = JSON.parse(Buffer.from(report, "base64").toString());
+  altered.findings[0].sourceQuote = "return other";
+  for (const [payload, applicable] of [
+    [report, true],
+    [Buffer.from(JSON.stringify(altered)).toString("base64"), false],
+  ] as const) {
+    await phase({
+      ...settings,
+      step: "publish",
+      report: payload,
+      api: {
+        ...api,
+        publish: async (_ctx, _auth, body, inline) => {
+          assert.equal(inline?.length, 1);
+          const comment = inline?.[0]?.body ?? "";
+          assert.equal(comment.includes("```suggestion"), applicable);
+          assert.match(comment, /Keep zero/);
+          assert.ok(!comment.includes(sourceQuote) && !body.includes(sourceQuote));
+        },
+      },
+    });
+  }
 });

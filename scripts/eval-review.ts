@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import type { ContextGap } from "../src/findings.ts";
 import { perspectives } from "../src/perspectives.ts";
 import { chat, type Engine, evidenceRubric, review, route } from "../src/review.ts";
 import { reconcile, verifyCandidates } from "../src/verification.ts";
@@ -39,8 +40,9 @@ if (mode === "compare" && variant && provider) {
     ? chat(route(provider ?? "", model), process.env.HEXYBOT_EVAL_KEY ?? "")
     : fake;
   const rows = [];
-  for (const { id, input, causes } of cases) {
+  for (const { id, input, causes, distractor, ordered } of cases) {
     const start = performance.now();
+    let gaps: ContextGap[] = [];
     const findings = await review(
       input,
       (system, data, signal) => {
@@ -53,6 +55,9 @@ if (mode === "compare" && variant && provider) {
       },
       undefined,
       focus,
+      (reported) => {
+        gaps = reported;
+      },
     );
     const decisions =
       variant === "verified" ? await verifyCandidates(input, [findings], engine) : undefined;
@@ -62,11 +67,15 @@ if (mode === "compare" && variant && provider) {
       id,
       ms: Math.round(performance.now() - start),
       files: input.files,
+      feedback: input.feedback,
+      gaps,
       costMicros: live ? null : 0,
       findings: visible,
       grades: visible.map(() => null),
       ...(decisions ? { candidates: findings, decisions } : {}),
       causes,
+      distractor,
+      ordered,
     });
   }
   console.log(

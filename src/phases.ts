@@ -2,7 +2,14 @@ import { feedback, inspectPatch, reviewScope, validateScope } from "./compliance
 import { type CallerHint, digest, type RawFile, type Snapshot, snapshot } from "./core.ts";
 import { collect, summarize } from "./council.ts";
 import { allowed, specialize } from "./decision.ts";
-import { type Finding, type InlineComment, renderComment, validateFindings } from "./findings.ts";
+import {
+  type ContextGap,
+  contextGaps,
+  type Finding,
+  type InlineComment,
+  renderComment,
+  validateFindings,
+} from "./findings.ts";
 import { object } from "./github/rest.ts";
 import type { Authorization, Context, GitHub } from "./github.ts";
 import {
@@ -128,6 +135,7 @@ export async function phase(task: Action): Promise<string> {
       callers,
       contextHash,
       policyHash,
+      coverage,
       compliance,
       feedback,
       feedbackHash,
@@ -138,7 +146,7 @@ export async function phase(task: Action): Promise<string> {
       throw Error("Unexpected policy.");
     if (compliance !== undefined) input.compliance = validateScope(compliance, input);
     if (
-      hash !== digest({ run, auth, files: input.files, node, policyHash, compliance }) ||
+      hash !== digest({ run, auth, files: input.files, node, policyHash, compliance, coverage }) ||
       input.skipped.length
     )
       throw new Error("Invalid input.");
@@ -185,6 +193,10 @@ export async function phase(task: Action): Promise<string> {
       );
     }
     const usage = input.knowledge?.usage;
+    const gaps = new Set<ContextGap>();
+    const reportGaps = (values: ContextGap[]) => {
+      for (const gap of values) gaps.add(gap);
+    };
     async function checked(groups: Finding[][], getEngine: () => Engine) {
       if (!task.verify) return {};
       return {
@@ -194,8 +206,16 @@ export async function phase(task: Action): Promise<string> {
       };
     }
     if (!task.members && !task.router) {
-      const findings = input.files.length ? await review(input, task.engine, style) : [];
-      return encode({ hash, usage, findings, ...(await checked([findings], () => task.engine)) });
+      const findings = input.files.length
+        ? await review(input, task.engine, style, undefined, reportGaps)
+        : [];
+      return encode({
+        hash,
+        usage,
+        gaps: [...gaps].sort(),
+        findings,
+        ...(await checked([findings], () => task.engine)),
+      });
     }
     const { worker: baseWorker, available } = task;
     if (!baseWorker) throw new Error("Missing worker.");
@@ -219,21 +239,29 @@ export async function phase(task: Action): Promise<string> {
     const scenario = selected?.name;
     const kind = selected?.mode ?? (task.team ? "team" : "council");
     if (kind === "council") {
-      const votes = await collect(input, members, worker, style, task.advisor);
+      const votes = await collect(input, members, worker, style, task.advisor, reportGaps);
       return encode({
         hash,
         usage,
+        gaps: [...gaps].sort(),
         scenario,
         votes,
         ...(await checked(votes, () => worker(first))),
       });
     }
     const findings = input.files.length
-      ? await review(input, kind === "team" ? teamEngine(members, worker) : worker(first), style)
+      ? await review(
+          input,
+          kind === "team" ? teamEngine(members, worker) : worker(first),
+          style,
+          undefined,
+          reportGaps,
+        )
       : [];
     return encode({
       hash,
       usage,
+      gaps: [...gaps].sort(),
       scenario,
       findings,
       ...(await checked([findings], () => worker(first))),
@@ -248,8 +276,9 @@ export async function phase(task: Action): Promise<string> {
   const settings = task.compliance ? await task.api.compliance?.(ctx, auth) : undefined;
   const policy = settings?.review.pullRequests ? settings : undefined;
   const policyHash = policy ? digest(policy) : undefined;
+  const coverage = digest({ skipped: input.skipped, since: ctx.since });
   const compliance = policy ? reviewScope(policy, input) : undefined;
-  const hash = digest({ run, auth, files: input.files, node, policyHash, compliance });
+  const hash = digest({ run, auth, files: input.files, node, policyHash, compliance, coverage });
   if (task.step === "prepare") {
     const runtimeOnly = ctx.handle && compatibility(input, node);
     if (task.knowledge && !runtimeOnly)
@@ -261,10 +290,11 @@ export async function phase(task: Action): Promise<string> {
       hash: string;
       node?: number;
       policyHash?: string;
+      coverage: string;
       compliance?: Snapshot["compliance"];
       callers?: CallerHint[];
       contextHash?: string;
-    } = { job: run, auth, files: input.files, hash, node, policyHash, compliance };
+    } = { job: run, auth, files: input.files, hash, node, policyHash, compliance, coverage };
     if (!input.files.length || runtimeOnly) return encode(packet);
     const [hints, prior] = await Promise.allSettled([
       Promise.resolve().then(() => task.context?.(auth, raw, input)),
@@ -322,18 +352,24 @@ export async function phase(task: Action): Promise<string> {
   function verified(groups: Finding[][]) {
     if (task.verify && !expected) return reconcile(input, groups, report.decisions);
     if (report.decisions !== undefined) throw new Error("Unexpected verification.");
-    return { kept: groups, summary: "" };
+    return { kept: groups, summary: "", insufficient: 0 };
   }
+  const gaps = contextGaps(report.gaps);
+  if (expected && gaps.length) throw new Error("Unexpected review context gaps.");
+  const complete = (insufficient: number) =>
+    !expected && !insufficient && !gaps.length && input.files.length > 0 && !input.skipped.length;
   const commit = `Commit ${auth.head.slice(0, 12)}`;
   const attribution = selected ? ` · ${task.router?.mode} → ${selected.name}` : "";
   if (members && !expected && (selected ? selected.mode === "council" : !task.team)) {
     if (!Array.isArray(report.votes) || report.votes.length !== members.length)
       throw new Error("Invalid votes.");
-    const { kept, summary } = verified(
+    const { kept, summary, insufficient } = verified(
       report.votes.map((findings: unknown) => validateFindings({ findings }, input)),
     );
     const body = summarize(input, members, kept, inline, history, {
       style,
+      insufficient,
+      gaps,
       trace: [commit + attribution, summary].filter(Boolean).join("\n\n"),
     });
     await task.api.publish(
@@ -341,16 +377,19 @@ export async function phase(task: Action): Promise<string> {
       auth,
       appendChecks(input.files.length ? body : `${body}\n\n${commit}`),
       inline,
+      complete(insufficient),
     );
     return "published";
   }
   const findings = validateFindings({ findings: report.findings }, input);
   if (expected && digest(findings) !== digest([expected]))
     throw new Error("Invalid runtime compatibility report.");
-  const { kept, summary } = verified([findings]);
+  const { kept, summary, insufficient } = verified([findings]);
   const body = renderComment(input, kept[0] ?? [], undefined, inline, history, {
     style,
     runtimeOnly: !!expected,
+    insufficient,
+    gaps,
   });
   const team = selected?.mode === "team" ? selected.name : task.team;
   const lead = selected?.members[0] ?? config;
@@ -368,6 +407,7 @@ export async function phase(task: Action): Promise<string> {
       input.files.length ? details("Review details", `${commit} · ${by}${attribution}`) : commit,
     ].join("\n\n"),
     inline,
+    complete(insufficient),
   );
   return "published";
 }

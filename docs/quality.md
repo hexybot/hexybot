@@ -76,11 +76,12 @@ It does not measure symbol graph recall or model token use.
 
 ### Compare review prompts
 
-Run `node scripts/eval-review.ts` with Node 24. The offline control sends 48
+Run `node scripts/eval-review.ts` with Node 24. The offline control sends 51
 synthetic snapshots through the review code with an empty fake reviewer.
-Expect 25 missed defects, zero hits and zero provider calls. The cases include
-23 clean changes, one missing adapter implementation and 24 buggy changes,
-including two distinct failures on one line. The scorer tests diagnosis,
+Expect 28 missed defects, zero hits and zero provider calls. The cases include
+24 clean changes, one missing adapter implementation and 26 buggy changes.
+Fixtures include misleading PR discussion, a valid guard, two defects on one
+line and defects with different priorities. The scorer tests diagnosis,
 independently of the deterministic scanner above.
 
 For an optional paid run, set `HEXYBOT_EVAL_KEY` privately for the chosen
@@ -97,18 +98,21 @@ Run the score command only after grading. Use `baseline` for the original instru
 `evidence` for the evidence rubric alone and `candidate` for the combined
 review. Substitute `behavior`, `compatibility`, `runtime`, `access`, `efficiency`
 or `correctness` to isolate a specialty with the rubric and final sweep.
-Each variant uses 48 calls. Verified adds up to 48
+Each variant uses 51 calls. Verified adds up to 51
 more calls to the candidate run and retains original candidates for auditing.
 A failed request stops the trial. No labels go to the provider.
 
 Grade each visible finding in order. Replace each null grade with the
-zero-based index of the cause it explains or -1 for an unsupported report.
+zero-based index of the cause it explains. Use -2 for the named distractor
+and -1 for other unsupported reports. In ordered cases, cause indices list
+findings from highest to lowest priority.
 Check trigger and effect, since matching a line alone is insufficient.
 Adjudicate novel valid issues before scoring and correct the fixture if needed.
 Fill each row’s `costMicros` with the total measured cost in millionths of
 one currency unit. Score each file separately. Repeated diagnoses count once.
 The missing-context case counts separately from clean noise. Compare misses,
-false positives, duplicates, total latency and cost per hit. Audit high-impact
+false positives, distractor hits, ranking errors, duplicates, total latency
+and cost per hit. Audit high-impact
 rejects in the verified output. Repeat on the same model and hold out whole
 case families before tuning. These synthetic trials cannot establish production
 accuracy.
