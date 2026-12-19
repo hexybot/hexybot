@@ -132,6 +132,13 @@ scheduled polling. Resolving or reopening a review thread alone does not
 run this workflow. Use manual dispatch after either action to refresh the
 summary, or after a missed event.
 
+When required checks block progress, the summary names each check and
+explains the result, including a run in progress, a skipped run or a
+missing match. Only a single result from the configured app on the
+current revision can link directly to a check run. Other cases link to
+the PR checks view. Upgrade the workflow pin to a revision that includes
+this summary to see the details.
+
 Checks, reviews and threads are read separately. They can change during a
 run without changing the PR head or base. Before acting on a ready summary,
 check the current PR in GitHub and use its native merge protections.

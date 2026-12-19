@@ -18,6 +18,31 @@ type Rules = {
   approvals: number;
   checks: { app: number; name: string }[];
 };
+function matchChecks(pr: Pick<Pull, "sha" | "checks">, requiredChecks: Rules["checks"]) {
+  return requiredChecks.map(({ name, app }) => {
+    const named = pr.checks.filter((check) => check.name === name);
+    const current = named.filter((check) => check.head_sha === pr.sha);
+    const matches = current.filter((check) => object(check.app).id === app);
+    const run = matches.length === 1 ? matches[0] : undefined;
+    return {
+      name,
+      app,
+      run,
+      state: run?.status === "completed" ? run.conclusion : "pending",
+      missing:
+        matches.length > 1
+          ? "Multiple runs match"
+          : current.length
+            ? "A different app reported a result"
+            : named.length
+              ? "A result refers to a different revision"
+              : "No result reported yet",
+    };
+  });
+}
+
+const failingChecks = ["failure", "timed_out", "action_required", "startup_failure"];
+
 export function nextStep(pr: Pull, rules: Rules) {
   const { owners, reviewers, approvals, checks } = rules;
   ok(
@@ -35,20 +60,9 @@ export function nextStep(pr: Pull, rules: Rules) {
   ok(/^[0-9a-f]{40}$/.test(pr.sha) && positiveId(pr.author));
   if (pr.state !== "open") return "closed";
   if (pr.conflict) return "resolve-conflict";
-  const statuses = checks.map((required) => {
-    const matches = pr.checks.filter(
-      (c) => c.head_sha === pr.sha && c.name === required.name && object(c.app).id === required.app,
-    );
-    const check = matches.length === 1 ? matches[0] : undefined;
-    return check?.status === "completed" ? check.conclusion : "pending";
-  });
-  if (
-    statuses.some((state) =>
-      ["failure", "timed_out", "action_required", "startup_failure"].includes(String(state)),
-    )
-  )
-    return "fix-ci";
-  if (statuses.some((state) => state !== "success")) return "wait-ci";
+  const matches = matchChecks(pr, checks);
+  if (matches.some(({ state }) => failingChecks.includes(String(state)))) return "fix-ci";
+  if (matches.some(({ state }) => state !== "success")) return "wait-ci";
   const external = new Set<number>();
   const people = new Set<number>();
   const blocked = new Set<number>();
@@ -287,22 +301,61 @@ export async function follow(
       typeof current.state === "string",
   );
   if (scope) ok(current.number === number && isTracked(current, scope));
+  const snapshot = {
+    sha,
+    author,
+    draft: current.draft,
+    state: current.state,
+    conflict: typeof current.mergeable === "boolean" ? !current.mergeable : null,
+    ...feedback,
+    checks: checks.map(object),
+  };
+  const step = nextStep(snapshot, rules);
+  const checkSummary =
+    step === "fix-ci" || step === "wait-ci"
+      ? checkBlockers(snapshot, rules.checks, `https://github.com/${repo}/pull/${number}/checks`)
+      : "";
   return {
     sha,
     ...(coverage ? { coverage } : {}),
-    step: nextStep(
-      {
-        sha,
-        author,
-        draft: current.draft,
-        state: current.state,
-        conflict: typeof current.mergeable === "boolean" ? !current.mergeable : null,
-        ...feedback,
-        checks: checks.map(object),
-      },
-      rules,
-    ),
+    ...(checkSummary ? { checkSummary } : {}),
+    step,
   } as const;
+}
+
+const checkConclusions = new Map([
+  ["failure", "Failed. Inspect the check output."],
+  ["timed_out", "Timed out. Inspect the check output."],
+  ["action_required", "Needs action. Inspect the check output."],
+  ["startup_failure", "Failed to start. Inspect the check output."],
+  ["skipped", "Skipped. Inspect the workflow conditions."],
+  ["cancelled", "Cancelled. Decide whether to rerun the check."],
+  ["stale", "Stale. Inspect the workflow for this revision."],
+  ["neutral", "Completed with a neutral result. Inspect the check output."],
+]);
+
+function checkBlockers(snapshot: Pull, required: Rules["checks"], checksUrl: string) {
+  const lines = matchChecks(snapshot, required).flatMap(({ name, app, run, state, missing }) => {
+    if (state === "success") return [];
+    const reason = !run
+      ? `${missing}. Expected app ${app} on revision ${snapshot.sha.slice(0, 12)}.`
+      : run.status === "in_progress"
+        ? "In progress. Wait for completion."
+        : run.status !== "completed"
+          ? "Pending. Wait for completion."
+          : (checkConclusions.get(String(state)) ??
+            "Completed without success. Inspect the check output.");
+    const safeName = name
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 160)
+      .replace(/[^\p{L}\p{N} ]/gu, (character) => `&#${character.codePointAt(0)};`);
+    const link = positiveId(run?.id)
+      ? `[Open check run](${checksUrl}?check_run_id=${run.id})`
+      : `[Open PR checks](${checksUrl})`;
+    return [`- **${safeName}** · ${reason} ${link}`];
+  });
+  return ["#### Required checks", "", ...lines].join("\n");
 }
 
 export function openFeedback(
