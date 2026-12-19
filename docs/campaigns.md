@@ -116,7 +116,14 @@ Keep the Chromium check on every PR. For UI changes, route a second
 by paths such as `web/**` and shared styles. Give the job a trusted config
 like this one. Mount the candidate at `/workspace` and the approved baselines
 read-only outside it. Disable network access at the runner boundary for all
-engines. Request interception alone cannot isolate candidate code.
+engines. Use a disposable verifier with networking disabled, for example
+Docker with `--network=none`. Only after enforcing that boundary, set
+`HEXYBOT_BROWSER_ISOLATED=1` in the trusted verifier environment for Firefox and WebKit.
+Without this confirmation the runner rejects the matrix before launching
+any browser. The setting cannot verify or disable networking itself.
+Firefox offline mode also blocks intercepted fixture navigation. WebKit
+uses offline contexts and Chromium retains its DNS restrictions. Keep
+the runner boundary in place for all three.
 
 ```json
 {
@@ -160,7 +167,8 @@ HEXYBOT_BROWSER_MATRIX=1 node --test test/browser-matrix.test.ts
 
 For the same smoke test in the enrolled [checkout pilot](goal-qa.md), set
 the repository variable `HEXYBOT_BROWSER_MATRIX` to `true`. This adds engine
-installation and a fixture test to the pilot. Application checks still need
+installation and fixture tests to the pilot and raises its timeout from
+five to fifteen minutes. Application checks still need
 their own scenarios and job. Remove the variable and omit `browsers` to roll
 back to Chromium.
 

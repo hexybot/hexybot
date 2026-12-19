@@ -117,6 +117,15 @@ async function scanAccessibility(page, axePath) {
 
 const engines = ["chromium", "firefox", "webkit"];
 
+function requireIsolation(engine) {
+  // Firefox rejects even intercepted fixture navigations in Playwright offline mode.
+  if (engine !== "chromium")
+    assert(
+      process.env.HEXYBOT_BROWSER_ISOLATED === "1",
+      "Firefox and WebKit require HEXYBOT_BROWSER_ISOLATED=1",
+    );
+}
+
 export async function inspect(
   {
     root,
@@ -149,6 +158,7 @@ export async function inspect(
   );
   assert(new URL(entry, origin).origin === origin);
   assert(engines.includes(engine));
+  requireIsolation(engine);
   const playwright = createRequire(import.meta.url)(process.env.HEXYBOT_PLAYWRIGHT || "playwright");
   const browser = await playwright[engine].launch(
     engine === "chromium"
@@ -165,6 +175,7 @@ export async function inspect(
     const context = await browser.newContext({
       viewport: { width, height },
       serviceWorkers: "block",
+      offline: engine === "webkit",
       reducedMotion: "reduce",
       ...(captureMedia?.recording && { recordVideo: { dir: captureMedia.recording.dir } }),
     });
@@ -323,7 +334,9 @@ export async function inspect(
   }
 }
 
-export async function* runCases({ cases, browsers = ["chromium"] }, workspace, probe = inspect) {
+export async function* runCases(config, workspace, probe = inspect) {
+  const { cases, browsers = ["chromium"] } = config;
+  const legacy = config.browsers === undefined;
   assert(Array.isArray(cases) && cases.length);
   assert(
     Array.isArray(browsers) &&
@@ -332,6 +345,7 @@ export async function* runCases({ cases, browsers = ["chromium"] }, workspace, p
       new Set(browsers).size === browsers.length &&
       browsers.every((name) => engines.includes(name)),
   );
+  if (probe === inspect) browsers.forEach(requireIsolation);
   const base = await realpath(workspace);
   for (const [caseIndex, scenario] of cases.entries()) {
     const root = await realpath(resolve(base, scenario.root ?? "."));
@@ -349,7 +363,6 @@ export async function* runCases({ cases, browsers = ["chromium"] }, workspace, p
       assert(new Set(files).size === files.length);
     }
     for (const [index, browser] of browsers.entries()) {
-      const legacy = browsers.length === 1 && browser === "chromium";
       try {
         const { png, diffPng, ...report } = await probe(
           {
