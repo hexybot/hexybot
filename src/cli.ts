@@ -24,6 +24,12 @@ const help = `HexyBot · advisory review
   hexybot compliance gate BASE_SHA HEAD_SHA
   hexybot compliance release BASE_SHA HEAD_SHA [TRUST.json EVIDENCE_DIR [HISTORY.sqlite OWNER_ID/REPO_ID]]
   hexybot compliance release-gate BASE_SHA HEAD_SHA TRUST.json EVIDENCE_DIR
+  hexybot recommend scan POLICY.json HEAD [BASE] [--json]
+  hexybot recommend record POLICY.json HISTORY.sqlite HEAD [--json]
+  hexybot recommend observe POLICY.json HISTORY.sqlite EVENTS.json
+  hexybot recommend weekly POLICY.json HISTORY.sqlite [--json]
+  hexybot recommend dismiss|snooze|restore POLICY.json HISTORY.sqlite ID
+  hexybot recommend issue POLICY.json HISTORY.sqlite HEAD ID --write
   hexybot recipes list
   hexybot recipes try CONFIG.json
   hexybot recipes run CONFIG.json [EVIDENCE.json] [--github]
@@ -120,6 +126,10 @@ async function main() {
   if (command === "compliance" && only()) {
     const { compliance } = await import("./compliance/cli.ts");
     return compliance(args.slice(1));
+  }
+  if (command === "recommend" && only("write", "json")) {
+    const { recommend } = await import("./recommend-cli.ts");
+    return recommend(args.slice(1), !!v.write, !!v.json);
   }
   if (command === "recipes") {
     if (!only("github")) return invalid();
