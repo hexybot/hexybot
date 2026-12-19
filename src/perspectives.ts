@@ -11,7 +11,7 @@ const access =
 const efficiency =
   "Check resource growth under a realistic workload, including repeated reads in loops and unbounded retention. Skip micro-optimizations.";
 const correctness =
-  "Exercise boundary inputs, retries and partial writes. Identify a regression test that would fail.";
+  "Exercise boundary inputs, retries and partial writes. Trace checkpoint recovery after an interrupted write. Check for duplicate effects and lost results. Identify a regression test that would fail.";
 export const perspectives = { behavior, compatibility, runtime, access, efficiency, correctness };
 const scopes = Object.values(perspectives);
 export function specialist(index: number, count: number) {
@@ -40,4 +40,4 @@ export function priorities(input: Snapshot) {
   return focus.join(" ");
 }
 export const sweep =
-  "Before answering, revisit uncovered hunks for a missed failure. Discard claims contradicted by visible guards or dependent changes, and omit claims requiring unseen facts.";
+  "Before answering, revisit uncovered hunks for a missed failure. Before claiming an invalid combination is accepted, trace earlier constraints and give a reachable input. Discard claims contradicted by visible guards or dependent changes, and omit claims requiring unseen facts.";

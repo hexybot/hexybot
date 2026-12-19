@@ -2125,7 +2125,7 @@ var compatibility = "Trace producer and consumer together through wrappers. Chec
 var runtime = "Check runtime semantics in the changed language, especially coercion, nulls, missing awaits, exceptions and concurrent state transitions.";
 var access = "Check authorization and tenant boundaries on success and failure paths. Identify the affected principal and operation.";
 var efficiency = "Check resource growth under a realistic workload, including repeated reads in loops and unbounded retention. Skip micro-optimizations.";
-var correctness = "Exercise boundary inputs, retries and partial writes. Identify a regression test that would fail.";
+var correctness = "Exercise boundary inputs, retries and partial writes. Trace checkpoint recovery after an interrupted write. Check for duplicate effects and lost results. Identify a regression test that would fail.";
 var perspectives = { behavior, compatibility, runtime, access, efficiency, correctness };
 var scopes = Object.values(perspectives);
 function specialist(index, count3) {
@@ -2150,7 +2150,7 @@ function priorities(input) {
   focus.push(runtime, efficiency, correctness);
   return focus.join(" ");
 }
-var sweep = "Before answering, revisit uncovered hunks for a missed failure. Discard claims contradicted by visible guards or dependent changes, and omit claims requiring unseen facts.";
+var sweep = "Before answering, revisit uncovered hunks for a missed failure. Before claiming an invalid combination is accepted, trace earlier constraints and give a reachable input. Discard claims contradicted by visible guards or dependent changes, and omit claims requiring unseen facts.";
 
 // src/proxy.ts
 import { AsyncLocalStorage } from "node:async_hooks";

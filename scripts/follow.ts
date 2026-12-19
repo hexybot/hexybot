@@ -34,6 +34,6 @@ const result = await follow(
 );
 appendFileSync(
   env.GITHUB_STEP_SUMMARY ?? "",
-  `### HexyBot · PR #${number}\n\n${followText(result.step)}\n\nAdvisory · revision \`${result.sha.slice(0, 12)}\`\n`,
+  `### HexyBot · PR #${number}\n\n${followText(result.step)}\n\n${result.coverage ? result.coverage + "\n\n" : ""}Advisory · revision \`${result.sha.slice(0, 12)}\`\n`,
 );
 console.log(result.step);

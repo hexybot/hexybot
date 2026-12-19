@@ -65,6 +65,21 @@ reviewer bots, and GitHub App IDs for check producers.
 }
 ```
 
+To include optional bots, add `"advisory": [401, 402]` to the policy with
+up to 20 distinct numeric bot user IDs. Pin the follow workflow to a trusted
+commit containing this feature. The Actions summary counts review submissions
+and inline comments on the current commit, including resolved comments. It
+links to nonempty review bodies and ordinary PR comments separately. Check
+the revision yourself for conversation reports. Quota, guide and requirements
+labels use wording hints and can be wrong. No comment text goes to a model
+or into the summary. One extra read covers the first 100 conversation
+comments. Pagination or read failure marks coverage incomplete.
+
+Advisory IDs never satisfy required reviews or delay a decision. Keep optional
+bots out of `reviewers`, which requires formal approval even if a bot runs out
+of quota. Use manual dispatch to refresh after late reports. Remove
+`advisory` to disable the extra read.
+
 Match the workflow name in the trigger to your CI workflow. Follow-up runs on
 completed PR CI, submitted or dismissed reviews and manual dispatch. With
 external review mode, a collaborator's PR `@hexybot handle` requests this
