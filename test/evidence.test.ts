@@ -235,6 +235,29 @@ test("missing source context is visible even when the primary model reports no f
   });
 });
 
+test("a model cannot mark a validated patch as truncated", async () => {
+  const settings = { ...job, verify: false };
+  const packet = await phase({ ...settings, step: "prepare", api });
+  const report = await phase({
+    ...settings,
+    step: "reason",
+    packet,
+    engine: async () => '{"findings":[],"contextGaps":["truncated-diff"]}',
+  });
+  await phase({
+    ...settings,
+    step: "publish",
+    report,
+    api: {
+      ...api,
+      publish: async (_ctx, _auth, body, _inline, complete) => {
+        assert.doesNotMatch(body, /supplied diff appeared incomplete/i);
+        assert.equal(complete, true);
+      },
+    },
+  });
+});
+
 test("the publisher rechecks the full source quote before rendering a replacement", async () => {
   const settings = { ...job, verify: false, ctx: { ...job.ctx, inlineBotId: 123 } };
   const packet = await phase({ ...settings, step: "prepare", api });

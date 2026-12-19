@@ -53,7 +53,7 @@ const help = `HexyBot · advisory review
   hexybot orchestration SETTINGS.json [--github]
   hexybot models pi/PROVIDER
   hexybot preflight
-  hexybot doctor
+  hexybot doctor [--json]
   hexybot init --github [--dry-run]
   hexybot init --pipelines [PLAN.json [--write]]
 Choose friendly (default), concise, professional or mentor with HEXYBOT_PERSONALITY.\nDry runs stay offline. Live reviews send selected patches to the named provider.`;
@@ -395,9 +395,24 @@ async function main() {
     console.log(JSON.stringify(report, null, 2));
     return report.eligible ? 0 : 1;
   }
-  if (command === "doctor" && only()) {
+  if (command === "doctor" && only("json") && args.length === 1) {
+    const codexLoginFile = (await import("./codex.ts")).loggedIn() ? "present" : "absent";
+    const state = (value: string | undefined) => (value?.trim() ? "configured" : "unconfigured");
+    const commandCode = state(process.env.CMD_API_KEY);
+    const openAI = state(process.env.OPENAI_API_KEY);
+    const pi = state(process.env.HEXYBOT_PI_API_KEY);
+    const keyStatus = (value: ReturnType<typeof state>) =>
+      value === "configured" ? "set" : "unset";
     console.log(
-      `Node ${process.versions.node}\nCodex login file ${(await import("./codex.ts")).loggedIn() ? "present" : "absent"}\nCommand Code key ${process.env.CMD_API_KEY ? "set" : "unset"}\nOpenAI key ${process.env.OPENAI_API_KEY ? "set" : "unset"}`,
+      v.json
+        ? JSON.stringify({ node: process.versions.node, codexLoginFile, commandCode, openAI, pi })
+        : [
+            `Node ${process.versions.node}`,
+            `Codex login file ${codexLoginFile}`,
+            `Command Code key ${keyStatus(commandCode)}`,
+            `OpenAI key ${keyStatus(openAI)}`,
+            `Pi API key ${keyStatus(pi)}`,
+          ].join("\n"),
     );
     return 0;
   }

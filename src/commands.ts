@@ -91,7 +91,7 @@ export async function command(args: string[], staged: boolean) {
   const [name, a, b, c, d] = args;
   if (name === "analyze") {
     ok(staged && args.length <= 2);
-    return analyze(stagedFiles(process.cwd()), a ? load(a) : undefined);
+    return analyze(stagedFiles(process.cwd()), a ? load(a) : undefined, process.cwd());
   }
   ok(!staged);
   if (name === "evaluate-learning") {
