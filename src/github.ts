@@ -1,4 +1,10 @@
-import { type RawFile, type ReviewFeedback, riskyText, type Snapshot } from "./core.ts";
+import {
+  instructionOverride,
+  type RawFile,
+  type ReviewFeedback,
+  riskyText,
+  type Snapshot,
+} from "./core.ts";
 import type { InlineComment } from "./findings.ts";
 import { type PeerGrant, permittedPeer } from "./github/peers.ts";
 import {
@@ -288,7 +294,7 @@ export class GitHub {
         comments(last:12){nodes{body isMinimized}}
         reviews(last:12){nodes{body state commit{oid}}}
         reviewThreads(last:12){nodes{path line diffSide isResolved isOutdated
-          comments(first:3){nodes{body isMinimized state}}
+          comments(last:3){nodes{body isMinimized state}}
         }}
       }}
     }`;
@@ -318,8 +324,7 @@ export class GitHub {
       if (
         typeof value !== "string" ||
         /<!-- hexybot-(?:review|finding|topic):/i.test(value) ||
-        riskyText.test(value) ||
-        /^\s*[/@]hexybot review(?:\s|$)/i.test(value)
+        riskyText.test(value)
       )
         return false;
       const [visible, ...segments] = value.split("<!--");
@@ -328,9 +333,12 @@ export class GitHub {
         const end = segment.indexOf("-->");
         if (end >= 0) text.push(segment.slice(end + 3));
       }
-      const body = text.join(" ").replace(/\s+/g, " ").trim().slice(0, 450);
-      if (!body || seen.has(body)) return false;
-      seen.add(body);
+      const visibleText = text.join(" ");
+      if (instructionOverride(visibleText)) return false;
+      const body = visibleText.replace(/\s+/g, " ").trim().slice(0, 450);
+      const key = JSON.stringify([body, anchor?.path, anchor?.line]);
+      if (!body || seen.has(key)) return false;
+      seen.add(key);
       feedback.push({ body, ...anchor });
       return true;
     }

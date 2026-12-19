@@ -107,6 +107,8 @@ The model checks feedback against the patch and avoids repeating confirmed
 findings already raised on the PR. Comments cannot expand review coverage or
 grant permissions. HexyBot continues if feedback is absent or unavailable.
 Feedback posted after preparation can be considered on the next normal review.
+Runtime compatibility findings come from the deterministic compatibility check
+and are reported independently of PR discussion.
 
 ## Install in a GitHub repository
 

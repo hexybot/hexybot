@@ -549,3 +549,26 @@ test("hosted review considers existing PR feedback without publishing it or requ
     await phase({ ...run, step: "prepare", api }),
   );
 });
+
+test("malformed optional caller context does not discard bounded multilingual feedback", async () => {
+  const feedback = Array.from({ length: 8 }, (_, index) => ({
+    body: String(index) + "確認".repeat(224),
+  }));
+  const packet = await phase({
+    ...run,
+    step: "prepare",
+    api: { ...api, reviewFeedback: async () => feedback },
+    context: () => JSON.parse("{"),
+  });
+  await phase({
+    ...run,
+    step: "reason",
+    packet,
+    engine: async (_system, data) => {
+      const context = JSON.parse(data);
+      assert.deepEqual(context.feedback, feedback.slice(0, 6));
+      assert.equal(context.callers, undefined);
+      return '{"findings":[]}';
+    },
+  });
+});

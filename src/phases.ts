@@ -1,11 +1,4 @@
-import {
-  type CallerHint,
-  digest,
-  type RawFile,
-  type ReviewFeedback,
-  type Snapshot,
-  snapshot,
-} from "./core.ts";
+import { type CallerHint, digest, type RawFile, type Snapshot, snapshot } from "./core.ts";
 import { collect, summarize } from "./council.ts";
 import { allowed, specialize } from "./decision.ts";
 import { type Finding, type InlineComment, renderComment, validateFindings } from "./findings.ts";
@@ -248,8 +241,8 @@ export async function phase(task: Action): Promise<string> {
     } = { job: run, auth, files: input.files, hash, node };
     if (!input.files.length || runtimeOnly) return encode(packet);
     const [hints, prior] = await Promise.allSettled([
-      task.context?.(auth, raw, input),
-      task.api.reviewFeedback?.(ctx, auth, input),
+      Promise.resolve().then(() => task.context?.(auth, raw, input)),
+      Promise.resolve().then(() => task.api.reviewFeedback?.(ctx, auth, input)),
     ]);
     let encoded = encode(packet);
     if (hints.status === "fulfilled" && hints.value?.length) {
@@ -262,14 +255,16 @@ export async function phase(task: Action): Promise<string> {
         /* Omit optional context if it exceeds the packet limit. */
       }
     }
-    const feedback: ReviewFeedback[] | undefined =
-      prior.status === "fulfilled" ? prior.value : undefined;
-    if (feedback?.length && Buffer.byteLength(JSON.stringify(feedback)) <= maxFeedbackBytes) {
-      try {
-        return encode({ ...packet, feedback, feedbackHash: digest({ hash, feedback }) });
-      } catch {
-        /* Omit optional context if it exceeds the packet limit. */
+    const feedback = prior.status === "fulfilled" ? (prior.value?.slice(0, 8) ?? []) : [];
+    while (feedback.length) {
+      if (Buffer.byteLength(JSON.stringify(feedback)) <= maxFeedbackBytes) {
+        try {
+          return encode({ ...packet, feedback, feedbackHash: digest({ hash, feedback }) });
+        } catch {
+          /* Try fewer excerpts if the complete packet exceeds its limit. */
+        }
       }
+      feedback.pop();
     }
     return encoded;
   }
