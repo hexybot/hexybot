@@ -529,12 +529,21 @@ test("hosted review considers existing PR feedback without publishing it or requ
     },
   });
   assert.doesNotMatch(Buffer.from(report, "base64").toString(), /empty-input/);
+  let published = "";
   await phase({
     ...run,
     step: "publish",
     report,
-    api: { ...client, reviewFeedback: async () => assert.fail("unexpected lookup at publish") },
+    api: {
+      ...client,
+      reviewFeedback: async () => assert.fail("unexpected lookup at publish"),
+      publish: async (_ctx, _auth, body) => {
+        published = body;
+      },
+    },
   });
+  assert.match(published, /advisory review/i);
+  assert.doesNotMatch(published, /empty-input/);
   assert.equal(
     await phase({
       ...run,

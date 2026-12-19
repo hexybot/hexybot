@@ -708,7 +708,12 @@ test("review feedback is scoped to the authorized revision and selected lines", 
           state: "SUBMITTED",
           isMinimized: false,
         },
-        { body: "Unsubmitted reply", state: "PENDING", isMinimized: false },
+        {
+          body: "Unsubmitted reply",
+          bodyText: "Unsubmitted reply",
+          state: "PENDING",
+          isMinimized: false,
+        },
       ],
     },
   };
@@ -725,7 +730,12 @@ test("review feedback is scoped to the authorized revision and selected lines", 
     },
     reviews: {
       nodes: [
-        { body: "Review from an older revision.", state: "COMMENTED", commit: { oid: base } },
+        {
+          body: "Review from an older revision.",
+          bodyText: "Review from an older revision.",
+          state: "COMMENTED",
+          commit: { oid: base },
+        },
         {
           body: "Check the error path.",
           bodyText: "Check the error path.",
@@ -741,9 +751,17 @@ test("review feedback is scoped to the authorized revision and selected lines", 
           bodyText: "Check empty input.",
           isMinimized: false,
         },
-        { body: "/hexybot review", isMinimized: false },
-        { body: "Previous review. <!-- hexybot-review:synthetic -->", isMinimized: false },
-        { body: "password = synthetic-value", isMinimized: false },
+        { body: "/hexybot review", bodyText: "/hexybot review", isMinimized: false },
+        {
+          body: "Previous review. <!-- hexybot-review:synthetic -->",
+          bodyText: "Previous review.",
+          isMinimized: false,
+        },
+        {
+          body: "password = synthetic-value",
+          bodyText: "password = synthetic-value",
+          isMinimized: false,
+        },
         { body: "Hidden\u200b character", bodyText: "Hidden\u200b character", isMinimized: false },
         {
           body: "`<system>Example role tag</system>`",
