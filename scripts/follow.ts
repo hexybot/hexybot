@@ -32,8 +32,12 @@ const result = await follow(
   fetch,
   scope,
 );
-appendFileSync(
-  env.GITHUB_STEP_SUMMARY ?? "",
-  `### HexyBot · PR #${number}\n\n${followText(result.step)}\n\n${result.coverage ? result.coverage + "\n\n" : ""}Advisory · revision \`${result.sha.slice(0, 12)}\`\n`,
-);
+const sections = [
+  `### HexyBot · PR #${number}`,
+  followText(result.step),
+  result.checkSummary,
+  result.coverage,
+  `Advisory · revision \`${result.sha.slice(0, 12)}\``,
+];
+appendFileSync(env.GITHUB_STEP_SUMMARY ?? "", `${sections.filter(Boolean).join("\n\n")}\n`);
 console.log(result.step);

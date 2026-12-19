@@ -262,3 +262,87 @@ test("both follow-up workflows use the published revision with resolved thread a
     assert.equal(step?.with?.ref, "48e3b6ab73eb33ad16ef5e757f655f4597df64f4", file);
   }
 });
+
+test("follow-up names blocking checks and links only uniquely matched runs", async () => {
+  const { follow } = await import("../src/follow.ts");
+  const rules = {
+    ...external,
+    checks: [...external.checks, { name: "API", app: 42 }],
+  };
+  const ci = { ...check, id: 12, details_url: "https://example.org/untrusted" };
+  const api = { ...check, id: 13, name: "API" };
+  const pull = {
+    number: 5,
+    user: { id: 1 },
+    draft: true,
+    state: "open",
+    mergeable: true,
+    head: { sha },
+    base: { sha: "c".repeat(40) },
+  };
+  let mergeable = true;
+  let moved = false;
+  let partial = false;
+  type CheckRun = Omit<typeof check, "app"> & { app: { id: number } | null; id?: number };
+  const run = (checks: CheckRun[]) => {
+    let pullReads = 0;
+    const request: typeof fetch = async (url, init) => {
+      assert.equal(init?.method, "GET");
+      const path = new URL(String(url)).pathname;
+      if (path.endsWith("/reviews")) return Response.json(approved.reviews);
+      if (path.endsWith("/comments")) return Response.json([]);
+      if (path.endsWith("/check-runs"))
+        return Response.json({ total_count: checks.length + Number(partial), check_runs: checks });
+      assert.ok(path.endsWith("/pulls/5"));
+      return Response.json({
+        ...pull,
+        mergeable,
+        head: { sha: ++pullReads > 1 && moved ? "b".repeat(40) : sha },
+      });
+    };
+    return follow("org/example", 5, "fake", rules, request);
+  };
+  const fallback = "https://github.com/org/example/pull/5/checks";
+  const cases = [
+    [[{ ...ci, conclusion: "failure" }, api], "fix-ci", "CI", /failed/i, 12],
+    [[ci, { ...api, conclusion: "failure" }], "fix-ci", "API", /failed/i, 13],
+    [[{ ...ci, status: "in_progress" }, api], "wait-ci", "CI", /in progress/i, 12],
+    [[api], "wait-ci", "CI", /no result/i, undefined],
+    [[{ ...ci, app: { id: 21 } }, api], "wait-ci", "CI", /different app/i, undefined],
+    [[{ ...ci, head_sha: "b".repeat(40) }, api], "wait-ci", "CI", /different revision/i, undefined],
+    [[ci, { ...ci, id: 99 }, api], "wait-ci", "CI", /multiple/i, undefined],
+    [[{ ...ci, conclusion: "skipped" }, api], "wait-ci", "CI", /skipped/i, 12],
+    [[{ ...ci, id: -1, conclusion: "failure" }, api], "fix-ci", "CI", /failed/i, undefined],
+  ] as const;
+  for (const [checks, step, name, reason, id] of cases) {
+    const result = await run([...checks]);
+    assert.equal(result.step, step);
+    const summary = result.checkSummary ?? "";
+    const names = [...summary.matchAll(/^- \*\*(.+?)\*\* ·/gm)].map((line) => line[1]);
+    assert.deepEqual(names, [name]);
+    assert.match(summary, reason);
+    const destinations = [...summary.matchAll(/\]\(([^)]+)\)/g)].map((link) => link[1]);
+    assert.deepEqual(destinations, [id ? `${fallback}?check_run_id=${id}` : fallback]);
+  }
+  const ready = await run([ci, api]);
+  assert.equal(ready.step, "draft-ready");
+  assert.equal(ready.checkSummary, undefined);
+  mergeable = false;
+  const conflicted = await run([
+    { ...ci, conclusion: "failure" },
+    { ...api, status: "queued" },
+  ]);
+  assert.equal(conflicted.step, "resolve-conflict");
+  assert.match(conflicted.checkSummary ?? "", /CI.*Failed.*\n- \*\*API\*\*.*Pending/);
+  assert.equal((await run([ci, api])).checkSummary, undefined);
+  const badApp = await run([{ ...ci, app: null }, api]);
+  assert.equal(badApp.step, "resolve-conflict");
+  assert.equal(badApp.checkSummary, undefined);
+  mergeable = true;
+
+  partial = true;
+  await assert.rejects(() => run([ci, api]));
+  partial = false;
+  moved = true;
+  await assert.rejects(() => run([ci, api]));
+});
