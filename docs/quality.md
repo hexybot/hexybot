@@ -76,10 +76,10 @@ It does not measure symbol graph recall or model token use.
 
 ### Compare review prompts
 
-Run `node scripts/eval-review.ts` with Node 24. The offline control sends 42
+Run `node scripts/eval-review.ts` with Node 24. The offline control sends 48
 synthetic snapshots through the review code with an empty fake reviewer.
-Expect 22 missed defects, zero hits and zero provider calls. The cases include
-20 clean changes, one missing adapter implementation and 21 buggy changes,
+Expect 25 missed defects, zero hits and zero provider calls. The cases include
+23 clean changes, one missing adapter implementation and 24 buggy changes,
 including two distinct failures on one line. The scorer tests diagnosis,
 independently of the deterministic scanner above.
 
@@ -93,8 +93,11 @@ node scripts/eval-review.ts live verified openai gpt-5-mini > /private/verified.
 node scripts/eval-review.ts score /private/after.json
 ```
 
-Run the score command only after grading. Baseline removes the new evidence
-rubric. Candidate uses it. Both cost 42 calls each. Verified adds up to 42
+Run the score command only after grading. Use `baseline` for the original instructions,
+`evidence` for the evidence rubric alone and `candidate` for the combined
+review. Substitute `behavior`, `compatibility`, `runtime`, `access`, `efficiency`
+or `correctness` to isolate a specialty with the rubric and final sweep.
+Each variant uses 48 calls. Verified adds up to 48
 more calls to the candidate run and retains original candidates for auditing.
 A failed request stops the trial. No labels go to the provider.
 
@@ -283,3 +286,13 @@ Hosted review models receive only predefined guidance. Dismissals prompt
 extra verification. No finding is automatically hidden. Owner or repository
 mismatches stop inference. No comments are harvested and no shared memory
 service is required.
+
+### Compare graded prompt variants
+
+Run `node scripts/eval-review.ts compare /private/before.json /private/after.json`
+on two fully graded trials from the same model and fixture revision. A
+recommendation requires retaining every previously detected cause without
+increasing duplicates, false positives, clean-case noise, unsupported claims,
+total latency or cost. At least one measure besides latency must improve.
+Repeat trials to account for timing variation. The comparison is advisory
+and cannot change prompts, routing or publication settings.
