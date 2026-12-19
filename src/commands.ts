@@ -94,6 +94,18 @@ export async function command(args: string[], staged: boolean) {
     return analyze(stagedFiles(process.cwd()), a ? load(a) : undefined, process.cwd());
   }
   ok(!staged);
+  if (name === "propose-skills") {
+    ok(args.length === 4);
+    return (await import("./strategies.ts")).proposeSkills(load(c), Number(a), Number(b));
+  }
+  if (name === "compare-strategies") {
+    ok(args.length === 4);
+    return (await import("./strategies.ts")).compareStrategies(load(c), Number(a), Number(b));
+  }
+  if (name === "intelligence") {
+    ok(args.length === 2);
+    return (await import("./intelligence.ts")).intelligence(process.cwd(), load(a));
+  }
   if (name === "evaluate-learning") {
     ok(args.length === 4);
     return (await import("./learning.ts")).evaluateLearning(load(c), Number(a), Number(b));

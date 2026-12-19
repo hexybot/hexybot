@@ -11,7 +11,7 @@ import {
 } from "../knowledge/index.ts";
 import { labels } from "../knowledge/policy.ts";
 import { engines, LookupLimit, type Provider, SearchCache } from "../knowledge/search.ts";
-import { learn } from "../learning.ts";
+import { learn, topics } from "../learning.ts";
 import type { Queue } from "./queue.ts";
 
 type Row = Record<string, unknown>;
@@ -112,24 +112,27 @@ export class ExtensionPanel {
   private set(k: string, value: string) {
     this.q.db.prepare("INSERT OR REPLACE INTO extensions VALUES(?,?,?)").run(this.tenant, k, value);
   }
-  private proposed() {
-    const rows = this.q.db
+  private observations() {
+    return this.q.db
       .prepare(
         "SELECT pr,topic,outcome,at FROM observations WHERE tenant=? AND at>? ORDER BY topic,pr LIMIT 5001",
       )
       .all(this.tenant, Date.now() - 90 * 86400000);
-    return learn(
-      rows.map((row) => ({ ...row, ownerId: this.owner, repoId: this.q.p.repoId })),
+  }
+  private proposed(observations = this.observations()) {
+    const profile = learn(
+      observations.map((row) => ({ ...row, ownerId: this.owner, repoId: this.q.p.repoId })),
       this.owner,
       this.q.p.repoId,
     );
+    return { profile, revision: digest([this.tenant, this.q.p.revision, observations, profile]) };
   }
   revision() {
-    return digest(this.proposed());
+    return this.proposed().revision;
   }
   profile() {
-    const next = this.proposed();
-    if (this.get("approved") !== digest(next)) next.rules = [];
+    const { profile: next, revision } = this.proposed();
+    if (this.get("approved") !== revision) next.rules = [];
     return next;
   }
   private plans() {
@@ -159,7 +162,15 @@ export class ExtensionPanel {
   }
   change(form: URLSearchParams) {
     const action = form.get("action");
-    if (action === "feedback") {
+    if (action === "forget") {
+      const pr = Number(form.get("pr")),
+        topic = form.get("topic");
+      ok(positiveId(pr) && topic && Object.hasOwn(topics, topic));
+      this.set("approved", "");
+      this.q.db
+        .prepare("DELETE FROM observations WHERE tenant=? AND pr=? AND topic=?")
+        .run(this.tenant, pr, topic);
+    } else if (action === "feedback") {
       const pr = Number(form.get("pr")),
         topic = form.get("topic"),
         outcome = form.get("outcome"),
@@ -183,12 +194,14 @@ export class ExtensionPanel {
             .get(this.tenant, pr, topic)?.n,
         ) < 5000,
       );
+      this.set("approved", "");
       this.q.db
         .prepare("INSERT OR REPLACE INTO observations VALUES(?,?,?,?,?)")
         .run(this.tenant, pr, topic, outcome, at);
     } else if (action === "promote" || action === "revoke") {
-      ok(action === "revoke" || form.get("revision") === this.revision());
-      this.set("approved", action === "promote" ? this.revision() : "");
+      const revision = action === "promote" ? this.revision() : "";
+      ok(action === "revoke" || form.get("revision") === revision);
+      this.set("approved", revision);
     } else {
       const source = form.get("source");
       ok(
@@ -258,10 +271,65 @@ export class ExtensionPanel {
         return `<article class="box"><small>${source}</small><h3>${labels[s.kind]} · ${s.id}</h3><p>${encodeText(access)}</p><p>${encodeText(s.tasks.join(", "))} · ${encodeText(s.paths.join(", ") || "All approved paths")}</p><p>${disabled ? "Disabled" : encodeText(last?.result ?? "No reads yet")}</p>${form(`<input type="hidden" name="source" value="${s.id}"><button name="action" value="${disabled ? "enable" : "disable"}">${disabled ? "Enable" : "Disable"}</button> ${disabled || s.kind === "skill" ? "" : '<button name="action" value="probe">Test read</button>'}`)}</article>`;
       })
       .join("");
-    const active = this.profile().rules.length;
-    const rules = this.proposed().rules.map(
+    const observations = this.observations();
+    const missed = observations.filter((row) => row.outcome === "missed");
+    const history = observations
+      .toSorted((a, b) => Number(b.at) - Number(a.at))
+      .slice(0, 50)
+      .map(
+        (row) =>
+          "#" +
+          Number(row.pr) +
+          " · " +
+          encodeText(row.topic) +
+          " · " +
+          encodeText(row.outcome) +
+          " · " +
+          new Date(Number(row.at)).toISOString().slice(0, 10),
+      )
+      .join("<br>");
+    const proposals = Object.entries(topics).flatMap(([key, hint]) => {
+      const evidence = missed.filter((row) => row.topic === key);
+      if (!evidence.length) return [];
+      return [
+        "<li>" +
+          key +
+          " · " +
+          evidence.length +
+          " missed. " +
+          encodeText(hint) +
+          " Reproduce #" +
+          Number(evidence.at(-1)?.pr) +
+          " with a failing fixture and a passing control.</li>",
+      ];
+    });
+    const reports = this.q.db
+      .prepare(`SELECT json_extract(payload,'$.draftOutcome.result') result,
+    json_extract(payload,'$.draftOutcome.candidatesChecked') candidates
+    FROM work WHERE tenant=? AND revision=? AND kind='draft' AND created>? AND json_extract(payload,'$.draftOutcome.result') IS NOT NULL ORDER BY created DESC LIMIT 100`)
+      .all(this.q.p.tenant, this.q.p.revision, Date.now() - 90 * 86400000);
+    const published = reports.filter((r) => r.result === "published");
+    const failureHints = {
+      "repeated-candidate": "Review the repair route and retrieve missing context before retrying.",
+      regression: "Add a targeted acceptance check and a known good control.",
+      "build-failed": "Review build diagnostics and toolchain compatibility.",
+      "model-timeout": "Compare model latency and input size on similar tasks.",
+      "verifier-failure": "Inspect the verifier environment separately from model quality.",
+    };
+    const actions = Object.entries(failureHints).flatMap(([key, hint]) => {
+      const n = reports.filter((row) => row.result === key).length;
+      return n >= 2 ? ["<li>" + n + " × " + key + " · " + hint + "</li>"] : [];
+    });
+    const intelligence = `<h3>Repository intelligence</h3><p>Last 90 days · current policy · latest outcome per draft, up to 100</p>
+    <p>${reports.length} reported · ${published.filter((row) => row.candidates === 1).length} published with one candidate checked · ${published.filter((row) => Number(row.candidates) > 1).length} published after multiple checks</p>
+    <p>${observations.length} votes · ${missed.length} missed · ${observations.filter((r) => r.outcome === "dismissed").length} dismissed</p>
+    ${actions.length || proposals.length ? "<h4>Suggested follow-ups</h4><ul>" + [...actions, ...proposals].join("") + "</ul>" : ""}
+    <details><summary>Latest 50 observations</summary>${history || "No recent feedback"}</details>`;
+    const { profile, revision } = this.proposed(observations);
+    const active = this.get("approved") === revision ? profile.rules.length : 0;
+    const rules = profile.rules.map(
       (r) =>
-        `${r.topic} · ${r.confirmed ? "check closely" : "verify existing guards"} · expires ${new Date(r.expires).toISOString().slice(0, 10)}`,
+        `${r.topic} · ${r.confirmed ? "check closely" : "verify existing guards"} · ${observations.filter((o) => o.topic === r.topic).length} votes · expires ${new Date(r.expires).toISOString().slice(0, 10)}`,
     );
     const stats = Object.entries(engines)
       .map(([id, e]) => {
@@ -269,6 +337,14 @@ export class ExtensionPanel {
         return `<tr><td>${e.name}</td><td>${encodeText(rows[0]?.result ?? "—")}</td><td>${rows.filter((r) => r.result === "hit").length} cache hits</td><td>${this.env.HEXYBOT_SEARCH_BUDGET ? rows.reduce((n, r) => n + Number(r.micros), 0) : "Unpriced"}</td></tr>`;
       })
       .join("");
-    return `<section id="extensions" class="view" tabindex="-1"><h2>Knowledge &amp; Extensions</h2><p>Private gateway permissions · ${this.plans()[0]?.maxLookups} lookups per task. Test reads use the approved query and may incur charges.</p><div class="cards">${cards || "No selected gateway sources."}</div><h3>Search health</h3><p>Last 500 events · estimated costs in USD millionths</p><div class="scroll"><table><tr><th>Provider</th><th>Latest</th><th>Cache</th><th>Cost</th></tr>${stats}</table></div><a href="${root}/traces">Download OTLP JSON</a><h3>Review feedback · ${active} active rules</h3>${form(`<label>PR <input required type="number" min="1" name="pr"></label> <select aria-label="Topic" name="topic">${["retries", "isolation", "compatibility", "concurrency", "tests"].map((k) => "<option>" + k + "</option>").join("")}</select> <select aria-label="Outcome" name="outcome"><option>confirmed</option><option>dismissed</option></select> <button name="action" value="feedback">Record outcome</button>`)}<p>${rules.join("<br>") || "Three matching outcomes on distinct PRs are needed."}</p>${form(`<input type="hidden" name="revision" value="${this.revision()}"><button name="action" value="promote">Approve reminders</button> <button name="action" value="revoke">Revoke</button>`)}</section>`;
+    return `<section id="extensions" class="view" tabindex="-1"><h2>Knowledge &amp; Extensions</h2><p>Private gateway permissions · ${this.plans()[0]?.maxLookups} lookups per task. Test reads use the approved query and may incur charges.</p><div class="cards">${cards || "No selected gateway sources."}</div><h3>Search health</h3><p>Last 500 events · estimated costs in USD millionths</p><div class="scroll"><table><tr><th>Provider</th><th>Latest</th><th>Cache</th><th>Cost</th></tr>${stats}</table></div><a href="${root}/traces">Download OTLP JSON</a>${intelligence}<h3>Review feedback · ${active} active rules</h3>${form(
+      `<label>PR <input required type="number" min="1" name="pr"></label> <select aria-label="Topic" name="topic">${Object.keys(
+        topics,
+      )
+        .map((k) => "<option>" + k + "</option>")
+        .join(
+          "",
+        )}</select> <select aria-label="Outcome" name="outcome"><option>confirmed</option><option>dismissed</option><option>missed</option></select> <button name="action" value="feedback">Record outcome</button> <button name="action" value="forget">Forget PR and topic</button>`,
+    )}<p>${rules.join("<br>") || "Three matching outcomes on distinct PRs are needed."}</p>${form(`<input type="hidden" name="revision" value="${revision}"><button name="action" value="promote">Approve reminders</button> <button name="action" value="revoke">Revoke</button>`)}</section>`;
   }
 }

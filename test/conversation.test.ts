@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
+import { ExtensionPanel } from "../src/automation/extensions.ts";
 import { policy } from "../src/automation/policy.ts";
 import { Queue } from "../src/automation/queue.ts";
 import { receive, work } from "../src/automation/service.ts";
@@ -142,8 +143,10 @@ function fixture(
     assert.ok(Object.hasOwn(routes, path), path);
     return Response.json(routes[path]);
   };
-  const run = () =>
+  const run = (extensions?: ExtensionPanel) =>
     work(q, {
+      extensions,
+      env: extensions ? { HEXYBOT_LEARNING_COMMANDS: "true" } : {},
       request,
       appId: 11,
       token: async (scope) => {
@@ -526,4 +529,26 @@ test("the conversation Action checks the actor, answers a quote and revokes its 
   await import(entry.href + "?replay");
   assert.equal(calls, 1);
   assert.equal(f.writes.length, 1);
+});
+
+test("learning requests use live private PR admin identity before staging fixed evidence", async (t) => {
+  for (const permission of ["admin", "write"]) {
+    const f = fixture(t, "@hexybot missed retries", "pr");
+    f.state.permission = permission;
+    const panel = new ExtensionPanel(f.q, { HEXYBOT_KNOWLEDGE: '{"ownerId":4}' });
+    const id = f.send();
+    assert.ok(id);
+    await f.run(panel);
+    assert.equal(f.prompts.length, 0);
+    assert.equal(f.writes.length, 0);
+    assert.equal(
+      f.q.db
+        .prepare(
+          "SELECT count(*) n FROM observations WHERE tenant='4/3/7' AND pr=5 AND topic='retries' AND outcome='missed'",
+        )
+        .get()?.n,
+      permission === "admin" ? 1 : 0,
+    );
+    assert.equal(panel.profile().rules.length, 0);
+  }
 });

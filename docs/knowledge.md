@@ -150,7 +150,42 @@ For a shared daily search ceiling set `HEXYBOT_INSTALLATION_123__HEXYBOT_SEARCH_
 
 The administrator can download the last 500 events as [OTLP JSON](https://opentelemetry.io/docs/specs/otlp/). Each export generates new span identifiers. Events contain source or provider identifiers, result, timing and available cost estimates. Keep identifiers non-sensitive. Export is manual and repeated downloads overlap.
 
-Record confirmed or dismissed outcomes by PR and topic. Each PR has one vote per topic. A majority of at least three proposes a fixed reminder. Approve the displayed revision to apply it to private gateway tasks using context. A changed rule set requires fresh approval. Votes expire after 90 days. Revoke stops using the reminders. Bot comments, merges and silence never count as feedback.
+Repository intelligence summarizes the latest recorded outcomes for up to
+100 draft jobs created in the last 90 days under the current policy. A count
+of checked candidates excludes proposals rejected before verification.
+Repeated failures suggest diagnostic steps. Redaction can remove outcomes.
+
+Record confirmed, missed or dismissed outcomes by PR and topic. A missed
+defect counts toward the same check as a confirmed finding and suggests a
+regression fixture with a passing control. Inspect recent observations,
+record a correction or forget one PR and topic. Each edit clears approval. Approvals bind the evidence and current policy.
+Approve existing reminders again after upgrading from rules-only approval.
+Use the [local replay and strategy comparisons](quality.md#repository-intelligence)
+to evaluate changes before approval.
+
+Each PR has one vote per topic. A majority of at least three proposes a fixed reminder. Approve the displayed revision to apply it to private gateway tasks using context. A changed rule set requires fresh approval. Votes expire after 90 days. Revoke stops using the reminders. Bot comments, merges and silence never count as feedback.
+
+With gateway conversations and knowledge configured, set
+`HEXYBOT_LEARNING_COMMANDS=true` for a private repository to let a configured
+owner with current GitHub admin permission record feedback. Use a new top-level
+comment on an open same-repository PR. The comment must be the latest one,
+unedited and match exactly. Use one [learning topic](quality.md#repository-learning).
+
+- `@hexybot remember retries` records a confirmed concern.
+- `@hexybot incorrect retries` records a dismissal.
+- `@hexybot missed retries` records a missed defect.
+- `@hexybot forget retries` removes this PR's vote for the topic.
+
+These commands do not invoke a model or post a response. Inspect the admin
+console to verify the result and approve any changes. Remove the setting to
+disable intake. Revoke reminders separately. Use the console for older PRs.
+
+For opt-in reuse, run `node dist/cli.js propose-skills OWNER_ID REPO_ID FEEDBACK.json`
+with the same private input as `learn`. The output contains only fixed skill
+templates for qualifying topics. A topic can itself disclose sensitive context.
+Review before sharing. Enroll the chosen skill in the trusted catalog and
+select its allowed tasks, repositories and paths. Catalog entries persist
+until removed, independently of the source votes. No sharing happens automatically.
 
 When a clarification offers numbered options, reply with `@hexybot answer TOKEN 2`. To annotate a plan use `@hexybot implement-plan TOKEN step 2 Preserve whitespace`. The note goes into a new proposal and grants no publishing rights. With gateway knowledge indexing enabled, directory matches can use deduplicated line ranges from large files. Explicitly selected files stay complete. Questions include a fresh outline of selected symbols, paths and commit so the model can distinguish revisions.
 

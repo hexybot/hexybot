@@ -56,7 +56,7 @@ under independent control.
    and add per-phase estimated cost where providers report usage.
    Extend [gateway routing metrics](docs/router.md) to track first-attempt
    success, successful repairs and cost per verified draft across runtimes.
-2. **Learn from outcomes (proposed).** Turn recurring failures into synthetic
+2. **Learn from outcomes (in progress).** [Local history replay and paired strategy comparisons](docs/quality.md#repository-intelligence) have synthetic coverage. The gateway suggests follow-ups for confirmed misses and recurring failures. Proposed next steps follow. Turn recurring failures into synthetic
    regression cases and short retrospectives. Benchmark prompts, context
    selection and tool sets against held-out tasks. Keep approved repository
    lessons scoped to their installation. Exclude private prompts and raw logs.

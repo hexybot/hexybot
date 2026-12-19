@@ -281,8 +281,9 @@ outside the checkout. Each array element has exactly six fields.
 ]
 ```
 
-Use numeric GitHub IDs and UTC epoch milliseconds. Choose retries, isolation,
-compatibility, concurrency or tests. Record confirmed or dismissed once per
+Use numeric GitHub IDs and UTC epoch milliseconds. Choose retries, isolation, compatibility, concurrency, tests, migration, contracts,
+dependencies, incidents, documentation, lifecycle, performance, validation or release.
+Record confirmed, missed (a confirmed omission) or dismissed once per
 topic per PR. Use explicit human judgments. Omit synthetic work, bot replies,
 silence and ambiguous outcomes. The compiler cannot establish provenance.
 
@@ -298,6 +299,84 @@ Review models in GitHub Actions receive only predefined guidance. Dismissals pro
 extra verification. No finding is automatically hidden. Owner or repository
 mismatches stop inference. No comments are harvested and no shared memory
 service is required.
+
+### Repository intelligence
+
+Run `node dist/cli.js intelligence /private/scope.json` from the root of a
+trusted local checkout. Use the full commit from `git rev-parse HEAD` in
+place of the example. Supply up to 256 unique regular files present at that
+commit, including up to 16 non-test targets.
+
+```json
+{
+  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "paths": ["src/automation/dashboard.ts", "test/automation.test.ts", "docs/handoff.md"],
+  "targets": ["src/automation/dashboard.ts"]
+}
+```
+
+The command examines file names in up to 200 first-parent commits. It reports
+frequently changed files and up to three related tests and companion files.
+Name overlap ranks first. Ties use the strongest pair's shared edit count
+divided by the geometric mean of their edit counts, then edit frequency.
+Test and spec naming is heuristic. Review suggestions before adding approved
+paths or [verification checks](gateway.md#path-specific-instructions-and-checks).
+No file content goes to a model. The report stays local and grants no access.
+
+Replay predicts each commit's tests using earlier changes within this scope.
+A trial requires a changed non-test file and a changed test observed earlier.
+A hit means one of three predictions matched a changed test. Both arms fill
+empty slots by popularity, while the final suggestions omit unsupported paths.
+Shallow history and the current file list limit coverage. A hit cannot show
+that a test detected a defect. Keep required checks enabled.
+
+### Compare strategies
+
+Run `node dist/cli.js compare-strategies OWNER_ID REPO_ID /private/trial.json`.
+Choose a kind from model, specialist, context, prompt, repair, tool,
+escalation, skill or adapter. Grade both variants on the same held-out tasks
+with fixed revisions and independent checks. Use distinct numeric task IDs,
+current epoch milliseconds and complete measured costs in the same currency.
+
+```json
+{
+  "kind": "context",
+  "rows": [
+    {
+      "ownerId": 12,
+      "repoId": 42,
+      "task": 1,
+      "at": 1795996800000,
+      "baseline": {
+        "verified": true,
+        "confirmed": 1,
+        "missed": 0,
+        "falsePositives": 0,
+        "interventions": 1,
+        "costMicros": 50,
+        "elapsedMs": 200
+      },
+      "candidate": {
+        "verified": true,
+        "confirmed": 1,
+        "missed": 0,
+        "falsePositives": 0,
+        "interventions": 0,
+        "costMicros": 50,
+        "elapsedMs": 200
+      }
+    }
+  ]
+}
+```
+
+At least five pairs from the past 90 days are needed for a recommendation.
+No task can lose verification or confirmed findings, or increase misses,
+false positives or interventions. Total cost and elapsed time cannot rise.
+Quality, interventions or cost must improve. This is a screening rule.
+Review individual cases and sample uncertainty before changing settings.
+The command checks supplied counts and scope. It cannot verify their origin,
+change policy, call providers or train a model.
 
 ### Compare graded prompt variants
 
