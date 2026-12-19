@@ -173,6 +173,8 @@ function coverage(snapshot: Snapshot, display: ReviewDisplay) {
   for (const gap of gaps) limits.push(gapMessages[gap]);
   if (gaps.includes("missing-source") || gaps.includes("missing-caller"))
     steps.push("Compare the changed behavior with its definition and callers.");
+  if (gaps.includes("batched-review"))
+    steps.push("Check how changes in different batches interact.");
   if (gaps.includes("missing-batch")) steps.push("Inspect the unreviewed hunks separately.");
   if (gaps.includes("truncated-diff")) steps.push("Inspect the full diff.");
   if (display.failedReviewers) {

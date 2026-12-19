@@ -817,6 +817,53 @@ test("hosted solo review can use the approved backup within its model call budge
   await phase({ ...work, step: "publish", api, report });
 });
 
+test("hosted solo retries a truncated response once on the same approved route within budget", async () => {
+  const plan = adaptive(4, ["default", "deep"]);
+  if (plan.mode !== "adaptive") throw Error("Expected adaptive route");
+  const { chat, ReviewFailure } = await import("../src/review.ts");
+  const truncated = chat({ provider: "command-code", model: "test" }, "fake", async () =>
+    Response.json({
+      choices: [{ finish_reason: "length", message: { content: '{"findings":[]}' } }],
+    }),
+  );
+  for (const maxCalls of [3, 4]) {
+    const router = { ...plan.router, recovery: "default", jev: true, maxCalls };
+    const work = { ...run, router, hostedRecovery: true };
+    const packet = await phase({ ...work, step: "prepare", api });
+    const inputs: string[] = [];
+    const reason = (failure?: Error) =>
+      phase({
+        ...work,
+        step: "reason",
+        packet,
+        engine: async () => assert.fail(),
+        worker: (member) => async (system, data, signal) => {
+          assert.equal(member.profile, "default");
+          if (system.includes("Select exactly one listed scenario"))
+            return '{"scenario":"default"}';
+          inputs.push(data);
+          if (failure?.name === "TimeoutError") throw failure;
+          if (inputs.length === 1) {
+            if (failure) throw failure;
+            return truncated(system, data, signal);
+          }
+          assert.match(system, /at most 2 entries/);
+          assert.equal(data, inputs[0]);
+          return '{"findings":[]}';
+        },
+      });
+    if (maxCalls === 3) await assert.rejects(reason(), /output token limit/);
+    else await phase({ ...work, step: "publish", api, report: await reason() });
+    assert.equal(inputs.length, maxCalls === 3 ? 1 : 2);
+    inputs.length = 0;
+    await assert.rejects(reason(new DOMException("Timed out", "TimeoutError")), /Timed out/);
+    assert.equal(inputs.length, maxCalls === 3 ? 1 : 2);
+    inputs.length = 0;
+    await assert.rejects(reason(new ReviewFailure("Model provider returned HTTP 403.")), /403/);
+    assert.equal(inputs.length, 1);
+  }
+});
+
 test("large hosted reviews batch exact hunks on the approved solo route and preserve partial results", async () => {
   const plan = adaptive(4, ["default", "deep"]);
   if (plan.mode !== "adaptive") throw Error("Expected adaptive route");

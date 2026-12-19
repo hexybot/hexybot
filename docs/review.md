@@ -293,10 +293,17 @@ caller hints. It omits prior PR discussion to keep the input focused.
 
 Batching respects the router's call budget. A batch that cannot fit or finish
 leaves a coverage gap, and completed batches can still produce findings.
-Batched reviews report limited cross-file context and do not qualify for
+Batched reviews ask you to check interactions across batches because each
+reviewer sees limited cross-file context. These reviews do not qualify for
 incremental review based on full coverage. Small diffs, fixed routes, and
 reviews with scoped knowledge or applicable compliance policy keep their
 existing review path.
+
+If a hosted adaptive solo review hits its output limit or times out, the
+Action can retry once on the approved solo recovery route, even if it is
+the same route. The retry keeps the review input and asks for at most two
+concise findings. It requires enough calls after reserving planner and Jev
+calls. Truncated output is discarded.
 
 If one hosted council reviewer fails, a valid response from another reviewer
 can still produce an incomplete advisory review. If the reason job fails
