@@ -115,21 +115,24 @@ async function scanAccessibility(page, axePath) {
   }
 }
 
-export async function inspect({
-  root,
-  entry = "index.html",
-  steps = [],
-  width = 1280,
-  height = 800,
-  explore = 8,
-  golden,
-  visualDiff = false,
-  axePath,
-  strictAssets = false,
-  countConsoleErrors = false,
-  ocr,
-  maxPixels = 0,
-}) {
+export async function inspect(
+  {
+    root,
+    entry = "index.html",
+    steps = [],
+    width = 1280,
+    height = 800,
+    explore = 8,
+    golden,
+    visualDiff = false,
+    axePath,
+    strictAssets = false,
+    countConsoleErrors = false,
+    ocr,
+    maxPixels = 0,
+  },
+  media,
+) {
   const dir = await realpath(root);
   assert([width, height].every((n) => Number.isInteger(n) && n >= 240 && n <= 2560));
   assert(
@@ -151,12 +154,14 @@ export async function inspect({
     overflow = false,
     unavailableAssets = 0,
     changedControls = 0;
-  const launch = async () => {
+  const launch = async (captureMedia) => {
     const context = await browser.newContext({
       viewport: { width, height },
       serviceWorkers: "block",
       reducedMotion: "reduce",
+      ...(captureMedia?.recording && { recordVideo: { dir: captureMedia.recording.dir } }),
     });
+    if (captureMedia?.trace) await context.tracing.start({ snapshots: true, screenshots: true });
     context.setDefaultTimeout(3500);
     await context.routeWebSocket("**/*", (socket) => socket.close());
     await context.route("**/*", async (route) => {
@@ -195,7 +200,7 @@ export async function inspect({
     return page.screenshot({ animations: "disabled", caret: "hide", type: "png" });
   };
   try {
-    const page = await launch();
+    const page = await launch(media);
     const controls =
       "button:visible,a[href]:visible,[role=button]:visible,input[type=checkbox]:visible,summary:visible";
     const queue = [],
@@ -286,6 +291,12 @@ export async function inspect({
     const diff = golden
       ? await compare(browser, png, golden, visualDiff)
       : { changedPixels: 0, bounds: null };
+    if (media?.trace) await page.context().tracing.stop({ path: media.trace });
+    if (media?.recording) {
+      const video = page.video();
+      await page.context().close();
+      await video.saveAs(media.recording.file);
+    }
     return {
       png,
       ...(accessibility && { accessibility }),

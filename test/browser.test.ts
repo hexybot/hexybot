@@ -73,7 +73,7 @@ test("design capture saves before, after and diff for a mobile regression", {
   skip: !process.env.HEXYBOT_DESIGN_TEST,
 }, async (t) => {
   const modulePath = "../runner/design/capture.mjs";
-  const { capture } = await import(modulePath);
+  const { capture, selectScenario } = await import(modulePath);
   const dir = await mkdtemp(join(tmpdir(), "hexy-design-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const base = join(dir, "base"),
@@ -83,9 +83,23 @@ test("design capture saves before, after and diff for a mobile regression", {
   await mkdir(head);
   const html = (broken: boolean) =>
     `<!DOCTYPE html><html lang="en"><head><title>Preferences</title><script>Object.defineProperty(window, "axe", { value: {} }); ${broken ? 'console.error("Fixture error")' : ""}</script></head><body><main><button style="width:${broken ? 600 : 200}px">${broken ? "" : "Save preferences"}</button></main></body></html>`;
-  await writeFile(join(base, "index.html"), html(false));
-  await writeFile(join(head, "index.html"), html(true));
-  const config = { root: ".", entry: "index.html", width: 375, height: 800, steps: [] };
+  await writeFile(join(base, "iframe.html"), html(false));
+  await writeFile(join(head, "iframe.html"), html(true));
+  const config = selectScenario(
+    {
+      scenarios: {
+        button: {
+          root: ".",
+          story: "controls-button--primary",
+          media: { recording: true, trace: true, chart: true },
+          width: 375,
+          height: 800,
+          steps: [{ visible: "main" }],
+        },
+      },
+    },
+    "button",
+  );
   const report = await capture(config, base, head, output);
   assert.equal(report.before.overflow, false);
   assert.equal(report.after.overflow, true);
@@ -95,13 +109,45 @@ test("design capture saves before, after and diff for a mobile regression", {
   assert.ok(report.after.accessibility.includes("button-name"));
   assert.deepEqual((await readdir(output)).sort(), [
     "after.png",
+    "after.webm",
     "before.png",
+    "comparison.svg",
     "diff.png",
     "report.json",
+    "trace.zip",
   ]);
-  await writeFile(join(head, "index.html"), '<img src="missing.gif" alt="Fixture">');
+  await writeFile(join(head, "iframe.html"), '<main><img src="missing.gif" alt="Fixture"></main>');
   await assert.rejects(
     capture(config, base, head, join(dir, "missing")),
     /Fixture assets could not be loaded/,
+  );
+});
+
+test("selects approved Storybook stories and retains the legacy preview configuration", async () => {
+  const modulePath = "../runner/design/capture.mjs";
+  const { selectScenario } = await import(modulePath);
+  const fixture = { root: "public", entry: "index.html", width: 375, height: 800, steps: [] };
+  assert.deepEqual(selectScenario(fixture, ""), fixture);
+  const config = {
+    scenarios: {
+      mobile: fixture,
+      button: {
+        ...fixture,
+        entry: undefined,
+        root: "storybook-static",
+        story: "controls-button--primary",
+        steps: [{ visible: "button" }],
+      },
+    },
+  };
+  assert.equal(selectScenario(config, "mobile").entry, "index.html");
+  assert.equal(
+    selectScenario(config, "button").entry,
+    "iframe.html?id=controls-button--primary&viewMode=story",
+  );
+  assert.throws(() => selectScenario(config, "constructor"));
+  assert.throws(() => selectScenario(config, ""));
+  assert.throws(() =>
+    selectScenario({ scenarios: { button: { ...config.scenarios.button, steps: [] } } }, "button"),
   );
 });

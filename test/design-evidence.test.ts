@@ -16,6 +16,7 @@ test("publishes once, updates its own summary, and rejects stale or revoked evid
     before: { overflow: false, errors: 0 },
     after: { overflow: true, errors: 0 },
     changedPixels: 100,
+    files: ["after.webm", "trace.zip"],
   };
   let currentHead = head;
   let privateRepo = true;
@@ -69,6 +70,7 @@ test("publishes once, updates its own summary, and rejects stale or revoked evid
   };
   await assert.rejects(publishEvidence(scope, evidence, "synthetic", request));
   assert.deepEqual(writes, ["POST /issues/2/comments", "POST /issues/6/comments"]);
+  assert.match(String(comments.get(7)?.body), /head recording, head trace/);
   assert.match(String(comments.get(7)?.body), /Horizontal overflow \| No \| Yes/);
   assert.match(String(comments.get(7)?.body), /actions\/runs\/3\/artifacts\/4/);
   await publishEvidence(scope, evidence, "synthetic", request);
@@ -83,4 +85,52 @@ test("publishes once, updates its own summary, and rejects stale or revoked evid
   privateRepo = false;
   await assert.rejects(publishEvidence(scope, evidence, "synthetic", request));
   assert.equal(writes.length, 4);
+});
+
+test("loads only the newest Chromatic status from the approved producer and project", async () => {
+  const modulePath = "../src/github/design-evidence.ts";
+  const { chromaticEvidence } = await import(modulePath);
+  const head = "a".repeat(40);
+  const trusted = { project: "project-a", producer: 19 };
+  const rows = [
+    {
+      context: "UI Tests",
+      state: "success",
+      creator: { id: 20 },
+      target_url: "https://www.chromatic.com/build?appId=project-a&number=3",
+    },
+    {
+      context: "UI Tests",
+      state: "failure",
+      creator: { id: 19 },
+      target_url: "https://www.chromatic.com/build?appId=project-b&number=3",
+    },
+    {
+      context: "UI Tests",
+      state: "pending",
+      creator: { id: 19 },
+      target_url: "https://www.chromatic.com/build?appId=project-a&number=2",
+    },
+    {
+      context: "UI Tests",
+      state: "success",
+      creator: { id: 19 },
+      target_url: "https://www.chromatic.com/build?appId=project-a&number=1",
+    },
+    {
+      context: "UI Review",
+      state: "success",
+      creator: { id: 19 },
+      target_url: "https://chromatic.com.invalid/build?appId=project-a&number=2",
+    },
+  ];
+  const result = await chromaticEvidence(
+    async (path: string) => {
+      assert.equal(path, `/commits/${head}/statuses?per_page=100`);
+      return rows;
+    },
+    head,
+    trusted,
+  );
+  assert.deepEqual(result, [{ name: "UI Tests", state: "pending", url: rows[2]?.target_url }]);
 });
