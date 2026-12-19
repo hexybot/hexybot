@@ -69,6 +69,10 @@ For issue triage, configure a separate model key in `hexybot-triage`. If using t
 
 ## Request work
 
+For discussion, [enable natural conversations](communication.md#talking-to-hexybot)
+and ask “HexyBot, how would you test this?” or quote a finding and ask
+“Why?” Only humans can start a conversation. Replies are advisory.
+
 Use a new comment containing the exact command in the PR conversation or issue discussion. The workflow checks the maintainer's current permission. [Approved bots](#allow-other-github-apps) can request triage or a default review.
 
 | Command                                | Where | Result                                                                                                |

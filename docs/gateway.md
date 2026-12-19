@@ -438,6 +438,10 @@ not securely erase SQLite pages, logs or external backups.
 
 ## Questions and implementation requests
 
+Enable [natural conversations](communication.md#app-gateway-conversations)
+to ask about a comment without remembering a command. The following commands
+also work with natural conversations disabled.
+
 Configured owners can comment on an open issue. For example, use
 `@hexybot ask Where does pagination stop?`, then
 `@hexybot plan How would we test the last page?`. Set the installation's
@@ -945,8 +949,8 @@ Owners can use `@hexybot ask` and `@hexybot plan` in the conversation of
 an open same-repository PR targeting the default branch. Configure
 `contextPaths` and grant Pull requests read access. HexyBot reads those
 files at the PR head and keeps the last three exchanges for that owner,
-PR version and head. It checks both revisions again before posting. Forks,
-inline replies and implementation commands on PRs are excluded.
+PR version and head. It checks both revisions again before posting. These commands exclude forks,
+inline replies and implementation requests on PRs.
 
 On a bot-authored PR, the live issue and PR must identify the same bot on
 a managed `hexybot/draft-` branch with a 32-character hexadecimal ID. The

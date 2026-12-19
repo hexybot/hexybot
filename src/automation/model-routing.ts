@@ -198,7 +198,8 @@ export function dispatchEngine(
       const choices = [];
       for (const p of pool) {
         const card = r?.cards?.[p.profile];
-        if (!supports(card, job.kind, estimate)) continue;
+        if (!supports(card, job.kind === "conversation" ? "question" : job.kind, estimate))
+          continue;
         const open = nextOpen(r?.windows[p.profile], now);
         if (open > now) {
           retry = Math.min(retry, open);

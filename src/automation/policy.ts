@@ -1,4 +1,5 @@
 import { digest, riskyText, unsafeChar } from "../core.ts";
+import { conversationPolicy } from "../github/conversation.ts";
 import { object, requireValue as ok, positiveId } from "../github/rest.ts";
 import { readPersonality } from "../personality.ts";
 import { select } from "../profiles.ts";
@@ -38,6 +39,7 @@ export function policy(input: unknown) {
     "owners",
     "mode",
     "personality",
+    "conversation",
     "maxCalls",
     "enabled",
     "profiles",
@@ -112,6 +114,7 @@ export function policy(input: unknown) {
   );
   ok(Array.isArray(owners) && owners.length && owners.length <= 100 && owners.every(positiveId));
   ok(mode === "triage" || mode === "approval" || mode === "automatic");
+  if (c.conversation !== undefined) ok(githubIssues);
   ok(c.planCheckbox === undefined || typeof c.planCheckbox === "boolean");
   if (c.planCheckbox) ok(mode === "approval" && githubIssues);
   ok(
@@ -271,6 +274,7 @@ export function policy(input: unknown) {
     repoId,
     installation,
     owners: owners as number[],
+    ...(c.conversation === undefined ? {} : { conversation: conversationPolicy(c.conversation) }),
     ...(c.personality === undefined ? {} : { personality: readPersonality(c.personality) }),
     mode,
     maxCalls,

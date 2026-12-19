@@ -32,26 +32,29 @@ import { accounting } from "./usage.ts";
 
 export async function installationToken(
   p: Policy,
-  scope: "read" | "comment" | "draft" | "ci" | "dependencies",
+  scope: "read" | "comment" | "draft" | "ci" | "dependencies" | "reply",
   appId: number,
   pem: string,
   request: typeof fetch = fetch,
 ) {
   ok(positiveId(appId) && (scope !== "draft" || p.mode !== "triage"));
+  if (scope === "reply") ok(p.conversation?.inline);
   const permissions: Record<string, "read" | "write"> =
-    scope === "ci"
-      ? { actions: "read" }
-      : scope === "dependencies"
-        ? { pull_requests: "read" }
-        : scope === "draft"
-          ? { contents: "write", pull_requests: "write" }
-          : scope === "comment"
-            ? { issues: "write" }
-            : {
-                issues: "read",
-                contents: "read",
-                ...(p.mode !== "triage" ? { pull_requests: "read" as const } : {}),
-              };
+    scope === "reply"
+      ? { pull_requests: "write" }
+      : scope === "ci"
+        ? { actions: "read" }
+        : scope === "dependencies"
+          ? { pull_requests: "read" }
+          : scope === "draft"
+            ? { contents: "write", pull_requests: "write" }
+            : scope === "comment"
+              ? { issues: "write" }
+              : {
+                  issues: "read",
+                  contents: "read",
+                  ...(p.mode !== "triage" ? { pull_requests: "read" as const } : {}),
+                };
   return mintAppToken(appId, p.installation, p.repoId, pem, permissions, request);
 }
 
@@ -188,7 +191,7 @@ export function repositoryGateway(
       repairEngine: p.repairProfile ? makeEngine(p.repairProfile) : undefined,
       reviewers: p.draftReviewers?.map(makeEngine),
       workerEngines: p.draftWorkers?.map(makeEngine),
-      token: (scope: "read" | "comment" | "draft" | "ci" | "dependencies") =>
+      token: (scope: "read" | "comment" | "draft" | "ci" | "dependencies" | "reply") =>
         installationToken(p, scope, appId, pem),
     };
   };
