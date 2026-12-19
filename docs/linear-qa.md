@@ -66,18 +66,27 @@ To let the same allowlisted staff submit screenshots into the configured
 private team, set `"designMedia": true` in `HEXYBOT_LINEAR_QA_POLICY`.
 Set `HEXYBOT_DESIGN_ISSUE_PROPOSALS` to `true` to include a suggested issue
 payload in design reviews with observed defects and no linked issue.
-Review the proposed issue text and the individual PNGs first. Dispatch
-the same event with the optional `evidence` field:
+Review the proposed issue text and the individual PNGs first. The suggested
+dispatch works without media. To approve screenshots, include the optional
+`client_payload.evidence` field in the request.
 
 ```json
 {
-  "run_id": 123,
-  "artifact_id": 456,
-  "pull": 7,
-  "attempt": 1,
-  "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-  "files": ["before.png", "after.png", "diff.png"]
+  "event_type": "hexybot-linear-qa",
+  "client_payload": {
+    "request_id": "qa-design-001",
+    "title": "Investigate overflow in the mobile preferences fixture",
+    "description": "At 375 px the save control extends beyond the viewport.",
+    "evidence": {
+      "run_id": 123,
+      "artifact_id": 456,
+      "pull": 7,
+      "attempt": 1,
+      "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "files": ["before.png", "after.png", "diff.png"]
+    }
+  }
 }
 ```
 
@@ -88,8 +97,8 @@ attempt number and exact base and head SHAs from that capture. Include the
 accepts the selected images from a successful default-branch run. The
 selected PNGs must total at most 256 KiB and their source archive must be
 at most 32 MiB. For a larger recording or trace, run the approved scenario
-with optional media disabled before selecting screenshots. Use only synthetic fixtures
-approved for that private Linear team's audience. Linear ingests the PNGs
+with optional media disabled before selecting screenshots. Use only synthetic
+fixtures approved for that private Linear team's audience. Linear ingests the PNGs
 from [embedded image data](https://linear.app/developers/how-to-upload-a-file-to-linear)
 into its private storage. The issue can be retried with the original
 request ID without creating a second issue.

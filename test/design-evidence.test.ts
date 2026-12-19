@@ -119,11 +119,19 @@ test("publishes once, updates its own summary, and rejects stale or revoked evid
   );
   const summary = String(comments.get(7)?.body);
   assert.match(summary, /Proposed Linear issue/);
-  const proposal = summary.match(/```json\n([\s\S]*?)\n```/)?.[1];
-  assert.ok(proposal);
-  const payload = JSON.parse(proposal);
-  assert.match(payload.request_id, /^design-[0-9a-f]{24}$/);
-  assert.deepEqual(payload.evidence, {
+  const [proposal, media] = [...summary.matchAll(/```json\n([\s\S]*?)\n```/g)].map(
+    (match) => match[1],
+  );
+  assert.ok(proposal && media);
+  const dispatch = JSON.parse(proposal);
+  assert.equal(dispatch.event_type, "hexybot-linear-qa");
+  assert.match(dispatch.client_payload.request_id, /^design-[0-9a-f]{24}$/);
+  assert.deepEqual(Object.keys(dispatch.client_payload).sort(), [
+    "description",
+    "request_id",
+    "title",
+  ]);
+  assert.deepEqual(JSON.parse(media), {
     run_id: 3,
     artifact_id: 4,
     pull: 2,

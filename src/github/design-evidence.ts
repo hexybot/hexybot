@@ -299,18 +299,18 @@ export async function publishEvidence(
             ...findings,
             "Review the captured UI and fill in the expected behavior before submitting.",
           ].join("\n\n"),
-          evidence: {
-            run_id: run,
-            artifact_id: artifact,
-            pull: scope.pull,
-            attempt,
-            base: scope.base,
-            head: scope.head,
-            ...(scope.scenario && { scenario: scope.scenario }),
-            files: ["after.png"],
-          },
         }
       : undefined;
+  const proposalMedia = {
+    run_id: run,
+    artifact_id: artifact,
+    pull: scope.pull,
+    attempt,
+    base: scope.base,
+    head: scope.head,
+    ...(scope.scenario && { scenario: scope.scenario }),
+    files: ["after.png"],
+  };
   const result = [
     `### HexyBot design review${scope.scenario ? ` · ${scope.scenario}` : ""}`,
     "",
@@ -346,7 +346,13 @@ export async function publishEvidence(
           "An approved maintainer can review and dispatch this payload to the private Linear QA workflow.",
           "",
           "```json",
-          JSON.stringify(proposal, null, 2),
+          JSON.stringify({ event_type: "hexybot-linear-qa", client_payload: proposal }, null, 2),
+          "```",
+          "",
+          "When design media is enabled for the private team, add this value as `client_payload.evidence` after reviewing the screenshot.",
+          "",
+          "```json",
+          JSON.stringify(proposalMedia, null, 2),
           "```",
           "",
           "</details>",
