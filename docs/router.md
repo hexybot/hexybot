@@ -140,7 +140,8 @@ approved provider and credential for recovery from a provider-wide outage.
 A transient HTTP server failure or HTTP timeout allows one transport retry
 within the original request deadline. HTTP 429 does not retry on the same
 request. The router call budget counts model steps, including the recovery
-step, while a transport retry can add one HTTP request to a step.
+step, while a transport retry can add one HTTP request to a step. The hosted
+review may also use this approved solo route for [large diff batches](review.md#scope-and-failure-behavior).
 
 For independent approval drafts, set `draftWorkers` to one or two other profiles and `draftPartitions` to disjoint path lists in lead then worker order, for example `[["src/a.ts"],["src/b.ts"]]`. Cover all approved paths exactly once. Use existing files only, without extra context, knowledge, exploration, revisions, reviewers or workflows. Each worker receives a separate file snapshot and proposes full replacements. The parent checks original blobs and ownership, combines edits and runs normal validation and publication checks. Valid worker responses up to 16 KiB can resume on identical input. Workers receive no Git checkout.
 

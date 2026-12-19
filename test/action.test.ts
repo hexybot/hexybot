@@ -816,3 +816,92 @@ test("hosted solo review can use the approved backup within its model call budge
   assert.equal(JSON.parse(Buffer.from(report, "base64").toString()).scenario, "deep");
   await phase({ ...work, step: "publish", api, report });
 });
+
+test("large hosted reviews batch exact hunks on the approved solo route and preserve partial results", async () => {
+  const plan = adaptive(4, ["default", "deep"]);
+  if (plan.mode !== "adaptive") throw Error("Expected adaptive route");
+  const patch = [1, 20, 40]
+    .map((line) => `@@ -${line},0 +${line} @@\n+${"a".repeat(7000)}`)
+    .join("\n");
+  let body = "";
+  const client = {
+    ...api,
+    files: async () => [{ path: "large.ts", patch }],
+    publish: async (
+      _ctx: unknown,
+      _auth: unknown,
+      text: string,
+      _inline?: unknown,
+      complete?: boolean,
+    ) => {
+      assert.equal(complete, false);
+      body = text;
+    },
+  };
+  const work = {
+    ...run,
+    hostedRecovery: true,
+    router: { ...plan.router, recovery: "deep" },
+    api: client,
+  };
+  const packet = await phase({ ...work, step: "prepare" });
+  const calls: number[] = [];
+  const reason = {
+    ...work,
+    step: "reason" as const,
+    packet,
+    engine: async () => assert.fail(),
+    worker: (member: { profile: string }) => async (system: string, data: string) => {
+      assert.equal(member.profile, "deep");
+      assert.doesNotMatch(system, /Select exactly one listed scenario/);
+      assert.ok(Buffer.byteLength(data) < 12 * 1024);
+      const files = JSON.parse(data);
+      const line = files[0].lines[0];
+      calls.push(line);
+      if (line === 40) throw new DOMException("Mock deadline", "TimeoutError");
+      return JSON.stringify({
+        findings: [
+          {
+            path: "large.ts",
+            line: line === 20 ? 1 : line,
+            title: "Regression",
+            severity: "medium",
+            evidence: "A case fails",
+            suggestion: "Restore the guard",
+          },
+        ],
+      });
+    },
+  };
+  const report = await phase(reason);
+  assert.deepEqual(calls, [1, 20, 40]);
+  assert.equal(JSON.parse(Buffer.from(report, "base64").toString()).findings.length, 1);
+  await phase({ ...work, step: "publish", report });
+  assert.match(body, /Review incomplete/);
+  assert.match(body, /Some batches were skipped or failed/);
+  assert.match(body, /Selected 3 added lines/);
+});
+
+test("large single hunks keep both sides and original added line numbers when split", async () => {
+  const { snapshot } = await import("../src/core.ts");
+
+  const { reviewBatches } = await import("../src/review-batches.ts");
+  const before = "-old";
+  const rows = [before, ...Array.from({ length: 41 }, (_, i) => `+line ${i} ${"x".repeat(430)}`)];
+  const input = snapshot([{ path: "src/large.ts", patch: `@@ -7 +7,41 @@\n${rows.join("\n")}` }]);
+  const lines: number[] = [];
+  let sawDeletion = false;
+  const report = await reviewBatches(
+    input,
+    async (_system, data) => {
+      const [file] = JSON.parse(data);
+      lines.push(...file.lines);
+      sawDeletion ||= file.patch.includes(before);
+      return '{"findings":[]}';
+    },
+    4,
+  );
+  assert.deepEqual(lines, input.files[0]?.lines);
+  assert.equal(sawDeletion, true);
+  assert.deepEqual(report.gaps, ["batched-review"]);
+});

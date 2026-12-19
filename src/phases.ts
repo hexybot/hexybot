@@ -25,6 +25,7 @@ import { type Adaptive, choose } from "./planner.ts";
 import { details } from "./presentation.ts";
 import type { Profile } from "./profiles.ts";
 import { type Engine, ReviewFailure, type Route, review } from "./review.ts";
+import { reviewBatchBytes, reviewBatches } from "./review-batches.ts";
 import { teamEngine } from "./teams.ts";
 import { TransientRequestError } from "./transient.ts";
 import { reconcile, verifyCandidates } from "./verification.ts";
@@ -229,6 +230,26 @@ export async function phase(task: Action): Promise<string> {
     const availablePlans = allowed(task.router?.plans ?? [], routeInput).filter(
       (p) => !available || p.members.every(available),
     );
+    const callBudget = task.router?.maxCalls ?? 0;
+    const batchProfile =
+      task.hostedRecovery &&
+      !task.knowledge &&
+      !input.compliance &&
+      input.bytes > reviewBatchBytes &&
+      callBudget >= 2
+        ? availablePlans.find((p) => p.name === task.router?.recovery && p.mode === "solo")
+        : undefined;
+    const batchWorker = batchProfile?.members[0];
+    if (batchWorker) {
+      const result = await reviewBatches(
+        input,
+        worker(batchWorker),
+        callBudget,
+        style,
+        task.reviewerFailed,
+      );
+      return encode({ hash, scenario: batchProfile?.name, ...result });
+    }
     const selected = task.router
       ? await choose(
           {

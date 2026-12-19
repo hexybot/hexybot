@@ -23,6 +23,8 @@ const fail = (): never => {
 const gapMessages = {
   "missing-source": "Source required to verify the change was missing.",
   "missing-caller": "A caller or consumer required to verify the change was missing.",
+  "batched-review": "The diff was reviewed in batches with limited cross-file context.",
+  "missing-batch": "Some batches were skipped or failed.",
   "truncated-diff": "The supplied diff appeared incomplete.",
 } as const;
 export type ContextGap = keyof typeof gapMessages;
@@ -171,6 +173,7 @@ function coverage(snapshot: Snapshot, display: ReviewDisplay) {
   for (const gap of gaps) limits.push(gapMessages[gap]);
   if (gaps.includes("missing-source") || gaps.includes("missing-caller"))
     steps.push("Compare the changed behavior with its definition and callers.");
+  if (gaps.includes("missing-batch")) steps.push("Inspect the unreviewed hunks separately.");
   if (gaps.includes("truncated-diff")) steps.push("Inspect the full diff.");
   if (display.failedReviewers) {
     limits.push(`${count(display.failedReviewers, "reviewer")} failed.`);
@@ -186,7 +189,7 @@ function coverage(snapshot: Snapshot, display: ReviewDisplay) {
   const scope = skipped ? `${files} of ${files + skipped} files` : count(files, "file");
   return {
     incomplete: limits.length > 0,
-    description: `Reviewed ${count(lines, "added line")} in ${scope}.`,
+    description: `${gaps.includes("missing-batch") ? "Selected" : "Reviewed"} ${count(lines, "added line")} in ${scope}.`,
     notice: limits.length
       ? [limits.join(" "), `**Next step** · ${steps.join(" ")}`].join("\n\n")
       : "",
