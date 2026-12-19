@@ -260,6 +260,33 @@ test("publishes the verified tree once and replays the existing draft", async ()
   assert.deepEqual(writes, ["/git/blobs", "/git/trees", "/git/commits", "/git/refs", "/pulls"]);
 });
 
+test("publication outcome identifies the exact reconciled head", async () => {
+  const f = fixture();
+  const reports: import("../src/drafts/workflow.ts").DraftOutcome[] = [];
+  f.options.outcome = (report) => {
+    reports.push(report);
+  };
+  const request = f.options.request;
+  assert.ok(request);
+  f.options.request = async (url, init) => {
+    const response = await request(url, init);
+    if (init?.method === "POST" && String(url).endsWith("/pulls"))
+      throw new Error("interrupted after GitHub created the pull request");
+    return response;
+  };
+  await assert.rejects(runDraft(f.options, f.verify), /interrupted/);
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0]?.publication, undefined);
+  f.options.engine = async () => assert.fail("replay invoked the engine");
+  await runDraft(f.options, f.verify);
+  assert.deepEqual(reports[1]?.publication, {
+    tree: f.changed.tree,
+    head,
+    url: "https://github.com/owner/repo/pull/1",
+  });
+  assert.equal(f.writes.filter((route) => route === "/pulls").length, 1);
+});
+
 test("drafts cannot edit agent instructions", async () => {
   const { options, verify } = fixture();
   for (const path of ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "docs/QWEN.md"]) {
@@ -598,6 +625,10 @@ test("a managed update sends only verified changes and requires the original hea
   const original = f.options.request;
   assert.ok(original);
   let updated = false;
+  const reports: import("../src/drafts/workflow.ts").DraftOutcome[] = [];
+  f.options.outcome = (report) => {
+    reports.push(report);
+  };
   f.options.request = async (url, init) => {
     if (String(url).endsWith(`/git/ref/heads/${branch}`))
       return Response.json({
@@ -619,12 +650,17 @@ test("a managed update sends only verified changes and requires the original hea
       );
       updated = true;
       return Response.json({
-        data: { createCommitOnBranch: { commit: { tree: { oid: f.changed.tree } } } },
+        data: { createCommitOnBranch: { commit: { oid: head, tree: { oid: f.changed.tree } } } },
       });
     }
     return original(url, init);
   };
   assert.equal((await runDraft(f.options, f.verify)).url, "https://github.com/owner/repo/pull/2");
+  assert.deepEqual(reports[0]?.publication, {
+    url: "https://github.com/owner/repo/pull/2",
+    tree: f.changed.tree,
+    head,
+  });
   assert.ok(updated);
   assert.deepEqual(f.writes, []);
 });
@@ -921,6 +957,122 @@ test("approved exploration can search, inspect and retry failed builds with boun
   assert.equal(turns, 4);
   assert.equal(runs, 3);
 });
+test("repeated exploration evidence advances directly to an independently verified patch", async () => {
+  const f = fixture();
+  f.options.explore = 4;
+  f.options.contextPaths = ["src/"];
+  const engine = f.options.engine;
+  const reports: import("../src/drafts/workflow.ts").DraftOutcome[] = [];
+  f.options.outcome = (report) => {
+    reports.push(report);
+  };
+  let calls = 0;
+  f.options.engine = async (...args) => {
+    if (++calls <= 2) {
+      assert.match(args[0], /"start":1,"lines":40/);
+      return JSON.stringify({ search: "missing" });
+    }
+    assert.equal(calls, 3);
+    assert.doesNotMatch(args[0], /Alternatively request/);
+    assert.deepEqual(JSON.parse(args[1]).observations, [{ paths: [] }]);
+    return engine(...args);
+  };
+  assert.equal((await runDraft(f.options, f.verify)).tree, f.changed.tree);
+  assert.equal(calls, 3);
+  assert.equal(reports[0]?.repeatedExplorations, 1);
+  assert.equal(reports[0]?.candidatesChecked, 1);
+});
+
+test("distinct exploration queries keep their matches when they find the same file", async () => {
+  const { prepareDraft } = await import("../src/drafts/workflow.ts");
+  const f = fixture();
+  const created = "created.ts";
+  f.options.paths = [created];
+  f.options.createPaths = [created];
+  f.options.contextPaths = [path];
+  f.options.explore = 4;
+  let calls = 0;
+  f.options.engine = async (system, data) => {
+    if (++calls === 1) return JSON.stringify({ list: "source" });
+    if (calls === 2) return JSON.stringify({ search: "before" });
+    assert.equal(calls, 3);
+    assert.match(system, /Alternatively request/);
+    assert.deepEqual(JSON.parse(data).observations, [{ paths: [path] }, { paths: [path] }]);
+    return JSON.stringify({ edits: [{ path: created, before: null, content: "export {};\n" }] });
+  };
+  const candidate = await prepareDraft(f.options, f.verify);
+  assert.equal(candidate.files.get(created)?.bytes.toString(), "export {};\n");
+  assert.equal(calls, 3);
+});
+
+test("repeated exploration only counts when the final response yields a valid patch", async () => {
+  for (const response of [{ search: "missing" }, { edits: [] }]) {
+    const f = fixture();
+    f.options.explore = 4;
+    f.options.contextPaths = ["src/"];
+    const reports: import("../src/drafts/workflow.ts").DraftOutcome[] = [];
+    f.options.outcome = (report) => {
+      reports.push(report);
+    };
+    let calls = 0;
+    f.options.engine = async () => JSON.stringify(++calls <= 2 ? { search: "missing" } : response);
+    await assert.rejects(runDraft(f.options, f.verify));
+    assert.equal(calls, 3);
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0]?.repeatedExplorations, undefined);
+    assert.deepEqual(f.writes, []);
+  }
+});
+
+test("draft outcomes associate reported Pi usage with the model phase", async () => {
+  const { recordModelUsage } = await import("../src/model-usage.ts");
+  const f = fixture();
+  const engine = f.options.engine;
+  const reports: import("../src/drafts/workflow.ts").DraftOutcome[] = [];
+  f.options.outcome = (report) => {
+    reports.push(report);
+  };
+  f.options.engine = async (...args) => {
+    recordModelUsage({ input: 8, cacheRead: 3, cacheWrite: 1, output: 2 }, 0.01);
+    recordModelUsage({ input: 0, cacheRead: 0, cacheWrite: 0, output: 0 });
+    recordModelUsage({ input: 4, cacheRead: 0, cacheWrite: 0, output: 1 });
+    return engine(...args);
+  };
+  await runDraft(f.options, f.verify);
+  assert.equal(reports.length, 1);
+  assert.deepEqual(reports[0]?.phases.generating?.usage, {
+    responses: 2,
+    input: 12,
+    cacheRead: 3,
+    cacheWrite: 1,
+    output: 3,
+    pricedResponses: 1,
+    estimatedCostUsd: 0.01,
+  });
+  assert.equal(reports[0]?.phases.verifying?.usage, undefined);
+});
+
+test("scoped reads return exact line ranges and identify the source blob", async () => {
+  const { inspectContext } = await import("../src/drafts/context.ts");
+  const bytes = Buffer.from("first\r\nsecond\r\nthird");
+  const sha = gitHash("blob", bytes);
+  const files = new Map([
+    ["src/context.ts", { path: "src/context.ts", mode: "100644", sha, bytes }],
+  ]);
+  const request = { read: { path: "src/context.ts", start: 2, lines: 1 } };
+  assert.deepEqual(inspectContext(files, ["src/"], new Set(), request), {
+    path: "src/context.ts",
+    blob: sha,
+    start: 2,
+    content: "second\r\n",
+  });
+  assert.throws(() => inspectContext(files, ["lib/"], new Set(), request));
+  assert.throws(() => inspectContext(files, ["src/"], new Set(["src/context.ts"]), request));
+  assert.throws(() =>
+    inspectContext(files, ["src/"], new Set(), { read: { ...request.read, lines: 121 } }),
+  );
+});
+
 test("tool requests cannot read outside approved context", async () => {
   const f = fixture();
   f.options.explore = 1;

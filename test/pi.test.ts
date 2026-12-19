@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { modelUsage } from "../src/model-usage.ts";
 import { piCatalog } from "../src/pi.ts";
 import { chat, route } from "../src/review.ts";
 
@@ -26,6 +27,7 @@ test("Pi routes an explicit key to the selected provider with tools omitted", as
   assert.ok(model);
   const original = globalThis.fetch;
   let requests = 0;
+  const usage: unknown[] = [];
   globalThis.fetch = async (input, init) => {
     requests++;
     const request = new Request(input, init);
@@ -37,15 +39,26 @@ test("Pi routes an explicit key to the selected provider with tools omitted", as
     const chunk = (delta: object, finish_reason: string | null) =>
       `data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
     return new Response(
-      `${chunk({ role: "assistant", content: '{"findings":[]}' }, null) + chunk({}, "stop")}data: [DONE]\n\n`,
+      `${chunk({ role: "assistant", content: '{"findings":[]}' }, null) + chunk({}, "stop")}data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model, choices: [], usage: { prompt_tokens: 15, completion_tokens: 4, total_tokens: 19, prompt_tokens_details: { cached_tokens: 5 } } })}\n\ndata: [DONE]\n\n`,
       { headers: { "Content-Type": "text/event-stream" } },
     );
   };
   try {
-    const result = await chat(route("pi/openrouter", model), "fixture-pi-key")(
-      "Review",
-      "{}",
-      AbortSignal.timeout(4000),
+    const result = await modelUsage.run(
+      (sample) => usage.push(sample),
+      () =>
+        chat(route("pi/openrouter", model), "fixture-pi-key")(
+          "Review",
+          "{}",
+          AbortSignal.timeout(4000),
+        ),
+    );
+    assert.equal(usage.length, 1);
+    assert.deepEqual(
+      Object.fromEntries(
+        Object.entries(usage[0] as object).filter(([key]) => key !== "estimatedCostUsd"),
+      ),
+      { input: 10, cacheRead: 5, cacheWrite: 0, output: 4 },
     );
     assert.equal(result, '{"findings":[]}');
     assert.equal(requests, 1);

@@ -1901,6 +1901,29 @@ var init_findings = __esm({
   }
 });
 
+// src/model-usage.ts
+import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
+function recordModelUsage({ input, output, cacheRead, cacheWrite }, estimatedCostUsd) {
+  const record2 = modelUsage.getStore();
+  if (!record2) return;
+  const tokens = [input, output, cacheRead, cacheWrite];
+  if (!tokens.every((n) => Number.isSafeInteger(n) && n >= 0) || !tokens.some(Boolean)) return;
+  record2({
+    input,
+    output,
+    cacheRead,
+    cacheWrite,
+    ...estimatedCostUsd !== void 0 && Number.isFinite(estimatedCostUsd) && estimatedCostUsd > 0 ? { estimatedCostUsd } : {}
+  });
+}
+var modelUsage;
+var init_model_usage = __esm({
+  "src/model-usage.ts"() {
+    "use strict";
+    modelUsage = new AsyncLocalStorage2();
+  }
+});
+
 // src/pi.ts
 var pi_exports = {};
 __export(pi_exports, {
@@ -1931,6 +1954,7 @@ function piChat(provider, id2, key, request = fetch, report3) {
           timeoutMs: 9e4
         }
       );
+      recordModelUsage(response.usage, response.usage.cost.total);
       deadline.throwIfAborted();
       if (response.stopReason !== "stop") throw new Error();
       const u = response.usage;
@@ -1949,6 +1973,7 @@ var builtinModels, models;
 var init_pi = __esm({
   async "src/pi.ts"() {
     "use strict";
+    init_model_usage();
     ({ builtinModels } = await import("@earendil-works/pi-ai/providers/all"));
     models = builtinModels();
   }

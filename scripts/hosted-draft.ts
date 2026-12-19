@@ -9,6 +9,7 @@ import { parseTrustedSpecBotsEnv } from "../src/automation/spec-handoff.ts";
 import { draftSource } from "../src/connectors/source.ts";
 import { draftProgress } from "../src/drafts/presentation.ts";
 import { type Recovery, resume } from "../src/drafts/recovery.ts";
+import { shaPattern } from "../src/drafts/tree.ts";
 import { mintAppToken, revokeAppToken } from "../src/github/app.ts";
 import { OwnershipHold } from "../src/github/ownership.ts";
 import { acknowledge } from "../src/github/reactions.ts";
@@ -77,6 +78,13 @@ async function main() {
   let finish: (() => Promise<void>) | undefined;
 
   const quorum = Number(process.env.HEXYBOT_APPROVALS || 1);
+  const { stdout } = await promisify(execFile)("git", ["rev-parse", "HEAD"], { timeout: 5000 });
+  const pin = stdout.trim();
+  if (!shaPattern.test(pin)) throw new Error("Invalid HexyBot checkout revision.");
+  appendFileSync(
+    required("GITHUB_STEP_SUMMARY"),
+    `HexyBot checkout \`${pin}\` · Run ${required("GITHUB_RUN_ID")} · Attempt ${attempt}\n\n`,
+  );
   try {
     const result = await hostedDraft({
       progress: (stage, tree) => {
@@ -205,6 +213,7 @@ async function main() {
         details(
           "Draft details",
           `Base \`${result.base}\``,
+          ...(result.url ? [`Approval digest \`${result.approval}\``] : []),
           `Read-only context · ${list(result.contextPaths)}`,
           team
             ? `Team ${team.name} · ${team.members.map((m) => `${m.profile} (${m.provider}/${m.model})`).join(", ")} · up to ${team.calls} calls`

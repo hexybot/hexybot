@@ -15,6 +15,7 @@ import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { credentialNames } from "./automation/models.ts";
 import { type Subscription, subscriptions } from "./automation/subscriptions.ts";
 import { ordered, withQuota } from "./credentials.ts";
+import { recordModelUsage } from "./model-usage.ts";
 import { providerNetwork } from "./proxy.ts";
 import type { Engine } from "./review.ts";
 import { checkTransientStatus } from "./transient.ts";
@@ -310,6 +311,7 @@ export function codex(
                   ),
                 env,
               );
+              recordModelUsage(response.usage);
               const updated = await store.read(provider);
               if (
                 updated?.type === "oauth" &&
