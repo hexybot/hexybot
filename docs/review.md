@@ -103,9 +103,9 @@ threads on the selected changed lines. It sends bounded excerpts from human
 and automated reviewers to the configured model alongside the diff. Treat PR
 discussion as model input when deciding what to share on a private repository.
 
-The model checks feedback against the patch and avoids repeating confirmed
-findings already raised on the PR. Comments cannot expand review coverage or
-grant permissions. HexyBot continues if feedback is absent or unavailable.
+The model checks the selected excerpts against the patch and uses them to
+avoid repeating confirmed findings described in those excerpts. Comments
+cannot expand review coverage or grant permissions. HexyBot continues if feedback is absent or unavailable.
 Feedback posted after preparation can be considered on the next normal review.
 Runtime compatibility findings come from the deterministic compatibility check
 and are reported independently of PR discussion.
