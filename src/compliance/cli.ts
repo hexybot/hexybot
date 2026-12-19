@@ -46,6 +46,7 @@ export async function compliance(args: string[]) {
       release &&
       links &&
       releaseEvidence(release, links, head, prior.coverage.partial, rest[0], rest[1]);
+    const invalidInputs = evidenceReport?.trust?.status === "invalid";
     const partial =
       prior.coverage.partial || report.coverage.partial || evidenceReport?.complete === false;
     const blocking = report.findings.filter(
@@ -70,11 +71,11 @@ export async function compliance(args: string[]) {
           summary: report.summary,
           delta: { new: changes.new.length, resolved: changes.resolved.length },
         },
-        partial ? 3 : hold ? 2 : 0,
+        invalidInputs ? 1 : partial ? 3 : hold ? 2 : 0,
       );
     }
     const checkpoint =
-      evidenceReport && rest[2] && rest[3] && rest[1]
+      evidenceReport && !invalidInputs && rest[2] && rest[3] && rest[1]
         ? await checkpointRelease(rest[2], rest[3], rest[1], evidenceReport, report, !hold).catch(
             () => ({
               status: "failed",
@@ -83,17 +84,17 @@ export async function compliance(args: string[]) {
             }),
           )
         : undefined;
-    const journalFailed = !!checkpoint && "status" in checkpoint && checkpoint.status === "failed";
+    const journalError = checkpoint && "status" in checkpoint ? checkpoint.status : undefined;
     return output(
       {
         ...report,
         base,
         delta: changes,
         baseCoverage: prior.coverage,
-        hold: hold || journalFailed,
+        hold: hold || !!journalError,
         releaseEvidence: evidenceReport && { ...evidenceReport, checkpoint },
       },
-      journalFailed ? 1 : partial ? 3 : 0,
+      invalidInputs || journalError === "failed" ? 1 : partial || journalError ? 3 : 0,
     );
   }
   if (mode === "scan" || mode === "plan") {

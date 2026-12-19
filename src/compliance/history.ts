@@ -144,7 +144,9 @@ export function journal(file: string, ids: string[], write: boolean) {
             )
             .get(id, scope);
           const previous = row ? (JSON.parse(String(row.data)) as VerifiedRelease) : undefined;
-          const recorded = !!current && (!previous || previous.checkedAt <= current.checkedAt);
+          // Keep the first committed result on a clock tie. A concurrent caller
+          // must retry to establish a strictly newer observation.
+          const recorded = !!current && (!previous || previous.checkedAt < current.checkedAt);
           if (recorded)
             db.prepare(
               "INSERT INTO compliance_release_history(repo,scope,data) VALUES (?,?,?)",

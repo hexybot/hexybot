@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type TestContext, test } from "node:test";
+import { journal } from "../src/compliance/history.ts";
 import { configure, feedback, inspector } from "../src/compliance/index.ts";
 import { trace } from "../src/compliance/trace.ts";
 
@@ -155,11 +156,13 @@ function fixture(t: TestContext) {
     args = [trust, bundle],
     candidate = head,
     protectedBase = base,
+    preload?: string,
   ) {
     const cli = resolve(process.env.TEST_DIST ? "dist/cli.js" : "src/cli.ts");
     const r = spawnSync(
       process.execPath,
       [
+        ...(preload ? ["--import", preload] : []),
         cli,
         "compliance",
         mode,
@@ -282,6 +285,7 @@ test("policy rejects unscoped IDs, repeated requirements, excluded, protected an
     { document: "api.ts" },
     { implementation: ".hexybot/config.json" },
     { test: "vendor/api.ts" },
+    { implementation: "app.json" },
     { design: "../req.md" },
   ])
     assert.throws(() =>
@@ -485,4 +489,84 @@ test("invalid checkpoint arguments fail early and journal I/O errors retain the 
   assert.equal(report.releaseEvidence.checkpoint.status, "failed");
   assert.ok(report.releaseEvidence.checkpoint.fix);
   assert.doesNotMatch(JSON.stringify(report), /corrupt\.sqlite/);
+});
+
+test("an artifact replaced while checking signed statements cannot pass", (t) => {
+  const f = fixture(t);
+  const hook = join(f.dir, "swap.mjs");
+  writeFileSync(
+    hook,
+    [
+      'import fs from "node:fs";',
+      'import {syncBuiltinESMExports} from "node:module";',
+      'import {dirname,join} from "node:path";',
+      "const open = fs.openSync;",
+      "fs.openSync = (path,...args)=>{",
+      ' if(typeof path==="string" && path.endsWith("/sbom.json")){',
+      '   const file=join(dirname(path),"artifact");',
+      '   fs.renameSync(file,file+".original");',
+      '   fs.writeFileSync(file,"different-release-data");',
+      " }",
+      " return open(path,...args);",
+      "}; syncBuiltinESMExports();",
+    ].join("\n"),
+  );
+  const report = f.run(3, "release", undefined, undefined, undefined, hook);
+  assert.equal(report.hold, true);
+  assert.equal(report.releaseEvidence.complete, false);
+  assert.equal(report.releaseEvidence.artifact.status, "changed");
+  assert.equal(report.releaseEvidence.coverage.verified, 0);
+});
+test("an equal-time stale checkpoint cannot displace the first writer", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "hexy-tie-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const db = journal(join(dir, "history.sqlite"), ["1/2"], true);
+  try {
+    const summary = {
+      commit: "c".repeat(40),
+      checkedAt: new Date().toISOString(),
+      sha256,
+      trustDigest: sha256,
+      policyDigest: sha256,
+      evidenceDigest: sha256,
+    };
+    db.checkpoint("1/2", "scope", summary);
+    const tie = db.checkpoint("1/2", "scope", { ...summary, commit: "a".repeat(40) });
+    assert.equal(tie.recorded, false);
+    assert.equal(db.checkpoint("1/2", "scope").previous?.commit, summary.commit);
+  } finally {
+    db.close();
+  }
+});
+test("trust failures produce actionable private reports and safe gate output", (t) => {
+  const f = fixture(t);
+  for (const input of [
+    "PRIVATE-CONTENT",
+    JSON.stringify({ ...f.pins, keys: { ...f.pins.keys, tests: "PRIVATE-CONTENT" } }),
+    undefined,
+  ]) {
+    if (input) writeFileSync(f.trust, input);
+    else rmSync(f.trust);
+    const report = f.run(1);
+    assert.equal(report.hold, true);
+    assert.equal(report.releaseEvidence.complete, false);
+    assert.equal(report.releaseEvidence.trust.status, "invalid");
+    assert.ok(report.releaseEvidence.trust.fix);
+  }
+  const gate = f.run(1, "release-gate");
+  assert.equal(gate.hold, true);
+  assert.doesNotMatch(JSON.stringify(gate), /example.invalid|\.json|api.tar/);
+});
+test("requirement IDs in code strings give no comment credit", () => {
+  for (const [path, body] of [
+    ["api.ts", 'const m = "[api/REQ-1]";'],
+    ["api.ts", 'const m = "// [api/REQ-1]";'],
+    ["api.ts", 'const m = "/* [api/REQ-1] */"; // other'],
+    ["api.ts", 'const m = "x"; // [else/REQ-1]'],
+    ["api.sql", "SELECT '-- [api/REQ-1]';"],
+    ["api.py", 'message = "# [api/REQ-1]"'],
+  ] as const)
+    assert.equal(traceFile(path, body)?.status, "broken-link", body);
+  assert.equal(traceFile("api.ts", 'const m = "//"; // [api/REQ-1]')?.status, "verified");
+  assert.equal(traceFile("api.ts", "/*\n [api/REQ-1]\n */ check()")?.status, "verified");
 });

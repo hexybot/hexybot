@@ -126,7 +126,12 @@ function releasePolicy(value: unknown, policy: Scope) {
   ok(sbom === undefined || sbom === "SPDX" || sbom === "CycloneDX");
   ok(typeof artifact === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,159}$/.test(artifact));
   function file(value: unknown, type: "code" | "docs") {
-    ok(typeof value === "string" && /^[\w./-]+$/.test(value) && kind(policy, value) === type);
+    ok(
+      typeof value === "string" &&
+        /^[\w./-]+$/.test(value) &&
+        kind(policy, value) === type &&
+        !/\.json$/i.test(value),
+    );
     return value;
   }
   const rows = list(requirements, (item) => {

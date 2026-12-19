@@ -8,61 +8,110 @@ function unfinished(body: string) {
   return placeholder.test(body.replace(/^[\s#/;>*_!<|=-]+/, ""));
 }
 
-// Skip leading comments until we find substantive content. This is a link
-// heuristic, not a parser or proof that the linked code was exercised.
-function hasCode(path: string, lines: string[]) {
-  const doubleDash = /\.(?:sql|lua)$/i.test(path);
-  let end: string | undefined;
-  for (const raw of lines) {
-    let line = raw.trimStart();
-    while (line) {
-      if (end) {
-        const close = line.indexOf(end);
-        if (close < 0) break;
-        line = line.slice(close + end.length).trimStart();
-        end = undefined;
+// A lexical check for comment markers and separate substantive code. Quoted
+// examples cannot supply a link. The scanner never executes a language parser.
+function codeComments(path: string, lines: string[], collect: (text: string, i: number) => void) {
+  const hash =
+    /\.(?:py|rb|sh|bash|ps1|exs?|ya?ml|toml|tf|tfvars|php|ini|conf|properties|graphql)$|(?:^|\/)(?:Dockerfile|Makefile)$/i.test(
+      path,
+    );
+  const dash = /\.(?:sql|lua)$/i.test(path);
+  const markup = /\.(?:html?|xml|svelte|vue)$/i.test(path);
+  const slash =
+    /\.(?:[cm]?[jt]sx?|go|rs|java|kt|swift|scala|php|cs|[ch](?:pp)?|tf|tfvars|vue|svelte|dart|gradle|proto)$/i.test(
+      path,
+    );
+  const blocks = slash || /\.sql$/i.test(path);
+  const lua = /\.lua$/i.test(path);
+  const ruby = /\.rb$/i.test(path);
+  const ps = /\.ps1$/i.test(path);
+  const php = /\.php$/i.test(path);
+  const config = /\.(?:ini|conf|properties)$/i.test(path);
+  let block: string | undefined, quote: string | undefined;
+  let hasCode = false;
+  for (const [i, line] of lines.entries()) {
+    let code = false;
+    const bounded = line.length <= 4096;
+    let j = 0;
+    while (j < line.length) {
+      if (block) {
+        const end = line.indexOf(block, j);
+        if (bounded) collect(line.slice(j, end < 0 ? undefined : end), i);
+        if (end < 0) break;
+        j = end + block.length;
+        block = undefined;
         continue;
       }
-      if (/\.php$/i.test(path) && /^<\?php\b/i.test(line)) {
-        line = line.slice(5).trimStart();
+      const ch = line[j];
+      if (quote) {
+        if (ch === "\\") {
+          j += 2;
+          continue;
+        }
+        if (line.startsWith(quote, j)) {
+          j += quote.length;
+          quote = undefined;
+        } else j++;
         continue;
       }
-      if (/\.xml$/i.test(path) && /^<\?xml\b/i.test(line)) {
-        end = "?>";
-        line = line.slice(5);
+      if (ch === "'" || ch === '"' || ch === "`") {
+        quote = line.startsWith(ch.repeat(3), j) ? ch.repeat(3) : ch;
+        j += quote.length;
         continue;
       }
-      const lua = /\.lua$/i.test(path) && /^--\[(=*)\[/.exec(line);
-      if (lua) {
-        end = `]${lua[1]}]`;
-        line = line.slice(lua[0].length);
-      } else if (line.startsWith("/*")) {
-        end = "*/";
-        line = line.slice(2);
-      } else if (line.startsWith("<!--")) {
-        end = "-->";
-        line = line.slice(4);
-      } else if (line.startsWith("<#") && /\.ps1$/i.test(path)) {
-        end = "#>";
-        line = line.slice(2);
-      } else if (/^=begin\b/.test(line) && /\.rb$/i.test(path)) {
-        end = "=end";
+      if (php && line.startsWith("<?php", j)) {
+        j += 5;
+        continue;
+      }
+      if (markup && line.startsWith("<?xml", j)) {
+        const end = line.indexOf("?>", j + 5);
+        if (end < 0) break;
+        j = end + 2;
+        continue;
+      }
+      if (blocks && line.startsWith("/*", j)) {
+        block = "*/";
+        j += 2;
+        continue;
+      }
+      if (markup && line.startsWith("<!--", j)) {
+        block = "-->";
+        j += 4;
+        continue;
+      }
+      if (ps && line.startsWith("<#", j)) {
+        block = "#>";
+        j += 2;
+        continue;
+      }
+      if (ruby && j === 0 && /^=begin\b/.test(line)) {
+        block = "=end";
+        j += 6;
+        continue;
+      }
+      if (lua && line.startsWith("--[", j)) {
+        const begin = /^--\[(=*)\[/.exec(line.slice(j));
+        if (begin) {
+          block = `]${begin[1]}]`;
+          j += begin[0].length;
+          continue;
+        }
+      }
+      if (
+        (slash && line.startsWith("//", j)) ||
+        (dash && line.startsWith("--", j)) ||
+        (hash && ch === "#") ||
+        (config && (ch === ";" || ch === "!"))
+      ) {
+        if (bounded) collect(line.slice(j), i);
         break;
-      } else {
-        if (
-          /^(?:\/\/|#|;)/.test(line) ||
-          (doubleDash && line.startsWith("--")) ||
-          (/\.properties$/i.test(path) && line.startsWith("!"))
-        )
-          break;
-        const body = line.replace(marker, "");
-        if (raw.length <= 4096 && !placeholder.test(body) && /[\p{L}\p{N}]/u.test(body))
-          return true;
-        break;
       }
+      if (ch && /[\p{L}\p{N}]/u.test(ch)) code = true;
+      j++;
     }
+    if (code && bounded && !unfinished(line)) hasCode = true;
   }
-  return false;
+  return hasCode;
 }
 
 // Collect only locations and object IDs from the same eligible blobs as the scan.
@@ -84,10 +133,10 @@ export function trace(release: Release) {
     const documentation = release.requirements.some(
       (r) => r.document === path || r.design === path,
     );
-    for (const [i, line] of lines.entries()) {
-      if (line.length > 4096 || !line.includes("[")) continue;
+    function collect(line: string, i: number) {
+      if (line.length > 4096 || !line.includes("[")) return;
       const body = line.replace(marker, "");
-      if (unfinished(body) || (documentation && !/\p{L}/u.test(body))) continue;
+      if (unfinished(body) || (documentation && !/\p{L}/u.test(body))) return;
       for (const match of line.matchAll(marker)) {
         const id = match[1];
         if (!id || !ids.has(id) || markers.has(id)) continue;
@@ -95,7 +144,8 @@ export function trace(release: Release) {
         markers.set(id, i + 1);
       }
     }
-    if (!documentation && !hasCode(path, lines)) markers.clear();
+    if (documentation) lines.forEach(collect);
+    else if (!codeComments(path, lines, collect)) markers.clear();
     after.set(path, { oid, markers });
   };
 

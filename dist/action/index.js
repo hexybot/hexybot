@@ -2627,7 +2627,9 @@ function releasePolicy(value, policy) {
   requireValue(sbom === void 0 || sbom === "SPDX" || sbom === "CycloneDX");
   requireValue(typeof artifact === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,159}$/.test(artifact));
   function file(value2, type) {
-    requireValue(typeof value2 === "string" && /^[\w./-]+$/.test(value2) && kind(policy, value2) === type);
+    requireValue(
+      typeof value2 === "string" && /^[\w./-]+$/.test(value2) && kind(policy, value2) === type && !/\.json$/i.test(value2)
+    );
     return value2;
   }
   const rows = list(requirements, (item) => {

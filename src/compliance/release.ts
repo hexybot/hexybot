@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  type BigIntStats,
   closeSync,
   constants,
   fstatSync,
@@ -37,23 +38,34 @@ function external(path: string, root: string, directory: boolean) {
   ok(outside(root, resolved));
   return resolved;
 }
+function identity(file: BigIntStats) {
+  return [file.dev, file.ino, file.nlink, file.size, file.ctimeNs, file.mtimeNs].join(":");
+}
+function stillStaged(path: string, expected: string) {
+  try {
+    return identity(lstatSync(path, { bigint: true })) === expected;
+  } catch {
+    return false;
+  }
+}
 // Only the operator supplies paths. Bound reads even if a producer is still
 // writing a file, and hash the binary incrementally without loading it all.
 function read(path: string, limit: number, consume: (bytes: Buffer) => void) {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    const info = fstatSync(fd);
-    ok(info.isFile() && info.nlink === 1 && info.size > 0 && info.size <= limit);
-    const chunk = Buffer.alloc(Math.min(MiB, info.size));
-    let remaining = info.size;
+    const info = fstatSync(fd, { bigint: true });
+    ok(info.isFile() && info.nlink === 1n && info.size > 0 && info.size <= limit);
+    const chunk = Buffer.alloc(Math.min(MiB, Number(info.size)));
+    let remaining = Number(info.size);
     while (remaining) {
       const n = readSync(fd, chunk, 0, Math.min(remaining, chunk.length), null);
       ok(n > 0);
       consume(chunk.subarray(0, n));
       remaining -= n;
     }
-    const end = fstatSync(fd);
-    ok(end.size === info.size && end.ctimeMs === info.ctimeMs && end.mtimeMs === info.mtimeMs);
+    const stamp = identity(info);
+    ok(identity(fstatSync(fd, { bigint: true })) === stamp);
+    return stamp;
   } finally {
     closeSync(fd);
   }
@@ -86,21 +98,33 @@ export function releaseEvidence(
 ) {
   const root = realpathSync(checkoutRoot());
   let trust: Trust | undefined, bundle: string | undefined;
+  let inputError: { status: "invalid"; fix: string } | undefined;
   if (trustFile && directory) {
-    const trusted = external(trustFile, root, false);
-    bundle = external(directory, root, true);
-    ok(outside(bundle, trusted));
-    trust = trustPolicy(bytes(trusted, 64 * 1024));
-    ok(!policy.requirements.length || trust.keys.tests);
+    try {
+      const trusted = external(trustFile, root, false);
+      bundle = external(directory, root, true);
+      ok(outside(bundle, trusted));
+      trust = trustPolicy(bytes(trusted, 64 * 1024));
+      ok(!policy.requirements.length || trust.keys.tests);
+    } catch {
+      bundle = undefined;
+      trust = undefined;
+      inputError = {
+        status: "invalid",
+        fix: "Check the external trust file, public keys, source, build parameters and separate evidence directory.",
+      };
+    }
   }
+  let artifactStamp: string | undefined;
   const artifact = inspect("artifact", () => {
+    if (inputError) throw new EvidenceError("unverified", inputError.fix);
     if (!bundle)
       throw new EvidenceError(
         "missing",
         "Supply the trusted policy and a separate release evidence directory.",
       );
     const hash = createHash("sha256");
-    read(join(bundle, "artifact"), 4096 * MiB, (b) => hash.update(b));
+    artifactStamp = read(join(bundle, "artifact"), 4096 * MiB, (b) => hash.update(b));
     return { sha256: hash.digest("hex") };
   });
   function claim<T extends object>(
@@ -135,26 +159,43 @@ export function releaseEvidence(
         return { format: "in-toto test-result v0.1", commit: head };
       })
     : undefined;
-  const requirements = trace.report(passed, basePartial, build.status === "verified");
+  // Recheck the staged path after all statement reads, including atomic renames
+  // that would leave the original open descriptor unchanged.
+  const changed = !!(
+    bundle &&
+    artifactStamp &&
+    !stillStaged(join(bundle, "artifact"), artifactStamp)
+  );
+  const requirements = trace.report(passed, basePartial, !changed && build.status === "verified");
   const verified = requirements.filter((r) => r.status === "verified").length;
   return {
     version: 1,
     checkedAt: new Date().toISOString(),
     method: "DSSE v1 / Ed25519 / SHA-256",
+    trust: inputError,
     trustDigest: trust?.digest,
     source: trust?.source,
-    artifact: {
-      name: policy.artifact,
-      ...artifact,
-      status: artifact.status === "verified" ? "hashed" : artifact.status,
-    },
+    artifact: changed
+      ? {
+          name: policy.artifact,
+          status: "changed",
+          fix: "Stage immutable artifact bytes and rerun verification.",
+        }
+      : {
+          name: policy.artifact,
+          ...artifact,
+          status: artifact.status === "verified" ? "hashed" : artifact.status,
+        },
     provenance: build,
     sbom,
     tests,
     requirements,
     coverage: { required: requirements.length, verified },
     complete:
-      build.status === "verified" && sbom.status === "verified" && verified === requirements.length,
+      !changed &&
+      build.status === "verified" &&
+      sbom.status === "verified" &&
+      verified === requirements.length,
   };
 }
 
@@ -189,7 +230,14 @@ export async function checkpointRelease(
             evidenceDigest: digest(evidence),
           }
         : undefined;
-    return log.checkpoint(repo, digest([evidence.source, artifact.name]), current);
+    const result = log.checkpoint(repo, digest([evidence.source, artifact.name]), current);
+    if (current && !result.recorded)
+      return {
+        ...result,
+        status: "conflict",
+        fix: "A checkpoint with an equal or later verification time already exists. Check the clock and retry.",
+      };
+    return result;
   } finally {
     log.close();
   }
