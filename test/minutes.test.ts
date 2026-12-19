@@ -7,6 +7,9 @@ test("rounds each billable job separately", () => {
   assert.equal(estimateMinutes([8, 41, 6]), 3);
   assert.equal(estimateMinutes([55]), 1);
 });
+test("rounds across exact minute boundaries per job", () => {
+  assert.equal(estimateMinutes([59.999, 60, 60.001]), 4);
+});
 test("accounts for skipped jobs and exact minute boundaries", () => {
   assert.equal(estimateMinutes([0, 60, 60.01]), 3);
 });
