@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -130,4 +130,133 @@ test("authorized delivery failures report their stage without exposing input", a
       ["Native intake receipt storage failed."],
     ],
   );
+});
+
+test("native intake forwards only fresh, explicitly approved comment identifiers", async () => {
+  const received: unknown[] = [];
+  const approval = {
+    ...payload,
+    action: "created",
+    issue: { ...payload.issue, state: "open" },
+    comment: {
+      id: 81,
+      user: { id: 5, type: "User" },
+      body: `@hexybot approve ${"a".repeat(64)}`,
+      created_at: new Date().toISOString(),
+    },
+  };
+  const config = { installation: 123, repoId: 456, repo: "test/example" };
+  const env = {
+    HEXYBOT_WEBHOOK_SECRET: secret,
+    HEXYBOT_ROUTES: JSON.stringify([config]),
+    RECEIPTS: {
+      getByName(tenant: string) {
+        return {
+          async fetch(req: Request) {
+            received.push([tenant, new URL(req.url).pathname, await req.json()]);
+            return new Response(null, { status: 201 });
+          },
+        };
+      },
+    },
+  };
+  const send = (input: unknown = approval) =>
+    nativeIntake(signedBody(JSON.stringify(input), secret, "issue_comment"), env);
+  assert.equal((await send()).status, 204);
+  env.HEXYBOT_ROUTES = JSON.stringify([{ ...config, draft: { ref: "main", owners: [5] } }]);
+  assert.equal(
+    (await send({ ...approval, comment: { ...approval.comment, user: { id: 9, type: "User" } } }))
+      .status,
+    204,
+  );
+  assert.equal(
+    (await send({ ...approval, comment: { ...approval.comment, created_at: "2020-01-01" } }))
+      .status,
+    204,
+  );
+  assert.equal(
+    (await send({ ...approval, issue: { ...approval.issue, pull_request: {} } })).status,
+    204,
+  );
+  assert.equal((await send()).status, 202);
+  assert.deepEqual(received, [["123/456", "/draft", { issue: 7, comment: 81 }]]);
+});
+
+test("Actions dispatch fences a comment across restarts and ambiguous responses", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "hexy-native-dispatch-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.mock.method(console, "warn", () => {});
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const env = {
+    HEXYBOT_APP_ID: "77",
+    HEXYBOT_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+    HEXYBOT_ROUTES: JSON.stringify([
+      { installation: 123, repoId: 456, repo: "test/example", draft: { ref: "main", owners: [5] } },
+    ]),
+    RECEIPTS: { getByName: () => assert.fail("unexpected nested binding") },
+  };
+  const sent: unknown[] = [];
+  let ambiguous = false;
+  const request: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    assert.equal(url.origin, "https://api.github.com");
+    assert.equal(init?.redirect, "error");
+    const auth = new Headers(init?.headers).get("authorization");
+    if (url.pathname === "/app/installations/123/access_tokens") {
+      assert.match(auth ?? "", /^Bearer [^.]+\.[^.]+\.[^.]+$/);
+      assert.deepEqual(JSON.parse(String(init?.body)), {
+        repository_ids: [456],
+        permissions: { actions: "write" },
+      });
+      return Response.json({ token: "synthetic" }, { status: 201 });
+    }
+    assert.equal(auth, "Bearer synthetic");
+    if (url.pathname === "/installation/token") return new Response(null, { status: 204 });
+    assert.equal(url.pathname, "/repos/test/example/actions/workflows/hosted-draft.yml/dispatches");
+    sent.push(JSON.parse(String(init?.body)));
+    if (ambiguous) throw new TypeError("fixture: response lost");
+    return Response.json({ workflow_run_id: 450 });
+  };
+  async function dispatch(comment: number) {
+    const db = new DatabaseSync(join(dir, "gateway.sqlite"));
+    try {
+      const store = new ReceiptStore(
+        {
+          id: { name: "123/456" },
+          storage: {
+            sql: {
+              exec(query, ...bindings) {
+                if (!bindings.length) {
+                  db.exec(query);
+                  return { rowsWritten: 0 };
+                }
+                return { rowsWritten: Number(db.prepare(query).run(...bindings).changes) };
+              },
+            },
+          },
+        },
+        env,
+        request,
+      );
+      return (
+        await store.fetch(
+          new Request("https://receipt.internal/draft", {
+            method: "POST",
+            body: JSON.stringify({ issue: 7, comment }),
+          }),
+        )
+      ).status;
+    } finally {
+      db.close();
+    }
+  }
+  assert.equal(await dispatch(81), 201);
+  assert.equal(await dispatch(81), 204);
+  ambiguous = true;
+  assert.equal(await dispatch(82), 503);
+  assert.equal(await dispatch(82), 204);
+  assert.deepEqual(sent, [
+    { ref: "main", inputs: { issue: "7", gateway_comment: "81" } },
+    { ref: "main", inputs: { issue: "7", gateway_comment: "82" } },
+  ]);
 });

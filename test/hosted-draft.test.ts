@@ -11,6 +11,7 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
   const state = {
     assigned: false,
     vote: "@hexybot approve",
+    commentEdited: false,
     second: false,
     goal: "",
     style: undefined as string | undefined,
@@ -73,7 +74,7 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
         user: owner,
         issue_url: "https://api.github.com/repos/example/repo/issues/5",
         created_at: "now",
-        updated_at: "now",
+        updated_at: state.commentEdited ? "later" : "now",
       });
     if (path.includes("/contents/src/math.js"))
       return Response.json({ type: "file", sha: "c".repeat(40) });
@@ -107,13 +108,15 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
     repair?: { base: string; rule: Repair },
     source: ReturnType<typeof draftSource> = 5,
     qaEvidence?: string,
+    gateway?: { base: string; comment: number; actor: string },
   ) =>
     hostedDraft({
       repo: "example/repo",
       repoId: 7,
       ref: "refs/heads/main",
-      actor: "maintainer",
-      triggeringActor: "maintainer",
+      actor: gateway ? "test-intake[bot]" : "maintainer",
+      triggeringActor: gateway ? "test-intake[bot]" : "maintainer",
+      gateway,
       issue: source,
       qaEvidence,
       approval,
@@ -538,4 +541,31 @@ test("hosted previews reject gateway-only repair profiles", async () => {
   });
   await assert.rejects(f.run());
   assert.equal(f.state.writes, 0);
+});
+
+test("gateway dispatch checks the live approval digest, comment and human owner", async () => {
+  const f = fixture();
+  const preview = await f.run();
+  const run = (actor = "test-intake[bot]") =>
+    f.run(undefined, undefined, undefined, 5, undefined, { base, comment: 22, actor });
+  await assert.rejects(run());
+  f.state.vote = `@hexybot approve ${preview.approval}`;
+  await assert.rejects(run("different-app[bot]"));
+  f.state.commentEdited = true;
+  await assert.rejects(run());
+  f.state.commentEdited = false;
+  f.state.permission = "read";
+  await assert.rejects(run());
+  f.state.permission = "write";
+  f.state.base = "d".repeat(40);
+  await assert.rejects(run());
+  f.state.base = base;
+  assert.equal(f.state.writes, 0);
+  f.state.beforeWrite = () => {
+    f.state.commentEdited = true;
+  };
+  await assert.rejects(run());
+  f.state.beforeWrite = () => {};
+  f.state.commentEdited = false;
+  assert.equal((await run()).url, "https://github.com/example/repo/pull/9");
 });

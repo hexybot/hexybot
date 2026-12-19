@@ -27,6 +27,7 @@ type Request = {
   quorum?: number;
   started?: () => Promise<void>;
   decision?: { base: string; title: string; body: string | null; comment: number };
+  gateway?: { base: string; comment: number; actor: string };
   repair?: { base: string; rule: Repair };
   policy: unknown;
   readToken: string;
@@ -57,6 +58,7 @@ export async function hostedDraft(input: Request) {
   const contextPaths = config.workflow?.documents.length
     ? [...new Set([...config.workflow.documents, ...(config.contextPaths ?? [])])]
     : config.contextPaths;
+  const gateway = input.gateway;
   ok(!config.deletePaths || (!input.repair && !input.decision));
   ok(
     !config.repairLadder &&
@@ -79,11 +81,21 @@ export async function hostedDraft(input: Request) {
       config.repoId === repoId &&
       (external || positiveId(input.issue)) &&
       actor.toLowerCase() === triggeringActor.toLowerCase() &&
-      /^[a-z\d-]+$/i.test(actor),
+      (gateway ? /^[a-z\d-]+\[bot\]$/i.test(actor) : /^[a-z\d-]+$/i.test(actor)),
   );
   const quorum = input.quorum ?? 1;
   ok(positiveId(quorum) && quorum <= Math.min(5, new Set(config.owners).size));
   if (external) ok(!input.repair && !input.decision && quorum === 1);
+  if (gateway)
+    ok(
+      actor === gateway.actor &&
+        positiveId(gateway.comment) &&
+        !external &&
+        !input.repair &&
+        !input.decision &&
+        !input.approval &&
+        input.qaEvidence === undefined,
+    );
   if (quorum > 1) ok(!input.repair && !input.approval);
   const evidence = input.qaEvidence;
   if (evidence !== undefined)
@@ -124,7 +136,24 @@ export async function hostedDraft(input: Request) {
     return { id: issue.id, title: issue.title, body: issue.body, raw: issue };
   };
   const live = async () => {
-    if (!input.repair) await verifyActor();
+    let approver = actor;
+    let gatewayCommand: unknown;
+    if (gateway) {
+      const comment = await get(`/issues/comments/${gateway.comment}`);
+      const user = object(comment.user);
+      ok(
+        comment.id === gateway.comment &&
+          comment.issue_url === `https://api.github.com/repos/${repo}/issues/${input.issue}` &&
+          typeof comment.created_at === "string" &&
+          comment.created_at === comment.updated_at &&
+          user.type === "User" &&
+          typeof user.login === "string" &&
+          positiveId(user.id),
+      );
+      approver = user.login;
+      gatewayCommand = comment.body;
+      await verifyActor(approver, user.id);
+    } else if (!input.repair) await verifyActor();
     const repository = await get("");
     if (external || evidence)
       ok(repository.private === true && repository.visibility === "private");
@@ -140,7 +169,11 @@ export async function hostedDraft(input: Request) {
     const base = (await get(`/commits/${encodeURIComponent(branch)}`)).sha;
     ok(typeof base === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(base));
     if (config.codeOwners)
-      verifyCodeOwner(await get(`/contents/.github/CODEOWNERS?ref=${base}`), config.paths, actor);
+      verifyCodeOwner(
+        await get(`/contents/.github/CODEOWNERS?ref=${base}`),
+        config.paths,
+        approver,
+      );
     const issue = await readIssue();
     let command: unknown;
     if (input.decision) {
@@ -218,7 +251,9 @@ export async function hostedDraft(input: Request) {
       ...(spec ? [spec.authorId, digest(issue.body)] : []),
       ...(evidence ? [["qa-evidence-v1", digest(evidence)]] : []),
     ]);
-    if (quorum > 1 && input.decision) {
+    if (gateway) ok(base === gateway.base && gatewayCommand === `@hexybot approve ${approval}`);
+    if (quorum > 1 && (input.decision || gateway)) {
+      if (gateway) command = gatewayCommand;
       ok(command === `@hexybot approve ${approval}`);
       const page = await rest.json(`/repos/${repo}/issues/${input.issue}/comments?per_page=100`);
       ok(!page.next && Array.isArray(page.data));
@@ -277,9 +312,9 @@ export async function hostedDraft(input: Request) {
     provider: input.team?.members[0]?.provider ?? config.routes.draft.provider,
     model: input.team?.members[0]?.model ?? config.routes.draft.model,
   };
-  if (approved.waiting || (!input.approval && !input.decision && !input.repair))
+  if (approved.waiting || (!input.approval && !input.decision && !input.repair && !gateway))
     return { ...preview, url: undefined };
-  if (!input.decision && !input.repair) ok(input.approval === approved.approval);
+  if (!input.decision && !input.repair && !gateway) ok(input.approval === approved.approval);
   const taskId = approved.approval.slice(0, 32);
   const ownership = issueGuard(
     config,

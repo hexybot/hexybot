@@ -39,6 +39,14 @@ async function main() {
   const kind = required("GITHUB_EVENT_NAME");
   const event = JSON.parse(readFileSync(required("GITHUB_EVENT_PATH"), "utf8"));
   const attempt = Number(required("GITHUB_RUN_ATTEMPT"));
+  const gateway =
+    kind === "workflow_dispatch" && event.inputs?.gateway_comment
+      ? {
+          base: required("GITHUB_SHA"),
+          comment: Number(event.inputs.gateway_comment),
+          actor: required("HEXYBOT_GATEWAY_ACTOR"),
+        }
+      : undefined;
   const restoreKey = process.env.HEXYBOT_CHECKPOINT_KEY;
   if (attempt !== 1 && (!restoreKey || attempt > 3 || kind === "issues"))
     throw new Error("Run cannot resume");
@@ -123,6 +131,7 @@ async function main() {
         kind === "workflow_dispatch" ? process.env : {},
       ),
       approval: process.env.HEXYBOT_APPROVAL || undefined,
+      gateway,
       qaEvidence: kind === "workflow_dispatch" ? event.inputs?.qa_evidence || undefined : undefined,
       policy: settings,
       decision: comment
