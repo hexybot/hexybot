@@ -23,6 +23,7 @@ jobs:
   prepare:
     environment: hexybot-prepare
     env:
+      HEXYBOT_COUNCIL_ADVISOR: ${{ vars.HEXYBOT_COUNCIL_ADVISOR }}
       HEXYBOT_KNOWLEDGE: ${{ vars.HEXYBOT_KNOWLEDGE }}
       HEXYBOT_REPOSITORY_KNOWLEDGE: ${{ vars.HEXYBOT_REPOSITORY_KNOWLEDGE }}
       HEXYBOT_BOT_ID: ${{ vars.HEXYBOT_BOT_ID }}
@@ -69,7 +70,7 @@ jobs:
       - id: prepare
         env:
           HEXYBOT_REVIEW_GRAPH: ${{ vars.HEXYBOT_REVIEW_GRAPH }}
-        uses: hexybot/hexybot@16921e13ea545ac8924c9128663f836fbca3d711
+        uses: hexybot/hexybot@fc3b84ea0c9b0406d77a65974b19e5c12104df56
         with:
           phase: prepare
           provider: ${{ env.PROVIDER }}
@@ -83,6 +84,7 @@ jobs:
       endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
       contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id))
     env:
+      HEXYBOT_COUNCIL_ADVISOR: ${{ vars.HEXYBOT_COUNCIL_ADVISOR }}
       HEXYBOT_KNOWLEDGE: ${{ vars.HEXYBOT_KNOWLEDGE }}
       HEXYBOT_REPOSITORY_KNOWLEDGE: ${{ vars.HEXYBOT_REPOSITORY_KNOWLEDGE }}
       HEXYBOT_REVIEW_LEARNING: ${{ vars.HEXYBOT_REVIEW_LEARNING }}
@@ -96,6 +98,8 @@ jobs:
       - id: reason
         env:
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+          HEXYBOT_DIAGNOSTICS: ${{ vars.HEXYBOT_DIAGNOSTICS }}
+          HEXYBOT_SCOPE_TOKEN: ${{ vars.HEXYBOT_KNOWLEDGE && github.token || '' }}
           CONTEXT7_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'CONTEXT7_API_KEY') && secrets.CONTEXT7_API_KEY || '' }}
           BRAVE_SEARCH_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'BRAVE_SEARCH_API_KEY') && secrets.BRAVE_SEARCH_API_KEY || '' }}
           TAVILY_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'TAVILY_API_KEY') && secrets.TAVILY_API_KEY || '' }}
@@ -107,7 +111,7 @@ jobs:
           HEXYBOT_MODEL_KEY_DEEP: ${{ contains(fromJSON(needs.prepare.outputs.keys), 'HEXYBOT_MODEL_KEY_DEEP') && secrets.HEXYBOT_MODEL_KEY_DEEP || '' }}
           HEXYBOT_MODEL_KEY_SECONDARY: ${{ contains(fromJSON(needs.prepare.outputs.keys), 'HEXYBOT_MODEL_KEY_SECONDARY') && secrets.HEXYBOT_MODEL_KEY_SECONDARY || '' }}
         if: "!startsWith(needs.prepare.outputs.provider, 'pi/')"
-        uses: hexybot/hexybot@16921e13ea545ac8924c9128663f836fbca3d711
+        uses: hexybot/hexybot@fc3b84ea0c9b0406d77a65974b19e5c12104df56
         with:
           phase: reason
           provider: ${{ env.PROVIDER }}
@@ -119,7 +123,7 @@ jobs:
         if: startsWith(needs.prepare.outputs.provider, 'pi/')
         with:
           repository: hexybot/hexybot
-          ref: 16921e13ea545ac8924c9128663f836fbca3d711
+          ref: fc3b84ea0c9b0406d77a65974b19e5c12104df56
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: startsWith(needs.prepare.outputs.provider, 'pi/')
@@ -132,6 +136,8 @@ jobs:
         run: node src/action.ts
         env:
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+          HEXYBOT_DIAGNOSTICS: ${{ vars.HEXYBOT_DIAGNOSTICS }}
+          HEXYBOT_SCOPE_TOKEN: ${{ vars.HEXYBOT_KNOWLEDGE && github.token || '' }}
           CONTEXT7_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'CONTEXT7_API_KEY') && secrets.CONTEXT7_API_KEY || '' }}
           BRAVE_SEARCH_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'BRAVE_SEARCH_API_KEY') && secrets.BRAVE_SEARCH_API_KEY || '' }}
           TAVILY_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'TAVILY_API_KEY') && secrets.TAVILY_API_KEY || '' }}
@@ -151,6 +157,7 @@ jobs:
   publish:
     environment: hexybot-publish
     env:
+      HEXYBOT_COUNCIL_ADVISOR: ${{ vars.HEXYBOT_COUNCIL_ADVISOR }}
       HEXYBOT_KNOWLEDGE: ${{ vars.HEXYBOT_KNOWLEDGE }}
       HEXYBOT_REPOSITORY_KNOWLEDGE: ${{ vars.HEXYBOT_REPOSITORY_KNOWLEDGE }}
       HEXYBOT_BOT_ID: ${{ vars.HEXYBOT_BOT_ID }}
@@ -176,7 +183,7 @@ jobs:
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
-        uses: hexybot/hexybot@16921e13ea545ac8924c9128663f836fbca3d711
+        uses: hexybot/hexybot@fc3b84ea0c9b0406d77a65974b19e5c12104df56
         with:
           phase: publish
           provider: ${{ env.PROVIDER }}
@@ -218,7 +225,7 @@ jobs:
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
-        uses: hexybot/hexybot@16921e13ea545ac8924c9128663f836fbca3d711
+        uses: hexybot/hexybot@fc3b84ea0c9b0406d77a65974b19e5c12104df56
         with:
           phase: triage
           provider: ${{ env.PROVIDER }}
@@ -229,7 +236,7 @@ jobs:
         if: startsWith(env.PROVIDER, 'pi/')
         with:
           repository: hexybot/hexybot
-          ref: 16921e13ea545ac8924c9128663f836fbca3d711
+          ref: fc3b84ea0c9b0406d77a65974b19e5c12104df56
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: startsWith(env.PROVIDER, 'pi/')

@@ -174,3 +174,37 @@ test("empty candidate list never bills a verification call", async () => {
   await phase({ ...job, step: "publish", report, api });
   assert.equal(calls, 1);
 });
+
+test("independent council advice still passes through the configured verifier", async () => {
+  const run = {
+    ...job,
+    advisor: true,
+    members: [...members, { ...config, profile: "gamma", secret: "unused" }],
+  };
+  const packet = await phase({ ...run, step: "prepare", api });
+  let advised = false;
+  const report = await phase({
+    ...run,
+    step: "reason",
+    packet,
+    engine: async () => assert.fail(),
+    worker: (m) => async (system, data) => {
+      if (system.includes("decisions"))
+        return JSON.stringify({
+          decisions: [
+            { id: 0, verdict: "supported", refs: [0] },
+            { id: 1, verdict: "duplicate", refs: [], sameAs: 0 },
+          ],
+        });
+      if (m.profile === "gamma") {
+        advised = true;
+        assert.match(data, /disputed/);
+        assert.doesNotMatch(data, /Zero units/);
+      }
+      return JSON.stringify({ findings: m.profile === "beta" ? [] : [a] });
+    },
+  });
+  assert.ok(advised);
+  await phase({ ...run, step: "publish", report, api });
+  await assert.rejects(phase({ ...run, advisor: false, step: "publish", report, api }));
+});
