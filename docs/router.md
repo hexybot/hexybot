@@ -6,7 +6,7 @@ Try multiple providers on staged changes, GitHub pull requests or a local adviso
 
 Set `codexModel` to an installed Codex model ID in a trusted local router file to add the reserved profile `codex`. Use it as planner, direct model or scenario member with your [local login](codex.md). The CLI checks login status before offering it. Hosted profiles do not accept subscription credentials.
 
-Set `jev` to `true` in a local router file or an individual hosted router and supply `TYPESAFE_API_KEY` to opt into classification. This reserves one call within the adaptive budget even if classification is skipped. Preview and reported call counts include that reservation. Direct modes skip classification. Jev receives filtered review files without caller history, or the advisory title, body and candidates. The planner gets the original input plus validated choices at confidence 0.7 or higher. Missing keys, rejected input, malformed answers and timeouts after three seconds leave planning unchanged. HexyBot emits a sanitized warning on standard error or a GitHub Actions warning annotation. HTTP 402 and recognized quota codes report exhaustion separately from rate limiting. There is no retry or additional provider. The next task tries Jev again. Jev cannot select a scenario.
+Set `jev` to `true` in a local router file or an individual hosted router and supply `TYPESAFE_API_KEY` to opt into classification. This reserves one call within the adaptive budget even if classification is skipped. Preview and reported call counts include that reservation. Direct modes skip classification. Jev receives filtered review files without caller history, or the advisory title, body and candidates. The planner gets the original input plus validated choices at confidence 0.7 or higher. Missing keys, rejected input, malformed answers and timeouts after three seconds leave planning unchanged. HexyBot emits a sanitized warning on standard error or a GitHub Actions warning annotation. HTTP 402 and recognized quota codes report exhaustion separately from rate limiting. There is no retry or additional provider. Outside CI the CLI pauses Jev for five minutes on confirmed exhaustion when private state is available. It scopes the pause to the working directory and router path under `~/.hexybot/health`. State contains only the expiry time. Rotating the key during a pause leaves the remaining cooldown in place. A successful probe clears the pause. Ephemeral Actions try again on the next run. Jev cannot select a scenario.
 
 In this repository, `HEXYBOT_REVIEW_REPOSITORIES` accepts the same owner/repository ID pairs as `HEXYBOT_REPOSITORIES` for reviews only. Set `HEXYBOT_REVIEW_ROUTING` to a JSON object with `provider`, `model`, `profiles` and `orchestration` to override shared settings in the review workflow. For a public organization policy, set `HEXYBOT_PUBLIC_POLICY` to `true` to read it with the job token when no dedicated policy secret exists. Keep the council in `HEXYBOT_COUNCIL`. Supply Jev only to the reason step. Automatic reviews also require `HEXYBOT_AUTO_REVIEW` set to `ready` or `all`.
 
@@ -16,6 +16,10 @@ Copy the [example router](../examples/router.json) to a trusted location outside
 
 - `single` calls the configured single profile once.
 - `speed` calls the speed profile once, skipping planning. Both direct modes use Flash in the example. Set the profiles independently to choose different models.
+- `auto` prefers solo for routine work, a council for sensitive paths and moderate work, and a team for large inputs. Sensitive paths take precedence. It uses task metadata, filtered paths and size.
+- `economy` considers solo scenarios only and prefers the lowest declared cost.
+- `maximum` prefers a team, then a council, then solo. The configured call ceiling still applies.
+- `team` and `council` each require the named kind of scenario. These five deterministic modes skip both Jev and planning. Keep a planner name in the configuration for compatibility.
 - `balanced` asks the planner to prefer fewer calls and allows up to four calls including planning.
 - `quality` asks the planner to prioritize correctness and allows up to five calls including planning.
 
@@ -30,7 +34,7 @@ node dist/cli.js route quality examples/router.json issue examples/shadow.json -
 
 Dry runs show the configured menu without checking credentials. For a live call, use the trusted configuration and omit `--dry-run`. Live adaptive modes filter scenarios by key presence and the lower of the mode limit and `maxCalls`. A key's presence does not guarantee model access. The planner receives all eligible options, their purpose and the full selected task input. Every chosen member receives the task input. Treat every eligible provider as a possible data destination. Scope the menu accordingly. A call cap limits model invocations, not dollars or tokens.
 
-A solo scenario uses one worker call. A council runs two or three independent calls in parallel. A team lead assigns work, one or two specialists answer in parallel and the lead synthesizes their notes. Add one planner call in adaptive modes. Invalid choices, timeouts and malformed results stop the run. There is no implicit fallback. Output includes the selected scenario, members, planner and call count.
+A solo scenario uses one worker call. A council runs two or three independent calls in parallel. A team lead assigns work, one or two specialists answer in parallel and the lead synthesizes their notes. Add one planner call in balanced and quality modes. Failure stops the run unless the operator has explicitly configured planner recovery. Output includes the selected scenario, members, planner and call count.
 
 Staged reviews use the existing filtered snapshot and finding validation. Other tasks produce local advisory text. Councils return separate opinions in member order. Teams return one synthesis. A draft task produces a proposed plan only. Use the existing [verified draft workflow](drafts.md) for approved changes.
 
@@ -50,7 +54,7 @@ This prints repository variable assignments for inspection. It makes no changes 
 
 Each entry under `HEXYBOT_ORCHESTRATION.routers` specifies a mode, planner profile, maximum call count and list of existing profiles, teams or the configured council. Entries cannot reference another router. Set `routes.review` or `routes.handle` to a router name to use it for ordinary reviews or PR handling. The review route also applies to automatic reviews when enabled. Issue triage and draft execution remain separate.
 
-Preparation selects the planner and the union of eligible worker credentials. Only the reason job needs model keys. It drops choices with missing worker credentials before planning. A missing planner key, empty menu, invalid selection or failed worker stops the review. The filtered patch goes to the planner and selected reviewers. No model runs on an empty patch or when the built-in runtime compatibility check supplies the answer.
+Preparation selects the planner and the union of eligible worker credentials. Only the reason job needs model keys. It drops choices with missing worker credentials before planning. A missing required planner key, empty menu or failed worker stops the review. Invalid selections stop the review unless recovery is configured. The filtered patch goes to the planner and selected reviewers. No model runs on an empty patch or when the built-in runtime compatibility check supplies the answer.
 
 Publication rechecks authorization, revision, effective routing policy, scenario membership and finding locations. The comment names the selected route. To roll back, remove the router entries and restore fixed routes. The local and hosted configuration formats differ because hosted choices refer to the existing [named teams and profiles](orchestration.md#named-teams-and-task-routing).
 
@@ -89,3 +93,52 @@ node scripts/bench-shadow.ts luna
 ```
 
 The default runs existing intake rules offline. Each named run makes up to 12 billable requests. Compare correct and missed answers alongside unsupported questions, abstentions, failed requests and median and 95th-percentile latency. Failed requests count as abstentions. Cost estimates use successful calls only, uncached standard rates and peak Flash pricing. Check [TypeSafe](https://typesafe.ai/pricing), [DeepSeek](https://api-docs.deepseek.com/quick_start/pricing/) and [OpenAI](https://developers.openai.com/api/docs/models/gpt-6-luna) before budgeting. This small smoke suite cannot establish production accuracy or savings.
+
+## Routing program and acceptance criteria
+
+Use these gates to evaluate each installation. The implementation and remaining evaluation work are described below. Roll out per installation after offline replay and a synthetic pilot. Keep existing named routes available for rollback.
+
+| Phase                          | Tasks                                                                                                      | Acceptance gate                                                                                     |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| 1. Common policy               | Normalize task signals, filter approved profiles, rank scenarios and report decisions                      | Local and hosted fixtures agree on eligibility, ranking and call ceilings                           |
+| 2. Capability and availability | Track model identity, context, prices, latency, cooldowns and subscription reserves                        | Exclude incapable or unhealthy candidates without crossing tenant or credential boundaries          |
+| 3. Local profiling             | Route obvious cases offline, compare PandaOrchestrator with rules and optional Jev                         | Measure errors, time, model provenance and runtime compatibility before enabling a learned profiler |
+| 4. Recovery                    | Separate outages from invalid output and failed verification, reserve each attempt and checkpoint progress | No unapproved fallback, repeated patch or budget overrun                                            |
+| 5. Teams                       | Scope specialist roles, diversify councils, reconcile evidence and arbitrate disagreement                  | Duplicate models count once for diversity, invalid evidence cannot publish                          |
+| 6. Workflow integration        | Exercise triage, QA, exploration, drafting, repair, CI, maintenance, feedback and releases                 | No policy expansion, automatic writes or bypass of verification                                     |
+| 7. Operator controls           | Simulate routes and expose model inventory, choices, cost and incident history                             | No live calls during simulation, no raw prompts or credentials in traces                            |
+| 8. Evaluation                  | Replay synthetic workloads and compare shadow recommendations and verified outcomes                        | Track first-pass success, false positives, cost per success and latency by tenant and task          |
+| 9. Implementation workers      | Isolate independent edits, checkpoint results, validate paths and combine in the parent                    | Reject overlapping paths, stale revisions and failed checks, leave no worker checkout behind        |
+
+### Configure and verify routing
+
+Use this optional fragment at the root of a local router, in hosted orchestration or inside gateway `routing`. Profile names must exist. Replace task names with the gateway job kinds for gateway use.
+
+```json
+{
+  "cards": {
+    "default": {
+      "tasks": ["review", "ci"],
+      "maxBytes": 64000,
+      "role": "compatibility",
+      "quality": 80,
+      "latencyMs": 800,
+      "cost": 120
+    }
+  }
+}
+```
+
+Task and size limits filter local choices and hosted adaptive menus before inference. Fixed hosted commands remain separate grants. The gateway includes prompt overhead in its byte estimate. Cost is an integer relative weight per call. Quality ranges from 0 to 100. These hints influence ranking and never grant budget. Councils favor distinct model IDs within a scenario kind and retain the highest severity and attribution when evidence, suggestions and replacements match at the same location. Teams use their lead for synthesis. Worker roles are explorer, architect, implementer, debugger, tests, compatibility, security, documentation, critic and verifier.
+
+Set `recovery` in the local router or on a hosted balanced or quality router to an approved solo scenario name. A transient planner failure, timeout or invalid decision can switch once to that eligible scenario. Credential failures and worker errors stop. In an approval gateway with revisions enabled, set `repairProfile` to a different approved profile to handle rejected patches within the revision budget. This option excludes draft reviewers and draft workers.
+
+For independent approval drafts, set `draftWorkers` to one or two other profiles and `draftPartitions` to disjoint path lists in lead then worker order, for example `[["src/a.ts"],["src/b.ts"]]`. Cover all approved paths exactly once. Use existing files only, without extra context, knowledge, exploration, revisions, reviewers or workflows. Each worker receives a separate file snapshot and proposes full replacements. The parent checks original blobs and ownership, combines edits and runs normal validation and publication checks. Valid worker responses up to 16 KiB can resume on identical input. Workers receive no Git checkout.
+
+### Evaluate before rollout
+
+Run `node scripts/bench-router.ts` to replay synthetic examples without credentials. Worker calls are projections. Local planned runs include an offline auto recommendation in `shadow`. Compare it with the actual selection. The authenticated gateway dashboard shows profile settings, recent attempts, smoothed successful call duration and seven-day completion and estimated cost by model and task. A job can count toward multiple models. A first attempt refers to a queue attempt and can include repair calls. Completion does not prove correctness. Learning remains opt-in and uses tenant-local completion history with a prior for small samples.
+
+For the optional offline comparison, use [PandaOrchestrator at the evaluated revision](https://github.com/aicodeking/PandaOrchestrator/tree/83e408c794ef1d09b6d13b6ad8734e984f552402) and a separate Python 3.12 environment with numpy 2.5.5, onnxruntime 1.32.0 and tokenizers 0.22.2. Run `node scripts/bench-router.ts /path/to/venv/bin/python /path/to/PandaOrchestrator/artifacts/panda-router-v4`. The script checks artifact hashes. Category matches and scenario matches measure different decisions. Neither result establishes production quality.
+
+Proposed rollout gates include collecting independently verified fixes, human-confirmed false positives and representative cost and latency samples before promoting a learned profiler or changing defaults. Do not infer these labels from a successful model response. Roll back by removing optional settings and restoring the previous named routes.

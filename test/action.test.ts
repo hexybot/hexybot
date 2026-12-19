@@ -446,3 +446,66 @@ test("trusted voice binds the Action phases and cannot be changed at publication
   );
   await phase({ ...job, step: "publish", report, api: publisher });
 });
+
+test("hosted auto runs the same direct path and rejects a task-restricted forged report", async () => {
+  const result = setup({
+    ...adaptiveEnv,
+    HEXYBOT_ORCHESTRATION: JSON.stringify({
+      cards: { deep: { tasks: ["ci"] } },
+      routers: {
+        smart: { mode: "auto", maxCalls: 2, planner: "default", choices: ["default", "deep"] },
+      },
+      routes: { review: "smart" },
+    }),
+  }).resolve("review");
+  assert.equal(result.mode, "adaptive");
+  if (result.mode !== "adaptive") throw Error();
+  const job = { ...run, router: result.router };
+  const packet = await phase({ ...job, step: "prepare", api });
+  const calls: string[] = [];
+  const report = await phase({
+    ...job,
+    step: "reason",
+    packet,
+    engine: async () => assert.fail(),
+    worker: (p) => async () => {
+      calls.push(p.profile);
+      return '{"findings":[]}';
+    },
+  });
+  assert.deepEqual(calls, ["default"]);
+  const altered = JSON.parse(Buffer.from(report, "base64").toString());
+  altered.scenario = "deep";
+  await assert.rejects(
+    phase({
+      ...job,
+      step: "publish",
+      api,
+      report: Buffer.from(JSON.stringify(altered)).toString("base64"),
+    }),
+    /Invalid review route/,
+  );
+});
+test("council labels duplicate model perspectives and merges equivalent evidence", async () => {
+  const { summarize } = await import("../src/council.ts");
+  const { snapshot } = await import("../src/core.ts");
+  const members = council(catalog(config, { edge: { ...config, secret: "HEXYBOT_MODEL_KEY" } }), [
+    "default",
+    "edge",
+  ]);
+  const f = {
+    path: "file",
+    line: 1,
+    title: "Missing check",
+    severity: "low",
+    evidence: "Passing null triggers a runtime exception in the parser",
+    suggestion: "Reject null values",
+  };
+  const body = summarize(snapshot(raw), members, [
+    [f],
+    [{ ...f, title: "Parser throws", severity: "high" }],
+  ]);
+  assert.match(body, /2 perspectives.*1 distinct model/);
+  assert.match(body, /Parser throws/);
+  assert.doesNotMatch(body, /Missing check/);
+});
