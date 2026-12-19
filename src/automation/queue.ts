@@ -68,6 +68,9 @@ export class Queue {
     CREATE TABLE IF NOT EXISTS extension_events(tenant TEXT,name TEXT,result TEXT,start INTEGER,duration INTEGER,micros INTEGER);
   CREATE TABLE IF NOT EXISTS work(tenant TEXT, id TEXT, kind TEXT, revision TEXT, payload TEXT, status TEXT, attempt INTEGER, lease TEXT, until INTEGER, created INTEGER, PRIMARY KEY(tenant,id));
   CREATE TABLE IF NOT EXISTS work_failures(tenant TEXT,id TEXT,message TEXT,PRIMARY KEY(tenant,id));
+  CREATE TRIGGER IF NOT EXISTS clear_retried_work_failure AFTER UPDATE OF status ON work
+    WHEN OLD.status='failed' AND NEW.status='queued' BEGIN
+    DELETE FROM work_failures WHERE tenant=NEW.tenant AND id=NEW.id; END;
   CREATE TABLE IF NOT EXISTS capacity(tenant TEXT,slot TEXT,model TEXT,hints TEXT,warning INTEGER,PRIMARY KEY(tenant,slot));
   CREATE TABLE IF NOT EXISTS inference(tenant TEXT,id TEXT,kind TEXT,model TEXT,profile TEXT,at INTEGER,micros INTEGER,input INTEGER,output INTEGER,fallback INTEGER,result TEXT);
   CREATE INDEX IF NOT EXISTS inference_time ON inference(tenant,at);
@@ -514,7 +517,6 @@ export class Queue {
         .get(tenant, this.p.revision, now);
       if (!row) return;
       const id = String(row.id);
-      this.db.prepare("DELETE FROM work_failures WHERE tenant=? AND id=?").run(tenant, id);
       this.db
         .prepare(
           "UPDATE work SET lease=?,until=?,status='running',attempt=attempt+1 WHERE tenant=? AND id=?",

@@ -501,10 +501,26 @@ test("denied App token scopes leave actionable operator feedback and can be retr
   assert.match(dashboard(q, "unused", githubAdmin) ?? "", /issues: read/);
   assert.equal(q.cost(), 0);
   assert.ok(id);
+  // A worker from before this change only updates the work status.
+  q.db.prepare("UPDATE work SET status='queued' WHERE id=?").run(id);
+  q.db.prepare("UPDATE work SET status='failed' WHERE id=?").run(id);
+  assert.equal(q.list("failed").find((job) => job.id === id)?.failure, null);
   q.retry(id);
   await drain();
   assert.equal(q.get(id)?.status, "waiting");
   assert.equal(q.list().find((job) => job.id === id)?.failure, null);
+});
+test("ambiguous and rate-limited App token responses keep generic status guidance", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const pem = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
+  for (const message of ["You have exceeded a secondary rate limit.", "Forbidden"]) {
+    await assert.rejects(
+      installationToken(policy(config), "comment", 25, pem, async () =>
+        Response.json({ message }, { status: 403 }),
+      ),
+      { message: "GitHub App token mint returned HTTP 403." },
+    );
+  }
 });
 test("configured failure notifications can deliver without a GitHub token", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "hexy-permissions-"));
@@ -524,7 +540,9 @@ test("configured failure notifications can deliver without a GitHub token", asyn
   const deps = {
     token: (scope: Parameters<typeof installationToken>[1]) => {
       mints++;
-      return installationToken(p, scope, 25, pem, async () => new Response(null, { status: 403 }));
+      return installationToken(p, scope, 25, pem, async () =>
+        Response.json({ message: "Resource not accessible by integration" }, { status: 403 }),
+      );
     },
     appId: 25,
     engine: async () => assert.fail("permission denial must stop before inference"),

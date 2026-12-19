@@ -48,10 +48,23 @@ export async function mintAppToken(
     },
   );
   if (response.status !== 201) {
-    await response.body?.cancel().catch(() => {});
     const rateLimited =
       response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after");
-    if ([401, 403, 404, 422].includes(response.status) && !rateLimited)
+    let accessDenied = [401, 404, 422].includes(response.status);
+    if (response.status === 403 && !rateLimited) {
+      // GitHub can also return 403 for secondary rate limits without a retry header.
+      const message = await json(response)
+        .then((data) => object(data).message)
+        .catch(() => undefined);
+      accessDenied =
+        typeof message === "string" &&
+        /^(?:resource not accessible by integration|this installation has been suspended)\.?$/i.test(
+          message,
+        );
+    } else {
+      await response.body?.cancel().catch(() => {});
+    }
+    if (accessDenied && !rateLimited)
       throw new AppInstallationAccessError(response.status, permissions);
     throw new GitHubStatusError(response.status, "App token mint");
   }

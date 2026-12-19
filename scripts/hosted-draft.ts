@@ -10,7 +10,7 @@ import { draftSource } from "../src/connectors/source.ts";
 import { draftProgress } from "../src/drafts/presentation.ts";
 import { type Recovery, resume } from "../src/drafts/recovery.ts";
 import { shaPattern } from "../src/drafts/tree.ts";
-import { mintAppToken, revokeAppToken } from "../src/github/app.ts";
+import { AppInstallationAccessError, mintAppToken, revokeAppToken } from "../src/github/app.ts";
 import { OwnershipHold } from "../src/github/ownership.ts";
 import { acknowledge } from "../src/github/reactions.ts";
 import { hostedDraft, QaEvidenceGoalLimit } from "../src/hosted-draft.ts";
@@ -133,8 +133,12 @@ async function main() {
             { issues: "write" },
           );
           finish = await acknowledge(p.repo, event.comment.id, feedback);
-        } catch {
-          console.warn("Issue reactions unavailable.");
+        } catch (error) {
+          console.warn(
+            error instanceof AppInstallationAccessError
+              ? `Issue reactions unavailable. ${error.message}`
+              : "Issue reactions unavailable.",
+          );
         }
       },
       repo: required("GITHUB_REPOSITORY"),
@@ -248,6 +252,7 @@ try {
       ? error.stack?.match(/src\/(?:drafts\/|github\/)?[a-z-]+\.ts:\d+:\d+/g)
       : undefined;
   if (location) console.error(location.slice(0, 4).join(" "));
+  if (error instanceof AppInstallationAccessError) console.error(error.message);
   console.error(
     error instanceof QaEvidenceGoalLimit
       ? error.message

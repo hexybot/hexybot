@@ -172,8 +172,8 @@ Treat workflow outputs and logs as readable by anyone with Actions access. Base6
 
 The review workflow runs on GitHub-hosted runners. Keep the App webhook disabled for this setup. Install an App you administer on the target repository with Pull requests write permission. Set the Actions variables `HEXYBOT_APP_ID` and `HEXYBOT_INSTALLATION_ID`, and the environment secret `HEXYBOT_APP_PRIVATE_KEY` in `hexybot-publish`. Only the publish step needs the key for PR reviews. It mints a token for issue comments on the current repository after rechecking the review, then revokes the token. Keep the workflow and default branch under trusted maintainer control.
 
-If GitHub rejects the App token request, the failed Actions step lists the
-requested permissions. Check the App credentials and repository selection.
+For an App token access error, the failed Actions step lists the requested
+permissions. Check the App credentials and repository selection.
 Ask the account owner to approve pending permissions in the App installation
 settings, then post a fresh review command.
 
