@@ -37,6 +37,9 @@ See the [pilot gates and remaining work](docs/readiness.md) before installation.
 
 ## Harness improvement plan
 
+The [checkout QA pilot](docs/goal-qa.md) compares bounded browser exploration
+with goal-driven discovery and independent replay on GitHub-hosted Ubuntu.
+
 The verified draft pilot remains the priority. These phases propose how to
 measure and improve the work around each model call. Use synthetic tasks
 and fake providers first. Keep authorization, verification and publication
@@ -62,6 +65,25 @@ under independent control.
    edit formats, including line anchors, and consider model adapters only
    after establishing a baseline. Require human review before changing
    defaults. Reject variants that weaken isolation or publication checks.
+
+### Pi package follow-ups
+
+These are proposals for the existing HexyBot runtime.
+
+1. Extend draft recovery visibility in the GitHub run summary. Add stall
+   detection and use reported provider usage to estimate cost by phase.
+   Measure first-pass verification, repairs and human interventions.
+2. Extend signed GitHub clarifications with structured maintainer choices.
+   Bind choices to the task and revision. Evaluate independent checks against
+   issue acceptance criteria and the verified candidate.
+3. Benchmark early diagnostics, bounded context compression and symbol
+   navigation on the same tasks. Compare verified outcomes, latency and cost
+   with the existing checks and context selection.
+4. Propose repository lessons and synthetic regressions from confirmed
+   failures. Require maintainer review and evaluate changes on held-out tasks.
+5. Compare the existing review teams and escalation ladder with an advisor
+   called only when a run needs help. Account for provider capacity and
+   quotas when selecting from approved routes.
 
 ## Future orchestration
 

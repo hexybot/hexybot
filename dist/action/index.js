@@ -5142,9 +5142,9 @@ var catalog3 = {
   },
   errors: {
     name: "Production errors",
-    match: /\b(errors?|sentry|incidents?|bugsink)\b/i,
+    match: /\b(errors?|crash(?:es|ed|ing|lytics)?|anrs?|incidents?|sentry|rustrak|rustrack|glitchtip|datadog|bugsink|testflight|google play|cloudflare|trigger[.-]dev)\b/i,
     uses: ["errors", "commits"],
-    description: "Match incident paths to a deployed commit."
+    description: "Triage runtime incidents and correlate paths with the deployed commit."
   },
   support: {
     name: "Support intake",
@@ -5223,6 +5223,21 @@ function list2(x) {
 function revision2(x) {
   requireValue(typeof x === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(x));
   return x;
+}
+function incidentLabel(value) {
+  const label2 = str(value);
+  requireValue(/^[a-z0-9][a-z0-9.-]{0,63}$/.test(label2));
+  return label2;
+}
+function incidentReference(value) {
+  if (positiveId(value)) return String(value);
+  const reference = str(value);
+  requireValue(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(reference));
+  return reference;
+}
+function correlateIncident(commits, release, paths2) {
+  const changed = commits.get(release);
+  return paths2.some((path) => changed?.has(path)) ? `inspect overlapping paths at ${release.slice(0, 12)}` : "no matching commit evidence";
 }
 function timestamp(x) {
   requireValue(typeof x === "string" && Number.isFinite(Date.parse(x)));
@@ -5411,16 +5426,42 @@ function analyze2(id2, c, data, now) {
       break;
     }
     case "errors": {
-      const commits = rows("commits");
+      const commits = /* @__PURE__ */ new Map();
+      for (const commit of rows("commits")) {
+        const sha3 = revision2(commit.sha);
+        const changed = commits.get(sha3) ?? /* @__PURE__ */ new Set();
+        for (const path of list2(commit.paths)) changed.add(path);
+        commits.set(sha3, changed);
+      }
       for (const error of rows("errors")) {
-        requireValue(positiveId(error.id));
-        const release = revision2(error.release);
-        const paths2 = list2(error.paths);
-        const matched = commits.some(
-          (x) => revision2(x.sha) === release && list2(x.paths).some((p) => paths2.includes(p))
+        if (error.format !== "incident-v1") {
+          requireValue(positiveId(error.id));
+          const release2 = revision2(error.release);
+          const paths3 = list2(error.paths);
+          items.push(`Incident #${error.id} · ${correlateIncident(commits, release2, paths3)}`);
+          continue;
+        }
+        const source2 = incidentLabel(error.source);
+        const platform = incidentLabel(error.platform);
+        const kind2 = incidentLabel(error.kind);
+        requireValue(
+          [
+            "crash",
+            "anr",
+            "error",
+            "log",
+            "failed-run",
+            "deployment",
+            "configuration-change"
+          ].includes(kind2)
         );
+        const id3 = incidentReference(error.id);
+        const build = error.build === void 0 ? void 0 : incidentReference(error.build);
+        const release = error.release === void 0 ? void 0 : revision2(error.release);
+        const paths2 = error.paths === void 0 ? [] : list2(error.paths);
+        const evidence = release ? paths2.length ? correlateIncident(commits, release, paths2) : "no repository path evidence" : "map the affected build to a commit";
         items.push(
-          `Incident #${error.id} · ${matched ? `inspect overlapping paths at ${release.slice(0, 12)}` : "no matching commit evidence"}`
+          `${source2} / ${platform} / ${kind2} #${id3}${build ? ` (build ${build})` : ""} · ${evidence}`
         );
       }
       break;
