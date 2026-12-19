@@ -29,7 +29,7 @@ export function hosting(source: NodeJS.ProcessEnv) {
       (["work", "question"] as const).map((task) =>
         planKnowledge(config, scope, task, undefined, override),
       );
-    let plans;
+    let plans: ReturnType<typeof select>;
     try {
       plans = select(repositorySettings(repo));
     } catch (error) {

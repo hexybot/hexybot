@@ -32,6 +32,7 @@ import {
 import type { SearchCache } from "../knowledge/search.ts";
 import { guided } from "../learning.ts";
 import { investigate, upstreamPatch } from "../maintenance/index.ts";
+import { partitionEngine } from "../partitions.ts";
 import { personality } from "../personality.ts";
 import { details, planText } from "../presentation.ts";
 import type { Engine } from "../review.ts";
@@ -55,6 +56,7 @@ type Deps = {
   engine: Engine;
   taskEngines?: Partial<Record<Task, Engine>>;
   draftEngine?: Engine;
+  repairEngine?: Engine;
   reviewers?: Engine[];
   workerEngines?: Engine[];
   notification?: string;
@@ -866,20 +868,27 @@ async function execute(q: Queue, job: Job, deps: Deps) {
         readToken,
       );
     }
+    if (p.repairProfile) ok(deps.repairEngine);
     const lead = metered(deps.draftEngine ?? deps.engine);
-    const team = p.draftWorkers
-      ? teamEngine(
-          [p.routes.draft, ...p.draftWorkers],
-          (member) => {
-            if (member === p.routes.draft) return lead;
-            const worker = deps.workerEngines?.[p.draftWorkers?.indexOf(member) ?? -1];
-            ok(worker);
-            return metered(worker);
-          },
-          "draft",
+    const team = p.draftPartitions
+      ? partitionEngine(
+          p.draftPartitions,
+          [lead, ...(deps.workerEngines ?? []).map(metered)],
           q.teamSteps(job),
         )
-      : lead;
+      : p.draftWorkers
+        ? teamEngine(
+            [p.routes.draft, ...p.draftWorkers],
+            (member) => {
+              if (member === p.routes.draft) return lead;
+              const worker = deps.workerEngines?.[p.draftWorkers?.indexOf(member) ?? -1];
+              ok(worker);
+              return metered(worker);
+            },
+            "draft",
+            q.teamSteps(job),
+          )
+        : lead;
     const result = await (deps.publish ?? draft)({
       repo: p.repo,
       base,
@@ -910,6 +919,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       recordCommit: ownership?.receipt,
       reviewers: p.draftReviewers ? deps.reviewers?.map(metered) : undefined,
       engine: team,
+      repairEngine: p.repairProfile && deps.repairEngine ? metered(deps.repairEngine) : undefined,
       progress: (stage) => q.progress(job, stage),
       signal: AbortSignal.timeout(600000),
       checkpoint: {

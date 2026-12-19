@@ -949,3 +949,21 @@ test("sample paginated history for verified writes and reject a changed commit o
   await assert.rejects(runDraft(options, verify));
   assert.equal(writes.length, 5);
 });
+
+test("only a rejected attempt invokes the separately approved repair engine", async () => {
+  const f = fixture();
+  f.options.revisions = 1;
+  let repairs = 0,
+    runs = 0;
+  f.options.repairEngine = async (...args) => {
+    assert.ok(JSON.parse(args[1]).rejected);
+    repairs++;
+    return f.options.engine(...args);
+  };
+  await runDraft(f.options, async (...args) => {
+    await f.verify(...args);
+    if (++runs === 2) throw new RegressionObserved();
+  });
+  assert.equal(repairs, 1);
+  assert.equal(runs, 3);
+});

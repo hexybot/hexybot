@@ -90,6 +90,7 @@ export function repositoryGateway(
     );
   const profiles = [
     ...Object.values(p.routes),
+    p.repairProfile,
     ...Object.values(p.routing?.fallbacks ?? {}).flat(),
     ...(p.draftWorkers ?? []),
     ...(p.draftReviewers ?? []),
@@ -161,6 +162,7 @@ export function repositoryGateway(
       engine,
       taskEngines,
       draftEngine,
+      repairEngine: p.repairProfile ? makeEngine(p.repairProfile) : undefined,
       reviewers: p.draftReviewers?.map(makeEngine),
       workerEngines: p.draftWorkers?.map(makeEngine),
       token: (scope: "read" | "comment" | "draft" | "ci" | "dependencies") =>

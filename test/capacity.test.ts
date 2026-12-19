@@ -281,3 +281,37 @@ test("confirmed exhaustion skips the same key's backup and rechecks before dispa
   assert.equal(checks, 2);
   assert.equal(q.cost(), 2);
 });
+test("gateway applies the same bounded role and context cards to the approved pool", async (t) => {
+  const { run } = setup(t, {
+    cards: { default: { tasks: ["draft"] }, other: { maxBytes: 10000 } },
+    fallbacks: { default: ["other"] },
+    allowPaidFallback: true,
+  });
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    assert.match(String(url), /commandcode/);
+    return reply();
+  });
+  assert.equal(await run(), "ok");
+});
+test("operator shows scoped first-pass completion and cost per completion without prompts", async (t) => {
+  const { q, run, job } = setup(t, {
+    cards: { default: { role: "compatibility", latencyMs: 321 } },
+  });
+  const panel = await import("../src/automation/dashboard.ts");
+  t.mock.method(globalThis, "fetch", async () => reply());
+  await run();
+  q.db
+    .prepare("UPDATE work SET status='done',attempt=1 WHERE tenant=? AND id=?")
+    .run(q.p.tenant, job.id);
+  const html = panel.dashboard(q, "x".repeat(40), panel.githubAdmin);
+  assert.ok(html);
+  assert.ok(
+    html?.includes("Smoothed ms") &&
+      html.includes("compatibility") &&
+      html.includes("321") &&
+      html.includes("First attempt") &&
+      html.includes("USD per completion") &&
+      html.includes("0.000200"),
+  );
+  assert.ok(!html.includes("private"));
+});
