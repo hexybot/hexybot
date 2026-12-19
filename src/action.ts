@@ -172,6 +172,7 @@ async function main() {
     style,
     ctx,
     config,
+    verify: plan.mode !== "adaptive" ? plan.verify : undefined,
     members: plan.mode === "adaptive" ? undefined : members,
     router: plan.mode === "adaptive" ? plan.router : undefined,
     team: plan.mode === "team" ? plan.name : undefined,
