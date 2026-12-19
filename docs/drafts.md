@@ -334,7 +334,8 @@ publication it records the verified Git tree, which identifies the candidate
 files. If the run stops during publication, use the run summary to decide
 where to start investigating. Check for an existing draft before retrying.
 A phase entry records the start of a phase. Publication still requires the
-existing authorization and reconciliation checks.
+existing authorization and reconciliation checks. A replay checks approval
+again after verifying the candidate and before looking up the existing draft.
 
 A model timeout is reported when the failure returned by the draft engine
 is a timeout. The overall draft deadline and timeouts elsewhere in the

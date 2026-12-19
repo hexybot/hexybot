@@ -1084,6 +1084,8 @@ export async function prepareDraft(input: Options, verify: Verify) {
       }
     }
     requireValue((await readRef(api, branch)) === commit);
+    // Replaying an existing branch can return a draft without making a GitHub write.
+    if (existing) await authorize();
     const url = await publishPull(api, repo, branch, target, commit, marker, base, primary, copy);
     return { url, tree };
   };

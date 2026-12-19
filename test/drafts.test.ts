@@ -1236,8 +1236,15 @@ test("a lost draft response is reconciled only while approval is current", async
   assert.equal(reported, f.changed.tree);
   assert.equal(f.writes.filter((path) => path === "/pulls").length, 1);
   const writes = [...f.writes];
-  approved = false;
-  await assert.rejects(runDraft(f.options, f.verify), /approval revoked/);
+  const checksBeforeReplay = f.checked.length;
+  await assert.rejects(
+    runDraft(f.options, async (...args) => {
+      await f.verify(...args);
+      if (f.checked.length === checksBeforeReplay + 2) approved = false;
+    }),
+    /approval revoked/,
+  );
+  assert.deepEqual(f.checked.slice(checksBeforeReplay), ["before\n", "after\n"]);
   assert.deepEqual(f.writes, writes);
   approved = true;
   f.options.engine = async () => assert.fail("unexpected model call during reconciliation");
