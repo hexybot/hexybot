@@ -42,11 +42,12 @@ try {
         env.DESIGN_EXPECTED_HEAD,
     );
     const report = object(JSON.parse(env.DESIGN_REPORT));
-    const { base, head, run, attempt, scenario } = object(report.source);
+    const { base, head, run, attempt, scenario, pull: sourcePull } = object(report.source);
     const requestedScenario = env.DESIGN_SCENARIO ?? "";
     ok(
       report.version === 1 &&
         (scenario ?? "") === requestedScenario &&
+        (sourcePull === undefined || sourcePull === pull) &&
         base === env.DESIGN_BASE &&
         head === env.DESIGN_EXPECTED_HEAD &&
         run === Number(env.GITHUB_RUN_ID) &&
@@ -69,6 +70,7 @@ try {
           ...scope,
           issue: env.DESIGN_ISSUE ? Number(env.DESIGN_ISSUE) : undefined,
           chromatic: env.DESIGN_CHROMATIC || undefined,
+          proposeIssue: env.DESIGN_ISSUE_PROPOSALS === "true",
         },
         evidence,
         token,

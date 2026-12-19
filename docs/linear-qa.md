@@ -60,6 +60,49 @@ metadata and sends QA content only to Linear's API. Keep the Linear team
 private and review its integrations and automations for downstream sharing.
 GitHub and Linear access settings can change after validation.
 
+## Copy approved design screenshots
+
+To let the same allowlisted staff submit screenshots into the configured
+private team, set `"designMedia": true` in `HEXYBOT_LINEAR_QA_POLICY`.
+Set `HEXYBOT_DESIGN_ISSUE_PROPOSALS` to `true` to include a suggested issue
+payload in design reviews with observed defects and no linked issue.
+Review the proposed issue text and the individual PNGs first. The suggested
+dispatch works without media. To approve screenshots, include the optional
+`client_payload.evidence` field in the request.
+
+```json
+{
+  "event_type": "hexybot-linear-qa",
+  "client_payload": {
+    "request_id": "qa-design-001",
+    "title": "Investigate overflow in the mobile preferences fixture",
+    "description": "At 375 px the save control extends beyond the viewport.",
+    "evidence": {
+      "run_id": 123,
+      "artifact_id": 456,
+      "pull": 7,
+      "attempt": 1,
+      "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "files": ["before.png", "after.png", "diff.png"]
+    }
+  }
+}
+```
+
+Get the run and artifact IDs from the private artifact link and use the
+attempt number and exact base and head SHAs from that capture. Include the
+`scenario` field for a named scenario. The source workflow must be installed as
+`.github/workflows/design-review.yml` in the same repository. HexyBot only
+accepts the selected images from a successful default-branch run. The
+selected PNGs must total at most 256 KiB and their source archive must be
+at most 32 MiB. For a larger recording or trace, run the approved scenario
+with optional media disabled before selecting screenshots. Use only synthetic
+fixtures approved for that private Linear team's audience. Linear ingests the PNGs
+from [embedded image data](https://linear.app/developers/how-to-upload-a-file-to-linear)
+into its private storage. The issue can be retried with the original
+request ID without creating a second issue.
+
 ## Offline verification
 
 ```sh

@@ -147,12 +147,14 @@ branch rule to use the new context before relying on the new policy.
 Removing the variable disables new gate runs. Remove its required status
 from the branch rule separately.
 
-## Proposed extensions
+## Propose a private issue
 
-Issue intake can propose a
-new ticket for owner approval and send approved media through
-[Linear file uploads][linear-media].
+Set `HEXYBOT_DESIGN_ISSUE_PROPOSALS` and `HEXYBOT_LINEAR_QA` to `true` to
+include a proposed issue payload when the browser report contains a
+candidate defect and no issue is linked. Review the proposal, add the
+expected behavior, and choose the screenshots to share. An allowlisted
+maintainer can approve it through [the private Linear QA workflow](linear-qa.md).
+The proposed request ID stays the same for a PR and scenario across reruns.
 
 [github-media]: https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli
 [github-app-media]: https://github.com/cli/cli/issues/14309
-[linear-media]: https://linear.app/developers/how-to-upload-a-file-to-linear
