@@ -433,5 +433,6 @@ inspection turn. Exact repeated reads still end exploration.
 On a revision using the same fixed route, the latest applicable read of up
 to 4 KiB can accompany the rejected patch if it adds context. The excerpt
 comes from the pinned base and stays within the existing input cap.
-Resumed checkpoints and alternate repair routes receive the original task
-input and rejected patch.
+Checkpoints can retain a read reference and recover its excerpt from the
+approved base when it fits the checkpoint and request limits. Alternate
+repair routes receive the original task input and rejected patch.

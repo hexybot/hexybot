@@ -1609,3 +1609,96 @@ test("a published draft names independently verified acceptance checks", async (
   assert.deepEqual(verified, ["after\n"]);
   assert.match(f.pull.body, /Acceptance checks passed on this draft for `preserve-zero`/);
 });
+
+test("a checkpoint restores only a read reference for a same-route repair", async () => {
+  const { prepareDraft } = await import("../src/drafts/workflow.ts");
+  const path = "ref/witness.ts";
+  const source = "export const evidence = 27;\n";
+  const f = fixture(false, false, { path, before: source, after: "" });
+  f.options.goal = "Adjust count";
+  f.options.paths = ["created.ts"];
+  f.options.createPaths = ["created.ts"];
+  f.options.contextPaths = ["ref/"];
+  f.options.explore = 1;
+  f.options.revisions = 1;
+  let saved: { key: string; value: string } | undefined;
+  f.options.checkpoint = {
+    fresh: false,
+    restore: (key) => (saved?.key === key ? saved.value : undefined),
+    save: (value, key) => {
+      saved = { key, value };
+    },
+    publishing: () => assert.fail("unexpected publication"),
+  };
+  const edits = (content: string) =>
+    JSON.stringify({ edits: [{ path: "created.ts", before: null, content }] });
+  let calls = 0;
+  f.options.engine = async () => (++calls === 1 ? JSON.stringify({ read: path }) : edits("bad\n"));
+  let checked = 0;
+  await assert.rejects(
+    prepareDraft(f.options, async () => {
+      if (++checked === 2) throw Error("verifier unavailable");
+    }),
+    /verifier unavailable/,
+  );
+  assert.ok(saved);
+  assert.doesNotMatch(saved.value, /export const evidence/);
+  f.options.engine = async (system, data) => {
+    calls++;
+    assert.match(system, /repairEvidence/);
+    assert.deepEqual(JSON.parse(data).repairEvidence, {
+      path,
+      blob: f.original.blob,
+      start: 1,
+      content: source,
+    });
+    return edits("good\n");
+  };
+  checked = 0;
+  await prepareDraft(f.options, async () => {
+    if (++checked === 2) throw new RegressionObserved();
+  });
+  assert.equal(calls, 3);
+});
+
+test("a near-limit repair only mentions evidence when it fits", async () => {
+  const { prepareDraft } = await import("../src/drafts/workflow.ts");
+  const path = "ref/witness.ts";
+  const f = fixture(false, false, { path, before: "export const witness = 17;\n", after: "" });
+  f.options.goal = "Adjust count";
+  f.options.paths = ["one.ts", "two.ts", "three.ts", "four.ts"];
+  f.options.createPaths = [...f.options.paths];
+  f.options.contextPaths = ["ref/"];
+  f.options.explore = 1;
+  f.options.revisions = 1;
+  f.options.supplemental = JSON.stringify({ note: "x".repeat(92000) });
+  let calls = 0;
+  f.options.engine = async (system, data) => {
+    if (++calls === 1) return JSON.stringify({ read: path });
+    if (calls === 2) {
+      const input = JSON.parse(data);
+      delete input.observations;
+      delete input.scope;
+      const rejected = {
+        edits: f.options.paths.map((path, i) => ({
+          path,
+          before: null,
+          content: "x".repeat(i < 3 ? 32000 : 1),
+        })),
+      };
+      const size = Buffer.byteLength(JSON.stringify({ ...input, rejected, concerns: [] }));
+      const last = rejected.edits.at(-1);
+      assert.ok(last && size < 192 * 1024 - 30);
+      last.content += "x".repeat(192 * 1024 - 30 - size);
+      return JSON.stringify(rejected);
+    }
+    assert.doesNotMatch(system, /repairEvidence/);
+    assert.equal(JSON.parse(data).repairEvidence, undefined);
+    return JSON.stringify({ edits: [{ path: "one.ts", before: null, content: "export {};\n" }] });
+  };
+  let checked = 0;
+  await prepareDraft(f.options, async () => {
+    if (++checked === 2) throw new RegressionObserved();
+  });
+  assert.equal(calls, 3);
+});
