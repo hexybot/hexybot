@@ -428,6 +428,7 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
   const run = {
     id: 18,
     workflow_id: 5,
+    run_attempt: 1,
     repository: { id: 1 },
     event: "pull_request",
     status: "completed",
@@ -459,9 +460,11 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
     }
     if (url.endsWith("/runs/18")) return run;
   });
+  const links: string[][] = [];
   const ctx = {
     db,
     repo,
+    onEvidence: (urls: string[]) => links.push(urls),
     api: github(repo, "read", request),
     pr: 12,
     tree,
@@ -472,6 +475,17 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
   assert.equal(await verifyPull(suites, ctx), "failed");
   job.conclusion = "success";
   assert.equal(await verifyPull(suites, ctx), "passed");
+  assert.deepEqual(links.flat(), []);
+  assert.ok(suites[0]);
+  const evidenceSuite = [{ ...suites[0], evidence: true }];
+  assert.equal(await verifyPull(evidenceSuite, ctx), "passed");
+  assert.deepEqual(links.at(-1), [`https://github.com/${repo.repo}/actions/runs/18/attempts/1`]);
+  const observed = run.pull_requests[0];
+  assert.ok(observed);
+  observed.base.sha = "f".repeat(40);
+  assert.equal(await verifyPull(evidenceSuite, ctx), "waiting");
+  assert.deepEqual(links.at(-1), []);
+  observed.base.sha = head;
   run.event = "workflow_dispatch";
   assert.equal(await verifyPull(suites, ctx), "waiting");
   assert.ok(suites[0]);

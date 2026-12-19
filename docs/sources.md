@@ -349,7 +349,8 @@ workflow IDs and exact job names. These example IDs are synthetic.
     {
       "workflow": 123,
       "paths": ["ios/**", "src/**", "package.json"],
-      "jobs": ["Simulator tests"]
+      "jobs": ["Simulator tests"],
+      "evidence": true
     },
     {
       "workflow": 456,
@@ -360,6 +361,11 @@ workflow IDs and exact job names. These example IDs are synthetic.
   ]
 }
 ```
+
+Enable `evidence` to include links to completed, matched Actions attempts
+in the verification summary and tracker status or handoff. Keep captures
+and reports in the workflow's artifacts with suitable audience and retention.
+See the [simulator QA pilot](simulator-qa.md) for the replay and capture example.
 
 All matching workflows must pass, including matches on old filenames.
 Use `**` for a universal check. With no match the draft waits for mapping.

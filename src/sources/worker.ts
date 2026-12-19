@@ -60,6 +60,10 @@ export function handoffText(url: string, verified: boolean) {
     ? `Required checks passed. Ready for QA. ${url}`
     : `The draft passed its configured check. Please confirm required CI before QA. ${url}`;
 }
+function verificationEvidence(urls: string[]) {
+  return urls.length ? `\n\nVerification runs\n${urls.map((url) => `- ${url}`).join("\n")}` : "";
+}
+
 export async function reconcile(
   c: Policy,
   db: DatabaseSync,
@@ -327,14 +331,14 @@ export async function reconcile(
       summary.push({ ...item, action: "verification-blocked" });
       continue;
     }
-    async function status(message: string, url?: string) {
+    async function status(message: string, url?: string, evidence: string[] = []) {
       if (!binding?.statusComment || !owner) return;
       try {
         if (url) {
           const prefix = `https://github.com/${c.repo}/pull/`;
           ok(url.startsWith(prefix) && /^[1-9]\d*$/.test(url.slice(prefix.length)));
         }
-        const body = `HexyBot · ${message}${url ? ` ${url}` : ""}`;
+        const body = `HexyBot · ${message}${url ? ` ${url}` : ""}${verificationEvidence(evidence)}`;
         await updateStatus(
           db,
           digest([key, binding.kind]),
@@ -354,7 +358,7 @@ export async function reconcile(
         summary.push({ ...item, action: "status-unconfirmed" });
       }
     }
-    async function deliver(url: string, verified: boolean) {
+    async function deliver(url: string, verified: boolean, evidence: string[] = []) {
       if (!binding?.writeEnv || !feed?.report) return;
       const row = db.prepare("SELECT revision,reported FROM published_trees WHERE key=?").get(key);
       if (binding.statusComment) {
@@ -364,6 +368,7 @@ export async function reconcile(
             ? "Required checks passed. Ready for QA."
             : "Draft ready. Confirm required CI before QA.",
           url,
+          evidence,
         );
         if (!binding.qaState) return;
       }
@@ -387,7 +392,8 @@ export async function reconcile(
             await eligible();
             await ownership();
           });
-        } else await feed.report(issue, handoffText(url, verified));
+        } else
+          await feed.report(issue, handoffText(url, verified) + verificationEvidence(evidence));
         db.prepare("UPDATE published_trees SET reported=1 WHERE key=?").run(key);
       } catch {
         db.prepare("UPDATE deliveries SET until_ms=? WHERE key=?").run(
@@ -420,6 +426,7 @@ export async function reconcile(
             current(),
         );
       };
+      let evidence: string[] = [];
       const result = await verifyPull(c.verification, {
         db,
         repo: c,
@@ -429,9 +436,17 @@ export async function reconcile(
         env,
         request,
         authorize,
+        onEvidence: (urls) => {
+          evidence = urls;
+        },
       });
-      summary.push({ ...item, url, action: `verification-${result}` });
-      if (result === "passed") await deliver(url, true);
+      summary.push({
+        ...item,
+        url,
+        action: `verification-${result}`,
+        ...(evidence.length ? { evidence } : {}),
+      });
+      if (result === "passed") await deliver(url, true, evidence);
       else
         await status(
           result === "waiting"
@@ -444,6 +459,7 @@ export async function reconcile(
                   ? "PR merged. Confirm the fix in QA."
                   : "Verification blocked. Check the workflow configuration.",
           url,
+          evidence,
         );
       if (result === "closed" || result === "merged")
         db.prepare("DELETE FROM maintenance_watch WHERE key=?").run(key);
