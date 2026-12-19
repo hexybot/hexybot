@@ -69,7 +69,7 @@ For issue triage, configure a separate model key in `hexybot-triage`. If using t
 
 ## Request work
 
-Use a new comment containing the exact command. The workflow checks the human author's current permission. Use the PR conversation or issue discussion.
+Use a new comment containing the exact command in the PR conversation or issue discussion. The workflow checks the maintainer's current permission. [Approved bots](#allow-other-github-apps) can request triage or a default review.
 
 | Command                                | Where | Result                                                                                                |
 | -------------------------------------- | ----- | ----------------------------------------------------------------------------------------------------- |
@@ -81,6 +81,39 @@ Use a new comment containing the exact command. The workflow checks the human au
 | `@hexybot approve`                     | Issue | Start an eligible draft with [single-owner intake](drafts.md#public-issue-intake) enabled             |
 
 Hosted triage checks for an existing comment before making a model call. Inference can repeat if a run stops before publishing. The [self-hosted gateway](gateway.md#ask-about-an-issue) uses signed references for owner decisions.
+
+## Allow other GitHub Apps
+
+Peer commands are off by default. Install the current [review workflow](../examples/review.yml)
+on the protected default branch and enroll the repository. Set `HEXYBOT_BOT_ID`
+to HexyBot's own numeric bot user ID. For each permission you want to grant,
+set the corresponding repository variable to a JSON array of **peer bot user
+IDs**, for example `[123456,789012]`. Get the ID from the peer's GitHub
+comment author. App IDs and installation IDs identify different things.
+
+| Repository variable   | Exact new comment                      | Where it works                                                 |
+| --------------------- | -------------------------------------- | -------------------------------------------------------------- |
+| `HEXYBOT_TRIAGE_BOTS` | `@hexybot triage`                      | Open issue with `HEXYBOT_ISSUE_TRIAGE=true`                    |
+| `HEXYBOT_REVIEW_BOTS` | `@hexybot review` or `/hexybot review` | Conversation on a [permitted same-repository PR](authority.md) |
+
+Use the [GitHub issue comment event](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#issue_comment)
+for both. Have each bot post using its own GitHub App installation token.
+Comments created with the workflow's [default token](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow#triggering-a-workflow-from-a-workflow)
+do not start another comment workflow. Use [App publication](review.md#publish-as-a-github-app)
+for HexyBot's replies if the peer also listens through Actions.
+
+The Action checks the event sender, actor and live unedited comment. It
+rejects self-requests and the shared `github-actions[bot]` identity. Each
+grant lets the peer trigger provider usage on eligible issues or PRs.
+Repeated requests from the same peer on unchanged issue text or PR revisions
+share one published reply. Repeated PR requests can still incur model costs.
+Remove the ID to revoke future requests and cancel any in-flight runs.
+
+Peers cannot select a named profile, use `handle`, approve a draft or request
+a merge. Inline review comments, free-form replies and the self-hosted
+gateway are outside these grants. A publisher can separately
+[send signed issues and receive clarification questions](drafts.md#signed-clean-room-spec-bot-bridge)
+without permission to run either command.
 
 ## Dependabot and security updates
 

@@ -80,6 +80,8 @@ Read the surrounding lines, deletions and skipped files too. Secret filters can 
 
 After [setup](docs/review.md#install-in-a-github-repository), a maintainer with write access can post `/hexybot review` on an eligible PR. The Action reads the diff through GitHub's API without checking out the PR. It validates the findings against the current revision before posting one advisory comment.
 
+You can [allow other GitHub Apps](docs/github-assistant.md#allow-other-github-apps) to request issue triage or PR review. Each permission is separate and off by default.
+
 ![Three separate jobs prepare the diff, ask the model for findings, then recheck permissions and publish. Only the middle job receives the model key.](assets/review-flow.svg)
 
 > [!IMPORTANT]

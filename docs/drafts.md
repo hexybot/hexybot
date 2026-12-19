@@ -85,8 +85,9 @@ signal. Dispose of a runner if it loses Docker connectivity during cleanup.
 In approval mode, list each proposed new file in both `paths` and
 `createPaths`. The file must be absent and its parent directory must
 exist. New files use a null preimage and mode 100644. Use simple names
-ending in .js, .ts, .py, .md or .txt. Never authorize changes to a verifier,
-its dependencies or files controlling workflow behavior.
+ending in `.ts`, `.tsx`, `.js`, `.jsx`, `.py`, `.rs`, `.go`, `.toml`, `.json`,
+`.md` or `.txt`. Never authorize changes to a verifier, its dependencies
+or files controlling workflow behavior.
 
 For a reproducible failing baseline set `repairBaseline` to true in
 approval mode. Use a pinned verifier whose exit code 42 exclusively
@@ -96,6 +97,9 @@ Remove this option after repair. Both options affect the policy revision.
 Budget for one GitHub blob read per unique file and check rate limits.
 
 ## Publication and replay
+
+Draft tree and commit checks support both 40-character SHA-1 and
+64-character SHA-256 Git object IDs.
 
 After verification, GitHub receives only the changed blobs, the resulting tree,
 and a single-parent commit. The published tree SHA must match the locally
@@ -213,45 +217,68 @@ off for projects requiring human approval of each change.
 
 ### Signed clean-room spec-bot bridge
 
-To accept `[feature]` issues published by a trusted specification bot (for
-example Feature Racer in `github_issue` mode), set repository variable
-`HEXYBOT_TRUSTED_SPEC_BOTS` to a raw JSON array or single-line base64 string of
-`{ login, keyId, publicKeyPem }` entries:
+Use the [issue intake workflow](../examples/issue-intake.yml) for a bot
+that publishes signed `[feature]` issues. Enable intake and set
+`HEXYBOT_TRUSTED_SPEC_BOTS` in the receiving repository. Supply a JSON array
+or its single-line base64 encoding. Replace the sample login, key and fingerprint.
 
 ```json
 [
   {
-    "login": "github-actions[bot]",
+    "login": "spec-source[bot]",
     "keyId": "ed25519:0123456789abcdef",
-    "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA...\n-----END PUBLIC KEY-----\n"
+    "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA...\n-----END PUBLIC KEY-----\n",
+    "questionMention": "@spec-source"
   }
 ]
 ```
 
-You can also list the same entries under the optional `trustedSpecBots` key in
-the draft policy JSON (omitting it preserves existing policy `revision`
-digests). Wildcards in `login` are rejected, and each `keyId` must match the
-SHA-256 fingerprint of its Ed25519 SPKI public key.
+Use one entry per publisher, up to ten. HexyBot checks the live bot author,
+the public key fingerprint, the signed data and its validity window.
+Optional `allowedSourceModes` restricts every signed provenance reference to
+a listed `sourceKind`. Use a dedicated key per trust boundary. The v1
+signature covers the envelope, while the visible title and description
+remain editable and untrusted. Review them before approving a draft.
 
-When `HEXYBOT_TRUSTED_SPEC_BOTS` is set:
+For a publisher implementing this format, see the
+[synthetic signing example](../test/spec-fixture.ts). Put the request and
+success criteria in the visible issue body, omit HexyBot commands, then
+end with one line in the following format.
 
-- `examples/issue-intake.yml` and `scripts/intake.ts` accept `Bot`-authored
-  issues only when `verifySignedSpecIssue` confirms the author login,
-  canonical JSON `specDigest` and `payloadDigest`, validity window, Ed25519
-  signature over `<!-- featureracer-spec-v1:... -->`, and visible-body safety
-  checks. Unsigned, tampered, expired, or unlisted bot issues fail closed.
-- `stripSignedSpecFooter` removes the signed envelope comment before triage and
-  before `hostedDraft` checks the `goal` length limit. Spec-bot issue bodies
-  must omit `@hexybot` mentions because `instructionOverride` rejects bot
-  command mentions inside issue bodies.
-- Draft tree verification (`gitHash`, `treeHash`, `shaPattern`) and commit checks
-  accept both 40-character SHA-1 and 64-character SHA-256 Git repositories.
-- `createPaths` allows `.ts`, `.tsx`, `.js`, `.jsx`, `.py`, `.rs`, `.go`,
-  `.toml`, `.json`, `.md`, and `.txt` files.
-- `formatSpecClarificationComment` formats behavioral clarification questions
-  as `@featureracer question <spec-id> <question>`.
-- Human approval comments (`@hexybot approve`) still require `User` accounts in
-  `owners`. Bot accounts cannot approve drafts or bypass owner permissions.
+```text
+<!-- signed-spec-v1:BASE64URL -->
+```
+
+Encode the signed JSON envelope as unpadded base64url. A publisher may
+replace `signed` with its own lowercase namespace. The namespace grants
+no permissions. Version 1 uses Ed25519 over canonical JSON. The
+`keyId` suffix is the first 16 hex digits of the SHA-256 digest of the
+public key's SPKI DER bytes. This footer is a HexyBot interoperability
+convention. Ordinary [peer commands](github-assistant.md#allow-other-github-apps)
+use GitHub comments and need no signing keys.
+
+Intake classifies the issue. It never starts automatic repair for a bot.
+A maintainer or separately permitted bot can then post `@hexybot triage`
+with issue triage enabled. To invite an answer, set `questionMention`,
+configure [App publication](github-assistant.md#installation-settings) in
+`hexybot-triage` and let the publisher accept questions from HexyBot's App.
+If triage needs clarification, HexyBot posts a command on the issue.
+
+```text
+@spec-source question spec-retry How many retries should be allowed?
+```
+
+Without the optional mention or App publication, HexyBot asks the people
+on the issue. A peer's answer stays in the discussion. HexyBot does not
+execute it, change the spec or resume work automatically. Ask the publisher
+for an updated signed issue if the scope changes.
+
+Drafts use the same publisher list unless the draft policy sets its own
+`trustedSpecBots` array. An empty array there disables signed drafts.
+HexyBot rechecks the signature before using the visible text, keeps the
+footer out of model input and binds approval to the full issue body and
+publisher ID. Renew expired handoffs before requesting approval. Only
+authorized human owners may approve.
 
 ## Check repository size before enrollment
 
