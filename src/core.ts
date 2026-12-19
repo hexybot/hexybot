@@ -14,6 +14,7 @@ export type CallerHint = {
   caller: string;
   callerPath: string;
   line: number;
+  excerpt?: { start: number; content: string };
 };
 export type ReviewFeedback = { body: string; path?: string; line?: number };
 export type Snapshot = {

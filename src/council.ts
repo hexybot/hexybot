@@ -32,11 +32,16 @@ export async function collect(
 ) {
   ok(members.length >= 2 && members.length <= 3);
   if (!input.files.length) return members.map(() => []);
-  const engines = members.map(worker);
-  const third = advisor && engines.length === 3 ? engines.pop() : undefined;
+  const third = advisor && members.length === 3 ? members[2] : undefined;
+  const engines = (third ? members.slice(0, 2) : members).map(worker);
+  const gaps = new Set<ContextGap>();
+  const recordGaps = (values: ContextGap[]) => {
+    for (const gap of values) gaps.add(gap);
+    reportGaps?.(values);
+  };
   const votes = await Promise.all(
     engines.map((engine, i) =>
-      review(input, engine, style, specialist(i, engines.length), reportGaps),
+      review(input, engine, style, specialist(i, engines.length), recordGaps),
     ),
   );
   if (third) {
@@ -45,11 +50,13 @@ export async function collect(
     for (const vote of votes)
       for (const key of new Set(vote.map(location))) counts.set(key, (counts.get(key) ?? 0) + 1);
     const disputed = new Set([...counts].filter(([, n]) => n === 1).map(([key]) => key));
+    if (!disputed.size && !gaps.size) return [...votes, null];
+    const advise = worker(third);
     const extra = await review(
       input,
       (system, data, signal) =>
         disputed.size
-          ? third(
+          ? advise(
               system +
                 " Independently review only disputed locations listed in the untrusted input.",
               JSON.stringify({
@@ -58,7 +65,7 @@ export async function collect(
               }),
               signal,
             )
-          : third(system, data, signal),
+          : advise(system, data, signal),
       style,
       disputed.size ? undefined : specialist(2, members.length),
       reportGaps,
@@ -79,7 +86,9 @@ export function summarize(
   ok(Array.isArray(votes) && votes.length === members.length);
   const severity = ["high", "medium", "low"];
   const groups = new Map<string, { finding: Finding; attribution: string[] }>();
+  const active = members.filter((_, i) => votes[i] !== null);
   const roster = members.map((member, i) => {
+    if (votes[i] === null) return `\`${member.profile}\` · skipped`;
     const findings = validateFindings({ findings: votes[i] }, input);
     for (const finding of findings) {
       const key = JSON.stringify([
@@ -111,7 +120,7 @@ export function summarize(
     body,
     details(
       "Council and review details",
-      `${members.length} perspectives · ${new Set(members.map((m) => m.model)).size} distinct model IDs`,
+      `${active.length} perspectives · ${new Set(active.map((m) => m.model)).size} distinct model IDs`,
       ...roster,
       ...(display?.trace ? [display.trace] : []),
     ),

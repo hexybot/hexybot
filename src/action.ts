@@ -269,7 +269,15 @@ async function main() {
         step,
         api,
         context: graph
-          ? (auth, raw, input) => api.reviewHints(ctx, auth, raw, input, JSON.parse(graph))
+          ? (auth, raw, input) =>
+              api.reviewHints(
+                ctx,
+                auth,
+                raw,
+                input,
+                JSON.parse(graph),
+                !!run.verify && process.env.HEXYBOT_REVIEW_CALLER_SOURCE === "true",
+              )
           : undefined,
       });
       appendFileSync(

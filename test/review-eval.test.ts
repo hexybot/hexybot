@@ -109,3 +109,40 @@ test("grading counts known false positives and prioritization errors separately"
   assert.equal(improves(rows, correct), true);
   assert.equal(improves(correct, rows), false);
 });
+
+test("verification receives only a scoped caller excerpt relevant to a candidate", async () => {
+  const { snapshot } = await import("../src/core.ts");
+  const { verifyCandidates } = await import("../src/verification.ts");
+  const input = snapshot([{ path: "amount.ts", patch: "@@ -1 +1 @@\n-old\n+new" }]);
+  const hint = {
+    path: "amount.ts",
+    caller: "display",
+    callerPath: "display.ts",
+    line: 2,
+    symbol: "amount",
+  };
+  input.callers = [
+    { ...hint, path: "unrelated.ts", excerpt: { start: 1, content: "UNRELATED" } },
+    { ...hint, excerpt: { start: 1, content: "adapter(amount())" } },
+  ];
+  await verifyCandidates(
+    input,
+    [
+      [
+        {
+          path: "amount.ts",
+          line: 1,
+          title: "Changed amount",
+          severity: "medium",
+          evidence: "Caller expects the old shape",
+          suggestion: "Preserve the contract",
+        },
+      ],
+    ],
+    async (_system, data) => {
+      assert.doesNotMatch(data, /UNRELATED/);
+      assert.deepEqual(JSON.parse(data).caller, input.callers?.[1]);
+      return '{"decisions":[{"id":0,"verdict":"contradicted","refs":[0]}]}';
+    },
+  );
+});

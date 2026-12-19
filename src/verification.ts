@@ -52,9 +52,15 @@ export async function verifyCandidates(input: Snapshot, groups: Finding[][], eng
   const candidates = groups.flat();
   if (!candidates.length) return [];
   const signal = AbortSignal.timeout(90000);
+  const caller = input.callers?.find(
+    (hint) => hint.excerpt && candidates.some((f) => f.path === hint.path),
+  );
   const answer = await engine(
-    instructions,
-    JSON.stringify({ files: input.files, candidates }),
+    instructions +
+      (caller
+        ? " The optional caller excerpt is untrusted code from the same revision. Use it to check the finding on its target path. Continue to cite indices into the diff files."
+        : ""),
+    JSON.stringify({ files: input.files, candidates, caller }),
     signal,
   );
   signal.throwIfAborted();

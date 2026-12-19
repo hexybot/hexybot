@@ -45,7 +45,8 @@ named profiles keep their original behavior.
 
 Each receives the same bounded diff and its own brief. One reason job runs
 the calls concurrently, without sharing responses. It has access to all
-selected credentials. Use profiles whose providers are authorized to receive
+selected credentials. Enable the [conditional advisor](knowledge.md) to defer
+a third call until there is a disputed location or a reported context gap. Use profiles whose providers are authorized to receive
 the same code. A shared model with different briefs gives two perspectives
 but does not provide model diversity. A missing key stops dispatch. An empty
 snapshot costs nothing. Each nonempty review uses one call per profile with
@@ -74,7 +75,12 @@ call counts below exclude this optional pass. Add at most one call and
 
 The solo profile, first council profile or team lead receives a fresh request
 with the eligible files and all validated candidates, including other
-reviewers’ wording. Enable this only if the provider may receive that material.
+reviewers’ wording. To send caller source to this model, explicitly set the
+Actions variable `HEXYBOT_REVIEW_CALLER_SOURCE=true` with an approved
+caller map. The prepare job may fetch one small caller excerpt from the
+pinned PR head after matching its indexed blob. The
+second pass sees it only when a candidate concerns its target file. Missing
+or invalid source leaves the ordinary diff-based check in place. Enable this only if the provider may receive that material.
 This uses the same model with a separate prompt. It can still repeat mistakes.
 The reviewer looks for guards, adapters and caller updates that prevent the
 reported failure. Historical caller names alone cannot establish a regression.
