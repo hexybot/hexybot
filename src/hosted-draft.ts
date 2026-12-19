@@ -34,6 +34,7 @@ type Request = {
   recovery?: (approval: string) => Recovery;
   engine: Engine;
   publish?: typeof draft;
+  outcome?: Parameters<typeof draft>[0]["outcome"];
 };
 
 export async function hostedDraft(input: Request) {
@@ -275,6 +276,7 @@ export async function hostedDraft(input: Request) {
   await input.prepareImage(config.image);
   await authorize();
   const result = await (input.publish ?? draft)({
+    outcome: input.outcome,
     repo,
     base: approved.base,
     style: config.personality,

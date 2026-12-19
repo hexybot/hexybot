@@ -3,7 +3,7 @@ import { https, id, secret, send } from "../connectors/http.ts";
 import { digest } from "../core.ts";
 import { draft } from "../drafts/index.ts";
 import { verify } from "../drafts/sandbox.ts";
-import { RepeatedCandidate, targetPasses } from "../drafts/workflow.ts";
+import { type DraftOutcome, RepeatedCandidate, targetPasses } from "../drafts/workflow.ts";
 import { requireValue as ok } from "../github/rest.ts";
 import { interruptible } from "../github/work.ts";
 import { chat, route } from "../review.ts";
@@ -158,7 +158,12 @@ export async function reconcile(
  CREATE TABLE IF NOT EXISTS source_jobs (
  key TEXT PRIMARY KEY, attempts INTEGER DEFAULT 0, state TEXT, until_ms INTEGER, url TEXT);
  CREATE TABLE IF NOT EXISTS source_budget (repo INTEGER, day INTEGER, count INTEGER, PRIMARY KEY(repo,day));`);
-  const summary: (Decision & { source: string; id?: string; url?: string })[] = [];
+  const summary: (Decision & {
+    source: string;
+    id?: string;
+    url?: string;
+    draftOutcome?: DraftOutcome;
+  })[] = [];
   const tasks: Task[] = [];
   for (const [source, feed] of feeds) {
     try {
@@ -525,6 +530,7 @@ export async function reconcile(
           "UPDATE source_jobs SET state=?,url=?,until_ms=? WHERE key=? AND attempts=? AND state='running'",
         )
         .run(state, url ?? null, now() + 900000, key, attempt);
+    let draftOutcome: DraftOutcome | undefined;
     try {
       ok(current());
       if (notify) {
@@ -580,6 +586,9 @@ export async function reconcile(
       await status("Started work. Reproducing the issue and checking the fix.");
       if (binding?.statusComment) await authorize();
       const { url, tree } = await publish({
+        outcome: (report) => {
+          draftOutcome = report;
+        },
         repo: c.repo,
         taskId: key.slice(0, 32),
         recordCommit: owner?.receipt,
@@ -628,7 +637,7 @@ export async function reconcile(
         db.exec("ROLLBACK");
         throw error;
       }
-      summary.push({ ...item, action: "published", url });
+      summary.push({ ...item, action: "published", url, draftOutcome });
       try {
         if (c.verification) await checkSuites(url);
         else await deliver(url, false);
@@ -646,7 +655,7 @@ export async function reconcile(
         error instanceof RepeatedCandidate
           ? { action: "blocked", reason: "repeated-candidate" }
           : { action: "blocked" };
-      summary.push({ ...item, ...(decision ?? blocked) });
+      summary.push({ ...item, ...(decision ?? blocked), draftOutcome });
     }
   }
   return summary;

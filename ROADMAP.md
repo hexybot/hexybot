@@ -25,9 +25,10 @@ and fake providers first. Keep authorization, verification and publication
 under independent control.
 
 1. **Observe and prevent wasted work (in progress).** [Draft revisions](docs/drafts.md#context-and-revisions)
-   now stop on a repeated rejected tree within a run. Next, report structured
-   task outcomes, classify failures, distinguish stalled agents from slow
-   checks, and record elapsed time, context use and estimated cost by phase.
+   stop on a repeated rejected tree within a run. [Draft outcomes](docs/drafts.md#inspect-draft-outcomes)
+   report failure categories, elapsed time and input size by phase on the
+   gateway, hosted Action and source worker. Next, detect stalled agents
+   and add per-phase estimated cost where providers report usage.
    Extend [gateway routing metrics](docs/router.md) to track first-attempt
    success, successful repairs and cost per verified draft across runtimes.
 2. **Learn from outcomes (proposed).** Turn recurring failures into synthetic

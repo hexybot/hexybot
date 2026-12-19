@@ -683,6 +683,43 @@ test("a verified rename needs separate removal and creation grants", async () =>
   }
 });
 
+test("draft outcome reports phase timings and counts without retaining input or error text", async () => {
+  for (const scenario of ["published", "repeated-candidate", "model-timeout", "timeout"]) {
+    const f = fixture();
+    f.options.revisions = 1;
+    const reports: unknown[] = [];
+    Object.assign(f.options, { outcome: (report: unknown) => reports.push(report) });
+    if (scenario === "model-timeout") {
+      f.options.engine = async () => {
+        throw new DOMException("private model response", "TimeoutError");
+      };
+    }
+    const run = runDraft(f.options, async (...args) => {
+      await f.verify(...args);
+      if (scenario === "timeout" && f.checked.length > 1)
+        throw new DOMException("private check output", "TimeoutError");
+      if (scenario === "repeated-candidate" && f.checked.length > 1) throw new RegressionObserved();
+    });
+    if (scenario === "published") await run;
+    else await assert.rejects(run);
+    assert.equal(reports.length, 1);
+    const report = reports[0] as {
+      result: string;
+      candidatesChecked: number;
+      phases: Record<string, { elapsedMs: number; modelCalls: number; contextBytes: number }>;
+    };
+    assert.equal(report.result, scenario);
+    assert.equal(report.candidatesChecked, scenario === "model-timeout" ? 0 : 1);
+    assert.equal(report.phases.generating?.modelCalls, 1);
+    assert.ok((report.phases.generating?.contextBytes ?? 0) > 0);
+    assert.ok((report.phases.baseline?.elapsedMs ?? -1) >= 0);
+    assert.doesNotMatch(
+      JSON.stringify(report),
+      /private model response|private check output|source.txt|Update the source/,
+    );
+  }
+});
+
 test("rejected trees stop revisions even across edit formats and intervening attempts", async () => {
   for (const cycle of [false, true]) {
     const f = fixture();

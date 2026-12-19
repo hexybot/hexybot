@@ -35,6 +35,22 @@ export class RepeatedCandidate extends RegressionObserved {
 
 export type Stage =
   "reviewing" | "baseline" | "generating" | "verifying" | "revising" | "publishing";
+type Phase = { elapsedMs: number; modelCalls: number; contextBytes: number };
+
+export type DraftOutcome = {
+  result:
+    | "published"
+    | "repeated-candidate"
+    | "regression"
+    | "build-failed"
+    | "model-timeout"
+    | "timeout"
+    | "interrupted"
+    | "blocked";
+  candidatesChecked: number;
+  phases: Partial<Record<"preparing" | Stage, Phase>>;
+};
+
 export type Options = {
   batches?: string[][];
   solver?: Solver;
@@ -44,6 +60,7 @@ export type Options = {
   ) => void;
   recordCommit?: (sha: string) => void;
   reviewers?: Engine[];
+  outcome?: (report: DraftOutcome) => void;
   progress?: (stage: Stage) => void;
   repo: string;
   base: string;
@@ -557,7 +574,63 @@ export async function runDraft(
   input: Options,
   verify: Verify,
 ): Promise<{ url: string; tree: string }> {
-  return (await prepareDraft(input, verify)).publish();
+  if (!input.outcome) return (await prepareDraft(input, verify)).publish();
+  const report: DraftOutcome = { result: "blocked", candidatesChecked: 0, phases: {} };
+  let phase: "preparing" | Stage = "preparing";
+  let started = performance.now();
+  let modelTimedOut = false;
+  const current = () => (report.phases[phase] ??= { elapsedMs: 0, modelCalls: 0, contextBytes: 0 });
+  const timedOut = (error: unknown) => error instanceof Error && error.name === "TimeoutError";
+  const measure =
+    (engine: Engine): Engine =>
+    async (system, data, ...args) => {
+      current().modelCalls++;
+      current().contextBytes += Buffer.byteLength(system) + Buffer.byteLength(data);
+      try {
+        return await engine(system, data, ...args);
+      } catch (error) {
+        modelTimedOut = timedOut(error);
+        throw error;
+      }
+    };
+  try {
+    const prepared = await prepareDraft(
+      {
+        ...input,
+        engine: measure(input.engine),
+        repairEngine: input.repairEngine && measure(input.repairEngine),
+        repairLadder: input.repairLadder?.map(measure),
+        reviewers: input.reviewers?.map(measure),
+        progress: (next) => {
+          const now = performance.now();
+          current().elapsedMs += now - started;
+          phase = next;
+          started = now;
+          if (next === "verifying") report.candidatesChecked++;
+          input.progress?.(next);
+        },
+      },
+      verify,
+    );
+    const result = await prepared.publish();
+    report.result = "published";
+    return result;
+  } catch (error) {
+    if (error instanceof RepeatedCandidate) report.result = "repeated-candidate";
+    else if (error instanceof BuildFailure) report.result = "build-failed";
+    else if (error instanceof RegressionObserved) report.result = "regression";
+    else if (timedOut(error)) report.result = modelTimedOut ? "model-timeout" : "timeout";
+    else if (input.signal.aborted) report.result = "interrupted";
+    throw error;
+  } finally {
+    current().elapsedMs += performance.now() - started;
+    for (const entry of Object.values(report.phases)) entry.elapsedMs = Math.round(entry.elapsedMs);
+    try {
+      input.outcome(report);
+    } catch {
+      // Reporting cannot change a publication result or mask the original error.
+    }
+  }
 }
 export async function prepareDraft(input: Options, verify: Verify) {
   const options = {
