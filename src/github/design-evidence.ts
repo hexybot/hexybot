@@ -200,6 +200,9 @@ export async function publishEvidence(
             artifact_id: artifact,
             pull: scope.pull,
             attempt,
+            base: scope.base,
+            head: scope.head,
+            ...(scope.scenario && { scenario: scope.scenario }),
             files: ["after.png"],
           },
         }

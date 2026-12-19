@@ -75,15 +75,20 @@ the same event with the optional `evidence` field:
   "artifact_id": 456,
   "pull": 7,
   "attempt": 1,
+  "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
   "files": ["before.png", "after.png", "diff.png"]
 }
 ```
 
 Get the run and artifact IDs from the private artifact link and use the
-attempt number from that capture. The source workflow must be installed as
+attempt number and exact base and head SHAs from that capture. Include the
+`scenario` field for a named scenario. The source workflow must be installed as
 `.github/workflows/design-review.yml` in the same repository. HexyBot only
 accepts the selected images from a successful default-branch run. The
-selected PNGs must total at most 256 KiB. Use only synthetic fixtures
+selected PNGs must total at most 256 KiB and their source archive must be
+at most 32 MiB. For a larger recording or trace, run the approved scenario
+with optional media disabled before selecting screenshots. Use only synthetic fixtures
 approved for that private Linear team's audience. Linear ingests the PNGs
 from [embedded image data](https://linear.app/developers/how-to-upload-a-file-to-linear)
 into its private storage. The issue can be retried with the original

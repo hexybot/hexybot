@@ -119,8 +119,19 @@ test("publishes once, updates its own summary, and rejects stale or revoked evid
   );
   const summary = String(comments.get(7)?.body);
   assert.match(summary, /Proposed Linear issue/);
-  assert.match(summary, /"artifact_id": 4/);
-  assert.match(summary, /"files": \[/);
+  const proposal = summary.match(/```json\n([\s\S]*?)\n```/)?.[1];
+  assert.ok(proposal);
+  const payload = JSON.parse(proposal);
+  assert.match(payload.request_id, /^design-[0-9a-f]{24}$/);
+  assert.deepEqual(payload.evidence, {
+    run_id: 3,
+    artifact_id: 4,
+    pull: 2,
+    attempt: 1,
+    base,
+    head,
+    files: ["after.png"],
+  });
   currentHead = "c".repeat(40);
   await assert.rejects(publishEvidence(scope, evidence, "synthetic", request));
   currentHead = head;

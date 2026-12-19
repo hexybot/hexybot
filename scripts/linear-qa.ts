@@ -3,7 +3,12 @@ import { appendFile, open } from "node:fs/promises";
 import { join } from "node:path";
 import { json, parse, record, secret, send } from "../src/connectors/http.ts";
 import { Rest } from "../src/github/rest.ts";
-import { approvedQaRequest, linearQa, verifyDesignMediaArtifact } from "../src/linear-qa.ts";
+import {
+  approvedQaRequest,
+  linearQa,
+  verifyDesignMediaArtifact,
+  verifyDesignMediaReport,
+} from "../src/linear-qa.ts";
 
 async function readBounded(path: string, max: number) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -86,19 +91,10 @@ async function run() {
       const ref = await validateMedia();
       const path = env.DESIGN_EVIDENCE_DIR;
       if (!path) throw new Error();
-      const report = record(
+      verifyDesignMediaReport(
+        ref,
         parse((await readBounded(join(path, "report.json"), 32 * 1024)).toString("utf8")),
       );
-      const source = record(report.source);
-      const sha = (value: unknown) => typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
-      if (
-        report.version !== 1 ||
-        source.run !== ref.run ||
-        source.attempt !== ref.attempt ||
-        !sha(source.base) ||
-        !sha(source.head)
-      )
-        throw new Error();
       return Promise.all(ref.files.map((name) => readBounded(join(path, name), 256 * 1024)));
     },
     scope: (id) =>

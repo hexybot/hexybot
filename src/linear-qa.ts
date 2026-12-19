@@ -25,8 +25,13 @@ type DesignMedia = {
   pull: number;
   attempt: number;
   files: ImageName[];
+  base: string;
+  head: string;
+  scenario?: string;
 };
 
+const sha = (value: unknown): value is string =>
+  typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 function requireQa(condition: unknown): asserts condition {
@@ -88,19 +93,32 @@ export function approvedQaRequest(eventValue: unknown, policyValue: unknown) {
 
 function approvedMedia(value: unknown, enabled: unknown): DesignMedia {
   requireQa(enabled === true);
-  const { run_id: run, artifact_id: artifact, pull, attempt, files } = record(value);
+  const {
+    run_id: run,
+    artifact_id: artifact,
+    pull,
+    attempt,
+    base,
+    head,
+    scenario,
+    files,
+  } = record(value);
   requireQa(
     positiveId(run) &&
       positiveId(artifact) &&
       positiveId(pull) &&
       positiveId(attempt) &&
+      sha(base) &&
+      sha(head) &&
+      (scenario === undefined ||
+        (typeof scenario === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(scenario))) &&
       Array.isArray(files) &&
       files.length > 0 &&
       files.length <= 3 &&
       new Set(files).size === files.length &&
       files.every((file) => typeof file === "string" && Object.hasOwn(approvedImages, file)),
   );
-  return { run, artifact, pull, attempt, files };
+  return { run, artifact, pull, attempt, base, head, ...(scenario && { scenario }), files };
 }
 
 export function verifyDesignMediaArtifact(
@@ -120,6 +138,13 @@ export function verifyDesignMediaArtifact(
   const artifact = record(values.artifact);
   const run = record(values.run);
   const source = record(artifact.workflow_run);
+  const workflow = ".github/workflows/design-review.yml";
+  const paths = [
+    workflow,
+    `${workflow}@${repo.default_branch}`,
+    `${workflow}@refs/heads/${repo.default_branch}`,
+  ];
+  if (sha(run.head_sha)) paths.push(`${workflow}@${run.head_sha}`);
   requireQa(
     artifact.id === ref.artifact &&
       artifact.expired === false &&
@@ -132,11 +157,26 @@ export function verifyDesignMediaArtifact(
       record(run.repository).id === approved.repositoryId &&
       record(run.head_repository).id === approved.repositoryId &&
       run.head_branch === repo.default_branch &&
-      run.path === ".github/workflows/design-review.yml" &&
+      typeof run.path === "string" &&
+      paths.includes(run.path) &&
       run.event === "workflow_dispatch" &&
       run.conclusion === "success",
   );
   return ref;
+}
+
+export function verifyDesignMediaReport(ref: DesignMedia, input: unknown) {
+  const report = record(input);
+  const source = record(report.source);
+  requireQa(
+    report.version === 1 &&
+      source.run === ref.run &&
+      source.attempt === ref.attempt &&
+      (source.pull === undefined || source.pull === ref.pull) &&
+      source.base === ref.base &&
+      source.head === ref.head &&
+      (source.scenario ?? "") === (ref.scenario ?? ""),
+  );
 }
 
 export async function linearQa(

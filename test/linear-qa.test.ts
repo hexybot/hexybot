@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { linearQa, type QaProvider, verifyDesignMediaArtifact } from "../src/linear-qa.ts";
+import {
+  linearQa,
+  type QaProvider,
+  verifyDesignMediaArtifact,
+  verifyDesignMediaReport,
+} from "../src/linear-qa.ts";
 
 const policy = {
   repositoryId: 12,
@@ -106,7 +111,15 @@ test("attaches only approved private design images and preserves issue idempoten
     ...event,
     client_payload: {
       ...event.client_payload,
-      evidence: { run_id: 83, artifact_id: 21, pull: 9, attempt: 1, files: ["after.png"] },
+      evidence: {
+        run_id: 83,
+        artifact_id: 21,
+        pull: 9,
+        attempt: 1,
+        base: "a".repeat(40),
+        head: "b".repeat(40),
+        files: ["after.png"],
+      },
     },
   };
   const png = Buffer.from(
@@ -121,7 +134,11 @@ test("attaches only approved private design images and preserves issue idempoten
       return [png];
     },
     create: async (input: Parameters<QaProvider["create"]>[0]) => {
-      assert.match(input.description, /!\[Head screenshot\]\(data:image\/png;base64,/);
+      assert.ok(
+        input.description.includes(
+          `![Head screenshot](data:image/png;base64,${png.toString("base64")})`,
+        ),
+      );
       return provider.create(input);
     },
   };
@@ -154,7 +171,15 @@ test("attaches only approved private design images and preserves issue idempoten
 test("accepts media only from the successful default-branch design workflow in the approved repository", () => {
   const approved = {
     repositoryId: 12,
-    media: { run: 83, artifact: 21, pull: 9, attempt: 1, files: ["after.png" as const] },
+    media: {
+      run: 83,
+      artifact: 21,
+      pull: 9,
+      attempt: 1,
+      base: "a".repeat(40),
+      head: "b".repeat(40),
+      files: ["after.png" as const],
+    },
   };
   const data = {
     repo: { ...event.repository, full_name: "demo/qa", archived: false, default_branch: "main" },
@@ -176,6 +201,27 @@ test("accepts media only from the successful default-branch design workflow in t
     },
   };
   assert.deepEqual(verifyDesignMediaArtifact(approved, "demo/qa", data), approved.media);
+  assert.deepEqual(
+    verifyDesignMediaArtifact(approved, "demo/qa", {
+      ...data,
+      run: { ...data.run, path: ".github/workflows/design-review.yml@refs/heads/main" },
+    }),
+    approved.media,
+  );
+  const source = { run: 83, attempt: 1, base: approved.media.base, head: approved.media.head };
+  verifyDesignMediaReport(approved.media, { version: 1, source });
+  assert.throws(() =>
+    verifyDesignMediaReport(approved.media, {
+      version: 1,
+      source: { ...source, head: "c".repeat(40) },
+    }),
+  );
+  assert.throws(() =>
+    verifyDesignMediaReport(approved.media, {
+      version: 1,
+      source: { ...source, pull: 10 },
+    }),
+  );
   for (const invalid of [
     { ...data, artifact: { ...data.artifact, expired: true } },
     { ...data, artifact: { ...data.artifact, workflow_run: { id: 83, repository_id: 13 } } },

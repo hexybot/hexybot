@@ -78,6 +78,7 @@ jobs:
         id: capture
         env:
           DESIGN_SCENARIO: ${{ inputs.scenario }}
+          DESIGN_PULL: ${{ inputs.pull }}
           DESIGN_BASE: ${{ steps.target.outputs.base }}
           DESIGN_EXPECTED_HEAD: ${{ steps.target.outputs.head }}
         run: node runner/design/capture.mjs .github/hexybot-design.json design-base design-head "$RUNNER_TEMP/design-evidence"
