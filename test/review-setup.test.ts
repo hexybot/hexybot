@@ -190,3 +190,29 @@ test("setup reports the installed review pin and detects mixed phase revisions",
     assert.equal(checks.find((check) => check.label === "Review pin")?.state, state);
   }
 });
+
+test("setup checks all six HexyBot references in the standard workflow", async () => {
+  const { readFileSync } = await import("node:fs");
+  const example = readFileSync(new URL("../examples/review.yml", import.meta.url), "utf8");
+  const pins = [...example.matchAll(/(?:hexybot\/hexybot@|ref: )([a-f0-9]{40})/g)];
+  assert.equal(pins.length, 6);
+  for (const [index, match] of pins.entries()) {
+    const pin = match[1] ?? "";
+    const offset = match.index + match[0].length - pin.length;
+    const modified = example.slice(0, offset) + "0".repeat(40) + example.slice(offset + 40);
+    const checks = await reviewChecks(
+      repo,
+      fixture({
+        "contents/.github/workflows/hexybot.yml": {
+          encoding: "base64",
+          content: Buffer.from(modified).toString("base64"),
+        },
+      }),
+    );
+    assert.equal(
+      checks.find((check) => check.label === "Review pin")?.state,
+      "fix",
+      `reference ${index + 1}`,
+    );
+  }
+});
