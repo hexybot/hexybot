@@ -15,14 +15,18 @@ function codeComments(path: string, lines: string[], collect: (text: string, i: 
     /\.(?:py|rb|sh|bash|ps1|exs?|ya?ml|toml|tf|tfvars|php|ini|conf|properties|graphql)$|(?:^|\/)(?:Dockerfile|Makefile)$/i.test(
       path,
     );
-  const dash = /\.(?:sql|lua)$/i.test(path);
+  const sql = /\.sql$/i.test(path);
+  const lua = /\.lua$/i.test(path);
+  const dash = sql || lua;
+  // PostgreSQL tags are case sensitive. A dollar sign within an identifier
+  // belongs to that identifier, and a parameter such as $1 is not a tag.
+  const dollarQuote = /(?<![\w$\u0080-\uFFFF])\$(?:[a-zA-Z_\u0080-\uFFFF][\w\u0080-\uFFFF]*)?\$/y;
   const markup = /\.(?:html?|xml|svelte|vue)$/i.test(path);
   const slash =
     /\.(?:[cm]?[jt]sx?|go|rs|java|kt|swift|scala|php|cs|[ch](?:pp)?|tf|tfvars|vue|svelte|dart|gradle|proto)$/i.test(
       path,
     );
-  const blocks = slash || /\.sql$/i.test(path);
-  const lua = /\.lua$/i.test(path);
+  const blocks = slash || sql;
   const ruby = /\.rb$/i.test(path);
   const ps = /\.ps1$/i.test(path);
   const php = /\.php$/i.test(path);
@@ -44,7 +48,7 @@ function codeComments(path: string, lines: string[], collect: (text: string, i: 
       }
       const ch = line[j];
       if (quote) {
-        if (ch === "\\") {
+        if (ch === "\\" && quote[0] !== "$") {
           j += 2;
           continue;
         }
@@ -53,6 +57,15 @@ function codeComments(path: string, lines: string[], collect: (text: string, i: 
           quote = undefined;
         } else j++;
         continue;
+      }
+      if (sql && ch === "$") {
+        dollarQuote.lastIndex = j;
+        const delimiter = dollarQuote.exec(line)?.[0];
+        if (delimiter) {
+          quote = delimiter;
+          j += delimiter.length;
+          continue;
+        }
       }
       if (ch === "'" || ch === '"' || ch === "`") {
         quote = line.startsWith(ch.repeat(3), j) ? ch.repeat(3) : ch;

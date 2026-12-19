@@ -570,3 +570,23 @@ test("requirement IDs in code strings give no comment credit", () => {
   assert.equal(traceFile("api.ts", 'const m = "//"; // [api/REQ-1]')?.status, "verified");
   assert.equal(traceFile("api.ts", "/*\n [api/REQ-1]\n */ check()")?.status, "verified");
 });
+
+test("SQL dollar-quoted strings cannot supply requirement links or implementation code", () => {
+  for (const sql of [
+    "SELECT $$ -- [api/REQ-1] $$;",
+    "SELECT $tag_2$ /* [api/REQ-1] */ $tag_2$;",
+    "SELECT $Body$\n$body$ $$ -- [api/REQ-1]\n$Body$;",
+    "SELECT $例$ -- [api/REQ-1] $例$;",
+    "SELECT $unfinished$\n-- [api/REQ-1]",
+    "-- [api/REQ-1]\n$$example text$$",
+  ])
+    assert.equal(traceFile("api.sql", sql)?.status, "broken-link", sql);
+
+  for (const sql of [
+    "SELECT $$-- example$$; -- [api/REQ-1]",
+    "SELECT $tag$example\\$tag$; /* [api/REQ-1] */",
+    "SELECT $x$\n-- unrelated\n$x$; -- [api/REQ-1]",
+    "SELECT amount$usd$, $1 FROM sales; -- [api/REQ-1]",
+  ])
+    assert.equal(traceFile("api.sql", sql)?.status, "verified", sql);
+});
