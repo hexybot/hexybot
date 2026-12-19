@@ -46,22 +46,21 @@ test("one listener isolates repo dashboards, queues, removals and installation s
     }),
   );
   assert.throws(() => multiGateway(dir, dir, env), /one GitHub organization/);
-  const group = multiGateway(
-    dir,
-    dir,
-    env,
-    fetch,
-    (installation, repoId) => installation === 8 && repoId <= 2,
-  );
+  let granted = true;
+  let grantChecks = 0;
+  const group = multiGateway(dir, dir, env, fetch, (installation, repoId) => {
+    grantChecks++;
+    return granted && installation === 8 && repoId <= 2;
+  });
 
   t.after(() => group.close());
   await new Promise<void>((resolve) => group.server.listen(0, "127.0.0.1", resolve));
   const address = group.server.address();
   assert.ok(address && typeof address === "object");
   const port = address.port;
-  const get = (host: string) =>
+  const get = (host: string, path = "/operator/login", method = "GET") =>
     new Promise<string>((resolve, reject) => {
-      request({ host: "127.0.0.1", port, headers: { host }, path: "/operator/login" }, (res) => {
+      request({ host: "127.0.0.1", port, headers: { host }, path, method }, (res) => {
         res.resume();
         resolve(res.headers.location ?? String(res.statusCode));
       })
@@ -76,6 +75,14 @@ test("one listener isolates repo dashboards, queues, removals and installation s
       `https://${host}/operator/callback`,
     );
   }
+  const priorChecks = grantChecks;
+  assert.equal(await get("one.example", "/unrecognized"), "404");
+  assert.equal(await get("one.example", "/operator/login", "PUT"), "404");
+  assert.equal(await get("one.example", "/operator/unknown"), "404");
+  assert.equal(grantChecks, priorChecks);
+  granted = false;
+  assert.equal(await get("one.example"), "404");
+  granted = true;
   async function send(event: string, payload: unknown, sign = secret) {
     const body = JSON.stringify(payload);
     return (
@@ -220,6 +227,17 @@ test("shared dashboard scopes links and forms to a repository and filters non-ad
         .end(body);
     });
   }
+  const home = await visit("/");
+  assert.equal(home.status, 200);
+  assert.match(home.html, /Sign in with GitHub/);
+  assert.doesNotMatch(home.html, /org\/r1|private details/);
+  for (const path of ["/healthz", "/healthz?check=1"]) {
+    const health = await visit(path);
+    assert.equal(health.status, 200);
+    assert.equal(health.html, "ok\n");
+  }
+  assert.equal((await visit("/?source=guide")).status, 200);
+  assert.equal((await visit("/", "ignored")).status, 404);
   const start = await visit("/operator/login");
   assert.ok(start.location);
   const state = new URL(start.location).searchParams.get("state");
