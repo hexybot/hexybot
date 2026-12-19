@@ -291,10 +291,10 @@ export class GitHub {
     const query = `query($owner:String!,$name:String!,$number:Int!){
       repository(owner:$owner,name:$name){pullRequest(number:$number){
         headRefOid baseRefOid
-        comments(last:12){nodes{body isMinimized}}
-        reviews(last:12){nodes{body state commit{oid}}}
+        comments(last:12){nodes{body bodyText isMinimized}}
+        reviews(last:12){nodes{body bodyText state commit{oid}}}
         reviewThreads(last:12){nodes{path line diffSide isResolved isOutdated
-          comments(last:3){nodes{body isMinimized state}}
+          comments(last:3){nodes{body bodyText isMinimized state}}
         }}
       }}
     }`;
@@ -320,20 +320,18 @@ export class GitHub {
     }
     const feedback: ReviewFeedback[] = [];
     const seen = new Set<string>();
-    function add(value: unknown, anchor: { path: string; line: number } | undefined = undefined) {
+    function add(item: Record<string, unknown>, anchor?: { path: string; line: number }) {
+      const { body: markdown, bodyText } = item;
       if (
-        typeof value !== "string" ||
-        /<!-- hexybot-(?:review|finding|topic):/i.test(value) ||
-        riskyText.test(value)
+        typeof markdown !== "string" ||
+        typeof bodyText !== "string" ||
+        /<!-- hexybot-(?:review|finding|topic):/i.test(markdown) ||
+        riskyText.test(markdown) ||
+        riskyText.test(bodyText)
       )
         return false;
-      const [visible, ...segments] = value.split("<!--");
-      const text = [visible];
-      for (const segment of segments) {
-        const end = segment.indexOf("-->");
-        if (end >= 0) text.push(segment.slice(end + 3));
-      }
-      const visibleText = text.join(" ");
+      // GitHub renders the Markdown. Preserve visible literal syntax as escaped text.
+      const visibleText = bodyText.replaceAll("<!--", "&lt;!--");
       if (instructionOverride(visibleText)) return false;
       const body = visibleText.replace(/\s+/g, " ").trim().slice(0, 450);
       const key = JSON.stringify([body, anchor?.path, anchor?.line]);
@@ -356,7 +354,7 @@ export class GitHub {
         continue;
       for (const comment of newest(thread.comments)) {
         if (comment.isMinimized === false && comment.state === "SUBMITTED")
-          add(comment.body, { path, line });
+          add(comment, { path, line });
         if (feedback.length === 4) break;
       }
       if (feedback.length === 4) break;
@@ -367,14 +365,14 @@ export class GitHub {
         ["APPROVED", "CHANGES_REQUESTED", "COMMENTED"].includes(String(review.state)) &&
         review.commit &&
         object(review.commit).oid === auth.head &&
-        add(review.body)
+        add(review)
       )
         summaries++;
       if (summaries === 2) break;
     }
     let comments = 0;
     for (const comment of newest(pull.comments)) {
-      if (comment.isMinimized === false && add(comment.body)) comments++;
+      if (comment.isMinimized === false && add(comment)) comments++;
       if (comments === 2) break;
     }
     return feedback;

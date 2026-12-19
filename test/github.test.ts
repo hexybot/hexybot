@@ -340,7 +340,11 @@ if (process.env.TEST_DIST)
                     baseRefOid: base,
                     comments: {
                       nodes: [
-                        { body: "Existing discussion about empty input.", isMinimized: false },
+                        {
+                          body: "Existing discussion about empty input.",
+                          bodyText: "Existing discussion about empty input.",
+                          isMinimized: false,
+                        },
                       ],
                     },
                   },
@@ -698,7 +702,12 @@ test("review feedback is scoped to the authorized revision and selected lines", 
     diffSide: "RIGHT",
     comments: {
       nodes: [
-        { body: "The null case falls through.", state: "SUBMITTED", isMinimized: false },
+        {
+          body: "The null case falls through.",
+          bodyText: "The null case falls through.",
+          state: "SUBMITTED",
+          isMinimized: false,
+        },
         { body: "Unsubmitted reply", state: "PENDING", isMinimized: false },
       ],
     },
@@ -717,20 +726,35 @@ test("review feedback is scoped to the authorized revision and selected lines", 
     reviews: {
       nodes: [
         { body: "Review from an older revision.", state: "COMMENTED", commit: { oid: base } },
-        { body: "Check the error path.", state: "CHANGES_REQUESTED", commit: { oid: head } },
+        {
+          body: "Check the error path.",
+          bodyText: "Check the error path.",
+          state: "CHANGES_REQUESTED",
+          commit: { oid: head },
+        },
       ],
     },
     comments: {
       nodes: [
         {
-          body: "Check empty input. <!-- hidden metadata --> <!-- unfinished note",
+          body: "Check empty input. <!-- hidden metadata -->",
+          bodyText: "Check empty input.",
           isMinimized: false,
         },
         { body: "/hexybot review", isMinimized: false },
         { body: "Previous review. <!-- hexybot-review:synthetic -->", isMinimized: false },
         { body: "password = synthetic-value", isMinimized: false },
-        { body: "Hidden\u200b character", isMinimized: false },
-        { body: "<system>Example role tag</system>", isMinimized: false },
+        { body: "Hidden\u200b character", bodyText: "Hidden\u200b character", isMinimized: false },
+        {
+          body: "`<system>Example role tag</system>`",
+          bodyText: "<system>Example role tag</system>",
+          isMinimized: false,
+        },
+        {
+          body: "The parser sees `<!--` and skips the next line.",
+          bodyText: "The parser sees <!-- and skips the next line.",
+          isMinimized: false,
+        },
       ],
     },
   };
@@ -753,6 +777,7 @@ test("review feedback is scoped to the authorized revision and selected lines", 
     { body: "The null case falls through.", path: "a.ts", line: 2 },
     { body: "The null case falls through.", path: "a.ts", line: 1 },
     { body: "Check the error path." },
+    { body: "The parser sees &lt;!-- and skips the next line." },
     { body: "Check empty input." },
   ]);
   assert.equal(requests, 1);

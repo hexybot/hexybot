@@ -2831,10 +2831,10 @@ var GitHub = class {
     const query = `query($owner:String!,$name:String!,$number:Int!){
       repository(owner:$owner,name:$name){pullRequest(number:$number){
         headRefOid baseRefOid
-        comments(last:12){nodes{body isMinimized}}
-        reviews(last:12){nodes{body state commit{oid}}}
+        comments(last:12){nodes{body bodyText isMinimized}}
+        reviews(last:12){nodes{body bodyText state commit{oid}}}
         reviewThreads(last:12){nodes{path line diffSide isResolved isOutdated
-          comments(last:3){nodes{body isMinimized state}}
+          comments(last:3){nodes{body bodyText isMinimized state}}
         }}
       }}
     }`;
@@ -2854,16 +2854,11 @@ var GitHub = class {
     }
     const feedback = [];
     const seen = /* @__PURE__ */ new Set();
-    function add(value, anchor = void 0) {
-      if (typeof value !== "string" || /<!-- hexybot-(?:review|finding|topic):/i.test(value) || riskyText.test(value))
+    function add(item, anchor) {
+      const { body: markdown, bodyText } = item;
+      if (typeof markdown !== "string" || typeof bodyText !== "string" || /<!-- hexybot-(?:review|finding|topic):/i.test(markdown) || riskyText.test(markdown) || riskyText.test(bodyText))
         return false;
-      const [visible, ...segments] = value.split("<!--");
-      const text = [visible];
-      for (const segment of segments) {
-        const end = segment.indexOf("-->");
-        if (end >= 0) text.push(segment.slice(end + 3));
-      }
-      const visibleText = text.join(" ");
+      const visibleText = bodyText.replaceAll("<!--", "&lt;!--");
       if (instructionOverride(visibleText)) return false;
       const body = visibleText.replace(/\s+/g, " ").trim().slice(0, 450);
       const key = JSON.stringify([body, anchor?.path, anchor?.line]);
@@ -2878,20 +2873,20 @@ var GitHub = class {
         continue;
       for (const comment of newest(thread.comments)) {
         if (comment.isMinimized === false && comment.state === "SUBMITTED")
-          add(comment.body, { path, line });
+          add(comment, { path, line });
         if (feedback.length === 4) break;
       }
       if (feedback.length === 4) break;
     }
     let summaries = 0;
     for (const review2 of newest(pull.reviews)) {
-      if (["APPROVED", "CHANGES_REQUESTED", "COMMENTED"].includes(String(review2.state)) && review2.commit && object(review2.commit).oid === auth.head && add(review2.body))
+      if (["APPROVED", "CHANGES_REQUESTED", "COMMENTED"].includes(String(review2.state)) && review2.commit && object(review2.commit).oid === auth.head && add(review2))
         summaries++;
       if (summaries === 2) break;
     }
     let comments = 0;
     for (const comment of newest(pull.comments)) {
-      if (comment.isMinimized === false && add(comment.body)) comments++;
+      if (comment.isMinimized === false && add(comment)) comments++;
       if (comments === 2) break;
     }
     return feedback;
