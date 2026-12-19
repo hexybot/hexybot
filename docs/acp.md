@@ -21,7 +21,7 @@ to their standard names. Those values override matching allowlisted names.
 Use a dedicated agent identity if authentication is required.
 
 The client uses [ACP v1 initialization](https://agentclientprotocol.com/protocol/v1/initialization)
-and opens a fresh session with no MCP servers. It sends the review instructions
+and opens a fresh session with no MCP servers by default. It sends the review instructions
 and staged diff as text. It declines all permission requests, advertises no
 client filesystem or terminal capabilities, and accepts replies only from a
 completed prompt turn. The review engine validates the findings before use.
@@ -68,6 +68,21 @@ node dist/cli.js review --staged --acp /path/to/trusted.json --session bug-42 --
   retains it. Restart and cleanup leave the external agent's own history
   subject to its retention settings. Use a dedicated account. Switching
   accounts inside the same agent home may be invisible to HexyBot.
+
+## Delegated reads
+
+With [delegated MCP reads](knowledge.md#delegate-reads-to-agents), HexyBot
+passes one session-local server on new, load and resume. Agents advertising
+HTTP support receive a loopback URL and a temporary bearer header. Other
+agents receive a fixed Node stdio bridge to the same endpoint. Keep clients
+and the gateway on the same host and network namespace. The listener closes
+after the turn, including failure and cancellation. Recovery creates a fresh
+listener and binds the session to the approved source names.
+
+OpenCode 1.19.6 and Command Code 1.100.0 opened sessions and listed the
+synthetic gateway tools over HTTP and stdio. Antigravity 1.6.1 did so over
+HTTP. These probes exercised discovery only. Model-driven calls, quota
+handling and nested agent behavior still need live certification.
 
 ## Compatibility
 

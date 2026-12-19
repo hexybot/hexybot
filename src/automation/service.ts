@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { activeTools, approvedTools, nextTurn } from "../agent-tools.ts";
 import { guidance } from "../compliance/catalog.ts";
 import { repositoryPolicy } from "../compliance/github.ts";
 import { draftSource } from "../connectors/source.ts";
@@ -1015,7 +1016,9 @@ async function execute(q: Queue, job: Job, deps: Deps) {
         const start = Date.now();
         let status = "failure";
         try {
-          const reply = await engine(...args);
+          const reply = await activeTools.run(context && approvedTools.get(context), () =>
+            nextTurn.run(reserve, () => engine(...args)),
+          );
           status = "ok";
           return reply;
         } finally {

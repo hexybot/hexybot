@@ -196,6 +196,7 @@ export async function phase(task: Action): Promise<string> {
         task.request,
         undefined,
         input,
+        !task.router && !task.members,
       );
     }
     const usage = input.knowledge?.usage;

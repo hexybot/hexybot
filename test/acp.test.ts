@@ -4,9 +4,15 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { activeTools, ToolGateway } from "../src/agent-tools.ts";
 import { acpEngine } from "../src/connectors/acp.ts";
 
-async function fixture(body: string, run: (config: object) => Promise<void>, session: object = {}) {
+async function fixture(
+  body: string,
+  run: (config: object) => Promise<void>,
+  session: object = {},
+  transport?: "http" | "stdio",
+) {
   const dir = await mkdtemp(join(tmpdir(), "acp-test-"));
   try {
     const executable = join(dir, "agent");
@@ -24,13 +30,21 @@ rl.on("line", (line) => {
   const msg = JSON.parse(line);
   if (msg.method === "initialize") {
     assert.deepEqual(msg.params.clientCapabilities, {});
-    result(msg.id, {protocolVersion:1});
+    result(msg.id, {protocolVersion:1,agentCapabilities:{mcpCapabilities:{http:${transport === "http"}}}});
     return;
   }
   if (msg.method === "session/new") {
     assert.equal(msg.params.cwd, process.cwd());
     assert.deepEqual(fs.readdirSync(process.cwd()), []);
-    assert.deepEqual(msg.params.mcpServers, []);
+    ${
+      transport
+        ? `assert.equal(msg.params.mcpServers.length,1);
+    const server=msg.params.mcpServers[0];
+    assert.equal(server.name,"hexybot");
+    assert.equal(server.type??"stdio","${transport}");
+    assert.ok(!JSON.stringify(server).includes("secret-upstream"));`
+        : "assert.deepEqual(msg.params.mcpServers, []);"
+    }
     result(msg.id, {sessionId:"test",...${JSON.stringify(session)}});
     return;
   }
@@ -200,3 +214,28 @@ test("ACP allowlists cannot forward research grants, keys or catalogs", () => {
     );
   }
 });
+
+for (const transport of ["http", "stdio"] as const)
+  test("ACP selects " + transport + " for an approved tool session", async () => {
+    await fixture(
+      `if(msg.method==="session/prompt"){
+ assert.ok(!JSON.stringify(msg.params).includes("secret-upstream"));
+ update("ok"); result(msg.id,{stopReason:"end_turn"});
+ }`,
+      async (config) => {
+        const run = acpEngine(config, {});
+        assert.equal(
+          await activeTools.run(new ToolGateway(new Map([["issues", "secret-upstream"]])), () =>
+            run(
+              "system",
+              JSON.stringify({ knowledge: [{ text: "secret-upstream" }] }),
+              AbortSignal.timeout(3000),
+            ),
+          ),
+          "ok",
+        );
+      },
+      {},
+      transport,
+    );
+  });

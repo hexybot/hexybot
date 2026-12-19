@@ -197,6 +197,7 @@ async function main() {
           fetch,
           undefined,
           input,
+          false, // The router has already allocated every model turn.
         );
     }
     const { codex, account } = await import("./codex.ts");

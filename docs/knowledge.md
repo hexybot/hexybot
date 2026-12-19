@@ -102,6 +102,32 @@ Keep the whole connection in a secret. For the example's repository-specific spe
 
 For OAuth servers, replace the grant's `token` with an `oauth` object containing `tokenUrl`, `clientId`, `clientSecret` and `refreshToken`. HexyBot uses the [refresh grant](https://www.rfc-editor.org/rfc/rfc6749#section-6) with HTTP Basic client authentication before each read. Configure an HTTPS token endpoint and a reusable refresh token. Enrollment and credential rotation stay with the operator. Servers requiring refresh token replacement after every use need an external broker.
 
+## Delegate reads to agents
+
+Add `"delegate": true` to an individual private MCP connection to offer its
+approved result to Pi and [ACP sessions](acp.md#delegated-reads). To limit
+the tool to named gateway profiles use `"delegate": ["default", "lead"]`.
+Standalone review uses `default`. Select the source for the relevant tasks
+and paths as usual. On Cloud, use the installation-scoped gateway grant
+and the existing knowledge source and repository controls. Never put
+credentials or endpoint details in the dashboard catalog.
+
+The host still performs each fixed upstream read during research so approval
+and retry compare the same evidence. An eligible agent can use `search_tools`,
+`describe_tool` and `call_tool` to retrieve those excerpts on demand. A call
+takes the source ID as `name`. It cannot supply upstream arguments, refresh
+the snapshot, publish changes or access another installation. Source IDs
+must be safe to disclose to the model. Profile filters apply to the tools
+and corresponding review, question and draft knowledge entries. They cannot isolate other
+task inputs or information repeated in agent replies.
+
+The host shares 12 tool attempts across a research result, including denied
+calls. Pi allows four tool rounds with up to four calls each and one final
+answer. Managed jobs reserve each additional inference against the same job.
+Activity records operation names and outcomes without queries or excerpts.
+Fixed-call review routers and Action teams keep inline evidence. Unset
+`delegate` to return to inline evidence on the next research pass.
+
 ## Import a review skill
 
 Inspect a trusted [Agent Skills](https://agentskills.io/specification) file and run `node "$HEXYBOT" skill /trusted/lifecycle/SKILL.md`. Review the resulting JSON, add it to `sources` and select it in a slot. The importer prints the content to your terminal. Keep it out of CI logs.
