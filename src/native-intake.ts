@@ -1,6 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { json } from "./connectors/http.ts";
-import { mintAppToken, revokeAppToken } from "./github/app.ts";
+import { AppInstallationAccessError, mintAppToken, revokeAppToken } from "./github/app.ts";
 import { freshApprovalComment } from "./github/approval-comment.ts";
 import { object, requireValue as ok, positiveId, sameName } from "./github/rest.ts";
 
@@ -329,8 +329,12 @@ export class ReceiptStore {
         this.confirmDispatch(comment, run);
       }
       return reply(201);
-    } catch {
-      console.warn("Native gateway could not confirm the Actions dispatch.");
+    } catch (error) {
+      console.warn(
+        error instanceof AppInstallationAccessError
+          ? error.message
+          : "Native gateway could not confirm the Actions dispatch.",
+      );
       return reply(503);
     } finally {
       if (token) await revokeAppToken(token, request).catch(() => {});

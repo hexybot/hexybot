@@ -51,6 +51,15 @@ node dist/cli.js gateway /srv/hexy/policy.json /srv/hexy/tasks.sqlite
 
 The gateway checks the [webhook signature](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries) before parsing. It queues work on disk and responds with HTTP 202. Inspect `admin status` for the outcome. A successful delivery alone does not establish that the job ran. A policy revision change stops processing. Restart after reviewing changes. Jobs and signed decisions remain tied to their original policy.
 
+For an installation token access error, **Recent work** in `/operator` and
+`admin status` show the requested permission levels and what to check.
+Confirm that the App installation is active and includes the repository. An
+account owner must [approve pending App permission changes](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app#updating-an-apps-permissions)
+before the installation can use them. After correcting access, use **retry**
+on the failed job if it has attempts remaining. Configured `failed` notifications
+can still deliver through Slack, a webhook or It's a Plan when issue comments
+are unavailable.
+
 ## One gateway container
 
 For one repository, a single Node container runs the App webhook, durable

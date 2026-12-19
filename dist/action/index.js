@@ -2372,6 +2372,14 @@ init_core();
 init_http();
 init_rest();
 import { sign } from "node:crypto";
+var AppInstallationAccessError = class extends GitHubStatusError {
+  constructor(status, permissions) {
+    super(status, "App token mint");
+    const scopes2 = Object.entries(permissions).map(([permission, level]) => `${permission.replaceAll("_", " ")}: ${level}`).join(", ");
+    const action = status === 401 ? "Check that the configured App ID and private key belong to the same GitHub App." : "Check that the installation is active and includes this repository. Ask the account owner to approve any pending App permission changes.";
+    this.message += ` Requested permissions (${scopes2}). ${action}`;
+  }
+};
 async function mintAppToken(appId, installation, repoId, pem, permissions, request = fetch) {
   requireValue(positiveId(appId) && positiveId(installation) && positiveId(repoId) && pem.length > 0);
   const now = Math.floor(Date.now() / 1e3);
@@ -2393,7 +2401,24 @@ async function mintAppToken(appId, installation, repoId, pem, permissions, reque
       signal: AbortSignal.timeout(15e3)
     }
   );
-  if (response.status !== 201) throw new GitHubStatusError(response.status, "App token mint");
+  if (response.status !== 201) {
+    const rateLimited = response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after");
+    let accessDenied = [401, 404].includes(response.status);
+    if ([403, 422].includes(response.status) && !rateLimited) {
+      const message = await json(response).then((data) => object(data).message).catch(() => void 0);
+      accessDenied = typeof message === "string" && [
+        "resource not accessible by integration",
+        "this installation has been suspended",
+        "the permissions requested are not granted to this installation"
+      ].includes(message.toLowerCase().replace(/\.$/, ""));
+    } else {
+      await response.body?.cancel().catch(() => {
+      });
+    }
+    if (accessDenied && !rateLimited)
+      throw new AppInstallationAccessError(response.status, permissions);
+    throw new GitHubStatusError(response.status, "App token mint");
+  }
   const result2 = object(await json(response));
   requireValue(typeof result2.token === "string" && result2.token.length > 0);
   return result2.token;

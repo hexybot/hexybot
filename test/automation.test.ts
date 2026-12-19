@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { dashboard, githubAdmin } from "../src/automation/dashboard.ts";
 import { policy } from "../src/automation/policy.ts";
 import { Queue } from "../src/automation/queue.ts";
 import { gitHash } from "../src/drafts/tree.ts";
@@ -478,6 +479,102 @@ test("App signs expiring JWTs and narrows each token to one repository and purpo
   };
   assert.equal(await installationToken(p, "comment", 25, pem, request), "scoped");
   await assert.rejects(installationToken(p, "draft", 25, pem, request));
+});
+test("denied App token scopes leave actionable operator feedback and can be retried", async (t) => {
+  const { q, send, drain } = setup(t);
+  const id = send();
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const pem = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
+  const request: typeof fetch = async () =>
+    Response.json(
+      {
+        message: "The permissions requested are not granted to this installation.",
+        errors: ["sensitive upstream detail"],
+      },
+      { status: 422 },
+    );
+  await work(q, {
+    token: (scope) => installationToken(q.p, scope, 25, pem, request),
+    appId: 25,
+    engine: async () => assert.fail("permission denial must stop before inference"),
+    request: async () => assert.fail("permission denial must stop before repository requests"),
+  });
+  const failed = q.list("failed").find((job) => job.id === id);
+  assert.ok(failed);
+  assert.match(String(failed.failure), /issues: read/);
+  assert.match(String(failed.failure), /account owner.*approve/i);
+  assert.doesNotMatch(String(failed.failure), /sensitive upstream detail/);
+  assert.match(dashboard(q, "unused", githubAdmin) ?? "", /issues: read/);
+  assert.equal(q.cost(), 0);
+  assert.ok(id);
+  // A worker from before this change only updates the work status.
+  q.db.prepare("UPDATE work SET status='queued' WHERE id=?").run(id);
+  q.db.prepare("UPDATE work SET status='failed' WHERE id=?").run(id);
+  assert.equal(q.list("failed").find((job) => job.id === id)?.failure, null);
+  q.retry(id);
+  await drain();
+  assert.equal(q.get(id)?.status, "waiting");
+  assert.equal(q.list().find((job) => job.id === id)?.failure, null);
+});
+test("ambiguous and rate-limited App token responses keep generic status guidance", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const pem = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
+  for (const { status, message } of [
+    { status: 403, message: "You have exceeded a secondary rate limit." },
+    { status: 403, message: "Forbidden" },
+    { status: 422, message: "Validation Failed" },
+  ]) {
+    await assert.rejects(
+      installationToken(policy(config), "comment", 25, pem, async () =>
+        Response.json({ message }, { status }),
+      ),
+      { message: `GitHub App token mint returned HTTP ${status}.` },
+    );
+  }
+});
+test("configured failure notifications can deliver without a GitHub token", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "hexy-permissions-"));
+  const p = policy({
+    ...config,
+    notifications: [{ id: "OPS", type: "slack", events: ["failed"] }],
+  });
+  const q = new Queue(join(dir, "state"), p, "x".repeat(40));
+  t.after(() => {
+    q.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const id = q.enqueue("triage", { number: 123 }, "permission-denial");
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const pem = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
+  let mints = 0;
+  const deps = {
+    token: (scope: Parameters<typeof installationToken>[1]) => {
+      mints++;
+      return installationToken(p, scope, 25, pem, async () =>
+        Response.json({ message: "Resource not accessible by integration" }, { status: 403 }),
+      );
+    },
+    appId: 25,
+    engine: async () => assert.fail("permission denial must stop before inference"),
+    env: { HEXYBOT_NOTIFY_OPS: "https://hooks.slack.com/services/mock" },
+    request: (async (url, init) => {
+      assert.equal(String(url), "https://hooks.slack.com/services/mock");
+      assert.match(JSON.parse(String(init?.body)).text, /Task stopped.*#123/);
+      return new Response(null, { status: 200 });
+    }) satisfies typeof fetch,
+  };
+  assert.equal(await work(q, deps), true);
+  assert.equal(q.get(id)?.status, "failed");
+  assert.equal(await work(q, deps), true);
+  assert.equal(q.deliveries()[0]?.status, "done");
+  assert.equal(await work(q, deps), false);
+  assert.equal(mints, 1);
+  // The previous CLI purges work without knowing about the failure table.
+  q.db.prepare("DELETE FROM work WHERE tenant=?").run(p.tenant);
+  assert.equal(
+    q.db.prepare("SELECT message FROM work_failures WHERE tenant=?").get(p.tenant),
+    undefined,
+  );
 });
 test("clarification is resumed exactly once with the approved answer", async (t) => {
   const { q, calls, send, comment, drain } = setup(t);
