@@ -40,8 +40,8 @@ reports its total match count and displays up to 24 paths. A repository can
 match several stacks.
 These are filename signals for review. The inventory does not read the
 contents of listed docs or manifests. The detailed `workflows` section
-inspects GitHub Actions YAML. Use the other CI paths to locate the
-corresponding definitions for manual review.
+inspects GitHub Actions YAML. Other CI definitions, including Buildkite
+pipelines, appear as paths for manual review.
 
 ### Review a repository before authorizing edits
 
@@ -74,8 +74,9 @@ candidate passes and publication follows the configured approval.
 
 Draft creation currently limits which file types can be added. In particular,
 new Terraform, YAML and HTML files are outside the current
-[creation allowlist](drafts.md#owner-approved-exceptions). CI workflow edits
-are also protected. Discovering a stack does not qualify it for automated
+[creation allowlist](drafts.md#owner-approved-exceptions). Drafts reject edits
+to GitHub Actions workflows. Review targets for other CI systems when setting
+the draft allowlist. Discovering a stack does not qualify it for automated
 drafting.
 
 ## Configure the worker

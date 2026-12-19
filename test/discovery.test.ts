@@ -77,6 +77,7 @@ test("discovery finds committed repository guidance and stacks without reading t
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" });
   git("init", "-q");
   const paths = [
+    ".buildkite/pipeline.yml",
     ".github/instructions/backend.instructions.md",
     ".github/instructions/services/api.instructions.md",
     "AGENTS.md",
@@ -86,6 +87,7 @@ test("discovery finds committed repository guidance and stacks without reading t
     "infra/AGENTS.md",
     "infra/main.tf",
     "infra/private.tfstate",
+    "infra/secrets.tf",
     "web/index.html",
     "web/vite.config.ts",
     "web/package.json",
@@ -131,7 +133,10 @@ test("discovery finds committed repository guidance and stacks without reading t
       ],
       count: 6,
     },
-    automation: { paths: [".github/workflows/build.yml", ".gitlab-ci.yml"], count: 2 },
+    automation: {
+      paths: [".buildkite/pipeline.yml", ".github/workflows/build.yml", ".gitlab-ci.yml"],
+      count: 3,
+    },
     stacks: {
       infrastructure: { paths: ["infra/main.tf"], count: 1 },
       containers: { paths: ["api/Dockerfile"], count: 1 },
@@ -140,5 +145,5 @@ test("discovery finds committed repository guidance and stacks without reading t
     },
   });
   assert.equal(report.workflows[0].info.events[0], "pull_request");
-  assert.doesNotMatch(output, /private\.tfstate|synthetic text|Jenkinsfile/);
+  assert.doesNotMatch(output, /private\.tfstate|secrets\.tf|synthetic text|Jenkinsfile/);
 });

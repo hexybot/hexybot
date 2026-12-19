@@ -5,7 +5,7 @@ import { object, requireValue as ok, positiveId } from "../github/rest.ts";
 const documents =
   /(?:^|\/)(?:agents\.md|claude\.md|gemini\.md|qwen\.md|readme(?:\.[a-z-]+)?\.md|contributing\.md|architecture\.md|runbook\.md|copilot-instructions\.md|codeowners)$|(?:^|\/)docs\/.*\.md$|^\.github\/instructions\/.+\.instructions\.md$/i;
 const automation =
-  /(?:^|\/)(?:\.github\/workflows\/[^/]+\.ya?ml|\.gitlab-ci\.ya?ml|\.circleci\/config\.ya?ml|azure-pipelines\.ya?ml|bitbucket-pipelines\.ya?ml|jenkinsfile)$/i;
+  /(?:^|\/)(?:\.github\/workflows\/[^/]+\.ya?ml|\.buildkite\/pipeline\.ya?ml|\.gitlab-ci\.ya?ml|\.circleci\/config\.ya?ml|azure-pipelines\.ya?ml|bitbucket-pipelines\.ya?ml|jenkinsfile)$/i;
 const stackSignals = {
   infrastructure:
     /(?:\.tf(?:\.json)?|\.bicep)$|(?:^|\/)(?:terragrunt\.hcl|cdk\.json|pulumi\.ya?ml|kustomization\.ya?ml|chart\.ya?ml|ansible\.cfg)$/i,
