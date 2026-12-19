@@ -53,6 +53,8 @@ In review, point to the code or a reproducible example. Explain the impact, dist
 
 A repository change is done when it has merged into the target repository’s `main` and any unused task branches are cleaned up.
 
+Give optional automated reviewers five minutes from the latest push, with CI running in parallel. If HexyBot’s own review is pending, keep waiting for it unless the PR fixes a bug in HexyBot. Skip optional reviewers that report an exhausted quota immediately. Once the applicable wait ends, merge when authorized and all required checks and approvals have passed. Report skipped or pending reviews, then assess late feedback and address relevant findings in a follow-up.
+
 1. Follow the PR through review and CI. Fix failures, resolve feedback and rerun the affected checks. If a required approval or permission is missing, report the blocker and keep the task open.
 2. Merge when authorized and required checks and reviews pass. Confirm GitHub shows the PR as merged. Use `git remote -v` to find the target repository. For a fork, `origin` usually points to your own copy. Run `git fetch <target-remote-or-url> refs/heads/main`, then `git merge-base --is-ancestor <merge-result-sha> FETCH_HEAD` with the resulting commit from GitHub. Proceed only if both commands succeed.
 3. Compare both local and remote branch tips with the PR head at merge time. Keep branches and worktrees with uncommitted changes or new unmerged commits until that work is merged, transferred or explicitly discarded by its owner. Preserve any branch or worktree another session or contributor is using. Keep branches targeted by open PRs until those PRs close or you verify their new bases.
