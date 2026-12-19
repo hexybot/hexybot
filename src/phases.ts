@@ -9,6 +9,7 @@ import { details } from "./presentation.ts";
 import type { Profile } from "./profiles.ts";
 import { type Engine, type Route, review } from "./review.ts";
 import { teamEngine } from "./teams.ts";
+import { reconcile, verifyCandidates } from "./verification.ts";
 
 type Client = Pick<GitHub, "authorize" | "files" | "publish"> &
   Partial<Pick<GitHub, "nodeMajor" | "threadHistory">>;
@@ -42,6 +43,7 @@ function compatibility(input: Snapshot, node: unknown): Finding | undefined {
   };
 }
 type Action = {
+  verify?: boolean;
   style?: Personality;
   id: string;
   ctx: Context;
@@ -82,7 +84,9 @@ function decode(value: string) {
 
 export async function phase(task: Action): Promise<string> {
   const { ctx, id, config, style } = task;
+  if (task.verify && task.router) throw new Error("Verification requires a fixed route.");
   const run = digest({
+    verify: task.verify,
     repo: ctx.repo,
     id,
     actor: ctx.actor,
@@ -112,11 +116,18 @@ export async function phase(task: Action): Promise<string> {
     const incompatible = ctx.handle ? compatibility(input, node) : undefined;
     if (incompatible) return encode({ hash, findings: [incompatible] });
     if (task.router && !input.files.length) return encode({ hash, findings: [] });
-    if (!task.members && !task.router)
-      return encode({
-        hash,
-        findings: input.files.length ? await review(input, task.engine, style) : [],
-      });
+    async function checked(groups: Finding[][], getEngine: () => Engine) {
+      if (!task.verify) return {};
+      return {
+        decisions: groups.some((group) => group.length)
+          ? await verifyCandidates(input, groups, getEngine())
+          : [],
+      };
+    }
+    if (!task.members && !task.router) {
+      const findings = input.files.length ? await review(input, task.engine, style) : [];
+      return encode({ hash, findings, ...(await checked([findings], () => task.engine)) });
+    }
     const { worker: baseWorker, available } = task;
     if (!baseWorker) throw new Error("Missing worker.");
     const worker = (p: Profile) => specialize(p.card, baseWorker(p));
@@ -138,14 +149,23 @@ export async function phase(task: Action): Promise<string> {
     if (!members || !first) throw new Error("Empty route.");
     const scenario = selected?.name;
     const kind = selected?.mode ?? (task.team ? "team" : "council");
-    if (kind === "council")
-      return encode({ hash, scenario, votes: await collect(input, members, worker, style) });
+    if (kind === "council") {
+      const votes = await collect(input, members, worker, style);
+      return encode({
+        hash,
+        scenario,
+        votes,
+        ...(await checked(votes, () => worker(first))),
+      });
+    }
+    const findings = input.files.length
+      ? await review(input, kind === "team" ? teamEngine(members, worker) : worker(first), style)
+      : [];
     return encode({
       hash,
       scenario,
-      findings: input.files.length
-        ? await review(input, kind === "team" ? teamEngine(members, worker) : worker(first), style)
-        : [],
+      findings,
+      ...(await checked([findings], () => worker(first))),
     });
   }
   const auth = await task.api.authorize(ctx);
@@ -184,12 +204,22 @@ export async function phase(task: Action): Promise<string> {
     : undefined;
   if (routed ? !selected : report.scenario !== undefined) throw new Error("Invalid review route.");
   const members = selected?.members ?? task.members;
+  function verified(groups: Finding[][]) {
+    if (task.verify && !expected) return reconcile(input, groups, report.decisions);
+    if (report.decisions !== undefined) throw new Error("Unexpected verification.");
+    return { kept: groups, summary: "" };
+  }
   const commit = `Commit ${auth.head.slice(0, 12)}`;
   const attribution = selected ? ` · ${task.router?.mode} → ${selected.name}` : "";
   if (members && !expected && (selected ? selected.mode === "council" : !task.team)) {
-    const body = summarize(input, members, report.votes, inline, history, {
+    if (!Array.isArray(report.votes) || report.votes.length !== members.length)
+      throw new Error("Invalid votes.");
+    const { kept, summary } = verified(
+      report.votes.map((findings: unknown) => validateFindings({ findings }, input)),
+    );
+    const body = summarize(input, members, kept, inline, history, {
       style,
-      trace: commit + attribution,
+      trace: [commit + attribution, summary].filter(Boolean).join("\n\n"),
     });
     await task.api.publish(ctx, auth, input.files.length ? body : `${body}\n\n${commit}`, inline);
     return "published";
@@ -197,7 +227,8 @@ export async function phase(task: Action): Promise<string> {
   const findings = validateFindings({ findings: report.findings }, input);
   if (expected && digest(findings) !== digest([expected]))
     throw new Error("Invalid runtime compatibility report.");
-  const body = renderComment(input, findings, undefined, inline, history, {
+  const { kept, summary } = verified([findings]);
+  const body = renderComment(input, kept[0] ?? [], undefined, inline, history, {
     style,
     runtimeOnly: !!expected,
   });
@@ -213,6 +244,7 @@ export async function phase(task: Action): Promise<string> {
     auth,
     [
       body,
+      summary,
       input.files.length ? details("Review details", `${commit} · ${by}${attribution}`) : commit,
     ].join("\n\n"),
     inline,

@@ -52,11 +52,39 @@ snapshot costs nothing. Each nonempty review uses one call per profile with
 no automatic retries. Requesting a new council repeats those calls.
 
 The publisher rechecks the PR and every changed-line anchor. It combines
-identical path, line and title matches, shows each reported severity and
-keeps the highest-severity explanation. Different titles remain separate. In inline reviews additional findings on the same line have expandable details.
+reports at the same path and line when evidence, suggestion and replacement
+match exactly, even under different titles. It shows each reported severity
+and keeps the highest-severity wording. Separate explanations survive a shared title. In inline reviews additional findings on the same line have expandable details.
 The comment shows up to ten findings. Invalid or oversized reports stop the
 run. Silence from a reviewer does not count as approval. The council cannot
 merge or publish a patch.
+
+### Optional second review
+
+After updating the pinned Action, add a top-level `verify` list to the
+`HEXYBOT_ORCHESTRATION` JSON. For example, with a council already configured,
+`{"verify":["default","council"]}` enables a second pass for direct requests
+using those names. Keep any existing routes, teams and routers in this object.
+Remove the list to disable the extra call. Unknown or repeated names fail setup.
+
+This applies to fixed hosted review and handle routes only. Drafts, adaptive
+choices and deterministic runtime reports keep their existing budgets. The
+call counts below exclude this optional pass. Add at most one call and
+90 seconds per nonempty candidate batch. No candidates means no extra call.
+
+The solo profile, first council profile or team lead receives a fresh request
+with the eligible files and all validated candidates, including other
+reviewers’ wording. Enable this only if the provider may receive that material.
+This uses the same model with a separate prompt. It can still repeat mistakes.
+The reviewer looks for guards, adapters and caller updates that prevent the
+reported failure. Historical caller names alone cannot establish a regression.
+
+Only supported findings are shown. The summary counts contradicted claims,
+missing evidence and duplicate reports separately. A duplicate must refer to
+an earlier supported finding at the same location. HexyBot checks all original
+anchors and decision references again before publication. A malformed,
+oversized or incomplete response stops the review. The model cannot write,
+authorize a fix or change a finding. A second pass does not run tests.
 
 ## Named teams and task routing
 
