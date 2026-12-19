@@ -299,6 +299,12 @@ incremental review based on full coverage. Small diffs, fixed routes, and
 reviews with scoped knowledge or applicable compliance policy keep their
 existing review path.
 
+If a hosted adaptive solo review hits its output limit or times out, the
+Action can retry once on the approved solo recovery route, even if it is
+the same route. The retry keeps the review input and asks for at most two
+concise findings. It requires enough calls after reserving planner and Jev
+calls. Truncated output is discarded.
+
 If one hosted council reviewer fails, a valid response from another reviewer
 can still produce an incomplete advisory review. If the reason job fails
 entirely, the publisher can post a failure notice after rechecking the prepared

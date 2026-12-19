@@ -3747,6 +3747,8 @@ var ReviewFailure = class extends Error {
     super(message);
   }
 };
+var OutputLimitError = class extends ReviewFailure {
+};
 function retryReviewRequest(engine, pause = (signal) => setTimeout(1e3, void 0, { signal })) {
   return async (system, data, signal) => {
     try {
@@ -3915,7 +3917,7 @@ function chat(config, key, transport2 = fetch, record2, env = process.env) {
         record2(config, usage.prompt_tokens, usage.completion_tokens);
       }
       if (choice2?.finish_reason === "length")
-        throw new ReviewFailure("Model provider reached its output token limit.");
+        throw new OutputLimitError("Model provider reached its output token limit.");
       if (choice2?.finish_reason !== "stop" || choice2.message?.refusal || typeof choice2.message?.content !== "string")
         throw new Error();
       return choice2.message.content;
@@ -6002,14 +6004,23 @@ async function phase(task) {
         );
       } catch (error) {
         const backup = availablePlans.find(
-          (p) => p.name === task.router?.recovery && p.mode === "solo" && p.name !== scenario
+          (p) => p.name === task.router?.recovery && p.mode === "solo"
         )?.members[0];
+        const sameRoute = task.router?.recovery === scenario;
+        const compact = error instanceof OutputLimitError || error instanceof Error && error.name === "TimeoutError";
         const reservedCalls = 2 + Number(!!task.router?.planner) + Number(!!task.router?.jev);
-        if (!task.hostedRecovery || kind2 !== "solo" || !backup || reservedCalls > (task.router?.maxCalls ?? 0) || !(error instanceof ReviewFailure || error instanceof TransientRequestError || error instanceof Error && error.name === "TimeoutError"))
+        if (!task.hostedRecovery || kind2 !== "solo" || !backup || sameRoute && !compact || reservedCalls > (task.router?.maxCalls ?? 0) || !(error instanceof ReviewFailure || error instanceof TransientRequestError || compact))
           throw error;
         task.reviewerFailed?.(error);
         gaps2.clear();
-        findings2 = await review(input2, worker(backup), style, void 0, reportGaps);
+        findings2 = await review(
+          input2,
+          worker(backup),
+          style,
+          compact ? "Report only the highest-impact regressions. Keep evidence and suggestions concise." : void 0,
+          reportGaps,
+          compact ? 2 : 10
+        );
         activeScenario = task.router?.recovery;
       }
     }

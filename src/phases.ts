@@ -24,7 +24,7 @@ import type { Personality } from "./personality.ts";
 import { type Adaptive, choose } from "./planner.ts";
 import { details } from "./presentation.ts";
 import type { Profile } from "./profiles.ts";
-import { type Engine, ReviewFailure, type Route, review } from "./review.ts";
+import { type Engine, OutputLimitError, ReviewFailure, type Route, review } from "./review.ts";
 import { reviewBatchBytes, reviewBatches } from "./review-batches.ts";
 import { teamEngine } from "./teams.ts";
 import { TransientRequestError } from "./transient.ts";
@@ -310,24 +310,34 @@ export async function phase(task: Action): Promise<string> {
         );
       } catch (error) {
         const backup = availablePlans.find(
-          (p) => p.name === task.router?.recovery && p.mode === "solo" && p.name !== scenario,
+          (p) => p.name === task.router?.recovery && p.mode === "solo",
         )?.members[0];
+        const sameRoute = task.router?.recovery === scenario;
+        const compact =
+          error instanceof OutputLimitError ||
+          (error instanceof Error && error.name === "TimeoutError");
         const reservedCalls = 2 + Number(!!task.router?.planner) + Number(!!task.router?.jev);
         if (
           !task.hostedRecovery ||
           kind !== "solo" ||
           !backup ||
+          (sameRoute && !compact) ||
           reservedCalls > (task.router?.maxCalls ?? 0) ||
-          !(
-            error instanceof ReviewFailure ||
-            error instanceof TransientRequestError ||
-            (error instanceof Error && error.name === "TimeoutError")
-          )
+          !(error instanceof ReviewFailure || error instanceof TransientRequestError || compact)
         )
           throw error;
         task.reviewerFailed?.(error);
         gaps.clear();
-        findings = await review(input, worker(backup), style, undefined, reportGaps);
+        findings = await review(
+          input,
+          worker(backup),
+          style,
+          compact
+            ? "Report only the highest-impact regressions. Keep evidence and suggestions concise."
+            : undefined,
+          reportGaps,
+          compact ? 2 : 10,
+        );
         activeScenario = task.router?.recovery;
       }
     }

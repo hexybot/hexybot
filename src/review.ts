@@ -15,6 +15,8 @@ export class ReviewFailure extends Error {
   }
 }
 
+export class OutputLimitError extends ReviewFailure {}
+
 export type Engine = (
   system: string,
   data: string,
@@ -250,7 +252,7 @@ export function chat(
         record(config, usage.prompt_tokens, usage.completion_tokens);
       }
       if (choice?.finish_reason === "length")
-        throw new ReviewFailure("Model provider reached its output token limit.");
+        throw new OutputLimitError("Model provider reached its output token limit.");
       if (
         choice?.finish_reason !== "stop" ||
         choice.message?.refusal ||
