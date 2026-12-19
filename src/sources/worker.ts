@@ -464,7 +464,9 @@ export async function reconcile(
                 ? "PR closed without merging."
                 : result === "merged"
                   ? "PR merged. Confirm the fix in QA."
-                  : "Verification blocked. Check the workflow configuration.",
+                  : result === "dispatch-uncertain" || result === "dispatch-ref-changed"
+                    ? "Verification blocked. Inspect the dispatch receipt and workflow revision in GitHub Actions."
+                    : "Verification blocked. Check the workflow configuration.",
           url,
           evidence,
         );

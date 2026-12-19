@@ -16,6 +16,7 @@ From a trusted checkout with [frozen dependencies](review.md#build-once) on macO
 
 - **On this computer** shows the offline review commands and links to local model sign-in and tests. Local logins persist. Temporary proxy settings and the panel password expire when the server closes.
 - **GitHub Actions** generates enrollment variables, settings links and a review checklist. Use a built CLI and inspect the workflow before installing it. The wizard does not push or activate workflows.
+- **Simulator and release pipelines** inventories existing jobs and prepares workflow files for a setup PR. [Bootstrap guide](pipeline-bootstrap.md)
 - **App gateway** creates a disabled, triage-only policy with Command Code or OpenAI, a daily call limit and optional hours. Download it to private storage. Keep credentials on the host. The next section explains activation and the [dashboard login](#github-sign-in-for-repository-administrators).
 
 The wizard stops after 30 minutes or Ctrl+C. It only asks for non-secret settings. These can appear in local browser history. The server removes its temporary password on normal exit. Downloaded files remain.

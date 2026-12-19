@@ -49,6 +49,7 @@ const help = `HexyBot · advisory review
   hexybot preflight
   hexybot doctor
   hexybot init --github [--dry-run]
+  hexybot init --pipelines [PLAN.json [--write]]
 Choose friendly (default), concise, professional or mentor with HEXYBOT_PERSONALITY.\nDry runs stay offline. Live reviews send selected patches to the named provider.`;
 function invalid() {
   console.error(help);
@@ -71,6 +72,8 @@ function options() {
         provider: { type: "string" },
         model: { type: "string" },
         github: { type: "boolean" },
+        pipelines: { type: "boolean" },
+        write: { type: "boolean" },
         help: { type: "boolean", short: "h" },
       },
     });
@@ -355,6 +358,30 @@ async function main() {
   if (command === "models" && args.length === 2 && args[1] && isPiProvider(args[1]) && only()) {
     console.log((await import("./pi.ts")).piCatalog(args[1].slice(3)).join("\n"));
     return 0;
+  }
+  if (command === "init" && v.pipelines && only("pipelines", "write") && args.length <= 2) {
+    const file = args[1];
+    if (v.write && !file) return invalid();
+    const load = (path: string) => {
+      const stat = lstatSync(path);
+      if (!stat.isFile() || stat.size > 64 * 1024)
+        throw Error("Expected a setup plan up to 64 KiB.");
+      return JSON.parse(readFileSync(path, "utf8")) as unknown;
+    };
+    const { bootstrapPipelines } = await import("./automation/pipeline-bootstrap.ts");
+    try {
+      const plan = bootstrapPipelines(
+        process.cwd(),
+        file ? load(file) : undefined,
+        v.write,
+        readFileSync(new URL("../examples/governance.yml", import.meta.url), "utf8"),
+      );
+      console.log(JSON.stringify(plan, null, 2));
+      return 0;
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "Pipeline setup failed.");
+      return 1;
+    }
   }
   if (args.length !== 1) return invalid();
   if (command === "preflight" && only()) {

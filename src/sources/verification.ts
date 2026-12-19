@@ -106,6 +106,10 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
               }),
             },
           );
+          if (response.status === 204) {
+            await response.body?.cancel();
+            return "dispatch-uncertain";
+          }
           const result = object(await json(response));
           ok(positiveId(result.workflow_run_id));
           db.prepare("UPDATE suite_runs SET run=? WHERE key=?").run(result.workflow_run_id, key);
@@ -115,7 +119,8 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
       }
       if (!positiveId(row.run)) return "dispatch-uncertain";
       run = object(await api.get(`/actions/runs/${row.run}`));
-      ok(run.id === row.run && run.event === "workflow_dispatch" && run.head_sha === row.base);
+      ok(run.id === row.run && run.event === "workflow_dispatch");
+      if (run.head_sha !== row.base) return "dispatch-ref-changed";
     } else {
       const runs = object(
         await api.get(`${prefix}/runs?event=pull_request&head_sha=${snapshot.sha}&per_page=100`),
