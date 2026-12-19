@@ -1,3 +1,4 @@
+import { type decisions, inbox } from "./inbox.ts";
 export const adminStyle = `
 *{box-sizing:border-box}html{scroll-padding-top:1rem}body{font:16px/1.55 system-ui,sans-serif;background:#f4f7f6;color:#182f32;max-width:76rem;margin:auto;padding:0 clamp(1rem,4vw,3rem) 4rem}a{color:#136454;text-underline-offset:3px}a:hover{text-decoration-thickness:2px}
 nav{display:flex;flex-wrap:wrap;align-items:center;gap:.45rem 1.25rem;border-bottom:1px solid #d4e1df;padding:1.15rem 0;margin-bottom:2rem}nav a{font-weight:600;text-decoration:none;padding:.35rem 0}nav a:hover,nav a[aria-current]{box-shadow:0 2px #14846e}nav b{margin-right:auto;font-size:1.2rem;letter-spacing:-.04em}nav b:before{content:"⬢";color:#12725d;margin-right:.5rem}
@@ -11,7 +12,7 @@ export function adminNav(local: boolean, connections: boolean, models = true, ro
   const overview = `<a href="${root}"${connections ? "" : ' aria-current="page"'}>${local ? "Setup" : "Overview"}</a>`;
   const sections = local
     ? ""
-    : `<a href="${root}#configuration">Configuration</a><a href="${root}#usage">Usage</a><a href="${root}#jobs">Jobs</a>`;
+    : `<a href="${root}#inbox">Inbox</a><a href="${root}#configuration">Configuration</a><a href="${root}#usage">Usage</a><a href="${root}#jobs">Jobs</a>`;
   const links = models
     ? `<a href="${root}/codex"${connections ? ' aria-current="page"' : ""}>Models</a><a href="${root}/codex#proxies">Proxies</a>`
     : "";
@@ -21,6 +22,7 @@ export function adminNav(local: boolean, connections: boolean, models = true, ro
 export function repositoryList(
   list: { repoId: number; repo: string; enabled?: boolean }[],
   missing?: { repoId: number; repo: string; installation: number }[],
+  waiting: ReturnType<typeof decisions> = [],
 ) {
   const cards = list
     .map(
@@ -33,6 +35,7 @@ export function repositoryList(
  <nav><b>HexyBot</b><form method="post" action="/operator/logout"><button>Sign out of GitHub session</button></form></nav>
  <h1>Repositories</h1><p>Choose a repository to manage. Only repositories where you have GitHub admin access appear here.</p>
  <main class="cards">${cards || "No accessible repositories found."}</main>
+ ${inbox(waiting)}
  <h2>Gateway onboarding</h2>
  <p>Check your App installations for repositories without a gateway policy. Repositories using Actions alone can stay off the gateway.</p>
  <a class="primary" href="/operator?discover=1">${missing ? "Recheck" : "Find unconfigured repositories"}</a>

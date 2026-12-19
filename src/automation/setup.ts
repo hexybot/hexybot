@@ -1,6 +1,7 @@
 import { object, requireValue as ok, positiveId } from "../github/rest.ts";
 import { adminNav, adminStyle } from "./admin-ui.ts";
 import { policy } from "./policy.ts";
+import { recipePage } from "./recipes.ts";
 
 import {
   orgPage,
@@ -125,6 +126,7 @@ export function setupPage(
 ) {
   const target = form.get("target") ?? "local",
     gateway = target === "gateway";
+  if (target === "recipes") return recipePage(form);
   let content = "";
   if (form.has("repo")) {
     try {
@@ -141,13 +143,14 @@ export function setupPage(
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Setup · HexyBot</title><style>${adminStyle}</style>
  ${adminNav(true, false)}<span class="tag">Local setup · 30-minute session</span><h1>Where will HexyBot run?</h1>
  <div class="cards">${[
+   ["recipes", "Engineering recipes", "Choose reports and preview a sample run."],
    ["local", "On this computer", "Review staged changes and try a model."],
    ["actions", "GitHub Actions", "Review pull requests without a server."],
    ["gateway", "App gateway", "Run a persistent queue with admin controls."],
  ]
    .map(
      ([id, name, desc]) =>
-       `<a class="choice" href="/operator?target=${id}${found && id !== "local" ? `&amp;inspect=${found.repo}` : ""}"${target === id ? ' aria-current="step"' : ""}><b>${name}</b>${desc}</a>`,
+       `<a class="choice" href="/operator?target=${id}${found && id === "recipes" ? "&amp;repo=" + found.repo + "&amp;repoId=" + found.repoId : found && id !== "local" ? `&amp;inspect=${found.repo}` : ""}"${target === id ? ' aria-current="step"' : ""}><b>${name}</b>${desc}</a>`,
    )
    .join("")}</div>
  <section class="box"><form method="get" action="/operator"><label>Check a repository or organization<input required name="inspect" maxlength="150" placeholder="owner/repository or organization" value="${found?.repo ?? ""}"></label><button>Check GitHub setup</button> <small>Uses your GitHub CLI account. Read-only.</small></form></section>

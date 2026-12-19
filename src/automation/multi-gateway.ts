@@ -6,6 +6,7 @@ import { repositoryList } from "./admin-ui.ts";
 import { repositoryGateway, serve } from "./gateway.ts";
 import { DatabasePool, jobSlots, wakeQueue } from "./gateway-resources.ts";
 import { hosting } from "./hosting.ts";
+import { decisions } from "./inbox.ts";
 import { hint } from "./linked.ts";
 import { githubLogin } from "./operator-login.ts";
 import { policy } from "./policy.ts";
@@ -184,13 +185,18 @@ export function multiGateway(
                   .map((q) => q.p),
                 discover ? ids : undefined,
               );
+              const waiting = list.allowed.flatMap((p) => {
+                const record = records.get(`${p.installation}/${p.repoId}`);
+                return record?.current() ? decisions(record.q) : [];
+              });
               res
                 .writeHead(200, {
+                  "Cache-Control": "no-store",
                   "Content-Type": "text/html; charset=utf-8",
                   "Content-Security-Policy":
                     "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
                 })
-                .end(repositoryList(list.allowed, discover ? list.missing : undefined));
+                .end(repositoryList(list.allowed, discover ? list.missing : undefined, waiting));
             } catch {
               res
                 .writeHead(503, { "Content-Type": "text/html; charset=utf-8" })
