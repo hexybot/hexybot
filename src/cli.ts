@@ -369,14 +369,19 @@ async function main() {
       return JSON.parse(readFileSync(path, "utf8")) as unknown;
     };
     const { bootstrapPipelines } = await import("./automation/pipeline-bootstrap.ts");
-    const plan = bootstrapPipelines(
-      process.cwd(),
-      file ? load(file) : undefined,
-      v.write,
-      readFileSync(new URL("../examples/governance.yml", import.meta.url), "utf8"),
-    );
-    console.log(JSON.stringify(plan, null, 2));
-    return 0;
+    try {
+      const plan = bootstrapPipelines(
+        process.cwd(),
+        file ? load(file) : undefined,
+        v.write,
+        readFileSync(new URL("../examples/governance.yml", import.meta.url), "utf8"),
+      );
+      console.log(JSON.stringify(plan, null, 2));
+      return 0;
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "Pipeline setup failed.");
+      return 1;
+    }
   }
   if (args.length !== 1) return invalid();
   if (command === "preflight" && only()) {

@@ -26,6 +26,7 @@ jobs:
   assert.deepEqual(summary, {
     events: ["workflow_dispatch"],
     candidateInput: true,
+    requiredDispatchInputs: ["candidate_sha"],
     sensitive: true,
     jobs: [
       { id: "ios", runners: ["macos-26"] },
@@ -37,6 +38,26 @@ jobs:
     ["pull_request"],
   );
   assert.equal(inspectWorkflow("jobs: [oops"), null);
+});
+
+test("workflow inventory distinguishes dispatch jobs and unsupplied required inputs", () => {
+  const summary = inspectWorkflow(`on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha: {type: string, required: true}
+      sha: {type: string, required: true}
+      environment: {type: string, required: true}
+jobs:
+  simulator:
+    name: Simulator tests
+    runs-on: macos-15
+    steps:
+      - name: HexyBot verified \${{ inputs.candidate_sha }} attempt \${{ github.run_attempt }}
+        run: exit 0
+`);
+  assert.deepEqual(summary?.requiredDispatchInputs, ["candidate_sha", "sha", "environment"]);
+  assert.deepEqual(summary?.jobs[0]?.candidateMarker, true);
+  assert.equal(summary?.releaseInput, undefined);
 });
 
 import { selectionLimits } from "../src/drafts/preflight.ts";

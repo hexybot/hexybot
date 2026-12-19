@@ -47,6 +47,13 @@ export function inspectWorkflow(text: string) {
     const inputs = mapping(dispatch) && mapping(dispatch.inputs) ? dispatch.inputs : {};
     const requiredString = (value: unknown) =>
       mapping(value) && value.required === true && value.type === "string";
+    const requiredDispatchInputs = Object.entries(inputs).flatMap(([name, value]) =>
+      mapping(value) &&
+      value.required === true &&
+      !["string", "boolean", "number"].includes(typeof value.default)
+        ? [name]
+        : [],
+    );
     const jobs = [];
     let sensitive = /\bsecrets\s*[.[]|\bwrite(-all)?\b|\binherit\b/i.test(text);
     for (const [id, job] of Object.entries(doc.jobs)) {
@@ -56,12 +63,33 @@ export function inspectWorkflow(text: string) {
       const runners = (Array.isArray(runs) ? runs : [runs]).map((x) =>
         typeof x === "string" && /^[\w.-]{1,80}$/.test(x) ? x : "dynamic",
       );
-      jobs.push({ id, runners });
+      const name = typeof job.name === "string" ? job.name : undefined;
+      const candidateMarker =
+        Array.isArray(job.steps) &&
+        job.steps.some(
+          (step) =>
+            mapping(step) &&
+            typeof step.name === "string" &&
+            /^HexyBot verified \$\{\{\s*inputs\.candidate_sha\s*\}\} attempt \$\{\{\s*github\.run_attempt\s*\}\}$/.test(
+              step.name,
+            ) &&
+            typeof step.run === "string" &&
+            (step["continue-on-error"] === undefined || step["continue-on-error"] === false),
+        );
+      jobs.push({
+        id,
+        runners,
+        ...(name ? { name } : {}),
+        ...(candidateMarker ? { candidateMarker } : {}),
+      });
     }
     return {
       events,
       candidateInput: requiredString(inputs.candidate_sha),
-      ...(requiredString(inputs.sha) ? { releaseInput: true } : {}),
+      ...(requiredDispatchInputs.length ? { requiredDispatchInputs } : {}),
+      ...(requiredString(inputs.sha) && requiredDispatchInputs.every((key) => key === "sha")
+        ? { releaseInput: true }
+        : {}),
       sensitive,
       jobs,
     };

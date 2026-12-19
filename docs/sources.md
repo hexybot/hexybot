@@ -380,7 +380,15 @@ The workflow must check out that exact SHA, verify it and run the named
 jobs without production credentials. Use read-only permissions, disposable
 runners and disabled checkout credential persistence. Never dispatch a release
 or signing workflow. The worker pins the returned run ID and checks the
-default-branch revision. A lost response blocks retries pending investigation.
+default-branch revision. A missing dispatch receipt blocks automatic retries. GitHub.com's
+`2026-03-10` workflow dispatch API returns a run ID on success. A lost
+receipt or unexpected empty response reports `dispatch-uncertain`.
+If the receipt points to a run on a different workflow revision from the
+one approved at dispatch time, HexyBot reports `dispatch-ref-changed`.
+Inspect Actions run history and verify the candidate and workflow revision
+before proceeding. An owner can verify manually or approve a new candidate
+revision for a fresh dispatch. HexyBot never guesses a run ID from a list
+or repeats a dispatch with an uncertain receipt.
 Each required dispatched job must include a successful step named exactly
 `HexyBot verified <candidate_sha> attempt <run_attempt>` on that attempt.
 The [candidate workflow](../examples/candidate.yml) runs only for repositories

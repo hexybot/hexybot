@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -12,10 +12,10 @@ test("pipeline setup discovers committed candidates and prepares reviewable file
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "ignore" });
   git("init");
-  mkdirSync(join(root, "ios"));
+  mkdirSync(join(root, "packages/app/ios"), { recursive: true });
   mkdirSync(join(root, "qa"));
   mkdirSync(join(root, ".github/workflows"), { recursive: true });
-  writeFileSync(join(root, "ios/App.swift"), "// Fixture");
+  writeFileSync(join(root, "packages/app/ios/App.swift"), "// Fixture");
   writeFileSync(join(root, "qa/ios.sh"), "exit 0\n");
   writeFileSync(
     join(root, ".github/workflows/release.yml"),
@@ -36,7 +36,15 @@ test("pipeline setup discovers committed candidates and prepares reviewable file
     join(root, ".github/workflows/android.yml"),
     "on: pull_request\njobs:\n  check:\n    runs-on: ubuntu-latest\n",
   );
-  git("add", ".github/workflows/android.yml");
+  writeFileSync(
+    join(root, ".github/workflows/unmarked.yml"),
+    "on:\n  workflow_dispatch:\n    inputs:\n      candidate_sha: {type: string, required: true}\njobs:\n  check:\n    runs-on: ubuntu-latest\n",
+  );
+  writeFileSync(
+    join(root, ".github/workflows/publish.prod.yml"),
+    readFileSync(join(root, ".github/workflows/release.yml"), "utf8"),
+  );
+  git("add", ".github/workflows");
   git(
     "-c",
     "user.name=Bootstrap",
@@ -48,6 +56,7 @@ test("pipeline setup discovers committed candidates and prepares reviewable file
   );
   const discovery = bootstrapPipelines(root);
   assert.ok(discovery.platforms.includes("ios"));
+  assert.deepEqual(discovery.mobile.ios.paths, ["packages/app/ios/App.swift"]);
   assert.equal(
     discovery.workflows.find(({ path }) => path.endsWith("release.yml"))?.releaseInput,
     true,
@@ -70,6 +79,35 @@ test("pipeline setup discovers committed candidates and prepares reviewable file
   });
   assert.deepEqual(adopted.files, {});
   assert.equal(adopted.verification[0]?.workflow, 20);
+  assert.deepEqual(plan.verification[0]?.paths, ["**", "qa/ios.sh"]);
+  assert.throws(() =>
+    bootstrapPipelines(root, {
+      ios: { workflow: 20, path: ".github/workflows/android.yml", jobs: ["check"] },
+      android: { workflow: 20, path: ".github/workflows/android.yml", jobs: ["check"] },
+    }),
+  );
+  assert.throws(
+    () =>
+      bootstrapPipelines(root, {
+        ios: {
+          workflow: 30,
+          path: ".github/workflows/unmarked.yml",
+          jobs: ["check"],
+          dispatch: true,
+        },
+      }),
+    /revision marker/,
+  );
+  assert.throws(() =>
+    bootstrapPipelines(
+      root,
+      {
+        release: { ...config.release, path: ".github/workflows/publish.prod.yml" },
+      },
+      false,
+      template,
+    ),
+  );
   const ios = ".github/workflows/hexybot-ios.yml";
   for (const [platform, runner] of [
     ["ios", "macos-15"],
@@ -102,6 +140,12 @@ test("pipeline setup discovers committed candidates and prepares reviewable file
   assert.equal(releaseWorkflow.jobs.release.environment, "hexybot-release");
   assert.equal(plan.governance?.release.enabled, false);
   assert.throws(() => readFileSync(join(root, ios)));
+  const occupied = join(root, ".github/workflows/hexybot-governance.yml");
+  writeFileSync(occupied, "# owner file\n");
+  assert.throws(() => bootstrapPipelines(root, config, true, template), /already exists/);
+  assert.equal(readFileSync(occupied, "utf8"), "# owner file\n");
+  assert.throws(() => readFileSync(join(root, ios)));
+  unlinkSync(occupied);
   bootstrapPipelines(root, config, true, template);
   assert.equal(readFileSync(join(root, ios), "utf8"), plan.files[ios]);
   assert.throws(() => bootstrapPipelines(root, config, true, template));

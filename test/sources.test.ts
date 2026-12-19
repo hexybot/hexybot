@@ -110,7 +110,7 @@ function fake(
             : (extra?.(url, init) ??
               (url.includes("/branches?") || url.includes("/pulls?") ? [] : undefined));
     assert.notEqual(data, undefined, url);
-    return Response.json(data);
+    return data instanceof Response ? data : Response.json(data);
   };
 }
 test("disable gateway issue intake independently", () => {
@@ -438,6 +438,7 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
   };
   const job = { name: "device", head_sha: head, run_id: 18, run_attempt: 1, conclusion: "skipped" };
   let rerunDuringJobs = false;
+  let omitReceipt = false;
   let calls = 0;
   const request = fake(item, true, (url, init) => {
     if (url.endsWith("/pulls/12"))
@@ -463,7 +464,7 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
         ref: "main",
         inputs: { candidate_sha: head },
       });
-      return { workflow_run_id: 18 };
+      return omitReceipt ? new Response(null, { status: 204 }) : { workflow_run_id: 18 };
     }
     if (url.endsWith("/runs/18")) return run;
   });
@@ -514,6 +515,14 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
   assert.ok(manual[0]);
   assert.equal(await verifyPull([{ ...manual[0], evidence: true }], ctx), "passed");
   assert.equal(calls, 1);
+  run.head_sha = "f".repeat(40);
+  assert.equal(await verifyPull(manual, ctx), "dispatch-ref-changed");
+  const missing = new DatabaseSync(":memory:");
+  omitReceipt = true;
+  assert.equal(await verifyPull(manual, { ...ctx, db: missing }), "dispatch-uncertain");
+  assert.equal(await verifyPull(manual, { ...ctx, db: missing }), "dispatch-uncertain");
+  assert.equal(calls, 2);
+  missing.close();
   db.close();
 });
 

@@ -14,7 +14,9 @@ workflows, job keys, runner labels and candidate or release inputs. Treat
 these as hints. A workflow signature cannot establish device readiness,
 check quality or deployment authorization. The second command previews
 the plan. The last command creates new workflow files for a setup PR and
-refuses existing destinations. These commands neither execute project code
+refuses existing destinations. The inventory is limited to 8 MiB and 10 seconds of Git output. Larger
+repositories can connect known jobs directly through installation policy.
+These commands neither execute project code
 nor modify GitHub settings.
 
 ## Create or reuse mobile verification
@@ -30,8 +32,8 @@ appropriate for readers of the repository.
 Use an object to adopt an existing workflow without generating another
 copy. Its numeric ID and job names must match GitHub. An observed workflow
 must handle `pull_request`. To opt into dispatch, set `dispatch` to true
-and use a workflow with a required `candidate_sha` string input and the
-revision-marker step described in [workflow verification](sources.md#route-verification-to-different-machines).
+and use a workflow with a required `candidate_sha` string input. Additional
+required inputs need defaults. Each selected job needs the revision-marker step described in [workflow verification](sources.md#route-verification-to-different-machines).
 
 ```json
 {
@@ -50,7 +52,11 @@ the setup. After new workflows are installed, look up their active numeric
 IDs and copy the returned verification bindings into the installation
 policy. For generated workflows, replace each informational `path` with
 its numeric `workflow` ID. For adopted workflows, remove the informational
-`path`. Add shared application paths where appropriate. Keep dispatch
+`path`. The default path match covers the whole repository, including shared
+sources and build files. Set explicit `paths` on an adopted
+suite, or use `{"script":"qa/ios.sh","paths":["apps/mobile/**","packages/ui/**"]}`
+to narrow a generated suite while retaining shared dependencies. If both
+platforms use one workflow, select its jobs and paths in one entry. Keep dispatch
 credentials scoped and verify a synthetic run before making any check
 required for merge.
 
@@ -59,7 +65,9 @@ required for merge.
 Keep the deploy, sign, and publish jobs in the owner's pipeline. First
 verify the release jobs and served revision independently. For optional
 HexyBot dispatch, supply the exact existing workflow. It must accept a
-required `sha` string and independently enforce the protected branch,
+required `sha` string. Additional required inputs need defaults. Use a
+filename such as `publish.yml` that the governance runner accepts. The
+workflow must independently enforce the protected branch,
 revision and deployment approvals.
 
 ```json
