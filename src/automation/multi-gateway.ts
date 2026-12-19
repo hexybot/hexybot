@@ -125,6 +125,7 @@ export function multiGateway(
       site: ReturnType<typeof repositoryGateway>;
     }
   >();
+  const mcp = gatewayMcp(source.HEXYBOT_MCP_GRANTS, records);
   try {
     for (const file of files) {
       ok(/^[a-z][a-z0-9]{0,30}\.json$/.test(file));
@@ -193,8 +194,8 @@ export function multiGateway(
     { requestTimeout: 15000, headersTimeout: 10000 },
     async (req, res) => {
       try {
-        if (req.url === "/mcp" && source.HEXYBOT_MCP_GRANTS) {
-          await gatewayMcp(req, res, source, records);
+        if (req.url === "/mcp" && mcp) {
+          await mcp(req, res);
           return;
         }
         const dashboardHost = !!(origin && login && req.headers.host === new URL(origin).host);

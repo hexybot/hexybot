@@ -349,21 +349,28 @@ test("MCP status reads only the bearer grant's current, active repository", asyn
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const token = "a".repeat(64);
   const hash = createHash("sha256").update(token).digest("hex");
+  const expired = "b".repeat(64);
+  const expiredHash = createHash("sha256").update(expired).digest("hex");
   const grant = { installation: 8, repoId: 1, expires: Date.now() + 60000 };
   const env: NodeJS.ProcessEnv = {
     HEXYBOT_APP_ID: "22",
     HEXYBOT_PRIVATE_KEY: "fake",
     HEXYBOT_WEBHOOK_SECRET: "h".repeat(36),
-    HEXYBOT_MCP_GRANTS: JSON.stringify({ [hash]: grant }),
+    HEXYBOT_MCP_GRANTS: JSON.stringify({ [hash]: grant, [expiredHash]: { ...grant, expires: 1 } }),
   };
   policies(dir, env, 2);
-  let admitted = true;
+  assert.throws(
+    () => multiGateway(dir, dir, { ...env, HEXYBOT_MCP_GRANTS: "{" }),
+    /Invalid HEXYBOT_MCP_GRANTS/,
+  );
+  let admitted = true,
+    remaining = Infinity;
   const group = multiGateway(
     dir,
     dir,
     env,
     fetch,
-    (installation, repoId) => admitted && installation === 8 && repoId === 1,
+    (installation, repoId) => --remaining >= 0 && admitted && installation === 8 && repoId === 1,
   );
   t.after(() => group.close());
   const [one, two] = group.queues;
@@ -401,6 +408,7 @@ test("MCP status reads only the bearer grant's current, active repository", asyn
     capabilities: {},
     clientInfo: { name: "fixture", version: "1" },
   });
+  assert.equal(init.headers.get("MCP-Protocol-Version"), "2025-11-25");
   assert.deepEqual((await init.json()).result.capabilities, { tools: {} });
   assert.equal((await send("notifications/initialized", {}, {}, null)).status, 202);
   assert.equal((await send("ping", {}, {}, 0).then((r) => r.json())).id, 0);
@@ -436,9 +444,16 @@ test("MCP status reads only the bearer grant's current, active repository", asyn
   admitted = false;
   assert.equal((await send("tools/call", jobs)).status, 403);
   admitted = true;
-  env.HEXYBOT_MCP_GRANTS = JSON.stringify({ [hash]: { ...grant, expires: Date.now() - 1 } });
-  assert.equal((await send("tools/call", jobs)).status, 401);
-  env.HEXYBOT_MCP_GRANTS = JSON.stringify({ [hash]: grant });
+  assert.equal(
+    (await send("tools/call", jobs, { Authorization: "Bearer " + expired })).status,
+    401,
+  );
+  remaining = 1;
+  assert.equal((await call(jobs)).result.isError, true);
+  remaining = Infinity;
+  for (let i = 0; i < 120; i++) await (await send("ping", {}, { Authorization: "" })).arrayBuffer();
+  assert.equal((await send("ping", {}, { Authorization: "" })).status, 429);
+  assert.equal((await send("ping")).status, 200);
   one.stop();
   assert.equal((await send("tools/call", jobs)).status, 403);
 });

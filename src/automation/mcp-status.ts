@@ -1,7 +1,11 @@
 // Stateless Streamable HTTP. Keep the protocol and result projection portable
 // so hosted and self-hosted clients see the same read-only interface.
 const version = "2025-11-25";
-const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+const headers = {
+  "MCP-Protocol-Version": version,
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+};
 const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 const status = {
   name: "hexybot_repository_status",
@@ -61,6 +65,10 @@ function job(row: RecordValue) {
   };
 }
 
+export function mcpBearer(authorization?: string | null) {
+  return /^Bearer ([0-9a-f]{64})$/i.exec(authorization ?? "")?.[1];
+}
+
 export async function mcpStatus(
   req: Request,
   authorize: (token: string) => Promise<Access | 401 | 403>,
@@ -70,7 +78,7 @@ export async function mcpStatus(
   // Only non-browser clients. Never trust a forwarded Host as an origin allowlist.
   if (req.headers.has("Origin")) return empty(403);
   if (req.method !== "POST") return empty(405, { Allow: "POST" });
-  const token = /^Bearer ([0-9a-f]{64})$/i.exec(req.headers.get("Authorization") ?? "")?.[1];
+  const token = mcpBearer(req.headers.get("Authorization"));
   const unauthorized = () => empty(401, { "WWW-Authenticate": 'Bearer realm="HexyBot"' });
   if (!token) return unauthorized();
   const accept = req.headers

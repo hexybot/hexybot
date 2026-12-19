@@ -1010,6 +1010,8 @@ with JSON responses. Use a client that supports bearer headers and MCP
    `installation`, `repoId` and `expires` (Unix milliseconds). Use a short
    lifetime. Restart to load the grants. Possession of a token authorizes
    reads until expiry or revocation, independent of the client's GitHub login.
+   Invalid configuration stops startup. Each token has a separate allowance
+   of 120 requests per minute per process. Unknown tokens share one allowance.
 3. Proxy only the exact `/mcp` path over HTTPS. Rate limit requests, preserve
    the Origin header and disable header and body logging. Set the client's
    URL to `https://bot.example.org/mcp` and send `Authorization: Bearer`
