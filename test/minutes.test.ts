@@ -22,3 +22,8 @@ test("prints JSON minutes", () => {
 test("charges zero minutes when every job is skipped", () => {
   assert.equal(estimateMinutes([0, 0, 0]), 0);
 });
+
+test("uses a numeric sequence as a rounding fixture", () => {
+  const values = [2, 10].sort();
+  assert.equal(estimateMinutes(values), 2);
+});
