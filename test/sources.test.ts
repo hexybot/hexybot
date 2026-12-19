@@ -146,6 +146,26 @@ test("an explicit draft target must match the one approved file", async () => {
   assert.equal(calls, 1);
   db.close();
 });
+test("worker identifies repeated candidates without exposing arbitrary errors", async () => {
+  const { RepeatedCandidate } = await import("../src/drafts/workflow.ts");
+  for (const repeated of [true, false]) {
+    const db = new DatabaseSync(":memory:");
+    const summary = await reconcile(settings, db, {
+      request: fake({ ...item }),
+      env,
+      current: () => true,
+      publish: async () => {
+        if (repeated) throw new RepeatedCandidate();
+        throw new Error("Draft revision repeated a rejected candidate: private details");
+      },
+    });
+    assert.equal(summary[0]?.action, "blocked");
+    assert.equal(summary[0]?.reason, repeated ? "repeated-candidate" : undefined);
+    assert.doesNotMatch(JSON.stringify(summary), /private details/);
+    db.close();
+  }
+});
+
 test("draft once, recheck before writes and keep private reports out of state", async () => {
   const db = new DatabaseSync(":memory:");
   const row = { ...item };
