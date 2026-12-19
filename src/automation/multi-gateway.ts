@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { object, requireValue as ok } from "../github/rest.ts";
+import type { SearchMonitor } from "../knowledge/search.ts";
 import { repositoryList } from "./admin-ui.ts";
 import { repositoryGateway, serve } from "./gateway.ts";
 import { DatabasePool, jobSlots, wakeQueue } from "./gateway-resources.ts";
@@ -57,6 +58,11 @@ export function multiGateway(
   source: NodeJS.ProcessEnv,
   request: typeof fetch = fetch,
   admit?: (installation: number, repoId: number) => boolean,
+  knowledgeMonitor?: (
+    installation: number,
+    repoId: number,
+    pull?: number,
+  ) => SearchMonitor | undefined,
 ) {
   const files = readdirSync(config)
     .filter((name) => name.endsWith(".json"))
@@ -140,6 +146,7 @@ export function multiGateway(
       }
       const site = repositoryGateway(q, current, env, {
         ledger: budget ? ledger : undefined,
+        knowledgeMonitor: (pull) => knowledgeMonitor?.(p.installation, p.repoId, pull),
         run,
         login: useShared ? login : undefined,
         due,

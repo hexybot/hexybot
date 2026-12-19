@@ -198,18 +198,13 @@ export class ExtensionPanel {
       this.set("off/" + source, action === "disable" ? "1" : "0");
     }
   }
-  async test(id: string, request: typeof fetch = fetch) {
+  async test(id: string, request: typeof fetch = fetch, cache = this.cache) {
     for (const raw of this.plans()) {
       const plan = this.filter(raw);
       const entry = plan.entries.find((e) => e.id === id);
       if (!entry) continue;
       ok(plan.maxLookups && entry.kind !== "skill");
-      const info = await research(
-        { ...plan, entries: [entry] },
-        this.env,
-        request,
-        this.cache.fresh(),
-      );
+      const info = await research({ ...plan, entries: [entry] }, this.env, request, cache.fresh());
       return info.usage[0]?.status;
     }
     throw Error("No approved connection");

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { snapshot } from "../src/core.ts";
 import { planKnowledge, research } from "../src/knowledge/index.ts";
-import { SearchCache } from "../src/knowledge/search.ts";
+import { LookupLimit, SearchCache, search, searchOptions } from "../src/knowledge/search.ts";
 
 const scope = { ownerId: 12, repoId: 7, private: true };
 const diff = snapshot([
@@ -294,4 +294,177 @@ test("visual review sends only an explicit image pair to an enabled vision model
   await assert.rejects(compare(png, png, {}, call));
   await assert.rejects(compare(Buffer.from("unexpected"), png, env, call));
   assert.equal(await compare(png, png, env, call), "Button clips label");
+});
+
+test("hosted reservations complete before network calls and report into a shared cache", async () => {
+  const cache = new SearchCache();
+  const events: string[] = [];
+  let authorized = false;
+  const hosted = cache.observe({
+    reserve: async () => {
+      await Promise.resolve();
+      authorized = true;
+      return 8;
+    },
+    record: async (source, status) => {
+      events.push(source + ":" + status);
+    },
+  });
+  const plan = planKnowledge(policy, scope, "review", diff.files);
+  const env = { BRAVE_SEARCH_API_KEY: "test-key" };
+  const first = await research(
+    plan,
+    env,
+    async () => {
+      assert.ok(authorized);
+      return Response.json({
+        web: { results: [{ description: "Current docs", url: "https://react.dev/docs" }] },
+      });
+    },
+    hosted,
+  );
+  assert.equal(first.usage[0]?.status, "used");
+  const second = await research(
+    plan,
+    env,
+    async () => assert.fail("cache miss"),
+    cache.observe({
+      reserve: async () => assert.fail("cached lookup charged"),
+      record: async (source, status) => {
+        events.push(source + ":" + status);
+      },
+    }),
+  );
+  assert.equal(second.usage[0]?.status, "used");
+  assert.deepEqual(events, ["brave:ok", "source.docs:used", "brave:hit", "source.docs:used"]);
+});
+
+test("additional search providers normalize and filter results without loading pages", async () => {
+  const hit = {
+    url: "https://react.dev/docs",
+    description: "Safe release note",
+    content: "Safe release note",
+  };
+  for (const [provider, key, url, payload] of [
+    [
+      "firecrawl",
+      "FIRECRAWL_API_KEY",
+      "https://api.firecrawl.dev/v2/search",
+      { data: { web: [hit] } },
+    ],
+    [
+      "serper",
+      "SERPER_API_KEY",
+      "https://google.serper.dev/search",
+      { organic: [{ link: hit.url, snippet: hit.content }] },
+    ],
+    ["firecrawl", "FIRECRAWL_API_KEY", "https://api.firecrawl.dev/v2/search", { data: [hit] }],
+    [
+      "searxng",
+      "SEARXNG_URL",
+      "https://search.example.test/search?language=en",
+      { results: [hit] },
+    ],
+    ["jina", "JINA_API_KEY", "https://s.jina.ai/react", { data: [hit] }],
+    [
+      "parallel",
+      "PARALLEL_API_KEY",
+      "https://api.parallel.ai/v1/search",
+      { results: [{ url: hit.url, excerpts: [hit.content] }] },
+    ],
+    ["custom", "HEXYBOT_CUSTOM_SEARCH_URL", "https://search.example.test/api", { results: [hit] }],
+  ] as const) {
+    const plan = planKnowledge(
+      { ...policy, sources: { docs: { ...policy.sources.docs, providers: [provider] } } },
+      scope,
+      "review",
+      diff.files,
+    );
+    const report = await research(
+      plan,
+      { [key]: provider === "searxng" || provider === "custom" ? url : "fake-key" },
+      async (u, init) => {
+        assert.ok(String(u).toLowerCase().startsWith(url.toLowerCase()));
+        assert.equal(init?.redirect, "error");
+        return Response.json(payload);
+      },
+    );
+    assert.deepEqual(report.usage[0]?.providers, [provider]);
+    assert.equal(report.evidence[0]?.text, hit.content);
+  }
+});
+
+test("hosted observation preserves the local spending guard and isolates recording failures", async () => {
+  const cache = new SearchCache();
+  let local = 0,
+    hosted = 0;
+  cache.monitor = {
+    reserve: () => (local++ ? Infinity : 2),
+    record: async () => {
+      throw Error("logging down");
+    },
+  };
+  const observed = cache.observe({
+    reserve: () => {
+      hosted++;
+      return 3;
+    },
+    record: () => new Promise(() => {}),
+  });
+  const plan = planKnowledge(policy, scope, "review", diff.files);
+  const request: typeof fetch = async () =>
+    Response.json({
+      web: { results: [{ url: "https://react.dev/docs", description: "current documentation" }] },
+    });
+  assert.equal(
+    (await research(plan, { BRAVE_SEARCH_API_KEY: "test" }, request, observed.fresh())).usage[0]
+      ?.status,
+    "used",
+  );
+  assert.equal(
+    (await research(plan, { BRAVE_SEARCH_API_KEY: "test" }, request, observed.fresh())).usage[0]
+      ?.status,
+    "limit",
+  );
+  assert.equal(hosted, 1);
+});
+
+test("cached search coalesces simultaneous provider calls", async () => {
+  const cache = new SearchCache();
+  let calls = 0;
+  const plan = planKnowledge(policy, scope, "review", diff.files);
+  const request: typeof fetch = async () => {
+    calls++;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    return Response.json({
+      web: { results: [{ url: "https://react.dev/docs", description: "shared documentation" }] },
+    });
+  };
+  const run = () => research(plan, { BRAVE_SEARCH_API_KEY: "test" }, request, cache);
+  const results = await Promise.all([run(), run()]);
+  assert.deepEqual(results[0], results[1]);
+  assert.equal(calls, 1);
+});
+
+test("a stalled hosted reservation is bounded by the lookup deadline", async () => {
+  const cache = new SearchCache();
+  cache.monitor = { reserve: () => new Promise(() => {}), record: () => {} };
+  const controller = new AbortController();
+  const abort = setTimeout(() => controller.abort(), 20);
+  try {
+    await assert.rejects(
+      search(
+        searchOptions({}),
+        scope,
+        "React",
+        { BRAVE_SEARCH_API_KEY: "test" },
+        () => async () => assert.fail("request without reservation"),
+        cache,
+        controller.signal,
+      ),
+      LookupLimit,
+    );
+  } finally {
+    clearTimeout(abort);
+  }
 });

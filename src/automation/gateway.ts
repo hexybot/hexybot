@@ -7,7 +7,7 @@ import type { Recovery } from "../connectors/session.ts";
 import { metered, ordered, withQuota } from "../credentials.ts";
 import { mintAppToken } from "../github/app.ts";
 import { object, requireValue as ok, positiveId, Rest } from "../github/rest.ts";
-import { SearchCache } from "../knowledge/search.ts";
+import { SearchCache, type SearchMonitor } from "../knowledge/search.ts";
 import { chat, type Usage } from "../review.ts";
 import { actionsSecrets } from "./actions-secrets.ts";
 import { adminNav, adminStyle } from "./admin-ui.ts";
@@ -58,6 +58,7 @@ export function repositoryGateway(
   env: NodeJS.ProcessEnv,
   shared?: {
     ledger?: import("node:sqlite").DatabaseSync;
+    knowledgeMonitor?: (pull?: number) => SearchMonitor | undefined;
     run: ReturnType<typeof jobSlots>;
     login?: ReturnType<typeof githubLogin>;
     due: (kind?: "plans") => boolean;
@@ -141,6 +142,10 @@ export function repositoryGateway(
   const extensions = env.HEXYBOT_KNOWLEDGE ? new ExtensionPanel(q, env, shared?.ledger) : undefined;
   const searchCache = extensions?.cache ?? new SearchCache();
   const dependencies = (job?: Job) => {
+    const number = job?.payload.number;
+    const monitor = shared?.knowledgeMonitor?.(
+      job?.payload.pull && positiveId(number) ? number : undefined,
+    );
     // A solo draft generates sequentially. Only its final response supplies the patch.
     let responseId: string | undefined;
     const makeEngine = (profile: GatewayProfile) =>
@@ -168,7 +173,7 @@ export function repositoryGateway(
       appId,
       current,
       env,
-      searchCache,
+      searchCache: monitor ? searchCache.observe(monitor) : searchCache,
       extensions,
       notification: env.HEXYBOT_NOTIFY_URL,
       engine,
@@ -343,7 +348,7 @@ export function repositoryGateway(
             const api = new Rest(await initial.token("read"), fetch);
             await extensions.verify(object((await api.json("/repos/" + p.repo)).data));
             ok(current() && p.enabled);
-            await extensions.test(form.get("source") ?? "");
+            await extensions.test(form.get("source") ?? "", fetch, initial.searchCache);
           } else extensions.change(form);
           res.writeHead(303, { Location: root + "#extensions", "Cache-Control": "no-store" }).end();
           return;
