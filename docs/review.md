@@ -305,7 +305,10 @@ existing review path.
 Hosted Command Code reviews using `deepseek/deepseek-v4.1-flash` request up to
 8,192 output tokens per call because this model repeatedly exhausted 4,096
 tokens before returning findings. This can increase usage and cost. The
-90-second request deadline and call limits still apply.
+initial adaptive solo request and each batch can run for up to 130 seconds
+on this route. The solo recovery call retains its 90-second limit. Batches
+and their retries share 260 seconds within the five-minute job. Call limits
+stay unchanged.
 
 If a hosted adaptive solo review hits its output limit or times out, the
 Action can retry once on the approved solo recovery route, even if it is

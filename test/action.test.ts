@@ -1013,3 +1013,36 @@ test("protected workflow comparison stays in publish and never grants coverage",
   assert.match(body, /Only the six HexyBot pins changed/);
   assert.doesNotMatch(body, /private-setting/);
 });
+
+test("hosted DeepSeek batches share a bounded deadline across retries", async (t) => {
+  const { snapshot } = await import("../src/core.ts");
+  const { reviewBatches } = await import("../src/review-batches.ts");
+  const input = snapshot(
+    ["a", "b", "c"].map((path) => ({ path, patch: `@@ -0,0 +1 @@\n+${"a".repeat(7000)}` })),
+  );
+  const deadlines: number[] = [];
+  let now = 0;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    deadlines.push(ms);
+    return new AbortController().signal;
+  });
+  const result = await reviewBatches(
+    input,
+    async (_, data) => {
+      const path = JSON.parse(data)[0].path;
+      if (path === "b") now = 125000;
+      if (path === "c") {
+        now = 245000;
+        throw new DOMException("Mock deadline", "TimeoutError");
+      }
+      return '{"findings":[]}';
+    },
+    4,
+    undefined,
+    undefined,
+    { provider: "command-code", model: "deepseek/deepseek-v4.1-flash" },
+  );
+  assert.deepEqual(deadlines, [130000, 130000, 130000, 15000]);
+  assert.ok(result.gaps.includes("missing-batch"));
+});
