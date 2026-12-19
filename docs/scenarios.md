@@ -103,7 +103,9 @@ array if no formal approval is expected. Issue-thread summaries are not formal
 reviews. The follow-up decision clears an inline-only reminder when complete
 GitHub thread data for the same head and base proves that all of its comments
 are resolved. Partial or unavailable thread data preserves the reminder.
-Written review summaries and change requests still count. Optional coverage
+Written review summaries and change requests still count. Pending reviews
+leave earlier decisions in place and are excluded from submission counts
+and review body links. Optional coverage
 counts comments separately, including resolved ones. The follow-up reports
 an advisory snapshot and does not authorize a merge. The separate Dependabot
 policy does not consume this advisory report. Disable

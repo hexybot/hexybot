@@ -68,7 +68,7 @@ export function nextStep(pr: Pull, rules: Rules) {
   const blocked = new Set<number>();
   let feedback = false;
   for (const r of pr.reviews) {
-    if (r.commit_id !== pr.sha) continue;
+    if (r.commit_id !== pr.sha || r.state === "PENDING") continue;
     const u = object(r.user);
     if (!positiveId(u.id) || u.id === pr.author) continue;
     const bot = u.type === "Bot" && reviewers.includes(u.id);
@@ -195,7 +195,7 @@ async function reviewerCoverage(
       }
       return `[${noteLabel(note.body)}](https://github.com/${repo}/pull/${number}#issuecomment-${note.id})`;
     });
-    const reports = reviews.filter(current);
+    const reports = reviews.filter((row) => current(row) && row.state !== "PENDING");
     for (const report of reports) {
       if (positiveId(report.id) && typeof report.body === "string" && report.body.trim())
         links.push(
