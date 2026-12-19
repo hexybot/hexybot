@@ -388,6 +388,39 @@ See the [policy schema](../schema/installation.json), [maintenance reports](main
 
 ## Health and retention
 
+The Node gateway emits JSON lines to stderr when its listener starts,
+when a worker stops unexpectedly, and when linked work refresh fails. The
+records contain stable event names and failure codes for the host collector.
+They exclude repository names, policy values and exception messages.
+
+Set `HEXYBOT_PORT` and `HEXYBOT_WORKERS` as decimal integers. Invalid
+settings stop gateway initialization and report the variable name without
+its value.
+
+### Optional log export
+
+For a gateway you operate, route its stderr to a private file named
+`gateway.jsonl`. For Docker, use the host's log collection or redirect the
+gateway process from a supervisor to that file. Mount the file read-only at
+`/var/log/hexybot/gateway.jsonl` in an OpenTelemetry Collector using the
+[example configuration](../deploy/gateway-otel.yaml). Supply the OTLP HTTP
+base endpoint through `HEXYBOT_OTLP_ENDPOINT` and its full authorization
+header through `HEXYBOT_OTLP_AUTHORIZATION` using operator-managed secrets.
+
+The Collector discards unknown records and forwards only the named gateway
+fields. Configure access and retention in your logging destination. This
+example starts at the tail of the log file and is for operational monitoring.
+Keep the SQLite queue and GitHub records for durable job history.
+
+Run the offline smoke test with Docker to check the filter and field allowlist.
+It uses a synthetic log file and disables container networking.
+
+```sh
+bash scripts/test-gateway-otel.sh
+```
+
+### Queue health
+
 Run `hexybot admin health POLICY.json STATE.sqlite` under your existing
 monitor. Exit 2 signals failed jobs, expired leases, ready jobs overdue
 by 15 minutes, stale policy work or low or blocked capacity. It also
