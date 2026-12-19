@@ -4,6 +4,8 @@
 
 Start with an offline preview to see which files, hunks and added lines HexyBot selects. A live review asks a model for regressions in that selection. HexyBot rejects findings outside the added lines. A review leaves your code unchanged and never approves a PR. [Verified drafts](drafts.md) have a separate workflow and permissions.
 
+Complete reviews with mixed changes show eligible added lines grouped by path. Generated directories and filenames take precedence over docs, then test paths. Other additions include source and configuration. These estimates describe the selected diff and cannot establish test execution or coverage. Compact summaries omit the breakdown.
+
 Choose a [voice for reviews and triage](communication.md) with `HEXYBOT_PERSONALITY`. Friendly is the default. A skipped review names the omission, and a runtime-only check leaves the rest of the diff explicitly unreviewed.
 
 Add [optional review context](knowledge.md) to check library documentation, search approved providers or include a team skill. Preview selected sources offline before enabling live calls.

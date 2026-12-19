@@ -367,7 +367,7 @@ function snapshot(raw) {
 function escapeMessage(text) {
   return text.replace(/[\\!*_~#|]/g, (character) => `\\${character}`);
 }
-var digest, maxBytes, riskyText, hidden, unsafeChar;
+var digest, maxBytes, riskyText, hidden, unsafeChar, testPath;
 var init_core = __esm({
   "src/core.ts"() {
     "use strict";
@@ -376,6 +376,7 @@ var init_core = __esm({
     riskyText = /(?:gh[pousr]_|github_pat_|sk-[a-z-]*|xox[baprs]-)[\w-]{16,}|(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:api[-_]?key|secret|token|password|passwd|authorization)["']?\s*[:=]\s*["'`]?[^\s"']{4,}|:\/\/[^/\s]+:[^/\s]+@/i;
     hidden = /(?:^|\/)(?:\.env(?:\..*)?|\.git|\.ssh|\.aws|\.npmrc|\.netrc|\.pypirc|id_(?:rsa|dsa|ed25519|ecdsa).*|(?:.*[-_.])?(?:credentials?|secrets?|auth|service[-_]?account)(?:[.-].*)?|.*\.(?:pem|key|p12|pfx|jks|keystore))(?=\/|$)/i;
     unsafeChar = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFFFD]/u;
+    testPath = /(?:^|\/)(?:__tests__|tests?|spec)\/|(?:^|[._/-])(?:test|spec)[._-]/i;
   }
 });
 
@@ -2269,6 +2270,15 @@ function location(f, github) {
   const path = encodeURI(f.path).replace(/[#()]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
   return `[${label2}](https://github.com/${github.repo}/blob/${github.head}/${path}#L${f.line})`;
 }
+function additionsByPath(files) {
+  const totals = { Tests: 0, Docs: 0, Generated: 0, Other: 0 };
+  for (const { path, lines } of files) {
+    const kind2 = /(?:^|\/)(?:dist|generated)\/|\.generated\./i.test(path) ? "Generated" : /(?:^|\/)docs\/|\.(?:mdx?|rst)$/i.test(path) ? "Docs" : testPath.test(path) ? "Tests" : "Other";
+    totals[kind2] += lines.length;
+  }
+  const parts = Object.entries(totals).filter(([, total]) => total).map(([name, total]) => `${name} ${total}`);
+  return parts.length > 1 ? ["Eligible additions by path", ...parts].join(" · ") : "";
+}
 function coverage(snapshot2, display) {
   const files = snapshot2.files.length;
   const skipped = snapshot2.skipped.length;
@@ -2417,6 +2427,7 @@ function formatReview(snapshot2, findings, attribution, inline, history, display
     if (clean2) out.push(noFindings(display.style ?? "friendly"));
     out.push(
       [commit, description + (clean2 ? "" : " Tests weren’t run.")].filter(Boolean).join(" · "),
+      incomplete || compact ? "" : additionsByPath(snapshot2.files),
       notice
     );
   }

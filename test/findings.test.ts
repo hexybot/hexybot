@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Snapshot } from "../src/core.ts";
+import { type Snapshot, snapshot as selectFiles } from "../src/core.ts";
 import { renderComment, validateFindings } from "../src/findings.ts";
 
 const snapshot: Snapshot = {
@@ -398,4 +398,26 @@ test("coverage identifies known protected workflows without disclosing other pat
     assert.match(body, /1 file exceeded the size limit/);
     assert.doesNotMatch(body, /private|\.env|internal\.ts|other\.ts|untrusted/);
   }
+});
+
+test("breaks down eligible additions by path without claiming test execution", () => {
+  const files = [
+    "src/main.ts",
+    "test/main.ts",
+    "src/main.spec.ts",
+    "docs/guide.md",
+    "dist/action/index.js",
+  ].map((path) => ({ path, patch: "@@ -0,0 +1,2 @@\n+one\n+two" }));
+  const input = selectFiles(files);
+  const body = renderComment(input, []);
+  assert.match(body, /Eligible additions by path · Tests 4 · Docs 2 · Generated 2 · Other 2/);
+  assert.doesNotMatch(body, /main\.spec/);
+  assert.doesNotMatch(
+    renderComment({ ...input, skipped: snapshot.skipped }, []),
+    /Eligible additions/,
+  );
+  assert.doesNotMatch(
+    renderComment(input, [], undefined, undefined, undefined, { runtimeOnly: true }),
+    /Eligible additions/,
+  );
 });

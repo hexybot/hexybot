@@ -6,8 +6,9 @@
 
 <!-- Use synthetic examples. Leave out secrets, private code, prompts and raw logs. -->
 
-- Before and after
-- Checks run and results
+- Reproduction from the linked issue or a minimal example
+- Observed behavior before and after the change
+- Focused regression check and result
 - Anything untested
 
 <!-- Run the project check and include any rebuilt dist/action changes. Run actionlint for workflows. -->

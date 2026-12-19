@@ -329,6 +329,20 @@ test("follow-up names blocking checks and links only uniquely matched runs", asy
     };
     return follow("org/example", 5, "fake", rules, request);
   };
+  const { followSummary } = await import("../src/follow.ts");
+  for (const conclusion of ["cancelled", "stale", "neutral", "skipped"]) {
+    const stopped = { ...ci, conclusion };
+    const result = await run([stopped, api]);
+    assert.equal(result.step, "wait-ci");
+    assert.match(followSummary(5, result), /Next responsible role.*PR author/);
+    for (const other of [
+      { ...stopped, head_sha: "b".repeat(40) },
+      { ...stopped, app: { id: 21 } },
+      { ...stopped, status: "in_progress" },
+    ]) {
+      assert.match(followSummary(5, await run([other, api])), /Next responsible role.*Required CI/);
+    }
+  }
   const fallback = "https://github.com/org/example/pull/5/checks";
   const cases = [
     [[{ ...ci, conclusion: "failure" }, api], "fix-ci", "CI", /failed/i, 12],

@@ -1,5 +1,13 @@
 import { concepts } from "./concepts.ts";
-import { addedRows, digest, riskyText, type Snapshot, unsafeChar, unsafeGuidance } from "./core.ts";
+import {
+  addedRows,
+  digest,
+  riskyText,
+  type Snapshot,
+  testPath,
+  unsafeChar,
+  unsafeGuidance,
+} from "./core.ts";
 import { shaPattern } from "./drafts/tree.ts";
 import { reviewByteLimit } from "./github/review-body.ts";
 import { usageText } from "./knowledge/index.ts";
@@ -157,6 +165,24 @@ function location(f: Finding, github: ReviewDisplay["github"]) {
     return label;
   const path = encodeURI(f.path).replace(/[#()]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
   return `[${label}](https://github.com/${github.repo}/blob/${github.head}/${path}#L${f.line})`;
+}
+
+function additionsByPath(files: Snapshot["files"]) {
+  const totals = { Tests: 0, Docs: 0, Generated: 0, Other: 0 };
+  for (const { path, lines } of files) {
+    const kind = /(?:^|\/)(?:dist|generated)\/|\.generated\./i.test(path)
+      ? "Generated"
+      : /(?:^|\/)docs\/|\.(?:mdx?|rst)$/i.test(path)
+        ? "Docs"
+        : testPath.test(path)
+          ? "Tests"
+          : "Other";
+    totals[kind] += lines.length;
+  }
+  const parts = Object.entries(totals)
+    .filter(([, total]) => total)
+    .map(([name, total]) => `${name} ${total}`);
+  return parts.length > 1 ? ["Eligible additions by path", ...parts].join(" · ") : "";
 }
 
 function coverage(snapshot: Snapshot, display: ReviewDisplay) {
@@ -346,6 +372,7 @@ function formatReview(
     if (clean) out.push(noFindings(display.style ?? "friendly"));
     out.push(
       [commit, description + (clean ? "" : " Tests weren’t run.")].filter(Boolean).join(" · "),
+      incomplete || compact ? "" : additionsByPath(snapshot.files),
       notice,
     );
   }
