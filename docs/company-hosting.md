@@ -57,7 +57,7 @@ separate services cannot start competing runs.
 
    If you run Node directly, give the gateway's service account ownership
    instead. Inject scoped credentials at runtime, configure [dashboard
-   sign-in](gateway.md#github-sign-in-for-repository-administrators), and
+sign-in](gateway.md#github-sign-in-for-repository-administrators), and
    enable one triage policy after checking its scope.
 4. Test one [approved synthetic issue](handoff.md). Confirm the GitHub
    approval, verified draft and current CI and review status. Exercise a
