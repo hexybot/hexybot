@@ -22,7 +22,7 @@ if (mode === "compare" && variant && provider) {
   console.log(JSON.stringify(score(JSON.parse(readFileSync(variant, "utf8"))), null, 2));
 } else {
   const live = mode === "live";
-  assert(mode === undefined || live);
+  assert(mode === undefined || mode === "offline" || live);
   assert(
     !live ||
       (provider &&
@@ -40,6 +40,8 @@ if (mode === "compare" && variant && provider) {
     ? chat(route(provider ?? "", model), process.env.HEXYBOT_EVAL_KEY ?? "")
     : fake;
   const rows = [];
+  let inputBytes = 0;
+  let fixtureCalls = 0;
   for (const { id, input, causes, distractor, ordered } of cases) {
     const start = performance.now();
     let gaps: ContextGap[] = [];
@@ -47,11 +49,10 @@ if (mode === "compare" && variant && provider) {
       input,
       (system, data, signal) => {
         assert(system.includes(evidenceRubric));
-        return engine(
-          variant === "baseline" ? system.replace(evidenceRubric, "") : system,
-          data,
-          signal,
-        );
+        const prompt = variant === "baseline" ? system.replace(evidenceRubric, "") : system;
+        inputBytes += Buffer.byteLength(prompt) + Buffer.byteLength(data);
+        fixtureCalls++;
+        return engine(prompt, data, signal);
       },
       undefined,
       focus,
@@ -80,7 +81,15 @@ if (mode === "compare" && variant && provider) {
   }
   console.log(
     JSON.stringify(
-      live ? rows : { providerCalls: 0, fixtures: rows.length, emptyReviewer: score(rows) },
+      live
+        ? rows
+        : {
+            providerCalls: 0,
+            fixtures: rows.length,
+            fixtureCalls,
+            inputBytes,
+            emptyReviewer: score(rows),
+          },
       null,
       2,
     ),

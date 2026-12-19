@@ -25,7 +25,7 @@ test("rejects a workflow target before contacting GitHub or the engine", async (
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { RegressionObserved, type Verify } from "../src/drafts/sandbox.ts";
-import { gitHash } from "../src/drafts/tree.ts";
+import { gitHash, treeHash } from "../src/drafts/tree.ts";
 import { type Options, RepeatedCandidate, runDraft, targetPasses } from "../src/drafts/workflow.ts";
 
 const base = "a".repeat(40);
@@ -45,7 +45,11 @@ function snapshot(text: string, sparse = false, name = path) {
       Buffer.from(blob, "hex"),
     ]),
   );
-  return { bytes, blob, tree };
+  return {
+    bytes,
+    blob,
+    tree: name.includes("/") ? treeHash([{ path: name, mode: "100644", bytes, sha: blob }]) : tree,
+  };
 }
 
 function fixture(
@@ -208,6 +212,23 @@ function fixture(
                           type: "blob",
                           sha: "1".repeat(40),
                           size: 9000000,
+                        },
+                      ]
+                    : []),
+                  ...(path.includes("/")
+                    ? [
+                        {
+                          path: path.split("/")[0],
+                          mode: "040000",
+                          type: "tree",
+                          sha: treeHash([
+                            {
+                              path: path.slice(path.indexOf("/") + 1),
+                              mode: "100644",
+                              bytes: state.bytes,
+                              sha: state.blob,
+                            },
+                          ]),
                         },
                       ]
                     : []),
@@ -1465,4 +1486,126 @@ test("a matching issue triggers browser reproduction before repair and verified 
   });
   assert.deepEqual(events, ["reproduced", "check", "repair", "check", "fixed"]);
   assert.deepEqual(f.writes, ["/git/blobs", "/git/trees", "/git/commits", "/git/refs", "/pulls"]);
+});
+
+test("overlapping ranges already in context fit inside the draft request limit", async () => {
+  const { prepareDraft } = await import("../src/drafts/workflow.ts");
+  const text = Array.from(
+    { length: 123 },
+    (_, i) => `export const list${i} = [${'"ok",'.repeat(44)}];\n`,
+  ).join("");
+  const f = fixture(false, false, { path, before: text, after: "after\n" });
+  f.options.paths = ["created.ts"];
+  f.options.createPaths = ["created.ts"];
+  f.options.contextPaths = [path];
+  f.options.explore = 4;
+  let calls = 0;
+  f.options.engine = async (_system, data) => {
+    if (++calls <= 4) return JSON.stringify({ read: { path, start: calls, lines: 120 } });
+    const payload = JSON.parse(data);
+    assert.equal(payload.context[0].content, text);
+    assert.deepEqual(
+      payload.observations,
+      Array.from({ length: 4 }, (_, i) => ({
+        contextIndex: 0,
+        start: i + 1,
+        lines: 120,
+      })),
+    );
+    assert.ok(Buffer.byteLength(data) < 48 * 1024);
+    return JSON.stringify({
+      edits: [{ path: "created.ts", before: null, content: "export {};\n" }],
+    });
+  };
+  await prepareDraft(f.options, f.verify);
+  assert.equal(calls, 5);
+});
+
+test("an unmet acceptance check stops publication and names the criterion for repair", async () => {
+  const f = fixture();
+  f.options.criteria = [{ id: "preserve-zero", check: ["fixture-criterion"] }];
+  f.options.revisions = 1;
+  const generate = f.options.engine;
+  let attempts = 0;
+  f.options.engine = async (...args) => {
+    if (++attempts === 2)
+      assert.deepEqual(JSON.parse(args[1]).concerns, ["Acceptance check failed: preserve-zero"]);
+    return generate(...args);
+  };
+  await assert.rejects(
+    runDraft(f.options, async (...args) => {
+      if (args[2][0] === "fixture-criterion") throw new RegressionObserved();
+      await f.verify(...args);
+    }),
+    RepeatedCandidate,
+  );
+  assert.equal(attempts, 2);
+  assert.deepEqual(f.writes, []);
+});
+
+test("only a same-route repair receives scoped evidence absent from initial context", async () => {
+  const { prepareDraft } = await import("../src/drafts/workflow.ts");
+  for (const separateRoute of [false, true]) {
+    const reference = "ref/witness.ts";
+    const f = fixture(false, false, {
+      path: reference,
+      before: "export const witness = 17;\n",
+      after: "",
+    });
+    f.options.goal = "Adjust count";
+    f.options.paths = ["created.ts"];
+    f.options.createPaths = ["created.ts"];
+    f.options.contextPaths = ["ref/"];
+    f.options.explore = 1;
+    f.options.revisions = 1;
+    let calls = 0;
+    const engine: Options["engine"] = async (_system, data) => {
+      const input = JSON.parse(data);
+      assert.deepEqual(input.context, []);
+      if (++calls === 1) return JSON.stringify({ read: reference });
+      if (calls === 3)
+        assert.deepEqual(
+          input.repairEvidence,
+          separateRoute
+            ? undefined
+            : {
+                path: reference,
+                blob: f.original.blob,
+                start: 1,
+                content: "export const witness = 17;\n",
+              },
+        );
+      return JSON.stringify({
+        edits: [{ path: "created.ts", before: null, content: calls === 2 ? "bad\n" : "good\n" }],
+      });
+    };
+    f.options.engine = engine;
+    if (separateRoute) f.options.repairEngine = (...args) => engine(...args);
+    let verified = 0;
+    await prepareDraft(f.options, async () => {
+      if (++verified === 2) throw new RegressionObserved();
+    });
+    assert.equal(calls, 3);
+  }
+});
+
+test("a published draft names independently verified acceptance checks", async () => {
+  const f = fixture();
+  const { workflowFor } = await import("../src/automation/workflows.ts");
+  const configured = [{ id: "preserve-zero", check: ["fixture-zero"] }];
+  f.options.criteria = workflowFor([{ paths: [path], criteria: configured }], [path], []).criteria;
+  assert.deepEqual(f.options.criteria, configured);
+  assert.throws(() =>
+    workflowFor([{ paths: [path], criteria: [...configured, ...configured] }], [path], []),
+  );
+  const verified: string[] = [];
+  await runDraft(f.options, async (...args) => {
+    if (args[2][0] === "fixture-zero") {
+      verified.push(await readFile(join(args[0], path), "utf8"));
+      return;
+    }
+    await f.verify(...args);
+  });
+  assert.deepEqual(verified, ["after\n"]);
+  assert.match(f.pull.body, /Acceptance checks passed on this draft for `preserve-zero`/);
 });

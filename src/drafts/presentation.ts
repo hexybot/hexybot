@@ -47,6 +47,7 @@ type Draft = {
   sparse?: boolean;
   repair?: boolean;
   probe?: boolean;
+  criteria?: string[];
 };
 
 // The same-repository issue is a label for the goal, never evidence of a result.
@@ -168,6 +169,11 @@ export function draftText(d: Draft) {
       ? `The ${count(d.checks - 1, "additional check")} passed on both revisions.`
       : "",
     d.probe ? "The regression probe failed on the base revision and passed on this draft." : "",
+    d.criteria?.length
+      ? "Acceptance checks passed on this draft for " +
+        d.criteria.map((id) => `\`${id}\``).join(", ") +
+        "."
+      : "",
     d.sparse ? "Verification covered only the selected files." : "",
   ]
     .filter(Boolean)

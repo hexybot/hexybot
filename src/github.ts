@@ -1,11 +1,13 @@
 import { repositoryPolicy } from "./compliance/github.ts";
 import {
   instructionOverride,
+  protectedPath,
   type RawFile,
   type ReviewFeedback,
   riskyText,
   type Snapshot,
 } from "./core.ts";
+import { gitHash, sourceText } from "./drafts/tree.ts";
 import type { InlineComment } from "./findings.ts";
 import { type PeerGrant, permittedPeer } from "./github/peers.ts";
 import {
@@ -17,6 +19,7 @@ import {
   sameName,
 } from "./github/rest.ts";
 import { reviewName } from "./profiles.ts";
+import { context as graphScope } from "./quality/graph.ts";
 import { selectHints } from "./quality/hints.ts";
 
 export type Context = {
@@ -388,6 +391,7 @@ export class GitHub {
     raw: RawFile[],
     input: Snapshot,
     profile: unknown,
+    includeExcerpt = false,
   ) {
     const config = object(profile);
     const repoId = object(object(ctx.event).repository).id;
@@ -406,7 +410,7 @@ export class GitHub {
       );
       map = JSON.parse(Buffer.from(response.content, "base64").toString("utf8"));
     }
-    return selectHints(input, raw, profile, map, async () => {
+    const hints = await selectHints(input, raw, profile, map, async () => {
       const comparison = await read(`/compare/${auth.base}...${auth.head}?per_page=1`);
       const tree = object(object(object(comparison.merge_base_commit).commit).tree).sha;
       requireValue(sha(tree));
@@ -428,6 +432,45 @@ export class GitHub {
       }
       return { tree, blobs };
     });
+    const hint = hints?.[0];
+    if (!includeExcerpt || !hints || !hint || protectedPath(hint.callerPath)) return hints;
+    try {
+      const { approved } = graphScope(config.scope);
+      const pathIndex = [...approved].sort().indexOf(hint.callerPath);
+      const { contents } = object(map);
+      if (typeof contents !== "string") return hints;
+      const indexed = object(JSON.parse(contents)).blobs;
+      const expected: unknown = Array.isArray(indexed) ? indexed[pathIndex] : undefined;
+      if (!sha(expected)) return hints;
+      const path = hint.callerPath.split("/").map(encodeURIComponent).join("/");
+      const result = await read(`/contents/${path}?ref=${auth.head}`);
+      if (
+        result.type !== "file" ||
+        result.path !== hint.callerPath ||
+        result.encoding !== "base64" ||
+        result.sha !== expected ||
+        typeof result.content !== "string" ||
+        result.content.length > 45000
+      )
+        return hints;
+      const bytes = Buffer.from(result.content, "base64");
+      if (
+        bytes.length > 32768 ||
+        gitHash("blob", bytes, expected.length === 64 ? "sha256" : "sha1") !== expected
+      )
+        return hints;
+      const text = sourceText(bytes);
+      if (riskyText.test(text) || instructionOverride(text)) return hints;
+      const lines = text.split("\n");
+      if (hint.line < 1 || hint.line > lines.length) return hints;
+      const start = Math.max(1, hint.line - 3);
+      const content = lines.slice(start - 1, hint.line + 3).join("\n");
+      if (!content.trim() || Buffer.byteLength(content) > 1200) return hints;
+      const withExcerpt = [{ ...hint, excerpt: { start, content } }, ...hints.slice(1)];
+      return Buffer.byteLength(JSON.stringify(withExcerpt)) <= 2048 ? withExcerpt : hints;
+    } catch {
+      return hints;
+    }
   }
 
   async compliance(ctx: Context, auth: Authorization) {

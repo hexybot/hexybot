@@ -255,7 +255,12 @@ test("hosted map uses the merge base, verifies changed trees and never reads ano
   const raw = [{ path: "lib.ts", patch: "@@ -1 +1 @@\n-old\n+new" }];
   const input = snapshot(raw);
   const graph = buildGraph(scope, data);
-  const blobs = ["1".repeat(40), "2".repeat(40)];
+  const callerText = Buffer.from(
+    "import { minimum } from './lib';\nexport function testMinimum() { return minimum(1, 2); }\n",
+  );
+  const { gitHash } = await import("../src/drafts/tree.ts");
+  const callerBlob = gitHash("blob", callerText);
+  const blobs = [callerBlob, "2".repeat(40)];
   const contents = JSON.stringify({ tree: scope.tree, blobs, graph: graph.contents });
   const config = {
     repo: "org/repo",
@@ -274,6 +279,7 @@ test("hosted map uses the merge base, verifies changed trees and never reads ano
   let count = 0;
   let tree = scope.tree;
   let truncated = false;
+  let actualCallerBlob = callerBlob;
   const api = new GitHub("fake", async (url) => {
     count++;
     const path = new URL(String(url)).pathname;
@@ -293,6 +299,16 @@ test("hosted map uses the merge base, verifies changed trees and never reads ano
           .sort()
           .map((path, i) => ({ type: "blob", mode: "100644", path, sha: blobs[i] })),
       });
+    if (path.endsWith("/contents/lib.test.ts")) {
+      assert.equal(new URL(String(url)).searchParams.get("ref"), auth.head);
+      return Response.json({
+        type: "file",
+        path: "lib.test.ts",
+        sha: actualCallerBlob,
+        encoding: "base64",
+        content: callerText.toString("base64"),
+      });
+    }
     throw Error();
   });
   const read = () => api.reviewHints(ctx, auth, raw, input, config);
@@ -300,6 +316,16 @@ test("hosted map uses the merge base, verifies changed trees and never reads ano
   assert.equal(count, 0);
   assert.equal((await read())?.[0]?.caller, "testMinimum");
   assert.equal(count, 2);
+  assert.match(
+    (await api.reviewHints(ctx, auth, raw, input, config, true))?.[0]?.excerpt?.content ?? "",
+    /minimum\(1, 2\)/,
+  );
+  actualCallerBlob = "a".repeat(40);
+  assert.equal(
+    (await api.reviewHints(ctx, auth, raw, input, config, true))?.[0]?.excerpt,
+    undefined,
+  );
+  count = 2;
   tree = "6".repeat(40);
   assert.equal((await read())?.[0]?.caller, "testMinimum");
   assert.equal(count, 5);
