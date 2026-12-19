@@ -9,14 +9,20 @@ export type Suite = {
   workflow: number;
   paths: string[];
   jobs: string[];
+  evidence?: boolean;
   dispatch?: { inputs: Record<string, string> };
 };
+export function suiteExecution({ evidence: _evidence, ...execution }: Suite) {
+  return execution;
+}
+
 export function choose(suites: Suite[], files: Record<string, unknown>[]) {
   ok(Array.isArray(suites) && suites.length > 0 && suites.length <= 20 && files.length > 0);
   ok(new Set(suites.map((s) => s.workflow)).size === suites.length);
   return suites.filter((s) => {
     ok(
       positiveId(s.workflow) &&
+        (s.evidence === undefined || typeof s.evidence === "boolean") &&
         Array.isArray(s.jobs) &&
         s.jobs.length &&
         s.jobs.every((x) => typeof x === "string" && x.trim()) &&
@@ -40,6 +46,7 @@ type Context = {
   env: NodeJS.ProcessEnv;
   request: typeof fetch;
   authorize: () => Promise<void>;
+  onEvidence?: (urls: string[]) => void;
 };
 export async function verifyPull(suites: Suite[], ctx: Context) {
   const { db, repo, api, pr, tree, env, request, authorize } = ctx;
@@ -67,11 +74,12 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
   if (!selected.length) return "unmapped";
   db.exec("CREATE TABLE IF NOT EXISTS suite_runs (key TEXT PRIMARY KEY, run INTEGER, base TEXT)");
   const states = [];
+  const evidence: string[] = [];
   for (const suite of selected) {
     const prefix = `/actions/workflows/${suite.workflow}`;
     let run: Record<string, unknown>;
     if (suite.dispatch) {
-      const key = digest([repo.repoId, pr, snapshot, suite]);
+      const key = digest([repo.repoId, pr, snapshot, suiteExecution(suite)]);
       const row = db.prepare("SELECT * FROM suite_runs WHERE key=?").get(key);
       if (!row) {
         const { branch, head } = await api.identity();
@@ -138,13 +146,32 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
       states.push("waiting");
       continue;
     }
-    if (run.conclusion !== "success") {
+    const succeeded = run.conclusion === "success";
+    const jobs = succeeded
+      ? object(await api.get(`/actions/runs/${run.id}/jobs?filter=latest&per_page=100`)).jobs
+      : [];
+    if (suite.evidence) {
+      const currentRun = object(await api.get(`/actions/runs/${run.id}`));
+      if (
+        !positiveId(run.run_attempt) ||
+        currentRun.id !== run.id ||
+        currentRun.workflow_id !== run.workflow_id ||
+        currentRun.head_sha !== run.head_sha ||
+        currentRun.run_attempt !== run.run_attempt ||
+        currentRun.status !== run.status ||
+        currentRun.conclusion !== run.conclusion
+      ) {
+        states.push("waiting");
+        continue;
+      }
+      evidence.push(
+        `https://github.com/${repo.repo}/actions/runs/${run.id}/attempts/${run.run_attempt}`,
+      );
+    }
+    if (!succeeded) {
       states.push("failed");
       continue;
     }
-    const jobs = object(
-      await api.get(`/actions/runs/${run.id}/jobs?filter=latest&per_page=100`),
-    ).jobs;
     ok(Array.isArray(jobs));
     states.push(
       suite.jobs.every((name) => {
@@ -154,6 +181,7 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
           matches[0].conclusion === "success" &&
           matches[0].run_id === run.id &&
           matches[0].head_sha === run.head_sha &&
+          (!suite.evidence || matches[0].run_attempt === run.run_attempt) &&
           (!suite.dispatch ||
             (positiveId(run.run_attempt) &&
               matches[0].run_attempt === run.run_attempt &&
@@ -171,5 +199,6 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
     );
   }
   ok(digest(await current()) === digest(snapshot));
+  ctx.onEvidence?.(evidence);
   return states.includes("failed") ? "failed" : states.includes("waiting") ? "waiting" : "passed";
 }

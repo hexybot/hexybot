@@ -1,0 +1,18 @@
+appId: org.hexybot.checkoutpilot
+---
+- launchApp
+- assertVisible: "Checkout"
+- takeScreenshot: checkout-${REPLAY}
+- runFlow:
+    when:
+      visible: "Place order"
+    commands:
+      - tapOn: "Place order"
+      - assertVisible: "Order confirmed"
+      - takeScreenshot: confirmed-${REPLAY}
+- runFlow:
+    when:
+      visible: "Demo order.*"
+    commands:
+      - assertNotVisible: "Place order"
+      - takeScreenshot: missing-${REPLAY}

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, readlinkSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
-import { parse } from "yaml";
+import { parse, parseAllDocuments } from "yaml";
 
 export function checkMarkdown(path: string, text: string, files: Set<string>) {
   const failures: string[] = [];
@@ -51,7 +51,12 @@ if (import.meta.main) {
       failures.push(...checkMarkdown(file, readFileSync(file, "utf8"), files));
     }
     if (file.endsWith(".yml") || file.endsWith(".yaml")) {
-      parse(readFileSync(file, "utf8"));
+      const yaml = readFileSync(file, "utf8");
+      if (file.startsWith("runner/mobile/pilot/")) {
+        for (const doc of parseAllDocuments(yaml)) {
+          failures.push(...doc.errors.map((error) => `${file}: ${error.message}`));
+        }
+      } else parse(yaml);
     }
   }
   for (const link of ["GEMINI.md", "CLAUDE.md", "QWEN.md"]) {

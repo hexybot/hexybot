@@ -52,6 +52,7 @@ GitHub automation is in preview. Read [pilot evidence and remaining checks](read
 
 - [Gateway setup](gateway.md#connect-a-repository) starts with a [disabled policy](../examples/installation.json). Configure [providers and budgets](providers.md), then [monitor the queue](gateway.md#monitor-the-queue) and [recover failed tasks](gateway.md#operate-and-recover).
 - [Maintenance reports](maintenance.md) inspect CI, dependencies, alerts and upstream changes. [Connectors](connectors.md) read tickets or run scoped MCP diagnostics. [Linear QA](linear-qa.md) covers private submission. [Automatic work sources](sources.md) are experimental.
+- [Simulator QA pilot](simulator-qa.md) covers mobile bug replay and screenshot evidence.
 - [Compare runner costs](runners.md) for GitHub-hosted jobs, [one Linux server](vps.md) and [Kubernetes runner scale sets](arc.md). The [optional relay](self-hosting.md#optional-github-app-relay) handles GitHub webhooks separately.
 
 ## Contribute and explore the design

@@ -1,0 +1,10 @@
+appId: org.hexybot.checkoutpilot
+---
+- runFlow:
+    file: checkout.yaml
+    env:
+      REPLAY: "1"
+- runFlow:
+    file: checkout.yaml
+    env:
+      REPLAY: "2"

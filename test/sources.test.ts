@@ -428,6 +428,7 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
   const run = {
     id: 18,
     workflow_id: 5,
+    run_attempt: 1,
     repository: { id: 1 },
     event: "pull_request",
     status: "completed",
@@ -435,7 +436,8 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
     head_sha: head,
     pull_requests: [{ number: 12, base: { sha: head } }],
   };
-  const job = { name: "device", head_sha: head, run_id: 18, conclusion: "skipped" };
+  const job = { name: "device", head_sha: head, run_id: 18, run_attempt: 1, conclusion: "skipped" };
+  let rerunDuringJobs = false;
   let calls = 0;
   const request = fake(item, true, (url, init) => {
     if (url.endsWith("/pulls/12"))
@@ -448,7 +450,13 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
     if (url.includes("/git/commits/")) return { tree: { sha: tree } };
     if (url.includes("/files?")) return [{ filename: "ios/app" }];
     if (url.includes("/runs?")) return { workflow_runs: [run] };
-    if (url.includes("/jobs?")) return { jobs: [job] };
+    if (url.includes("/jobs?")) {
+      if (rerunDuringJobs) {
+        run.run_attempt++;
+        job.run_attempt = run.run_attempt;
+      }
+      return { jobs: [job] };
+    }
     if (url.endsWith("/dispatches")) {
       calls++;
       assert.deepEqual(JSON.parse(String(init?.body)), {
@@ -459,9 +467,11 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
     }
     if (url.endsWith("/runs/18")) return run;
   });
+  const links: string[][] = [];
   const ctx = {
     db,
     repo,
+    onEvidence: (urls: string[]) => links.push(urls),
     api: github(repo, "read", request),
     pr: 12,
     tree,
@@ -472,6 +482,23 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
   assert.equal(await verifyPull(suites, ctx), "failed");
   job.conclusion = "success";
   assert.equal(await verifyPull(suites, ctx), "passed");
+  assert.deepEqual(links.flat(), []);
+  assert.ok(suites[0]);
+  const evidenceSuite = [{ ...suites[0], evidence: true }];
+  assert.equal(await verifyPull(evidenceSuite, ctx), "passed");
+  assert.deepEqual(links.at(-1), [`https://github.com/${repo.repo}/actions/runs/18/attempts/1`]);
+  rerunDuringJobs = true;
+  assert.equal(await verifyPull(evidenceSuite, ctx), "waiting");
+  assert.deepEqual(links.at(-1), []);
+  rerunDuringJobs = false;
+  assert.equal(await verifyPull(evidenceSuite, ctx), "passed");
+  assert.deepEqual(links.at(-1), [`https://github.com/${repo.repo}/actions/runs/18/attempts/2`]);
+  const observed = run.pull_requests[0];
+  assert.ok(observed);
+  observed.base.sha = "f".repeat(40);
+  assert.equal(await verifyPull(evidenceSuite, ctx), "waiting");
+  assert.deepEqual(links.at(-1), []);
+  observed.base.sha = head;
   run.event = "workflow_dispatch";
   assert.equal(await verifyPull(suites, ctx), "waiting");
   assert.ok(suites[0]);
@@ -484,6 +511,8 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
     steps: [{ name: `HexyBot verified ${head} attempt 2`, conclusion: "success" }],
   });
   assert.equal(await verifyPull(manual, ctx), "passed");
+  assert.ok(manual[0]);
+  assert.equal(await verifyPull([{ ...manual[0], evidence: true }], ctx), "passed");
   assert.equal(calls, 1);
   db.close();
 });
@@ -879,6 +908,17 @@ test("observe mode blocks maintenance effects and follows published verification
   let failed = true,
     writes = 0,
     done = false;
+  const completedRun = {
+    event: "pull_request",
+    id: 9,
+    workflow_id: 5,
+    head_sha: head,
+    pull_requests: [{ number: 8, base: { sha: head } }],
+    repository: { id: 1 },
+    status: "completed",
+    conclusion: "success",
+    run_attempt: 1,
+  };
   const request = fake(item, true, (url) => {
     if (url.includes("actions/runs?"))
       return {
@@ -908,34 +948,23 @@ test("observe mode blocks maintenance effects and follows published verification
       };
     if (url.includes("/git/commits/")) return { tree: { sha: head } };
     if (url.includes("/files?")) return [{ filename: "ios/app" }];
-    if (url.includes("/runs?"))
-      return {
-        workflow_runs: done
-          ? [
-              {
-                event: "pull_request",
-                id: 9,
-                workflow_id: 5,
-                head_sha: head,
-                pull_requests: [{ number: 8, base: { sha: head } }],
-                repository: { id: 1 },
-                status: "completed",
-                conclusion: "success",
-              },
-            ]
-          : [],
-      };
+    if (url.includes("/runs?")) return { workflow_runs: done ? [completedRun] : [] };
+    if (url.endsWith("/runs/9")) return completedRun;
     if (url.includes("/jobs?"))
-      return { jobs: [{ name: "device", run_id: 9, head_sha: head, conclusion: "success" }] };
+      return {
+        jobs: [
+          { name: "device", run_id: 9, head_sha: head, conclusion: "success", run_attempt: 1 },
+        ],
+      };
   });
-  const run = (mode: "observe" | "enforce") =>
+  const run = (mode: "observe" | "enforce", evidence?: boolean) =>
     reconcile(
       {
         ...repo,
         coordination: { mode },
         maintenance: ["ci"],
         drafts: { ci: scope },
-        verification: suites,
+        verification: evidence ? suites.map((suite) => ({ ...suite, evidence })) : suites,
       },
       db,
       {
@@ -953,7 +982,11 @@ test("observe mode blocks maintenance effects and follows published verification
   assert.equal((await run("enforce")).at(-1)?.action, "verification-waiting");
   failed = false;
   done = true;
-  assert.equal((await run("enforce")).at(-1)?.action, "verification-passed");
+  const verified = (await run("enforce", true)).at(-1);
+  assert.equal(verified?.action, "verification-passed");
+  assert.deepEqual(verified && "evidence" in verified && verified.evidence, [
+    "https://github.com/org/product/actions/runs/9/attempts/1",
+  ]);
   assert.equal(writes, 1);
   db.close();
 });
