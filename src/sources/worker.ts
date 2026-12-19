@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { codex, vault } from "../codex.ts";
 import { https, id, secret, send } from "../connectors/http.ts";
 import { digest } from "../core.ts";
 import { draft } from "../drafts/index.ts";
@@ -6,7 +7,7 @@ import { verify } from "../drafts/sandbox.ts";
 import { type DraftOutcome, RepeatedCandidate, targetPasses } from "../drafts/workflow.ts";
 import { requireValue as ok } from "../github/rest.ts";
 import { interruptible } from "../github/work.ts";
-import { chat, route } from "../review.ts";
+import { chat, defaults, route } from "../review.ts";
 import { github, type Repository } from "./github.ts";
 import { type Coordination, type Decision, guard, revokeMissing, setup } from "./ownership.ts";
 import type { CiRule, Task } from "./select.ts";
@@ -603,11 +604,28 @@ export async function reconcile(
         signal.throwIfAborted();
       };
       await authorize();
-      const engine = chat(
-        route(c.provider ?? "command-code", c.model),
-        secret(env, "HEXYBOT_MODEL_KEY"),
-        request,
-      );
+      const engine =
+        c.provider === "codex"
+          ? codex(
+              c.model ?? defaults.codex,
+              [
+                vault(
+                  "local",
+                  secret(env, "HEXYBOT_SOURCE_CODEX_ACCOUNT"),
+                  secret(env, "HEXYBOT_CODEX_SECRET"),
+                ),
+              ],
+              undefined,
+              undefined,
+              env,
+            )
+          : chat(
+              route(c.provider ?? "command-code", c.model),
+              secret(env, "HEXYBOT_MODEL_KEY"),
+              request,
+              undefined,
+              env,
+            );
       await status("Started work. Reproducing the issue and checking the fix.");
       if (binding?.statusComment) await authorize();
       const { url, tree } = await publish({
