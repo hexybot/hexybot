@@ -49,7 +49,7 @@ node dist/cli.js admin config /srv/hexy/policy.json /srv/hexy/tasks.sqlite
 node dist/cli.js gateway /srv/hexy/policy.json /srv/hexy/tasks.sqlite
 ```
 
-The gateway checks the [webhook signature](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries) before parsing. It queues work on disk and responds with HTTP 202. Inspect `admin status` for the outcome. A successful delivery alone does not establish that the job ran. A policy revision change stops processing. Restart after reviewing changes. Jobs and signed decisions remain tied to their original policy.
+The gateway checks the [webhook signature](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries) before parsing. It responds with HTTP 202 for accepted deliveries, including tracking hints and notices. Signed events with no handler get HTTP 204 without starting a worker. Inspect `admin status` for the outcome. A successful delivery alone does not establish that the job ran. A policy revision change stops processing. Restart after reviewing changes. Jobs and signed decisions remain tied to their original policy.
 
 For an installation token access error, **Recent work** in `/operator` and
 `admin status` show the requested permission levels and what to check.
@@ -59,6 +59,72 @@ before the installation can use them. After correcting access, use **retry**
 on the failed job if it has attempts remaining. Configured `failed` notifications
 can still deliver through Slack, a webhook or It's a Plan when issue comments
 are unavailable.
+
+## Check App access and webhook subscriptions
+
+On the trusted host, set `HEXYBOT_APP_ID` and `HEXYBOT_PRIVATE_KEY` and run
+this read-only check with the same repository policy as the gateway.
+
+```sh
+node dist/cli.js inspect app /srv/hexy/policy.json
+```
+
+The command reads the [App registration and repository installation](https://docs.github.com/en/rest/apps/apps)
+and [webhook configuration](https://docs.github.com/en/rest/apps/webhooks).
+It checks the App and installation IDs, reports suspension, compares requested
+permissions with actual grants, and checks for HTTPS, JSON and TLS verification.
+It prints neither the hook URL nor credentials. Review `requestedBeyondGrant`
+with the installation owner. Confirm repository selection and approve only
+the intended changes. Compare `events` with `installationEvents`. An empty
+installation list alone cannot establish whether deliveries work. Check recent
+deliveries in GitHub and verify a synthetic issue in a disposable repository.
+
+`missingGatewayPermissions` covers the basic issue workflow and, outside
+triage mode, draft publication. `missingEvents` compares the registration
+with all 20 supported subscriptions. `eventsMissingReadAccess` identifies
+subscriptions missing their repository read grant. Select only the features
+you need. The [GitHub webhook reference](https://docs.github.com/en/webhooks/webhook-events-and-payloads)
+describes each event and its actions.
+
+| Subscribe to                                                                               | Minimum access for delivery          | Gateway behavior                                                           |
+| ------------------------------------------------------------------------------------------ | ------------------------------------ | -------------------------------------------------------------------------- |
+| Issues, Issue comment                                                                      | Issues read                          | Run configured intake and owner commands. Replies need Issues write.       |
+| Issue dependencies, Issue relates to, Sub issues                                           | Issues read                          | Refresh existing plans for the affected root or ticket.                    |
+| Pull request, Pull request review, Pull request review comment, Pull request review thread | Pull requests read                   | Refresh matching tracked PRs.                                              |
+| Check run, Check suite                                                                     | Checks read                          | Refresh the matching commit.                                               |
+| Status                                                                                     | Commit statuses read                 | Refresh the matching commit.                                               |
+| Push                                                                                       | Contents read                        | Recheck tracked branches and revisions.                                    |
+| Workflow run, Workflow job                                                                 | Actions read                         | Recheck the matching PR head. No dispatch, retry or log download.          |
+| Code scanning alert, Dependabot alert                                                      | Read on the corresponding alert type | Record private notices for operator review.                                |
+| Repository                                                                                 | Metadata read                        | Pause on archive, deletion, rename, transfer or visibility change.         |
+| Installation target                                                                        | App event                            | Pause queues in the renamed installation.                                  |
+| Meta                                                                                       | App-level Meta read                  | Warn on App hook deletion. Unscoped messages never pause unrelated queues. |
+
+GitHub also delivers installation and repository access changes automatically.
+Suspension, uninstall and repository removal pause affected queues. Check the
+policy IDs, repository name, visibility and grants before using `admin resume`.
+Reinstatement and permission acceptance never resume work automatically.
+
+`admin status` and the administrator dashboard show up to 20 recent notices per
+repository. A newer delivery for the same alert or lifecycle event replaces its
+previous notice. Only the event, action, alert number if present and local receipt
+time are retained. Confirm current state on GitHub before acting. No alert text,
+source or credentials go to a model. Private fixes still require the separate
+rules and credentials described below.
+
+Relationship and CI events schedule reads under existing budgets. They cannot
+change the approved dependency graph, approve a draft or grant access to another
+repository. Use the linked plan to define blocking steps explicitly. Drafts
+need Contents and Pull requests write. Workflow dispatch needs Actions write.
+No additional organization grants, workflow-file edits or check writes are
+needed for webhook tracking.
+
+Both Node listeners authenticate the body before routing. Signed JSON objects
+for other GitHub events, future event names and unsupported actions get HTTP
+204, even without installation or repository data. The native intake Worker
+and relay keep their smaller trigger sets and ignore the rest. Keep the
+signature, 1 MiB limit and tenant checks enabled. Invalid deliveries may
+return a 4xx response. The event header alone never authorizes work.
 
 ## One gateway container
 
@@ -456,8 +522,7 @@ the run. Refresh approvals after changing policy. The gateway leaves merges and 
 
 ### Configure tracking and budgets
 
-Subscribe the App to issues, pull requests, reviews, review comments,
-check runs, check suites, commit statuses and pushes for prompt updates.
+Choose [webhook subscriptions](#check-app-access-and-webhook-subscriptions) for the work you track.
 A signed event schedules a fresh GitHub read. The multi-repository gateway
 also wakes plans referencing the enrolled source repository. Other sources
 rely on polling. Identical dependencies share a read within one sweep.

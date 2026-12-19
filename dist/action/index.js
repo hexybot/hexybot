@@ -2380,12 +2380,16 @@ var AppInstallationAccessError = class extends GitHubStatusError {
     this.message += ` Requested permissions (${scopes2}). ${action}`;
   }
 };
-async function mintAppToken(appId, installation, repoId, pem, permissions, request = fetch) {
-  requireValue(positiveId(appId) && positiveId(installation) && positiveId(repoId) && pem.length > 0);
+function appJwt(appId, pem) {
+  requireValue(positiveId(appId) && pem.length > 0);
   const now = Math.floor(Date.now() / 1e3);
   const encode2 = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const unsigned = encode2({ alg: "RS256", typ: "JWT" }) + "." + encode2({ iat: now - 60, exp: now + 480, iss: String(appId) });
-  const jwt = `${unsigned}.${sign("RSA-SHA256", Buffer.from(unsigned), pem).toString("base64url")}`;
+  return `${unsigned}.${sign("RSA-SHA256", Buffer.from(unsigned), pem).toString("base64url")}`;
+}
+async function mintAppToken(appId, installation, repoId, pem, permissions, request = fetch) {
+  requireValue(positiveId(appId) && positiveId(installation) && positiveId(repoId) && pem.length > 0);
+  const jwt = appJwt(appId, pem);
   const response = await request(
     `https://api.github.com/app/installations/${installation}/access_tokens`,
     {

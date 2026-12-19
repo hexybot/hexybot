@@ -322,6 +322,11 @@ export function hint(q: Queue, event: string, data: Record<string, unknown>) {
     q.stopped() ||
     ![
       "issues",
+      "issue_dependencies",
+      "issue_relates_to",
+      "sub_issues",
+      "workflow_run",
+      "workflow_job",
       "pull_request",
       "pull_request_review",
       "pull_request_review_comment",
@@ -334,8 +339,42 @@ export function hint(q: Queue, event: string, data: Record<string, unknown>) {
   )
     return false;
   const repo = object(data.repository);
-  const item = object(data.issue ?? data.pull_request ?? data.check_run ?? data.check_suite ?? {});
+  // A relationship can carry a second issue from a different repository.
+  // GitHub sends separate deliveries for cross-repository "relates to" links.
+  const fields =
+    event === "issue_dependencies"
+      ? ["blocked_issue", "blocking_issue"]
+      : event === "sub_issues"
+        ? ["parent_issue", "sub_issue"]
+        : event === "issue_relates_to"
+          ? ["issue", "related_issue"]
+          : [];
+  const numbers = new Set<number>();
+  for (const field of fields) {
+    if (!data[field]) continue;
+    const peer = data[field + "_repo"];
+    if (peer && object(peer).id !== repo.id) continue;
+    const issue = object(data[field]);
+    if (
+      issue.repository_url &&
+      !sameName(issue.repository_url, `https://api.github.com/repos/${repo.full_name}`)
+    )
+      continue;
+    if (positiveId(issue.number)) numbers.add(issue.number);
+  }
+  const issueEvent = event === "issues" || fields.length > 0;
+  const pullEvent = event.startsWith("pull_request");
+  const item = object(
+    event === "issues"
+      ? data.issue
+      : pullEvent
+        ? data.pull_request
+        : fields.length || event === "push" || event === "status"
+          ? {}
+          : data[event],
+  );
   const number = item.number;
+  if ((event === "issues" || pullEvent) && positiveId(number)) numbers.add(number);
   const sha = item.head_sha ?? data.sha ?? data.after;
   const local =
     object(data.installation ?? {}).id === q.p.installation &&
@@ -372,20 +411,22 @@ export function hint(q: Queue, event: string, data: Record<string, unknown>) {
         step.repoId === repo.id &&
         (repo.full_name === undefined || sameName(repo.full_name, step.repo)),
     );
-    let hit = local && event === "issues" && plan.issue === number;
+    let hit = local && issueEvent && numbers.has(plan.issue);
     if (!hit && relevant.length) {
       const state = q.snapshot(plan.issue);
-      if (state.archived && event !== "issues" && event !== "pull_request") continue;
+      if (state.archived && !issueEvent && event !== "pull_request") continue;
       const previous = state.report?.steps;
       hit = relevant.some((step) => {
         const observed = previous?.find((s: { id: string }) => s.id === step.id);
-        if (positiveId(number))
-          return (
-            ("pr" in step ? step.pr : "ticket" in step ? step.ticket : observed?.number) === number
-          );
+        if (issueEvent)
+          return !("pr" in step) && numbers.has("ticket" in step ? step.ticket : observed?.number);
+        if (numbers.size) return "pr" in step && numbers.has(step.pr);
         if (!("pr" in step)) return false;
         if (event === "push")
-          return data.ref === `refs/heads/${step.branch}` || observed?.sha === sha;
+          return (
+            data.ref === `refs/heads/${step.branch}` ||
+            (typeof sha === "string" && observed?.sha === sha)
+          );
         return typeof sha === "string" && observed?.sha === sha;
       });
     }

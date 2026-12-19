@@ -51,7 +51,7 @@ function admin(q: Queue, op?: string, id?: string) {
     case "cost":
       return { calls: q.cost(), dailyLimit: q.p.maxCalls };
     case "status":
-      return { paused: q.stopped(), tasks: q.list() };
+      return { paused: q.stopped(), tasks: q.list(), notices: q.notices() };
     case "export":
       return { policy: q.p, calls: q.cost(), tasks: q.list().map((row) => q.get(String(row.id))) };
     case "cancel":
@@ -131,6 +131,11 @@ export async function command(args: string[], staged: boolean) {
   }
   if (name === "inspect") {
     ok(a && args.length === 3);
+    if (a === "app")
+      return (await import("./automation/app-inspection.ts")).inspectApp(
+        policy(load(b)),
+        process.env,
+      );
     if (a === "security-inbox")
       return securityInbox((load(b) as { repo: string }).repo, process.env.GH_TOKEN ?? "");
     if (a === "code-scanning") {

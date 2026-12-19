@@ -63,6 +63,7 @@ export class Queue {
       throw new Error("Unsupported HexyBot database version.");
     }
     this.db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;
+  CREATE TABLE IF NOT EXISTS github_notices(tenant TEXT,event TEXT,action TEXT,subject INTEGER,received INTEGER,PRIMARY KEY(tenant,event,subject));
   CREATE TABLE IF NOT EXISTS extensions(tenant TEXT,k TEXT,v TEXT,PRIMARY KEY(tenant,k));
     CREATE TABLE IF NOT EXISTS observations(tenant TEXT,pr INTEGER,topic TEXT,outcome TEXT,at INTEGER,PRIMARY KEY(tenant,pr,topic));
     CREATE TABLE IF NOT EXISTS extension_events(tenant TEXT,name TEXT,result TEXT,start INTEGER,duration INTEGER,micros INTEGER);
@@ -388,6 +389,26 @@ export class Queue {
          WHERE w.tenant=? AND (? IS NULL OR w.status=?) ORDER BY w.created DESC`,
       )
       .all(this.p.tenant, status ?? null, status ?? null);
+  }
+  // Retain only the latest receipt per subject, never the webhook or alert details.
+  notice(event: string, action: string, subject = 0) {
+    this.tx(() => {
+      this.db
+        .prepare("INSERT OR REPLACE INTO github_notices VALUES (?,?,?,?,?)")
+        .run(this.p.tenant, event, action, subject, Date.now());
+      this.db
+        .prepare(
+          "DELETE FROM github_notices WHERE rowid IN (SELECT rowid FROM github_notices WHERE tenant=? ORDER BY rowid DESC LIMIT -1 OFFSET 20)",
+        )
+        .run(this.p.tenant);
+    });
+  }
+  notices() {
+    return this.db
+      .prepare(
+        "SELECT event,action,subject,received FROM github_notices WHERE tenant=? ORDER BY rowid DESC",
+      )
+      .all(this.p.tenant);
   }
   stopped() {
     return (
@@ -859,6 +880,7 @@ export class Queue {
       ok(this.stopped());
       for (const table of ["extensions", "observations", "extension_events"])
         this.db.prepare("DELETE FROM " + table + " WHERE tenant LIKE ?").run("%/" + this.p.tenant);
+      this.db.prepare("DELETE FROM github_notices WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM sessions WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM concepts WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM links WHERE tenant=?").run(this.p.tenant);

@@ -99,6 +99,26 @@ test("one listener isolates repo dashboards, queues, removals and installation s
   const stopped = () =>
     group.queues.toSorted((a, b) => a.p.repoId - b.p.repoId).map((q) => q.stopped());
   assert.equal(await send("issues", { installation: { id: 9 }, repository: { id: 3 } }), 400);
+  assert.equal(
+    await send("installation_target", {
+      action: "renamed",
+      installation: { id: 8 },
+      account: { id: 45 },
+    }),
+    202,
+  );
+  assert.deepEqual(stopped(), [true, true, false]);
+  for (const q of group.queues) q.start();
+  assert.equal(
+    await send("repository", {
+      action: "renamed",
+      installation: { id: 8 },
+      repository: { id: 1, full_name: "org/new" },
+    }),
+    202,
+  );
+  assert.deepEqual(stopped(), [true, false, false]);
+  for (const q of group.queues) q.start();
   const removal = { installation: { id: 8 }, repositories_removed: [{ id: 1 }] };
   assert.equal(await send("installation_repositories", removal, "invalid"), 400);
   assert.deepEqual(stopped(), [false, false, false]);

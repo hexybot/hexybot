@@ -45,6 +45,7 @@ import { Deferred } from "./capacity.ts";
 import { checkScan, codeEngine, fixLine } from "./code-fix.ts";
 import { contextFor, diagnosticEvidence } from "./context.ts";
 import { issueVersion as version } from "./dispatch.ts";
+import { type Delivery, lifecycle, routeEvent } from "./github-events.ts";
 import { indexFor, knowledge } from "./knowledge.ts";
 import { hint, plans, track } from "./linked.ts";
 import { isTask, type Task } from "./models.ts";
@@ -200,29 +201,21 @@ function planEdit(
 }
 
 export function receive(q: Queue, event: string, body: Buffer, signature: string, key: string) {
-  const data = verifyDelivery(body, signature, key);
-  if (event === "ping") return;
-  ok(object(data.installation).id === q.p.installation);
-  if (event === "installation" && (data.action === "deleted" || data.action === "suspend")) {
-    q.stop();
-    return;
-  }
-  if (
-    event === "installation_repositories" &&
-    Array.isArray(data.repositories_removed) &&
-    data.repositories_removed.some((r) => r.id === q.p.repoId)
-  ) {
-    q.stop();
-    return;
-  }
-  if (
-    event === "issues" ||
-    event === "pull_request" ||
-    event.startsWith("pull_request_review") ||
-    ["check_run", "check_suite", "status", "push"].includes(event)
-  ) {
-    hint(q, event, data);
-    if (event === "issues" && object(data.repository).id !== q.p.repoId) return;
+  const delivery = githubDelivery(event, body, signature, key);
+  if (delivery) return receiveVerified(q, delivery);
+}
+
+export function githubDelivery(event: string, body: Buffer, signature: string, key: string) {
+  return routeEvent(event, verifyDelivery(body, signature, key));
+}
+
+export function receiveVerified(q: Queue, delivery: Delivery, signal?: () => void) {
+  const { event, data, installation } = delivery;
+  ok(installation === q.p.installation);
+  if (delivery.kind !== "work") return lifecycle(q, delivery);
+  if (event !== "issue_comment") {
+    if (hint(q, event, data)) signal?.();
+    if (event === "issues" && delivery.repoId !== q.p.repoId) return;
   }
   if (q.p.githubIssues === false) return;
   if (event !== "issues" && event !== "issue_comment") return;

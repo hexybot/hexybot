@@ -18,14 +18,14 @@ import { acceptDispatch } from "./dispatch.ts";
 import { ExtensionPanel } from "./extensions.ts";
 import { frontDoor } from "./front-door.ts";
 import { jobSlots } from "./gateway-resources.ts";
-import { duePlans } from "./linked.ts";
+import { duePlans, hint } from "./linked.ts";
 import { dispatchEngine, recordVerdict } from "./model-routing.ts";
 import { type GatewayProfile, tasks } from "./models.ts";
 import { githubLogin } from "./operator-login.ts";
 import type { Policy } from "./policy.ts";
 import { proxyPanel } from "./proxy-panel.ts";
 import type { Job, Queue } from "./queue.ts";
-import { receive, work } from "./service.ts";
+import { githubDelivery, receiveVerified, work } from "./service.ts";
 import { accounting } from "./usage.ts";
 
 export async function installationToken(
@@ -396,8 +396,8 @@ export function repositoryGateway(
         ok(length <= (peer ? 2048 : 1048576));
         parts.push(chunk);
       }
-      ok(current());
-      if (peer)
+      if (peer) {
+        ok(current());
         await acceptDispatch(
           q,
           Buffer.concat(parts).toString(),
@@ -407,16 +407,31 @@ export function repositoryGateway(
           fetch,
           current,
         );
-      else
-        receive(
-          q,
+      } else {
+        const delivery = githubDelivery(
           String(req.headers["x-github-event"]),
           Buffer.concat(parts),
           String(req.headers["x-hub-signature-256"]),
           secret,
         );
+        if (!delivery) {
+          res.writeHead(204).end();
+          return;
+        }
+        ok(current());
+        if (delivery.kind !== "installation" && delivery.repoId !== p.repoId) {
+          ok(delivery.installation === p.installation);
+          const matched = delivery.kind === "work" && hint(q, delivery.event, delivery.data);
+          if (matched) signal();
+          res.writeHead(matched ? 202 : 204).end();
+          return;
+        }
+        const job = receiveVerified(q, delivery, signal);
+        res.writeHead(202).end();
+        if (job) drain();
+        return;
+      }
       res.writeHead(202).end();
-      if (!peer) signal();
       drain();
     } catch {
       res.writeHead(400).end();

@@ -226,6 +226,7 @@ export function dashboard(
     )
     .all(q.p.tenant);
   const health = q.health();
+  const notices = settings.admin ? q.notices() : [];
   const routes = Object.entries(q.p.routes).flatMap(([task, profile]) => {
     if (!profile || (task === "draft" && q.p.mode === "triage")) return [];
     const window = q.p.routing?.windows[profile.profile];
@@ -283,6 +284,7 @@ export function dashboard(
  ${usage.map((day) => `<p>${htmlText(day.day)} · ${day.used} calls <meter value="${day.used}" max="${q.p.maxCalls}"></meter> ${settings.price ? `Estimated USD ${((Number(day.used) * settings.price) / 1000000).toFixed(6)}` : ""}</p>`).join("")}
  ${tokens.length ? `<h2>Reported model usage · seven days</h2><p>Token estimates are separate from the flat call estimate.</p><div><table><thead><tr><th>Provider / model</th><th>Input</th><th>Output</th><th>Priced responses</th><th>Estimated USD</th></tr></thead><tbody>${tokens.map((t) => `<tr><td>${htmlText(t.model)}</td><td>${t.input}</td><td>${t.output}</td><td>${t.priced} of ${t.calls}</td><td>${t.priced ? Number(t.estimate).toFixed(6) : "No rate"}</td></tr>`).join("")}</tbody></table></div>` : ""}
  ${modelActivity(q)}
+ ${notices.length ? `<details class="box"><summary>GitHub notices (${notices.length})</summary><p>Latest deliveries in UTC. Check GitHub for the current state.</p><ul>${notices.map((n) => `<li>${htmlText(new Date(Number(n.received)).toISOString())} · ${htmlText(n.event)}${n.subject ? ` #${htmlText(n.subject)}` : ""} · ${htmlText(n.action)}</li>`).join("")}</ul></details>` : ""}
  <h2 id="jobs">Recent work</h2><div><table><thead><tr><th>Created (UTC)</th><th>Task</th><th>Status</th><th>Job and stages (UTC)</th>${settings.admin ? "<th>Controls</th>" : ""}</tr></thead><tbody>${rows.map((row) => `<tr>${row}</tr>`).join("") || '<tr><td colspan="5">No jobs yet. New webhook deliveries will appear here.</td></tr>'}</tbody></table></div>
  <p><small>Latest 50 jobs${settings.admin ? " · Refresh before submitting if the form has expired" : " · Refreshes every 30 seconds"}</small></p>
  ${settings.admin && !health.paused ? '<details class="box"><summary>Queue controls</summary><p>Pause processing for this repository. Resume from the trusted host.</p>' + form(button("pause")) + "</details>" : ""}
