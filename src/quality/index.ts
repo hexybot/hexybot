@@ -62,34 +62,37 @@ function array(value: unknown, limit: number): unknown[] {
   return value;
 }
 
-function buildContext(evidence: Map<string, Map<number, string>>) {
-  const chunks: Chunk[] = [];
-  let bytes = 2;
-  let selected = 0;
+function buildContext(evidence: Map<string, Map<number, string>>, paged: boolean) {
+  const continuations: { chunks: Chunk[]; bytes: number; budget: number; selected: number }[] = [];
+  let page = { chunks: [] as Chunk[], bytes: 2, budget, selected: 0 };
+  const context = page;
   for (const [path, rows] of evidence) {
-    let chunk: Chunk = { path, rows: [] };
+    let chunk: Chunk | undefined;
     for (const [line, text] of rows) {
       const row: Row = [line, text];
-      let candidate: Chunk = { path, rows: [...chunk.rows, row] };
-      if (Buffer.byteLength(JSON.stringify(candidate)) > chunkLimit) {
-        chunk = { path, rows: [] };
-        candidate = { path, rows: [row] };
+      const rowBytes = Buffer.byteLength(JSON.stringify(row));
+      const singleBytes = Buffer.byteLength(JSON.stringify({ path, rows: [] })) + rowBytes;
+      if (singleBytes > chunkLimit) continue;
+      if (chunk && Buffer.byteLength(JSON.stringify(chunk)) + 1 + rowBytes > chunkLimit)
+        chunk = undefined;
+      const delta = chunk ? rowBytes + 1 : singleBytes + Number(page.chunks.length > 0);
+      if (page.bytes + delta > budget) {
+        if (!paged) continue;
+        page = { chunks: [], bytes: 2, budget, selected: 0 };
+        continuations.push(page);
+        chunk = undefined;
       }
-      const size = Buffer.byteLength(JSON.stringify(candidate));
-      const delta = chunk.rows.length
-        ? size - Buffer.byteLength(JSON.stringify(chunk))
-        : size + Number(chunks.length > 0);
-      if (size > chunkLimit || bytes + delta > budget) continue;
-      if (chunk.rows.length) chunks.pop();
-      chunks.push(candidate);
-      chunk = candidate;
-      bytes += delta;
-      selected++;
+      if (!chunk) {
+        chunk = { path, rows: [] };
+        page.bytes += singleBytes + Number(page.chunks.length > 0);
+        page.chunks.push(chunk);
+      } else page.bytes += delta;
+      chunk.rows.push(row);
+      page.selected++;
     }
   }
-  return { chunks, bytes, budget, selected };
+  return { context, continuations };
 }
-
 function invocationStatuses(invocations: unknown) {
   if (invocations === undefined) return [];
   return array(invocations, 10).map((invocation) => {
@@ -303,7 +306,12 @@ function localSarif(
   return { findings, scanners };
 }
 
-export async function analyze(files: RawFile[], input?: unknown, checkoutRoot?: string) {
+export async function analyze(
+  files: RawFile[],
+  input?: unknown,
+  checkoutRoot?: string,
+  paged = false,
+) {
   if (new Set(files.map(({ path }) => path)).size !== files.length) {
     throw new Error("Duplicate changed file path");
   }
@@ -315,7 +323,8 @@ export async function analyze(files: RawFile[], input?: unknown, checkoutRoot?: 
       : undefined;
   const findings =
     local?.findings ?? (input === undefined ? [] : importDiagnostics(input, current, evidence));
-  const context = buildContext(evidence);
+  const { context, continuations } = buildContext(evidence, paged);
+  const selected = continuations.reduce((sum, page) => sum + page.selected, context.selected);
   let scannedLines = 0;
   let diagnosticsOmitted = 0;
   for (const [path, rows] of evidence) {
@@ -363,16 +372,17 @@ export async function analyze(files: RawFile[], input?: unknown, checkoutRoot?: 
       complete:
         !current.skipped.length &&
         !diagnosticsOmitted &&
-        context.selected === scannedLines &&
+        selected === scannedLines &&
         (!local ||
           (local.scanners.length > 0 &&
             local.scanners.every(({ status }) => status === "complete"))),
       reviewedFiles: current.files.length,
       skipped: current.skipped,
       scannedLines,
-      contextOmittedLines: scannedLines - context.selected,
+      contextOmittedLines: scannedLines - selected,
       diagnosticsOmitted,
     },
     context,
+    ...(paged ? { continuations } : {}),
   };
 }

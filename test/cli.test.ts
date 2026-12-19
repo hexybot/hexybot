@@ -134,6 +134,11 @@ test("offline analysis, cache and admin commands use explicit inputs", () => {
     const analysis = run("analyze", "--staged");
     assert.equal(analysis.status, 0, analysis.stderr);
     assert.ok(JSON.parse(analysis.stdout).coverage);
+    assert.equal(JSON.parse(analysis.stdout).continuations, undefined);
+    const paged = run("analyze", "--staged", "--pages");
+    assert.equal(paged.status, 0, paged.stderr);
+    assert.deepEqual(JSON.parse(paged.stdout).continuations, []);
+    assert.equal(run("review", "--staged", "--pages").status, 2);
     writeFileSync(
       join(cwd, "scope.json"),
       JSON.stringify({ repository: "a/b", tree: "b".repeat(40), policy: "1".repeat(64) }),

@@ -1638,30 +1638,36 @@ function array(value, limit4) {
   if (!Array.isArray(value) || value.length > limit4) throw new Error("Invalid diagnostics array");
   return value;
 }
-function buildContext(evidence) {
-  const chunks2 = [];
-  let bytes = 2;
-  let selected = 0;
+function buildContext(evidence, paged) {
+  const continuations = [];
+  let page = { chunks: [], bytes: 2, budget, selected: 0 };
+  const context2 = page;
   for (const [path, rows] of evidence) {
-    let chunk = { path, rows: [] };
+    let chunk;
     for (const [line, text] of rows) {
       const row = [line, text];
-      let candidate = { path, rows: [...chunk.rows, row] };
-      if (Buffer.byteLength(JSON.stringify(candidate)) > chunkLimit) {
-        chunk = { path, rows: [] };
-        candidate = { path, rows: [row] };
+      const rowBytes = Buffer.byteLength(JSON.stringify(row));
+      const singleBytes = Buffer.byteLength(JSON.stringify({ path, rows: [] })) + rowBytes;
+      if (singleBytes > chunkLimit) continue;
+      if (chunk && Buffer.byteLength(JSON.stringify(chunk)) + 1 + rowBytes > chunkLimit)
+        chunk = void 0;
+      const delta = chunk ? rowBytes + 1 : singleBytes + Number(page.chunks.length > 0);
+      if (page.bytes + delta > budget) {
+        if (!paged) continue;
+        page = { chunks: [], bytes: 2, budget, selected: 0 };
+        continuations.push(page);
+        chunk = void 0;
       }
-      const size2 = Buffer.byteLength(JSON.stringify(candidate));
-      const delta = chunk.rows.length ? size2 - Buffer.byteLength(JSON.stringify(chunk)) : size2 + Number(chunks2.length > 0);
-      if (size2 > chunkLimit || bytes + delta > budget) continue;
-      if (chunk.rows.length) chunks2.pop();
-      chunks2.push(candidate);
-      chunk = candidate;
-      bytes += delta;
-      selected++;
+      if (!chunk) {
+        chunk = { path, rows: [] };
+        page.bytes += singleBytes + Number(page.chunks.length > 0);
+        page.chunks.push(chunk);
+      } else page.bytes += delta;
+      chunk.rows.push(row);
+      page.selected++;
     }
   }
-  return { chunks: chunks2, bytes, budget, selected };
+  return { context: context2, continuations };
 }
 function invocationStatuses(invocations) {
   if (invocations === void 0) return [];
@@ -1820,7 +1826,7 @@ function localSarif(data, current, evidence, root) {
   }
   return { findings, scanners };
 }
-async function analyze(files, input, checkoutRoot) {
+async function analyze(files, input, checkoutRoot, paged = false) {
   if (new Set(files.map(({ path }) => path)).size !== files.length) {
     throw new Error("Duplicate changed file path");
   }
@@ -1828,7 +1834,8 @@ async function analyze(files, input, checkoutRoot) {
   const evidence = new Map(current.files.map(({ path, patch }) => [path, addedRows(patch)]));
   const local = checkoutRoot && input !== void 0 && object2(input).version === "2.1.0" ? localSarif(object2(input), current, evidence, checkoutRoot) : void 0;
   const findings = local?.findings ?? (input === void 0 ? [] : importDiagnostics(input, current, evidence));
-  const context2 = buildContext(evidence);
+  const { context: context2, continuations } = buildContext(evidence, paged);
+  const selected = continuations.reduce((sum, page) => sum + page.selected, context2.selected);
   let scannedLines = 0;
   let diagnosticsOmitted = 0;
   for (const [path, rows] of evidence) {
@@ -1871,14 +1878,15 @@ async function analyze(files, input, checkoutRoot) {
       ])
     })).sort((a, b) => a.fingerprint > b.fingerprint ? 1 : a.fingerprint < b.fingerprint ? -1 : 0),
     coverage: {
-      complete: !current.skipped.length && !diagnosticsOmitted && context2.selected === scannedLines && (!local || local.scanners.length > 0 && local.scanners.every(({ status }) => status === "complete")),
+      complete: !current.skipped.length && !diagnosticsOmitted && selected === scannedLines && (!local || local.scanners.length > 0 && local.scanners.every(({ status }) => status === "complete")),
       reviewedFiles: current.files.length,
       skipped: current.skipped,
       scannedLines,
-      contextOmittedLines: scannedLines - context2.selected,
+      contextOmittedLines: scannedLines - selected,
       diagnosticsOmitted
     },
-    context: context2
+    context: context2,
+    ...paged ? { continuations } : {}
   };
 }
 var chunkLimit, budget, rules2;

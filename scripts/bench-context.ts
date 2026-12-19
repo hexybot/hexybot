@@ -45,7 +45,16 @@ for (const fileCount of [5, 30]) {
     lookupBytes = Buffer.byteLength(JSON.stringify(related));
     lookupMs += performance.now() - start;
   }
+  const paged = await analyze(files, undefined, undefined, true);
+  const pages = [paged.context, ...(paged.continuations ?? [])];
+  assert.equal(paged.coverage.contextOmittedLines, 0);
+  assert.equal(paged.coverage.scannedLines, fileCount * 25);
   runs.push({
+    paged: {
+      pages: pages.length,
+      retainedLines: pages.reduce((n, p) => n + p.selected, 0),
+      missedLines: paged.coverage.contextOmittedLines,
+    },
     fileCount,
     iterations,
     uncompressed: { bytes: fullBytes, meanMs: fullMs / iterations },

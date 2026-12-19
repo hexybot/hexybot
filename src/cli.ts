@@ -49,7 +49,7 @@ const help = `HexyBot · advisory review
   hexybot intelligence SCOPE.json
   hexybot evaluate-learning OWNER_ID REPO_ID TRIAL.json
   hexybot learn OWNER_ID REPO_ID FEEDBACK.json
-  hexybot analyze --staged [DIAGNOSTICS.json]
+  hexybot analyze --staged [--pages] [DIAGNOSTICS.json]
   hexybot map SCOPE.json PATHS.json
   hexybot graph SCOPE.json GORTEX.json
   hexybot callers SCOPE.json MAP.json TRUSTED_SHA256|@MANIFEST.json SYMBOL
@@ -81,6 +81,7 @@ function options() {
         session: { type: "string" },
         restart: { type: "boolean" },
         staged: { type: "boolean" },
+        pages: { type: "boolean" },
         "dry-run": { type: "boolean" },
         panda: { type: "boolean" },
         json: { type: "boolean" },
@@ -285,9 +286,9 @@ async function main() {
       "admin",
     ].includes(command)
   ) {
-    if (!only("staged")) return invalid();
+    if (!(command === "analyze" ? only("staged", "pages") : only("staged"))) return invalid();
     try {
-      const result = await (await import("./commands.ts")).command(args, !!v.staged);
+      const result = await (await import("./commands.ts")).command(args, !!v.staged, !!v.pages);
       if (result !== undefined) console.log(JSON.stringify(result, null, 2));
       if (
         command === "admin" &&
