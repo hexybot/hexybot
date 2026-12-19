@@ -80,7 +80,7 @@ Use a new comment containing the exact command in the PR conversation or issue d
 | `@hexybot triage` or `@hexybot handle` | Issue | Read the title and description and recommend a next step when triage is enabled                       |
 | `@hexybot approve`                     | Issue | Start an eligible draft with [single-owner intake](drafts.md#public-issue-intake) enabled             |
 
-Hosted triage checks for an existing comment before making a model call. Inference can repeat if a run stops before publishing. The [self-hosted gateway](gateway.md#ask-about-an-issue) uses signed references for owner decisions.
+Issue triage in GitHub Actions checks for an existing comment before making a model call. Inference can repeat if a run stops before publishing. The [self-hosted gateway](gateway.md#ask-about-an-issue) uses signed references for owner decisions.
 
 ## Allow other GitHub Apps
 

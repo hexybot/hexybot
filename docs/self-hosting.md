@@ -8,7 +8,7 @@ External tracker automation uses the [tracker worker](sources.md#coordinate-trac
 
 ## Run with GitHub alone
 
-1. Configure [hosted drafts](drafts.md#run-a-draft-entirely-on-github-actions)
+1. Configure [drafts in GitHub Actions](drafts.md#run-a-draft-entirely-on-github-actions)
    or [issue intake](../examples/issue-intake.yml). Create the issue labels
    `hexybot:watch` and `hexybot:stop`. Approved GitHub issue jobs need
    Issues write to apply a hold and Contents and Pull requests read to inspect

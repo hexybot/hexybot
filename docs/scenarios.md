@@ -15,7 +15,7 @@ Before copying a workflow, [check its pinned revision](review.md#check-the-workf
 | Staff QA                   | [Gateway](gateway.md) with trusted reporters, fixed task label, bounded paths and daily limits | Require approval for new capabilities and sensitive areas                                     |
 | Existing external reviewer | Follow-up, with `HEXYBOT_REVIEW_MODE=external` in the review workflow                          | Keep the existing reviewer. Explicit `@hexybot review` requests a second opinion              |
 | Manager only               | Intake with no draft policy. Set `HEXYBOT_REVIEW_MODE=off` or omit the review workflow         | Humans implement and publish                                                                  |
-| Regulated changes          | Hosted drafts with `HEXYBOT_APPROVALS=2`, direct CODEOWNERS and a narrow owner list            | Two distinct eligible owners approve the same digest. Use separate merge and release controls |
+| Regulated changes          | GitHub Actions drafts with `HEXYBOT_APPROVALS=2`, direct CODEOWNERS and a narrow owner list    | Two distinct eligible owners approve the same digest. Use separate merge and release controls |
 
 ## Issue and draft scenarios
 
@@ -42,7 +42,7 @@ disable unattended repairs and direct manual publication. The default of one
 allows a preapproved repair to proceed without another human. Disable that
 exception with `HEXYBOT_AUTO_BUGS=false`.
 
-On hosted issue approvals and triage, 👀 means work started. HexyBot removes
+On issue approvals and triage in GitHub Actions, 👀 means work started. HexyBot removes
 her own temporary reaction when the operation ends. Read the reply or run
 summary for the outcome. Set `HEXYBOT_REACTIONS=false` for silent operation.
 Reactions are best effort. Runner cancellation can leave a stale reaction.

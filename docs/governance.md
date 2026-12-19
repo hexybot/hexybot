@@ -40,7 +40,7 @@ not identify a specific workflow file.
 
 ## Documentation review
 
-Configure the App ID variable and private key secret as for hosted drafts.
+Configure the App ID variable and private key secret as for drafts in GitHub Actions.
 Use the App bot's numeric user ID in `bot`. Owners are trusted human reviewer
 IDs, reviewers are required external bot IDs. Require at least one independent
 owner on the current revision. Only existing allowlisted Markdown files under
