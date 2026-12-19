@@ -1,0 +1,41 @@
+receivers:
+  filelog/gateway:
+    include: [/var/log/hexybot/gateway.jsonl]
+    start_at: end
+    operators:
+      - type: json_parser
+        parse_from: body
+        parse_to: attributes
+        on_error: drop_quiet
+
+processors:
+  filter/gateway:
+    error_mode: propagate
+    log_conditions:
+      - log.attributes["event"] != "gateway.started" and log.attributes["event"] != "gateway.failed"
+      - log.attributes["event"] == "gateway.failed" and log.attributes["code"] != "WORKER_STOPPED" and log.attributes["code"] != "LINKED_REFRESH_FAILED"
+  transform/gateway:
+    error_mode: propagate
+    log_statements:
+      - set(log.body, log.attributes["event"])
+      - keep_keys(log.attributes, ["event", "code", "port", "repositories", "severity"])
+      - delete_key(log.attributes, "code") where log.attributes["event"] == "gateway.started"
+      - delete_key(log.attributes, "port") where not IsInt(log.attributes["port"])
+      - delete_key(log.attributes, "repositories") where not IsInt(log.attributes["repositories"])
+      - set(log.attributes["severity"], "info") where log.attributes["event"] == "gateway.started"
+      - set(log.attributes["severity"], "error") where log.attributes["event"] == "gateway.failed"
+      - set(resource.attributes["service.name"], "hexybot-gateway")
+  batch:
+
+exporters:
+  otlphttp/gateway:
+    endpoint: ${env:HEXYBOT_OTLP_ENDPOINT}
+    headers:
+      Authorization: ${env:HEXYBOT_OTLP_AUTHORIZATION}
+
+service:
+  pipelines:
+    logs:
+      receivers: [filelog/gateway]
+      processors: [filter/gateway, transform/gateway, batch]
+      exporters: [otlphttp/gateway]

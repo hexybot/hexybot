@@ -282,7 +282,14 @@ async function main() {
       )
         return 2;
       return 0;
-    } catch {
+    } catch (error) {
+      if (command === "gateway") {
+        const { GatewayConfigError } = await import("./automation/gateway-config.ts");
+        if (error instanceof GatewayConfigError) {
+          console.error(error.message);
+          return 1;
+        }
+      }
       console.error(
         "HexyBot command failed. Check input, policy, credentials and state permissions.",
       );

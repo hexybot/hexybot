@@ -17,6 +17,8 @@ import { authenticated, authorizeForm, dashboard, githubAdmin, operator } from "
 import { acceptDispatch } from "./dispatch.ts";
 import { ExtensionPanel } from "./extensions.ts";
 import { frontDoor } from "./front-door.ts";
+import { gatewayConfig } from "./gateway-config.ts";
+import { gatewayFailure, gatewayStarted } from "./gateway-log.ts";
 import { jobSlots } from "./gateway-resources.ts";
 import { duePlans, hint } from "./linked.ts";
 import { dispatchEngine, recordVerdict } from "./model-routing.ts";
@@ -66,14 +68,12 @@ export function repositoryGateway(
   },
 ) {
   const { p } = q;
-  const port = Number(env.HEXYBOT_PORT ?? 8484),
-    appId = Number(env.HEXYBOT_APP_ID),
+  const { port, workers } = gatewayConfig(env, p.tracking.workers);
+  const appId = Number(env.HEXYBOT_APP_ID),
     pem = env.HEXYBOT_PRIVATE_KEY,
     secret = env.HEXYBOT_WEBHOOK_SECRET ?? "";
   ok(
-    positiveId(port) &&
-      port < 65536 &&
-      positiveId(appId) &&
+    positiveId(appId) &&
       pem &&
       secret &&
       secret.length >= 32 &&
@@ -194,8 +194,6 @@ export function repositoryGateway(
   };
   const initial = dependencies();
   const deps = dependencies;
-  const workers = Number(env.HEXYBOT_WORKERS ?? p.tracking.workers);
-  ok(Number.isSafeInteger(workers) && workers >= 1 && workers <= 32);
   const localSlots = jobSlots(workers);
   const run = <T>(task: () => Promise<T>) => localSlots(() => (shared ? shared.run(task) : task()));
   const active = new Set<Promise<void>>();
@@ -209,7 +207,7 @@ export function repositoryGateway(
         }
       })()
         .catch(() => {
-          console.error("HexyBot worker stopped. Check policy and state access.");
+          gatewayFailure("WORKER_STOPPED");
         })
         .finally(() => {
           active.delete(worker);
@@ -461,7 +459,7 @@ export function repositoryGateway(
       if (reports.length) drain();
     })
       .catch(() => {
-        console.error("Linked work refresh failed.");
+        gatewayFailure("LINKED_REFRESH_FAILED");
       })
       .finally(() => {
         tracking = undefined;
@@ -505,9 +503,7 @@ export async function serve(server: Server, sites: ReturnType<typeof repositoryG
     server.once("error", reject);
     server.listen(first.port, first.bind, resolve);
   });
-  console.log(
-    `HexyBot listening on ${first.bind}:${first.port}/github for ${sites.length} repositories`,
-  );
+  gatewayStarted(first.port, sites.length);
   for (const site of sites) site.start();
   await new Promise<void>((resolve) => {
     const halt = () => {
