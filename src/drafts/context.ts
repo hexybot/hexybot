@@ -188,16 +188,39 @@ export function inspectContext(
   const [tool] = Object.keys(request);
   ok(tool && Object.keys(request).length === 1);
   const value = request[tool];
-  ok(typeof value === "string" && value.length <= 240 && !riskyText.test(value));
+
   const approved = (file: File) =>
     !editable.has(file.path) && eligible(file.path, file.mode, file.bytes.length, scope);
   if (tool === "read") {
-    const file = files.get(value);
+    const range = typeof value === "string" ? undefined : object(value);
+    const path = range ? range.path : value;
+    ok(typeof path === "string" && path.length <= 240 && !riskyText.test(path));
+    const file = files.get(path);
     ok(file && approved(file));
     const content = sourceText(file.bytes);
     ok(!riskyText.test(content));
-    return { path: value, content };
+    if (!range) return { path, content };
+    const { start, lines } = range;
+    ok(
+      Object.keys(range).length === 3 &&
+        typeof start === "number" &&
+        Number.isSafeInteger(start) &&
+        start >= 1 &&
+        typeof lines === "number" &&
+        Number.isSafeInteger(lines) &&
+        lines >= 1 &&
+        lines <= 120,
+    );
+    const source = content.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+    ok(start <= source.length);
+    return {
+      path,
+      blob: file.sha,
+      start,
+      content: source.slice(start - 1, start - 1 + lines).join(""),
+    };
   }
+  ok(typeof value === "string" && value.length <= 240 && !riskyText.test(value));
   ok(tool === "list" || (tool === "search" && /^[\w. -]{2,100}$/.test(value)));
   const paths: string[] = [];
   for (const file of files.values()) {

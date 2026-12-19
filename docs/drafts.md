@@ -327,11 +327,25 @@ workers include it in their summary. Reports include a result code, the
 number of candidates sent for checks and elapsed milliseconds per phase.
 Model request counts and input bytes measure calls made by the draft
 workflow. Team engines and provider retries may make additional calls.
-Input bytes cannot establish provider token usage or cost.
+Input bytes cannot establish provider token usage or cost. When the Pi
+adapter receives usage, the phase also lists uncached input, cache reads,
+cache writes and output tokens. The response counts show the coverage of
+these totals. For API routes with catalog pricing, the report includes the
+estimated subtotal and how many responses it covers. Subscription calls
+report tokens without a dollar estimate. Use the estimate for comparisons,
+and use the provider's billing records for actual spend.
 
-The hosted GitHub Actions run appends draft phases as they start. Before
-publication it records the verified Git tree, which identifies the candidate
-files. If the run stops during publication, use the run summary to decide
+`repeatedExplorations` counts occasions when a draft stopped asking for
+context and moved to a patch after seeing the same evidence again. The
+candidate still needs to pass verification. The counter is separate from
+the final result, such as `repeated-candidate` or `model-timeout`.
+
+The hosted GitHub Actions summary records the HexyBot checkout revision,
+run ID and attempt, then appends draft phases as they start. Before publication
+it records the verified Git tree. After GitHub confirms a new or reconciled
+draft, the outcome also reports its URL and the exact head that matched
+that tree. Use the draft's Checks tab and confirm its current head matches
+the recorded head before relying on those results. If the run stops during publication, use the run summary to decide
 where to start investigating. Check for an existing draft before retrying.
 A phase entry records the start of a phase. Publication still requires the
 existing authorization and reconciliation checks. A replay checks approval
@@ -387,8 +401,13 @@ Approval policies can set `explore` to 1–4 with `contextPaths`. Before
 returning edits the author may list a prefix, search a literal or read a file
 from the verified, approved read-only context. Lists and searches return at
 most 32 paths. The worker rejects unapproved reads. Exploration cannot change
-the edit grants or run commands. Budget one extra model call per tool result.
-This option excludes draft teams.
+the edit grants or run commands. A read may request up to 120 lines using
+`{"read":{"path":"src/example.ts","start":8,"lines":20}}`. Line numbers
+start at 1, and the result includes the source blob SHA and exact text.
+If an observation repeats, the next model call must propose a patch.
+Different queries that return no paths still count as distinct evidence.
+Budget one extra model call per configured lookup. This option excludes
+draft teams.
 
 With `revisions` set to 1 or 2, `buildRepair: true` also permits revisions
 after candidate checks exit 1 or 2. Only the exit status and up to eight

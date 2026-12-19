@@ -1,5 +1,6 @@
 const { builtinModels } = await import("@earendil-works/pi-ai/providers/all");
 
+import { recordModelUsage } from "./model-usage.ts";
 import type { Engine } from "./review.ts";
 
 const models = builtinModels();
@@ -38,6 +39,7 @@ export function piChat(
           timeoutMs: 90000,
         },
       );
+      recordModelUsage(response.usage, response.usage.cost.total);
       deadline.throwIfAborted();
       if (response.stopReason !== "stop") throw new Error();
       const u = response.usage;

@@ -19,6 +19,21 @@ Use GitHub Actions for the first pilot. The issue describes the requested change
 
 Record the workflow pins, run IDs, draft and tested revisions, checks, remaining decisions, and any unplanned human intervention. A local replay and a live pilot answer different questions. Record which one supplied each result.
 
+## Turn a confirmed failure into a regression
+
+1. Record the installed pin, run, verified tree and observed failure. Review
+   check results on the exact draft head.
+2. Reduce the failure to a synthetic fixture with a nearby case that should
+   pass. Keep repository content, raw transcripts and credentials out of
+   the fixture.
+3. For a recurring repository-specific failure, propose a short instruction
+   through the [review skill workflow](knowledge.md#import-a-review-skill).
+   Have a maintainer check the instruction against the evidence and approve
+   its scope before deployment.
+4. Compare the change on tasks outside the originating fixture. Use
+   verifier outcomes, first-pass success, model usage and human interventions
+   to decide whether it improves the workflow.
+
 ## Proposed follow-on work
 
 Show these same links and reasons in the existing operator view. Start with decisions that a maintainer must make, including approval, blocked checks and ambiguous recovery. A task waiting for CI needs a status and evidence link. Surface it as an exception only when someone needs to act.
