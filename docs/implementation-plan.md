@@ -2,6 +2,10 @@
 
 > This is the original target design and acceptance checklist. See the [current implementation and outstanding pilot gates](../ROADMAP.md) for the features available today. Use the [installation guide](gateway.md) for working App settings and commands.
 
+The next implementation slice is a GitHub-only handoff from an approved issue to a verified draft and a current-revision review decision. Use the [handoff pilot](handoff.md) to identify what needs to persist across attempts. Start with GitHub's issue, PR, checks and reviews, plus existing verification receipts. The gateway retains its own queue and checkpoints. Add shared state only after a pilot demonstrates which decision cannot be reconstructed.
+
+For later slices, reuse guided setup for capability evidence, the operator dashboard for needs-attention items, approved reminders for repository learning and recipe digests for read-only reports. Evaluate one provider or external agent at a time on representative tasks. Treat each addition as a separate change with an observable outcome, acceptance criteria and rollback.
+
 **Goal** — Give individuals and organizations a bot that can review, investigate, implement, test and open a pull request in their own environment. Let maintainers delegate routine work in advance and keep control over meaningful decisions.
 
 **Architecture** — Use one typed task runner from a local CLI, a public GitHub Action and, later, an optional self-hosted GitHub App. A policy evaluator bounds each task. Pi or an external agent proposes work. Separate deterministic components verify and publish it.

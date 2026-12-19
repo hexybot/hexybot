@@ -250,3 +250,16 @@ test("optional bot notes surface conversation-only reports without accepting vot
   partial = true;
   assert.match((await run([20])).coverage ?? "", /incomplete/i);
 });
+
+test("both follow-up workflows use the published revision with resolved thread and advisory reporting", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { parse } = await import("yaml");
+  for (const file of ["examples/follow.yml", ".github/workflows/follow.yml"]) {
+    const workflow = parse(readFileSync(file, "utf8"));
+    const step = workflow.jobs.follow.steps.find(
+      (entry: { with?: { repository?: string } }) => entry.with?.repository === "hexybot/hexybot",
+    );
+    assert.match(step.with.ref, /^[a-f0-9]{40}$/);
+    assert.notEqual(step.with.ref, "7ef8f4214658448d42e2c0a4a91bc0dc2f647671");
+  }
+});

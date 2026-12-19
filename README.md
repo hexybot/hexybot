@@ -1,7 +1,7 @@
 # ![HexyBot](assets/banner.png)
 
 <p align="center">
-  <strong>Review staged changes and GitHub pull requests with your own model.</strong>
+  <strong>A self-hosted engineering teammate for GitHub, powered by your choice of model.</strong>
 </p>
 
 <p align="center">
@@ -13,6 +13,10 @@
 </p>
 
 [![Project checks on main](https://github.com/hexybot/hexybot/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/hexybot/hexybot/actions/workflows/checks.yml)
+
+Start with local or GitHub review. When you need help implementing a change, an authorized maintainer can approve a bounded issue and receive a draft PR with verification results. HexyBot can track the PR's checks and reviews and report the next decision. GitHub Actions can run this workflow without an always-on HexyBot server.
+
+[Verified draft handoff](docs/handoff.md) · [Pilot readiness](docs/readiness.md) · [Project website](https://hexybot.github.io/)
 
 Inspect the patch before you share it. HexyBot can spot common JavaScript and TypeScript mistakes offline or send selected changes to a model for a broader review. Each finding points to an added line and suggests a fix.
 

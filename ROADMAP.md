@@ -1,6 +1,18 @@
 # HexyBot roadmap
 
-**Current focus** — Expand [GitHub-hosted verified drafts](docs/drafts.md#run-a-draft-entirely-on-github-actions) after the first public pilot. The PR review workflow has already posted as the App in a public synthetic trial. Live provider compatibility and production hardening are separate gates.
+**Current focus** — Prove that one approved issue can reach a verified draft and a clear human handoff, even when execution is interrupted. Start with GitHub Actions and a disposable repository. [Pilot procedure](docs/handoff.md)
+
+## Implementation sequence
+
+The stages below are proposals. The status of existing features and earlier pilots is recorded separately.
+
+1. **Prove the installed workflow.** Check the published pins, approve one synthetic change, verify it and track CI and review on the actual draft. Test interrupted publication, a late review and revoked authorization.
+2. **Show work and decisions.** Link source issue, approval, workflow attempt, verified revision and draft. Show the next action on GitHub first. Reuse the gateway queue for operator views. Add a shared persistent record only where GitHub and the queue cannot recover the required state.
+3. **Make readiness visible.** Extend the setup checks to identify installed pins and distinguish configured, verified, disabled and unknown capabilities. Show the supported retry path and missing prerequisites.
+4. **Measure improvement.** Compare single-model and specialist results, certify one external agent, and evaluate scoped reminders against held-out reviews. Record human interventions, accuracy, latency and cost per verified outcome.
+5. **Expand within proven limits.** Extend read-only maintenance reports into an actionable briefing. Pilot reviewed skill proposals, one bounded maintenance responsibility and multi-repository follow-up after isolation, budget and recovery checks pass.
+
+Keep GitHub-only installation viable. Managed hosting and broader conversational surfaces remain exploratory.
 
 See the [pilot gates and remaining work](docs/readiness.md) before installation.
 
