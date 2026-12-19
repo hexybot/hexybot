@@ -61,7 +61,12 @@ test("account diagnostics stay offline and logout removes only HexyBot's stored 
     spawnSync(process.execPath, [cli, ...args], {
       cwd,
       encoding: "utf8",
-      env: { PATH: process.env.PATH, HOME: cwd, CMD_API_KEY: "synthetic-value" },
+      env: {
+        PATH: process.env.PATH,
+        HOME: cwd,
+        CMD_API_KEY: "synthetic-value",
+        HEXYBOT_PI_API_KEY: "synthetic-pi-value",
+      },
     });
   try {
     const directory = join(cwd, ".hexybot");
@@ -71,7 +76,18 @@ test("account diagnostics stay offline and logout removes only HexyBot's stored 
     const info = cmd("doctor");
     assert.equal(info.status, 0, info.stderr);
     assert.match(info.stdout, /file present/);
-    assert.doesNotMatch(info.stdout, /synthetic/);
+    assert.doesNotMatch(info.stdout + info.stderr, /synthetic/);
+    assert.match(info.stdout, /Pi API key set/);
+    const json = cmd("doctor", "--json");
+    assert.equal(json.status, 0, json.stderr);
+    assert.deepEqual(JSON.parse(json.stdout), {
+      node: process.versions.node,
+      codexLoginFile: "present",
+      commandCode: "configured",
+      openAI: "unconfigured",
+      pi: "configured",
+    });
+    assert.doesNotMatch(json.stdout + json.stderr, /synthetic/);
     assert.equal(cmd("logout", "codex").status, 0);
     assert.equal(existsSync(file), false);
     assert.ok(existsSync(directory));
