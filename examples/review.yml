@@ -73,7 +73,7 @@ jobs:
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_REVIEW_GRAPH: ${{ vars.HEXYBOT_REVIEW_GRAPH }}
           HEXYBOT_REVIEW_CALLER_SOURCE: ${{ vars.HEXYBOT_REVIEW_CALLER_SOURCE }}
-        uses: hexybot/hexybot@fd9666c0833b1b700916cb07d9b6020377802cd7
+        uses: hexybot/hexybot@06a67a036dc043fcd2489eb7814f3c938cede745
         with:
           phase: prepare
           provider: ${{ env.PROVIDER }}
@@ -120,7 +120,7 @@ jobs:
           HEXYBOT_MODEL_KEY_DEEP: ${{ contains(fromJSON(needs.prepare.outputs.keys), 'HEXYBOT_MODEL_KEY_DEEP') && secrets.HEXYBOT_MODEL_KEY_DEEP || '' }}
           HEXYBOT_MODEL_KEY_SECONDARY: ${{ contains(fromJSON(needs.prepare.outputs.keys), 'HEXYBOT_MODEL_KEY_SECONDARY') && secrets.HEXYBOT_MODEL_KEY_SECONDARY || '' }}
         if: "!startsWith(needs.prepare.outputs.provider, 'pi/')"
-        uses: hexybot/hexybot@fd9666c0833b1b700916cb07d9b6020377802cd7
+        uses: hexybot/hexybot@06a67a036dc043fcd2489eb7814f3c938cede745
         with:
           phase: reason
           provider: ${{ env.PROVIDER }}
@@ -132,7 +132,7 @@ jobs:
         if: startsWith(needs.prepare.outputs.provider, 'pi/')
         with:
           repository: hexybot/hexybot
-          ref: fd9666c0833b1b700916cb07d9b6020377802cd7
+          ref: 06a67a036dc043fcd2489eb7814f3c938cede745
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: startsWith(needs.prepare.outputs.provider, 'pi/')
@@ -180,10 +180,12 @@ jobs:
       HEXYBOT_ORG_READ_TOKEN: ${{ secrets.HEXYBOT_ORG_READ_TOKEN }}
       HEXYBOT_DISABLE: ${{ vars.HEXYBOT_DISABLE }}
     if: >-
+      !cancelled() && needs.prepare.result == 'success' &&
+      (needs.reason.result == 'success' || needs.reason.result == 'failure') &&
       startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
       endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
       contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id))
-    needs: reason
+    needs: [prepare, reason]
     runs-on: ubuntu-latest
     timeout-minutes: 3
     concurrency:
@@ -198,13 +200,15 @@ jobs:
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
-        uses: hexybot/hexybot@fd9666c0833b1b700916cb07d9b6020377802cd7
+        uses: hexybot/hexybot@06a67a036dc043fcd2489eb7814f3c938cede745
         with:
           phase: publish
           provider: ${{ env.PROVIDER }}
           model: ${{ env.MODEL }}
           github-token: ${{ github.token }}
           report: ${{ needs.reason.outputs.report }}
+          review-failed: ${{ needs.reason.result == 'failure' }}
+          packet: ${{ needs.reason.result == 'failure' && needs.prepare.outputs.packet || '' }}
 
   triage:
     env:
@@ -241,7 +245,7 @@ jobs:
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
-        uses: hexybot/hexybot@fd9666c0833b1b700916cb07d9b6020377802cd7
+        uses: hexybot/hexybot@06a67a036dc043fcd2489eb7814f3c938cede745
         with:
           phase: triage
           provider: ${{ env.PROVIDER }}
@@ -252,7 +256,7 @@ jobs:
         if: startsWith(env.PROVIDER, 'pi/')
         with:
           repository: hexybot/hexybot
-          ref: fd9666c0833b1b700916cb07d9b6020377802cd7
+          ref: 06a67a036dc043fcd2489eb7814f3c938cede745
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: startsWith(env.PROVIDER, 'pi/')
