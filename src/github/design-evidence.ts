@@ -228,6 +228,7 @@ export async function publishDesignGate(
           ...(failures.length
             ? failures.map((failure) => `- ${failure}`)
             : ["The configured assertions passed."]),
+          `[Download the verified browser evidence](${url}).`,
         ].join("\n\n"),
       },
     }),

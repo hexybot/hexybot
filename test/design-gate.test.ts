@@ -73,10 +73,23 @@ test("posts the approved design gate only for fresh evidence and updates it on r
     fake,
   );
   assert.equal(latest()?.conclusion, "success");
+  const passing = { ...evidence, after: { overflow: false, errors: 1 } };
+  await publishDesignGate(
+    scope,
+    { ...passing, after: { overflow: false, errors: 2 } },
+    { ...policy, noNewBrowserErrors: true },
+    "synthetic",
+    fake,
+  );
+  assert.equal(latest()?.conclusion, "failure");
+  assert.match(String(JSON.stringify(latest()?.output)), /More browser errors/);
+  await publishDesignGate(scope, { ...passing, changedPixels: 181 }, policy, "synthetic", fake);
+  assert.equal(latest()?.conclusion, "failure");
+  assert.match(String(JSON.stringify(latest()?.output)), /exceeding the approved limit of 180/);
   liveHead = "c".repeat(40);
   await assert.rejects(publishDesignGate(scope, evidence, policy, "synthetic", fake));
   liveHead = head;
   liveBase = "d".repeat(40);
   await assert.rejects(publishDesignGate(scope, evidence, policy, "synthetic", fake));
-  assert.deepEqual(writes, ["POST /check-runs", "PATCH /check-runs/5"]);
+  assert.deepEqual(writes, ["POST /check-runs", ...Array(3).fill("PATCH /check-runs/5")]);
 });
