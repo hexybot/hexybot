@@ -42,7 +42,9 @@ export function policy(input: unknown) {
     "enabled",
     "profiles",
     "routing",
+    "repairProfile",
     "draftWorkers",
+    "draftPartitions",
     "draftReviewers",
     "routes",
     "provider",
@@ -227,7 +229,11 @@ export function policy(input: unknown) {
   const specBots = c.trustedSpecBots === undefined ? undefined : trustedSpecBots(c.trustedSpecBots);
   const tracking = trackingConfig(c.tracking, repoId);
   if (tracking.templates.length) ok(!fix && !c.securityUpdate && githubIssues);
+  const repairProfile =
+    c.repairProfile === undefined ? undefined : select(profiles, c.repairProfile);
+  if (repairProfile) ok(revisions > 0 && !c.draftReviewers);
   const result = {
+    ...(repairProfile ? { repairProfile } : {}),
     ...(specBots ? { trustedSpecBots: specBots } : {}),
     ...(c.tracking === undefined ? {} : { tracking }),
     ...(fix ? { codeFix: fix } : {}),
@@ -281,6 +287,7 @@ export function policy(input: unknown) {
     triage: select(profiles, routes.triage),
     draft: select(profiles, routes.draft),
   };
+  if (repairProfile) ok(repairProfile.profile !== selected.draft.profile);
   const names = c.draftWorkers;
   if (names !== undefined)
     ok(
@@ -292,6 +299,28 @@ export function policy(input: unknown) {
         new Set([...names, selected.draft.profile]).size === names.length + 1,
     );
   const draftWorkers = names?.map((name: unknown) => select(profiles, name));
+  let draftPartitions: string[][] | undefined;
+  if (c.draftPartitions !== undefined) {
+    ok(
+      mode === "approval" &&
+        draftWorkers &&
+        Array.isArray(c.draftPartitions) &&
+        c.draftPartitions.length === 1 + draftWorkers.length &&
+        !createPaths.length &&
+        !deletePaths.length &&
+        !c.knowledge &&
+        !contextPaths.length &&
+        !c.workflows,
+    );
+    draftPartitions = c.draftPartitions.map(texts);
+    const owned = draftPartitions.flat();
+    ok(
+      draftPartitions.every((group) => group.length) &&
+        owned.length === paths.length &&
+        new Set(owned).size === owned.length &&
+        paths.every((p) => owned.includes(p)),
+    );
+  }
   const reviewers = c.draftReviewers;
   if (reviewers !== undefined)
     ok(
@@ -307,7 +336,12 @@ export function policy(input: unknown) {
     draftReviewers
       ? { ...result, routes: selected, draftReviewers }
       : draftWorkers
-        ? { ...result, routes: selected, draftWorkers }
+        ? {
+            ...result,
+            routes: selected,
+            draftWorkers,
+            ...(draftPartitions ? { draftPartitions } : {}),
+          }
         : !Object.keys(overrides).length &&
             selected.triage.profile === "default" &&
             selected.draft.profile === "default"
@@ -318,6 +352,7 @@ export function policy(input: unknown) {
     ...result,
     tracking,
     draftWorkers,
+    draftPartitions,
     draftReviewers,
     routes: selected,
     tenant: `${installation}/${repoId}`,

@@ -55,7 +55,11 @@ export function summarize(
   const roster = members.map((member, i) => {
     const findings = validateFindings({ findings: votes[i] }, input);
     for (const finding of findings) {
-      const key = JSON.stringify([finding.path, finding.line, finding.title]);
+      const identity =
+        finding.evidence.length >= 40
+          ? [finding.evidence, finding.suggestion, finding.replacement ?? null]
+          : finding.title;
+      const key = JSON.stringify([finding.path, finding.line, identity]);
       const group = groups.get(key) ?? { finding, attribution: [] as string[] };
       if (severity.indexOf(finding.severity) < severity.indexOf(group.finding.severity))
         group.finding = finding;
@@ -76,6 +80,11 @@ export function summarize(
   if (!input.files.length) return body;
   return [
     body,
-    details("Council and review details", ...roster, ...(display?.trace ? [display.trace] : [])),
+    details(
+      "Council and review details",
+      `${members.length} perspectives · ${new Set(members.map((m) => m.model)).size} distinct model IDs`,
+      ...roster,
+      ...(display?.trace ? [display.trace] : []),
+    ),
   ].join("\n\n");
 }

@@ -1,3 +1,12 @@
+import {
+  cards,
+  eligible,
+  isMode,
+  planned,
+  recoveryName,
+  simulate,
+  specialize,
+} from "./decision.ts";
 import { type Personality, personality } from "./personality.ts";
 import { choose, describe, preview } from "./planner.ts";
 
@@ -30,6 +39,8 @@ export function routes(
         "profiles",
         "planner",
         "jev",
+        "cards",
+        "recovery",
         "codexModel",
         "single",
         "speed",
@@ -56,6 +67,8 @@ export function routes(
       secret: "",
     });
   }
+  for (const [name, card] of Object.entries(cards(config.cards, pool)))
+    select(pool, name).card = card;
   if (mode === "single" || mode === "speed") {
     const name = mode === "single" ? single : speed;
     ok(typeof name === "string");
@@ -66,11 +79,10 @@ export function routes(
       planner: undefined,
     };
   }
-  ok(mode === "balanced" || mode === "quality");
+  ok(isMode(mode));
   ok(typeof planner === "string");
-  const lead = select(pool, planner);
-  ok(available(lead));
-  const cap = Math.min(maxCalls, mode === "balanced" ? 4 : 5);
+  const lead = planned(mode) ? select(pool, planner) : undefined;
+  ok(!lead || available(lead));
   const entries = Object.entries(object(scenarios));
   ok(entries.length <= 16);
   const plans: Plan[] = [];
@@ -96,11 +108,17 @@ export function routes(
     ok(kind === "solo" ? members.length === 1 : members.length >= 2 && members.length <= 3);
     const selected = members.map((n) => select(pool, n));
     const calls = members.length + (kind === "team" ? 1 : 0);
-    if (calls + 1 + Number(jev) <= cap && selected.every(available))
-      plans.push({ name, mode: kind, members: selected, calls, purpose });
+    const candidate: Plan = { name, mode: kind, members: selected, calls, purpose };
+    if (eligible(mode, maxCalls, jev, candidate) && selected.every(available))
+      plans.push(candidate);
   }
   ok(plans.length);
-  return { planner: lead, plans, jev };
+  return {
+    planner: lead,
+    plans,
+    recovery: lead ? recoveryName(config.recovery, plans, mode) : undefined,
+    jev: !!lead && jev,
+  };
 }
 export async function dispatch(
   raw: unknown,
@@ -109,6 +127,7 @@ export async function dispatch(
   factory: (profile: Profile) => Engine,
   available?: (p: Profile) => boolean,
   style?: Personality,
+  health?: ReturnType<typeof import("./health.ts").breaker>,
 ) {
   const options = routes(raw, mode, available);
   const menu = preview(options);
@@ -117,17 +136,19 @@ export async function dispatch(
       ? { task: input.task, ...plan(input.task, input.input).state }
       : { task: "review", files: input.files, callers: input.callers };
   if ("files" in input) ok(input.files.length);
-  const selected = await choose(options, mode, data, factory);
+  const selected = await choose({ ...options, health }, mode, data, factory);
   const { members, mode: kind, name: scenario, calls } = selected;
   const engines = new Map(members.map((p) => [p, factory(p)]));
   function worker(p: Profile) {
     const e = engines.get(p);
     ok(e);
-    return e;
+    return specialize(p.card, e);
   }
   const meta = {
     mode,
     scenario,
+    shadow: planned(mode) ? simulate(options.plans, "auto", data) : undefined,
+    ...(isMode(mode) && !planned(mode) ? { decision: simulate(options.plans, mode, data) } : {}),
     kind,
     planner: menu.planner,
     members: members.map(describe),
