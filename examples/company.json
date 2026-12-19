@@ -1,0 +1,9 @@
+{
+  "organization": "example-org",
+  "installation": 302,
+  "owners": [114],
+  "repositories": [
+    { "alias": "web", "repo": "example-org/web", "repoId": 701 },
+    { "alias": "api", "repo": "example-org/api", "repoId": 702 }
+  ]
+}

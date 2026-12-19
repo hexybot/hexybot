@@ -21,7 +21,7 @@ gateway for persistent queues, conversations and administration. HexyBot
 Cloud is our optional managed service. The public project provides the
 engineering capabilities across both deployments.
 
-[Compare deployment options](docs/deployment-options.md)
+[Compare deployment options](docs/deployment-options.md) · [Deploy in your company accounts](docs/company-hosting.md)
 
 [Verified draft handoff](docs/handoff.md) · [Pilot readiness](docs/readiness.md) · [Project website](https://hexybot.github.io/)
 
@@ -117,6 +117,6 @@ A [test case for a missed bug or a false alarm](CONTRIBUTING.md#reproduce-an-off
 
 ## License
 
-HexyBot is source-available under the [HexyBot Community License 1.0](LICENSE). Anyone can use, modify and self-host it for free, including inside a business. Keep the HexyBot name, logo and attribution in forks. Selling HexyBot or offering its features to paying customers, even inside a larger platform, requires separate written permission.
-
-You can sell software you build or review with HexyBot. [See examples for teams, consultants and fork maintainers](docs/licensing.md).
+HexyBot is open source under [AGPL-3.0-only](LICENSE). You can self-host it
+for your team or offer it as a paid service under the license terms.
+See the [license guide](docs/licensing.md).

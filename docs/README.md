@@ -4,7 +4,7 @@
 
 ## Choose a starting point
 
-[Compare GitHub Actions, the self-hosted gateway and HexyBot Cloud](deployment-options.md).
+[Compare GitHub Actions, the self-hosted gateway and HexyBot Cloud](deployment-options.md). For teams that operate their own installation, see [company deployment](company-hosting.md).
 
 | I want to…                         | Start here                                                        | What happens                                                  |
 | ---------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------- |
