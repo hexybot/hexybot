@@ -32,6 +32,26 @@ export class GitHubStatusError extends Error {
   }
 }
 
+function seconds(header: string | null) {
+  return header && /^\d+$/.test(header) ? Number(header) : NaN;
+}
+
+function rateLimitRetryAt(response: Response) {
+  const now = Date.now();
+  const delay = seconds(response.headers.get("retry-after"));
+  const after = now + delay * 1000;
+  const exhausted = response.headers.get("x-ratelimit-remaining") === "0";
+  if (
+    response.status !== 429 &&
+    !(response.status === 403 && (exhausted || Number.isSafeInteger(after)))
+  ) {
+    return undefined;
+  }
+  const reset = exhausted ? seconds(response.headers.get("x-ratelimit-reset")) * 1000 : NaN;
+  const deadlines = [after, reset].filter((time) => Number.isSafeInteger(time) && time > now);
+  return deadlines.length ? Math.max(...deadlines) : now + 60_000;
+}
+
 export class Rest {
   private readonly token: string;
   private readonly request: typeof fetch;
@@ -66,9 +86,14 @@ export class Rest {
         },
         body: body && JSON.stringify(body),
       });
-      if (!body) checkTransientStatus(response.status);
       if (response.status !== (body && !("query" in body) && !body.event ? 201 : 200)) {
-        await response.body?.cancel().catch(() => {});
+        void response.body?.cancel().catch(() => {});
+        if (!body) {
+          const retryAt = rateLimitRetryAt(response);
+          if (retryAt !== undefined)
+            throw new TransientRequestError("GitHub read rate limit reached.", retryAt);
+          checkTransientStatus(response.status);
+        }
         throw new GitHubStatusError(response.status, body ? "comment POST" : "API read");
       }
       requireValue(response.body);

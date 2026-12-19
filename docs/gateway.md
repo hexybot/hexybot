@@ -386,6 +386,11 @@ node dist/cli.js admin cancel /srv/hexy/policy.json /srv/hexy/tasks.sqlite TASK_
 
 See the [policy schema](../schema/installation.json), [maintenance reports](maintenance.md) and [manual tracker and MCP commands](connectors.md). External tickets and chat messages carry no GitHub approval authority.
 
+GitHub REST reads carry rate-limit deadlines into the gateway's durable retry
+policy. The gateway uses GitHub's retry or reset time when available and waits
+at least a minute for a throttled response without a usable deadline. Write
+attempts still use their existing reconciliation rules.
+
 ## Health and retention
 
 The Node gateway emits JSON lines to stderr when its listener starts,

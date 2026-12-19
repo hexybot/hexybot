@@ -422,6 +422,21 @@ function sameName(value, name) {
 function hasNext(link) {
   return /;\s*rel\s*=\s*"next"/i.test(link ?? "");
 }
+function seconds(header) {
+  return header && /^\d+$/.test(header) ? Number(header) : NaN;
+}
+function rateLimitRetryAt(response) {
+  const now = Date.now();
+  const delay = seconds(response.headers.get("retry-after"));
+  const after = now + delay * 1e3;
+  const exhausted = response.headers.get("x-ratelimit-remaining") === "0";
+  if (response.status !== 429 && !(response.status === 403 && (exhausted || Number.isSafeInteger(after)))) {
+    return void 0;
+  }
+  const reset = exhausted ? seconds(response.headers.get("x-ratelimit-reset")) * 1e3 : NaN;
+  const deadlines = [after, reset].filter((time) => Number.isSafeInteger(time) && time > now);
+  return deadlines.length ? Math.max(...deadlines) : now + 6e4;
+}
 var origin, maxBytes2, GitHubStatusError, Rest;
 var init_rest = __esm({
   "src/github/rest.ts"() {
@@ -457,10 +472,15 @@ var init_rest = __esm({
             },
             body: body && JSON.stringify(body)
           });
-          if (!body) checkTransientStatus(response.status);
           if (response.status !== (body && !("query" in body) && !body.event ? 201 : 200)) {
-            await response.body?.cancel().catch(() => {
+            void response.body?.cancel().catch(() => {
             });
+            if (!body) {
+              const retryAt = rateLimitRetryAt(response);
+              if (retryAt !== void 0)
+                throw new TransientRequestError("GitHub read rate limit reached.", retryAt);
+              checkTransientStatus(response.status);
+            }
             throw new GitHubStatusError(response.status, body ? "comment POST" : "API read");
           }
           requireValue(response.body);
@@ -1170,8 +1190,8 @@ var init_search = __esm({
       constructor(now = Date.now) {
         this.now = now;
       }
-      async read(id2, seconds, load) {
-        if (!seconds) return load();
+      async read(id2, seconds2, load) {
+        if (!seconds2) return load();
         const now = this.now();
         for (const [key, row] of this.rows) if (row.until <= now) this.rows.delete(key);
         const saved = this.rows.get(id2);
@@ -1183,7 +1203,7 @@ var init_search = __esm({
           if (hits.length) {
             const oldest = this.rows.keys().next().value;
             if (this.rows.size >= 128 && oldest) this.rows.delete(oldest);
-            this.rows.set(id2, { until: this.now() + seconds * 1e3, hits });
+            this.rows.set(id2, { until: this.now() + seconds2 * 1e3, hits });
           }
           return hits;
         })();
