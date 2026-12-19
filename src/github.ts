@@ -57,7 +57,7 @@ function sameAuthorization(first: Authorization, second: Authorization): boolean
 }
 
 function sha(value: unknown): value is string {
-  return typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
+  return typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
 }
 
 function count(value: unknown): value is number {

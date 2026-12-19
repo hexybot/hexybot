@@ -14,7 +14,8 @@ jobs:
       endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
       contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
       vars.HEXYBOT_INTAKE == 'true' && github.event_name == 'issues' &&
-      github.event.issue.user.type == 'User' && github.event.issue.state == 'open' &&
+      (github.event.issue.user.type == 'User' || (github.event.issue.user.type == 'Bot' && vars.HEXYBOT_TRUSTED_SPEC_BOTS != '')) &&
+      github.event.issue.state == 'open' &&
       github.run_attempt == '1'
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -40,6 +41,7 @@ jobs:
           HEXYBOT_REPAIR: ${{ vars.HEXYBOT_REPAIR }}
           HEXYBOT_AUTO_BUGS: ${{ vars.HEXYBOT_AUTO_BUGS }}
           HEXYBOT_TIDY_TITLES: ${{ vars.HEXYBOT_TIDY_TITLES }}
+          HEXYBOT_TRUSTED_SPEC_BOTS: ${{ vars.HEXYBOT_TRUSTED_SPEC_BOTS }}
 
   draft:
     needs: tidy

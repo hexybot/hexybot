@@ -1,4 +1,5 @@
 import { policy } from "./automation/policy.ts";
+import { stripSignedSpecFooter } from "./automation/spec-handoff.ts";
 import type { draftSource } from "./connectors/source.ts";
 import { digest, instructionOverride, riskyText, unsafeChar } from "./core.ts";
 import { draft } from "./drafts/index.ts";
@@ -111,7 +112,7 @@ export async function hostedDraft(input: Request) {
         input.ref === `refs/heads/${branch}`,
     );
     const base = (await get(`/commits/${encodeURIComponent(branch)}`)).sha;
-    ok(typeof base === "string" && /^[a-f0-9]{40}$/.test(base));
+    ok(typeof base === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(base));
     if (config.codeOwners)
       verifyCodeOwner(await get(`/contents/.github/CODEOWNERS?ref=${base}`), config.paths, actor);
     const issue = await readIssue();
@@ -139,7 +140,9 @@ export async function hostedDraft(input: Request) {
           config.owners.includes(user.id),
       );
     }
-    let goal = [issue.title, issue.body].filter(Boolean).join("\n");
+    let goal = [issue.title, issue.body ? stripSignedSpecFooter(issue.body) : ""]
+      .filter(Boolean)
+      .join("\n");
     ok(
       goal.trim() &&
         goal.length <= 3900 &&

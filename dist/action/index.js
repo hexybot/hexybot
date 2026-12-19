@@ -441,7 +441,7 @@ var decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 // src/github/authority.ts
 var capabilities = ["review", "takeover", "repair", "merge", "deploy", "own"];
-var sha = /^[a-f0-9]{40}$/;
+var sha = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 function reader(repo, token, request) {
   const api = new Rest(token, request);
   return async (path) => {
@@ -1166,7 +1166,7 @@ function sameAuthorization(first, second) {
   return first.authority === second.authority && first.number === second.number && first.commentId === second.commentId && first.head === second.head && first.base === second.base;
 }
 function sha2(value) {
-  return typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
+  return typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
 }
 function count2(value) {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
