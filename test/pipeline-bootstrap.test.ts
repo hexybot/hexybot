@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { parse } from "yaml";
 import { bootstrapPipelines } from "../src/automation/pipeline-bootstrap.ts";
 
 test("pipeline setup discovers committed candidates and prepares reviewable files without overwriting", (t) => {
@@ -53,6 +54,7 @@ test("pipeline setup discovers committed candidates and prepares reviewable file
   );
   const config = {
     ios: "qa/ios.sh",
+    android: "qa/ios.sh",
     release: {
       repositoryId: 10,
       operators: [9],
@@ -69,7 +71,35 @@ test("pipeline setup discovers committed candidates and prepares reviewable file
   assert.deepEqual(adopted.files, {});
   assert.equal(adopted.verification[0]?.workflow, 20);
   const ios = ".github/workflows/hexybot-ios.yml";
-  assert.match(plan.files[ios] ?? "", /candidate_sha/);
+  for (const [platform, runner] of [
+    ["ios", "macos-15"],
+    ["android", "ubuntu-24.04"],
+  ]) {
+    const path = `.github/workflows/hexybot-${platform}.yml`;
+    const workflow = parse(plan.files[path] ?? "");
+    assert.deepEqual(workflow.on, {
+      workflow_dispatch: { inputs: { candidate_sha: { type: "string", required: true } } },
+    });
+    assert.deepEqual(workflow.permissions, { contents: "read" });
+    const job = workflow.jobs.simulator;
+    assert.equal(job["runs-on"], runner);
+    assert.match(job.if, /refs\/heads/);
+    assert.match(job.if, /HEXYBOT_REPOSITORIES/);
+    assert.deepEqual(job.steps[1].with, {
+      ref: "${{ inputs.candidate_sha }}",
+      "persist-credentials": false,
+    });
+    assert.equal(
+      job.steps[2].name,
+      "HexyBot verified ${{ inputs.candidate_sha }} attempt ${{ github.run_attempt }}",
+    );
+    assert.match(job.steps[3].run, /bash -- 'qa\/ios.sh'/);
+    assert.equal(job.steps[4].with["retention-days"], 7);
+    assert.match(job.steps[4].with.path, /runner\.temp.*report\.md/);
+    assert.deepEqual(plan.verification.find((binding) => binding.path === path)?.jobs, [job.name]);
+  }
+  const releaseWorkflow = parse(plan.files[".github/workflows/hexybot-governance.yml"] ?? "");
+  assert.equal(releaseWorkflow.jobs.release.environment, "hexybot-release");
   assert.equal(plan.governance?.release.enabled, false);
   assert.throws(() => readFileSync(join(root, ios)));
   bootstrapPipelines(root, config, true, template);
