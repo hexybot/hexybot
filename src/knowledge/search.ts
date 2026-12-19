@@ -1,9 +1,16 @@
-import { json, record, secret, send } from "../connectors/http.ts";
+import { https, json, record, secret, send } from "../connectors/http.ts";
 import { digest, instructionOverride, riskyText } from "../core.ts";
 import { requireValue as ok } from "../github/rest.ts";
 import type { Scope } from "./policy.ts";
 
 export const engines = {
+  firecrawl: { name: "Firecrawl", key: "FIRECRAWL_API_KEY" },
+  serper: { name: "Serper", key: "SERPER_API_KEY" },
+  jina: { name: "Jina Search", key: "JINA_API_KEY" },
+  parallel: { name: "Parallel Search", key: "PARALLEL_API_KEY" },
+  searxng: { name: "SearXNG", key: "SEARXNG_URL" },
+  custom: { name: "Self-hosted search adapter", key: "HEXYBOT_CUSTOM_SEARCH_URL" },
+
   brave: { name: "Brave Search", key: "BRAVE_SEARCH_API_KEY" },
   tavily: { name: "Tavily", key: "TAVILY_API_KEY" },
   exa: { name: "Exa", key: "EXA_API_KEY" },
@@ -18,7 +25,7 @@ export function searchOptions({
   ok(
     Array.isArray(providers) &&
       providers.length &&
-      providers.length <= 3 &&
+      providers.length <= Object.keys(engines).length &&
       new Set(providers).size === providers.length &&
       providers.every((p) => typeof p === "string" && Object.hasOwn(engines, p)),
   );
@@ -46,12 +53,19 @@ type Hit = { id: string; text: string };
 
 // One cache per repository gateway, never a process-wide or on-disk store.
 // Keep sanitized snippets and opaque matching keys only.
+export type SearchMonitor = {
+  reserve: (provider: Provider) => number | Promise<number>;
+  record: (name: string, result: string, start: number, micros: number) => void | Promise<void>;
+};
 export class SearchCache {
   private rows = new Map<string, { until: number; hits: Hit[] }>();
-  monitor?: {
-    reserve: (provider: Provider) => number;
-    record: (name: string, result: string, start: number, micros: number) => void;
-  };
+  monitor?: SearchMonitor;
+  observe(monitor: SearchMonitor) {
+    const cache = this.fresh();
+    cache.rows = this.rows;
+    cache.monitor = monitor;
+    return cache;
+  }
   fresh() {
     const cache = new SearchCache(this.now);
     cache.monitor = this.monitor;
@@ -99,6 +113,52 @@ async function results(provider: Provider, key: string, query: string, request: 
     const res = await send(request, url, { headers: { "X-Subscription-Token": key } });
     return record(record(await json(res)).web).results;
   }
+  if (provider === "searxng" || provider === "custom") {
+    const url = https(key);
+    url.search = new URLSearchParams({ q: query, format: "json", limit: "3" }).toString();
+    return record(await json(await send(request, url, { headers: { Accept: "application/json" } })))
+      .results;
+  }
+  if (provider === "jina") {
+    const res = await send(request, "https://s.jina.ai/" + encodeURIComponent(query), {
+      headers: {
+        Authorization: "Bearer " + key,
+        Accept: "application/json",
+        "X-Respond-With": "no-content",
+      },
+    });
+    return record(await json(res)).data;
+  }
+  if (provider === "firecrawl" || provider === "serper" || provider === "parallel") {
+    const spec: { url: string; auth: Record<string, string>; body: object } = {
+      firecrawl: {
+        url: "https://api.firecrawl.dev/v2/search",
+        auth: { Authorization: "Bearer " + key },
+        body: { query, limit: 3, sources: ["web"] },
+      },
+      serper: {
+        url: "https://google.serper.dev/search",
+        auth: { "X-API-KEY": key },
+        body: { q: query, num: 3 },
+      },
+      parallel: {
+        url: "https://api.parallel.ai/v1/search",
+        auth: { "x-api-key": key },
+        body: { objective: query, search_queries: [query], advanced_settings: { max_results: 3 } },
+      },
+    }[provider];
+    const response = record(
+      await json(
+        await send(request, spec.url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...spec.auth },
+          body: JSON.stringify(spec.body),
+        }),
+      ),
+    );
+    if (provider === "firecrawl") return record(response.data).web;
+    return provider === "serper" ? response.organic : response.results;
+  }
   const exa = provider === "exa";
   const res = await send(
     request,
@@ -138,16 +198,28 @@ async function snippets(
   for (const item of rows.slice(0, 3)) {
     try {
       const row = record(item);
-      const value =
-        provider === "brave"
-          ? row.description
-          : provider === "tavily"
-            ? row.content
-            : Array.isArray(row.highlights)
-              ? row.highlights.join(" ")
-              : undefined;
+      let value: unknown;
+      switch (provider) {
+        case "brave":
+        case "firecrawl":
+        case "jina":
+          value = row.description ?? row.content ?? row.title;
+          break;
+        case "serper":
+          value = row.snippet;
+          break;
+        case "exa":
+          value = Array.isArray(row.highlights) ? row.highlights.join(" ") : undefined;
+          break;
+        case "parallel":
+          value = Array.isArray(row.excerpts) ? row.excerpts.join(" ") : undefined;
+          break;
+        default:
+          value = row.content;
+      }
       const text = excerpt(value, key).slice(0, 460);
-      const url = typeof row.url === "string" ? URL.parse(row.url) : null;
+      const address = provider === "serper" ? row.link : row.url;
+      const url = typeof address === "string" ? URL.parse(address) : null;
       if (
         domains.length &&
         (!url ||
@@ -184,7 +256,8 @@ export async function search(
       let loaded = false;
       const hits = await cache.read(id, options.cacheSeconds, async () => {
         const fetcher = request();
-        const price = cache.monitor?.reserve(provider) ?? 0;
+        const price = (await cache.monitor?.reserve(provider)) ?? 0;
+        if (!Number.isFinite(price)) throw new LookupLimit();
         loaded = true;
         let status = "failure";
         try {
@@ -192,10 +265,10 @@ export async function search(
           status = rows.length ? "ok" : "empty";
           return rows;
         } finally {
-          cache.monitor?.record(provider, status, start, price);
+          await cache.monitor?.record(provider, status, start, price);
         }
       });
-      if (!loaded) cache.monitor?.record(provider, "hit", start, 0);
+      if (!loaded) await cache.monitor?.record(provider, "hit", start, 0);
       if (!hits.length) continue;
       providers.push(provider);
       // Reciprocal rank fusion. Scores are comparable across engines even

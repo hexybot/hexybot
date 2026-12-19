@@ -43,7 +43,12 @@ export function hosting(source: NodeJS.ProcessEnv) {
     repo.HEXYBOT_KNOWLEDGE = catalog;
     const keys = new Set(plans.flatMap(lookupKeys));
     for (const key of keys) {
-      if (!key.startsWith("HEXYBOT_") && source[prefix + key]) repo[key] ??= source[prefix + key];
+      if (
+        key !== "HEXYBOT_MCP_CONNECTIONS" &&
+        key !== "HEXYBOT_REPOSITORY_MCP_CONNECTIONS" &&
+        source[prefix + key]
+      )
+        repo[key] ??= source[prefix + key];
     }
     if (!keys.has("HEXYBOT_MCP_CONNECTIONS")) return;
     const grants = source[prefix + "HEXYBOT_MCP_CONNECTIONS"];

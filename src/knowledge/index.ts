@@ -203,7 +203,12 @@ export async function research(
     } catch (error) {
       usage.push({ kind, status: error instanceof LookupLimit ? "limit" : "unavailable" });
     } finally {
-      cache.monitor?.record("source." + entry.id, usage.at(-1)?.status ?? "unavailable", start, 0);
+      await cache.monitor?.record(
+        "source." + entry.id,
+        usage.at(-1)?.status ?? "unavailable",
+        start,
+        0,
+      );
     }
   }
   return { evidence, usage };

@@ -75,7 +75,7 @@ export function acpEngine(config: unknown, env: NodeJS.ProcessEnv, recover?: Rec
   for (const key of strings(envAllowlist)) {
     if (
       !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key) ||
-      /(?:^|__)(?:CONTEXT7_API_KEY|BRAVE_SEARCH_API_KEY|TAVILY_API_KEY|EXA_API_KEY|HEXYBOT_(?:REPOSITORY_)?(?:KNOWLEDGE|MCP_CONNECTIONS))$/i.test(
+      /(?:^|__)(?:CONTEXT7_API_KEY|BRAVE_SEARCH_API_KEY|TAVILY_API_KEY|EXA_API_KEY|FIRECRAWL_API_KEY|SERPER_API_KEY|JINA_API_KEY|PARALLEL_API_KEY|SEARXNG_URL|HEXYBOT_CUSTOM_SEARCH_URL|HEXYBOT_(?:REPOSITORY_)?(?:KNOWLEDGE|MCP_CONNECTIONS))$/i.test(
         key,
       )
     )

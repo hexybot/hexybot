@@ -228,6 +228,12 @@ test("review workflow confines approved lookup credentials to the reasoning step
     for (const name of [
       "CONTEXT7_API_KEY",
       "BRAVE_SEARCH_API_KEY",
+      "FIRECRAWL_API_KEY",
+      "SERPER_API_KEY",
+      "JINA_API_KEY",
+      "PARALLEL_API_KEY",
+      "SEARXNG_URL",
+      "HEXYBOT_CUSTOM_SEARCH_URL",
       "TAVILY_API_KEY",
       "EXA_API_KEY",
       "HEXYBOT_MCP_CONNECTIONS",

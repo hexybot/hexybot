@@ -592,7 +592,7 @@ function searchOptions({
   domains = []
 }) {
   requireValue(
-    Array.isArray(providers2) && providers2.length && providers2.length <= 3 && new Set(providers2).size === providers2.length && providers2.every((p) => typeof p === "string" && Object.hasOwn(engines, p))
+    Array.isArray(providers2) && providers2.length && providers2.length <= Object.keys(engines).length && new Set(providers2).size === providers2.length && providers2.every((p) => typeof p === "string" && Object.hasOwn(engines, p))
   );
   requireValue(mode === "fallback" || mode === "combine");
   requireValue(
@@ -622,6 +622,51 @@ async function results(provider, key, query, request) {
     }).toString();
     const res2 = await send(request, url, { headers: { "X-Subscription-Token": key } });
     return record(record(await json(res2)).web).results;
+  }
+  if (provider === "searxng" || provider === "custom") {
+    const url = https(key);
+    url.search = new URLSearchParams({ q: query, format: "json", limit: "3" }).toString();
+    return record(await json(await send(request, url, { headers: { Accept: "application/json" } }))).results;
+  }
+  if (provider === "jina") {
+    const res2 = await send(request, "https://s.jina.ai/" + encodeURIComponent(query), {
+      headers: {
+        Authorization: "Bearer " + key,
+        Accept: "application/json",
+        "X-Respond-With": "no-content"
+      }
+    });
+    return record(await json(res2)).data;
+  }
+  if (provider === "firecrawl" || provider === "serper" || provider === "parallel") {
+    const spec = {
+      firecrawl: {
+        url: "https://api.firecrawl.dev/v2/search",
+        auth: { Authorization: "Bearer " + key },
+        body: { query, limit: 3, sources: ["web"] }
+      },
+      serper: {
+        url: "https://google.serper.dev/search",
+        auth: { "X-API-KEY": key },
+        body: { q: query, num: 3 }
+      },
+      parallel: {
+        url: "https://api.parallel.ai/v1/search",
+        auth: { "x-api-key": key },
+        body: { objective: query, search_queries: [query], advanced_settings: { max_results: 3 } }
+      }
+    }[provider];
+    const response = record(
+      await json(
+        await send(request, spec.url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...spec.auth },
+          body: JSON.stringify(spec.body)
+        })
+      )
+    );
+    if (provider === "firecrawl") return record(response.data).web;
+    return provider === "serper" ? response.organic : response.results;
   }
   const exa = provider === "exa";
   const res = await send(
@@ -653,9 +698,28 @@ async function snippets(domains, provider, key, query, request) {
   for (const item of rows.slice(0, 3)) {
     try {
       const row = record(item);
-      const value = provider === "brave" ? row.description : provider === "tavily" ? row.content : Array.isArray(row.highlights) ? row.highlights.join(" ") : void 0;
+      let value;
+      switch (provider) {
+        case "brave":
+        case "firecrawl":
+        case "jina":
+          value = row.description ?? row.content ?? row.title;
+          break;
+        case "serper":
+          value = row.snippet;
+          break;
+        case "exa":
+          value = Array.isArray(row.highlights) ? row.highlights.join(" ") : void 0;
+          break;
+        case "parallel":
+          value = Array.isArray(row.excerpts) ? row.excerpts.join(" ") : void 0;
+          break;
+        default:
+          value = row.content;
+      }
       const text = excerpt(value, key).slice(0, 460);
-      const url = typeof row.url === "string" ? URL.parse(row.url) : null;
+      const address = provider === "serper" ? row.link : row.url;
+      const url = typeof address === "string" ? URL.parse(address) : null;
       if (domains.length && (!url || url.protocol !== "https:" || !domains.some((d) => url.hostname === d || url.hostname.endsWith("." + d))))
         continue;
       if (url) url.hash = "";
@@ -678,7 +742,8 @@ async function search(options, scope2, query, env, request, cache) {
       let loaded = false;
       const hits = await cache.read(id2, options.cacheSeconds, async () => {
         const fetcher = request();
-        const price = cache.monitor?.reserve(provider) ?? 0;
+        const price = await cache.monitor?.reserve(provider) ?? 0;
+        if (!Number.isFinite(price)) throw new LookupLimit();
         loaded = true;
         let status = "failure";
         try {
@@ -686,10 +751,10 @@ async function search(options, scope2, query, env, request, cache) {
           status = rows.length ? "ok" : "empty";
           return rows;
         } finally {
-          cache.monitor?.record(provider, status, start, price);
+          await cache.monitor?.record(provider, status, start, price);
         }
       });
-      if (!loaded) cache.monitor?.record(provider, "hit", start, 0);
+      if (!loaded) await cache.monitor?.record(provider, "hit", start, 0);
       if (!hits.length) continue;
       providers2.push(provider);
       for (const [index, hit] of hits.entries()) {
@@ -727,6 +792,12 @@ var init_search = __esm({
     init_core();
     init_rest();
     engines = {
+      firecrawl: { name: "Firecrawl", key: "FIRECRAWL_API_KEY" },
+      serper: { name: "Serper", key: "SERPER_API_KEY" },
+      jina: { name: "Jina Search", key: "JINA_API_KEY" },
+      parallel: { name: "Parallel Search", key: "PARALLEL_API_KEY" },
+      searxng: { name: "SearXNG", key: "SEARXNG_URL" },
+      custom: { name: "Self-hosted search adapter", key: "HEXYBOT_CUSTOM_SEARCH_URL" },
       brave: { name: "Brave Search", key: "BRAVE_SEARCH_API_KEY" },
       tavily: { name: "Tavily", key: "TAVILY_API_KEY" },
       exa: { name: "Exa", key: "EXA_API_KEY" }
@@ -736,6 +807,12 @@ var init_search = __esm({
     SearchCache = class _SearchCache {
       rows = /* @__PURE__ */ new Map();
       monitor;
+      observe(monitor) {
+        const cache = this.fresh();
+        cache.rows = this.rows;
+        cache.monitor = monitor;
+        return cache;
+      }
       fresh() {
         const cache = new _SearchCache(this.now);
         cache.monitor = this.monitor;
@@ -1384,7 +1461,12 @@ async function research(plan2, env, request = fetch, cache = new SearchCache(), 
     } catch (error) {
       usage.push({ kind, status: error instanceof LookupLimit ? "limit" : "unavailable" });
     } finally {
-      cache.monitor?.record("source." + entry.id, usage.at(-1)?.status ?? "unavailable", start, 0);
+      await cache.monitor?.record(
+        "source." + entry.id,
+        usage.at(-1)?.status ?? "unavailable",
+        start,
+        0
+      );
     }
   }
   return { evidence, usage };

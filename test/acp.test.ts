@@ -177,6 +177,8 @@ test("ACP allowlists cannot forward research grants, keys or catalogs", () => {
     "BRAVE_SEARCH_API_KEY",
     "TAVILY_API_KEY",
     "EXA_API_KEY",
+    "FIRECRAWL_API_KEY",
+    "HEXYBOT_INSTALLATION_8__HEXYBOT_CUSTOM_SEARCH_URL",
     "CONTEXT7_API_KEY",
     "HEXYBOT_KNOWLEDGE",
     "HEXYBOT_REPOSITORY_KNOWLEDGE",
