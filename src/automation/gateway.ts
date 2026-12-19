@@ -16,6 +16,7 @@ import { agentEntry, codexEntry, codexPanel } from "./codex-panel.ts";
 import { authenticated, authorizeForm, dashboard, githubAdmin, operator } from "./dashboard.ts";
 import { acceptDispatch } from "./dispatch.ts";
 import { ExtensionPanel } from "./extensions.ts";
+import { frontDoor } from "./front-door.ts";
 import { jobSlots } from "./gateway-resources.ts";
 import { duePlans } from "./linked.ts";
 import { dispatchEngine, recordVerdict } from "./model-routing.ts";
@@ -271,6 +272,8 @@ export function repositoryGateway(
       ? codexPanel(password, [...accounts.values()], current, false, proxies, root, p.repo)
       : undefined;
   async function handle(req: IncomingMessage, res: ServerResponse) {
+    if (frontDoor(req, res, !!(login && origin && req.headers.host === new URL(origin).host)))
+      return;
     const protectedPath = req.url?.startsWith("/operator");
     const session =
       login && protectedPath ? await login.authorize(req, res, p, publisher) : undefined;

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { object, requireValue as ok } from "../github/rest.ts";
 import { repositoryList } from "./admin-ui.ts";
+import { frontDoor } from "./front-door.ts";
 import { repositoryGateway, serve } from "./gateway.ts";
 import { DatabasePool, jobSlots, wakeQueue } from "./gateway-resources.ts";
 import { hosting } from "./hosting.ts";
@@ -78,7 +79,8 @@ export function multiGateway(
         request,
       )
     : undefined;
-  const shared = new Map<number, ReturnType<typeof repositoryGateway>>();
+  type Route = { site: ReturnType<typeof repositoryGateway>; current: () => boolean };
+  const shared = new Map<number, Route>();
   const settings = repositorySettings(source);
   const resolve = hosting(source);
   let organization: string | undefined;
@@ -87,7 +89,7 @@ export function multiGateway(
   mkdirSync(data, { recursive: true, mode: 0o700 });
   const queues: Queue[] = [];
   const sites: ReturnType<typeof repositoryGateway>[] = [];
-  const hosts = new Map<string, ReturnType<typeof repositoryGateway>>();
+  const hosts = new Map<string, Route>();
   const records = new Map<
     string,
     {
@@ -146,11 +148,11 @@ export function multiGateway(
       });
       sites.push(site);
       records.set(p.tenant, { q, current, site, hasLinks: () => due("linked") });
-      if (useShared) shared.set(p.repoId, site);
+      if (useShared) shared.set(p.repoId, { site, current });
       else if (env.HEXYBOT_DASHBOARD_ORIGIN) {
         const host = new URL(env.HEXYBOT_DASHBOARD_ORIGIN).host;
         ok(!hosts.has(host));
-        hosts.set(host, site);
+        hosts.set(host, { site, current });
       }
     }
   } catch (error) {
@@ -164,15 +166,17 @@ export function multiGateway(
     { requestTimeout: 15000, headersTimeout: 10000 },
     async (req, res) => {
       try {
+        const dashboardHost = !!(origin && login && req.headers.host === new URL(origin).host);
+        if (frontDoor(req, res, dashboardHost)) return;
         if (req.method !== "POST" || req.url !== "/github") {
-          if (origin && login && req.headers.host === new URL(origin).host) {
+          if (dashboardHost && login) {
             const match = req.url?.match(
               /^\/operator\/r\/([1-9]\d*)(?:\/(?:codex|checks|traces))?$/,
             );
             if (match) {
               const selected = shared.get(Number(match[1]));
-              if (selected) {
-                await selected.handle(req, res);
+              if (selected && (!admit || selected.current())) {
+                await selected.site.handle(req, res);
                 return;
               }
               res.writeHead(404).end();
@@ -217,11 +221,11 @@ export function multiGateway(
             return;
           }
           const site = hosts.get(req.headers.host ?? "");
-          if (!site) {
+          if (!site || (admit && !site.current())) {
             res.writeHead(404).end();
             return;
           }
-          await site.handle(req, res);
+          await site.site.handle(req, res);
           return;
         }
         const chunks: Buffer[] = [];
