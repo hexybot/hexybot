@@ -39,8 +39,27 @@ export function hosting(source: NodeJS.ProcessEnv, hosted = false) {
     }
     const entries = plans.flatMap((plan) => plan.entries);
     if (!entries.length) return;
-    repo.HEXYBOT_KNOWLEDGE = catalog;
     const keys = new Set(plans.flatMap(lookupKeys));
+    const grants = source[prefix + "HEXYBOT_MCP_CONNECTIONS"];
+    let allowed: [string, unknown][] = [];
+    if (keys.has("HEXYBOT_MCP_CONNECTIONS") && grants) {
+      try {
+        allowed = Object.entries(object(JSON.parse(grants))).filter(([id, value]) => {
+          const grant = object(value);
+          return (
+            entries.some((e) => e.id === id && e.kind === grant.kind) &&
+            grant.ownerId === ownerId &&
+            Array.isArray(grant.repoIds) &&
+            grant.repoIds.includes(repoId)
+          );
+        });
+      } catch (error) {
+        if (!hosted) throw error;
+        console.warn("Knowledge disabled for repository " + repoId + " due to invalid MCP grants.");
+        return;
+      }
+    }
+    repo.HEXYBOT_KNOWLEDGE = catalog;
     for (const key of keys) {
       if (
         key !== "HEXYBOT_MCP_CONNECTIONS" &&
@@ -49,20 +68,6 @@ export function hosting(source: NodeJS.ProcessEnv, hosted = false) {
       )
         repo[key] ??= source[prefix + key];
     }
-    if (!keys.has("HEXYBOT_MCP_CONNECTIONS")) return;
-    const grants = source[prefix + "HEXYBOT_MCP_CONNECTIONS"];
-    if (grants) {
-      const allowed = Object.entries(object(JSON.parse(grants))).filter(([id, value]) => {
-        const grant = object(value);
-        return (
-          entries.some((e) => e.id === id && e.kind === grant.kind) &&
-          grant.ownerId === ownerId &&
-          Array.isArray(grant.repoIds) &&
-          grant.repoIds.includes(repoId)
-        );
-      });
-      if (allowed.length)
-        repo.HEXYBOT_MCP_CONNECTIONS = JSON.stringify(Object.fromEntries(allowed));
-    }
+    if (allowed.length) repo.HEXYBOT_MCP_CONNECTIONS = JSON.stringify(Object.fromEntries(allowed));
   };
 }

@@ -33,11 +33,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: 249f8d8d05d3d1182c46a4ca4c87f77b6256e02d
+          ref: b0232eb94a337f52e9ff3514a630b56ae08d09e3
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version-file: .node-version
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node scripts/intake.ts
         id: tidy
         env:

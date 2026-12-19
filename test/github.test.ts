@@ -887,7 +887,14 @@ test("prepare and publish agree on the previous App-authored review", async () =
     ...job,
     step: "reason",
     packet,
-    engine: async () => '{"findings":[]}',
+    engine: async (_system, data) => {
+      const files = JSON.parse(data);
+      assert.deepEqual(
+        files.map((file: { path: string }) => file.path),
+        ["other.ts"],
+      );
+      return '{"findings":[]}';
+    },
   });
   await phase({ ...job, step: "publish", api: client, report });
   assert.equal(posts(), 1);

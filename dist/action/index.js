@@ -2401,12 +2401,18 @@ async function mintAppToken(appId, installation, repoId, pem, permissions, reque
       redirect: "error",
       signal: AbortSignal.timeout(15e3)
     }
-  );
+  ).catch((error) => {
+    if (error instanceof TypeError || error instanceof DOMException && error.name === "TimeoutError")
+      throw new TransientRequestError("Could not reach the GitHub App token service.");
+    throw error;
+  });
   if (response.status !== 201) {
-    const rateLimited = response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after");
+    let rateLimited = response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after");
     let accessDenied = [401, 404].includes(response.status);
     if ([403, 422].includes(response.status) && !rateLimited) {
       const message = await json(response).then((data) => object(data).message).catch(() => void 0);
+      if (response.status === 403 && typeof message === "string")
+        rateLimited = /\bsecondary rate limit\b/i.test(message);
       accessDenied = typeof message === "string" && [
         "resource not accessible by integration",
         "this installation has been suspended",

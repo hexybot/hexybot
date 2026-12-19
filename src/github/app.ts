@@ -47,9 +47,16 @@ export async function mintAppToken(
       redirect: "error",
       signal: AbortSignal.timeout(15000),
     },
-  );
+  ).catch((error: unknown) => {
+    if (
+      error instanceof TypeError ||
+      (error instanceof DOMException && error.name === "TimeoutError")
+    )
+      throw new TransientRequestError("Could not reach the GitHub App token service.");
+    throw error;
+  });
   if (response.status !== 201) {
-    const rateLimited =
+    let rateLimited =
       response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after");
     let accessDenied = [401, 404].includes(response.status);
     if ([403, 422].includes(response.status) && !rateLimited) {
@@ -57,6 +64,8 @@ export async function mintAppToken(
       const message = await json(response)
         .then((data) => object(data).message)
         .catch(() => undefined);
+      if (response.status === 403 && typeof message === "string")
+        rateLimited = /\bsecondary rate limit\b/i.test(message);
       accessDenied =
         typeof message === "string" &&
         [

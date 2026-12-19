@@ -485,6 +485,9 @@ test("hosted dispatch binds extra suites to the approval and passes them to veri
   });
   await assert.rejects(run(preview.approval));
   const next = await run();
+  assert.equal(next.verifier, policy.image);
+  assert.equal(next.verificationSuites, 2);
+  assert.deepEqual(next.acceptanceCriteria, []);
   await run(next.approval);
   assert.deepEqual(state.suites, checks);
 });

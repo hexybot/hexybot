@@ -521,7 +521,6 @@ test("ambiguous and rate-limited App token responses keep generic status guidanc
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const pem = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
   for (const { status, message } of [
-    { status: 403, message: "You have exceeded a secondary rate limit." },
     { status: 403, message: "Forbidden" },
     { status: 422, message: "Validation Failed" },
   ]) {
@@ -1698,6 +1697,21 @@ test("an owner can reject an old proposal after the base moves", async (t) => {
 test("App token throttling and service outages are retryable", async () => {
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const pem = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
+  for (const request of [
+    async () =>
+      Response.json({ message: "You have exceeded a secondary rate limit." }, { status: 403 }),
+    async () => {
+      throw new TypeError("request failed");
+    },
+    async () => {
+      throw new DOMException("timeout", "TimeoutError");
+    },
+  ]) {
+    await assert.rejects(
+      installationToken(policy(config), "comment", 25, pem, request),
+      TransientRequestError,
+    );
+  }
   for (const status of [429, 503, 403]) {
     await assert.rejects(
       installationToken(
