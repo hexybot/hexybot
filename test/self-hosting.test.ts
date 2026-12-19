@@ -82,8 +82,8 @@ test("two organizations can operate independently with the public gateway", asyn
       return response.status;
     }
     assert.equal(await suspend(beta.origin, beta.installationId, alpha.secret), 400);
-    assert.equal(await suspend(beta.origin, alpha.installationId, beta.secret), 400);
-    assert.equal(await suspend(alpha.origin, alpha.repoId, alpha.secret), 400);
+    assert.equal(await suspend(beta.origin, alpha.installationId, beta.secret), 204);
+    assert.equal(await suspend(alpha.origin, alpha.repoId, alpha.secret), 204);
     assert.equal(alpha.queue.stopped(), false);
     assert.equal(await suspend(alpha.origin, alpha.installationId, alpha.secret), 202);
     assert.equal(alpha.queue.stopped(), true);

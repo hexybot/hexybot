@@ -2,7 +2,7 @@ import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { object, requireValue as ok } from "../github/rest.ts";
+import { requireValue as ok } from "../github/rest.ts";
 import type { SearchMonitor } from "../knowledge/search.ts";
 import { repositoryList } from "./admin-ui.ts";
 import { frontDoor } from "./front-door.ts";
@@ -15,7 +15,7 @@ import { gatewayMcp } from "./mcp-gateway.ts";
 import { githubLogin } from "./operator-login.ts";
 import { policy } from "./policy.ts";
 import { Queue } from "./queue.ts";
-import { receive, verifyDelivery } from "./service.ts";
+import { githubDelivery, receiveVerified } from "./service.ts";
 
 function repositorySettings(source: NodeJS.ProcessEnv) {
   const settings = new Map<string, NodeJS.ProcessEnv>();
@@ -271,26 +271,32 @@ export function multiGateway(
         const body = Buffer.concat(chunks);
         const signature = String(req.headers["x-hub-signature-256"]);
         const event = String(req.headers["x-github-event"]);
-        const payload = verifyDelivery(body, signature, secret);
-        if (event !== "ping") {
-          const installation = object(payload.installation).id;
-          const broadcast = event === "installation" || event === "installation_repositories";
-          const targets = broadcast
-            ? [...records.values()].filter((r) => r.q.p.installation === installation)
-            : [records.get(`${installation}/${object(payload.repository).id}`)];
-          ok(targets.length);
-          for (const target of targets) {
-            ok(target && (broadcast || target.current()));
-            receive(target.q, event, body, signature, secret);
-            if (!broadcast) {
-              target.site.drain();
-              target.site.signal();
-            }
+        const delivery = githubDelivery(event, body, signature, secret);
+        if (!delivery) {
+          res.writeHead(204).end();
+          return;
+        }
+        const { installation } = delivery;
+        if (delivery.kind === "installation") {
+          const targets = [...records.values()].filter(
+            (target) => target.q.p.installation === installation && target.current(),
+          );
+          for (const { q } of targets) receiveVerified(q, delivery);
+          if (!targets.length) {
+            res.writeHead(204).end();
+            return;
           }
-          if (!broadcast) {
+        } else {
+          const target = records.get(`${installation}/${delivery.repoId}`);
+          if (!target?.current()) {
+            res.writeHead(204).end();
+            return;
+          }
+          if (receiveVerified(target.q, delivery, target.site.signal)) target.site.drain();
+          if (delivery.kind === "work" && event !== "issue_comment") {
             for (const other of records.values()) {
-              if (targets.includes(other) || !other.hasLinks() || !other.current()) continue;
-              if (hint(other.q, event, payload)) other.site.signal();
+              if (target === other || !other.hasLinks() || !other.current()) continue;
+              if (hint(other.q, event, delivery.data)) other.site.signal();
             }
           }
         }

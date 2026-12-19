@@ -46,6 +46,7 @@ import { Deferred } from "./capacity.ts";
 import { checkScan, codeEngine, fixLine } from "./code-fix.ts";
 import { contextFor, diagnosticEvidence } from "./context.ts";
 import { issueVersion as version } from "./dispatch.ts";
+import { type Delivery, lifecycle, routeEvent } from "./github-events.ts";
 import { indexFor, knowledge } from "./knowledge.ts";
 import { hint, plans, track } from "./linked.ts";
 import { isTask, type Task } from "./models.ts";
@@ -257,29 +258,21 @@ async function questionTicket(
 }
 
 export function receive(q: Queue, event: string, body: Buffer, signature: string, key: string) {
-  const data = verifyDelivery(body, signature, key);
-  if (event === "ping") return;
-  ok(object(data.installation).id === q.p.installation);
-  if (event === "installation" && (data.action === "deleted" || data.action === "suspend")) {
-    q.stop();
-    return;
-  }
-  if (
-    event === "installation_repositories" &&
-    Array.isArray(data.repositories_removed) &&
-    data.repositories_removed.some((r) => r.id === q.p.repoId)
-  ) {
-    q.stop();
-    return;
-  }
-  if (
-    event === "issues" ||
-    event === "pull_request" ||
-    event.startsWith("pull_request_review") ||
-    ["check_run", "check_suite", "status", "push"].includes(event)
-  ) {
-    hint(q, event, data);
-    if (event === "issues" && object(data.repository).id !== q.p.repoId) return;
+  const delivery = githubDelivery(event, body, signature, key);
+  if (delivery) return receiveVerified(q, delivery);
+}
+
+export function githubDelivery(event: string, body: Buffer, signature: string, key: string) {
+  return routeEvent(event, verifyDelivery(body, signature, key));
+}
+
+export function receiveVerified(q: Queue, delivery: Delivery, signal?: () => void) {
+  const { event, data, installation } = delivery;
+  ok(installation === q.p.installation);
+  if (delivery.kind !== "work") return lifecycle(q, delivery);
+  if (event !== "issue_comment") {
+    if (hint(q, event, data)) signal?.();
+    if (event === "issues" && delivery.repoId !== q.p.repoId) return;
   }
   if (q.p.githubIssues === false) return;
   if (event !== "issues" && event !== "issue_comment") return;
@@ -390,7 +383,7 @@ export function receive(q: Queue, event: string, body: Buffer, signature: string
   const routeTask = isTask(verb) && q.p.routes[verb] ? verb : undefined;
   return q.enqueue("triage", { ...input, actor, task, routeTask }, digest([input, c.id]), user.id);
 }
-async function notify(q: Queue, job: Job, deps: Deps) {
+async function notify(q: Queue, job: Job, deps: Deps, request: typeof fetch) {
   const url = new URL(deps.notification ?? "");
   ok(url.protocol === "https:" && !url.username && !url.password && q.p.notify !== "none");
   if (q.p.notify === "slack") ok(url.hostname === "hooks.slack.com");
@@ -405,7 +398,7 @@ async function notify(q: Queue, job: Job, deps: Deps) {
       ? { id: job.id, task, status }
       : { text: `${statusText(String(status))} · HexyBot task ${task}` };
   q.guard(job);
-  const response = await (deps.request ?? fetch)(url, {
+  const response = await request(url, {
     method: "POST",
     redirect: "error",
     body: JSON.stringify(body),
@@ -421,6 +414,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
     input = job.payload,
     number = input.number,
     request: typeof fetch = (url, init) => {
+      guard();
       if (
         init?.method &&
         ["POST", "PATCH", "PUT", "DELETE"].includes(init.method) &&
@@ -436,7 +430,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
   guard();
   if (job.kind === "notify") {
     if (input.destination) await deliver(q, job, deps.env ?? {}, request);
-    else await notify(q, job, deps);
+    else await notify(q, job, deps, request);
     q.finish(job, "done", input);
     return;
   }

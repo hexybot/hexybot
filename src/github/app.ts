@@ -17,6 +17,17 @@ export class AppInstallationAccessError extends GitHubStatusError {
   }
 }
 
+export function appJwt(appId: number, pem: string) {
+  ok(positiveId(appId) && pem.length > 0);
+  const now = Math.floor(Date.now() / 1000);
+  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const unsigned =
+    encode({ alg: "RS256", typ: "JWT" }) +
+    "." +
+    encode({ iat: now - 60, exp: now + 480, iss: String(appId) });
+  return `${unsigned}.${sign("RSA-SHA256", Buffer.from(unsigned), pem).toString("base64url")}`;
+}
+
 export async function mintAppToken(
   appId: number,
   installation: number,
@@ -26,13 +37,7 @@ export async function mintAppToken(
   request: typeof fetch = fetch,
 ) {
   ok(positiveId(appId) && positiveId(installation) && positiveId(repoId) && pem.length > 0);
-  const now = Math.floor(Date.now() / 1000);
-  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
-  const unsigned =
-    encode({ alg: "RS256", typ: "JWT" }) +
-    "." +
-    encode({ iat: now - 60, exp: now + 480, iss: String(appId) });
-  const jwt = `${unsigned}.${sign("RSA-SHA256", Buffer.from(unsigned), pem).toString("base64url")}`;
+  const jwt = appJwt(appId, pem);
   const response = await request(
     `https://api.github.com/app/installations/${installation}/access_tokens`,
     {

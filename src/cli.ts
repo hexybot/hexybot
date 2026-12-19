@@ -44,6 +44,7 @@ const help = `HexyBot · advisory review
   hexybot map SCOPE.json PATHS.json
   hexybot graph SCOPE.json GORTEX.json
   hexybot callers SCOPE.json MAP.json TRUSTED_SHA256|@MANIFEST.json SYMBOL
+  hexybot inspect app POLICY.json
   hexybot inspect ci|dependencies|security|security-inbox|code-scanning|upstream-scan CONFIG.json
   hexybot connect ticket|webhook|mcp CONFIG.json INPUT.json
   hexybot gateway POLICY.json STATE.sqlite

@@ -880,3 +880,72 @@ test("custom capacity accommodates hundreds of roots independently of workers", 
   ])
     assert.throws(() => policy({ ...config, tracking }));
 });
+
+test("native issue relationships wake the local root or ticket without importing another repository's numbers", () => {
+  using site = setup({
+    linked: [
+      {
+        issue: 5,
+        gates: [],
+        steps: [{ id: "one", repo: "org/web", repoId: 2, issue: 9, needs: [] }],
+      },
+      shared(6),
+    ],
+  });
+  const { q } = site;
+  const source = { installation: { id: 7 }, repository: { id: 2, full_name: "org/web" } };
+  for (const [event, body] of [
+    [
+      "issue_dependencies",
+      {
+        action: "blocked_by_added",
+        blocked_issue: { number: 5 },
+        blocking_issue: { number: 6 },
+        blocking_issue_repo: { id: 8 },
+      },
+    ],
+    [
+      "sub_issues",
+      {
+        action: "sub_issue_removed",
+        parent_issue: { number: 9 },
+        sub_issue: { number: 6 },
+        sub_issue_repo: { id: 8 },
+      },
+    ],
+    ["issue_relates_to", { action: "relates_to_added", issue: { number: 5 } }],
+    [
+      "issue_relates_to",
+      { action: "relates_to_removed", issue: { number: 7 }, related_issue: { number: 9 } },
+    ],
+  ] as const) {
+    const before = q.snapshot(5).generation;
+    assert.equal(hint(q, event, { ...source, ...body }), true);
+    assert.equal(q.snapshot(5).generation, before + 1);
+    assert.equal(q.snapshot(6).generation, 0);
+  }
+  assert.equal(q.list().length, 0);
+  assert.equal(plans(q).length, 2);
+});
+test("workflow completion only wakes a tracked revision, including job payloads without PR numbers", async () => {
+  using site = setup({ linked: shared(5) });
+  const { q } = site;
+  await track(q, env, async () =>
+    Response.json({
+      number: 11,
+      state: "closed",
+      merged: false,
+      head: { sha },
+      base: { repo: { id: 1 }, ref: "main" },
+    }),
+  );
+  for (const name of ["workflow_job", "workflow_run"]) {
+    const payload = (head_sha: string) => ({
+      repository: { id: 1, full_name: "org/api" },
+      action: "completed",
+      [name]: { head_sha, pull_requests: [{ number: 11 }] },
+    });
+    assert.equal(hint(q, name, payload("b".repeat(40))), false);
+    assert.equal(hint(q, name, payload(sha)), true);
+  }
+});
