@@ -1,0 +1,19 @@
+{
+  "scenarios": {
+    "preferences-mobile": {
+      "root": "public",
+      "entry": "index.html",
+      "width": 375,
+      "height": 800,
+      "steps": [{ "visible": "main" }]
+    },
+    "button-primary": {
+      "root": "storybook-static",
+      "story": "controls-button--primary",
+      "media": { "recording": true, "trace": true, "chart": true },
+      "width": 480,
+      "height": 360,
+      "steps": [{ "visible": "button" }]
+    }
+  }
+}

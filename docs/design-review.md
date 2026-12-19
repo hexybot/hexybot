@@ -83,12 +83,45 @@ actionlint examples/design-review.yml
   [manual vision comparison](knowledge.md) with sanitized PNGs when
   the installation permits sending them to its configured provider.
 
+## Approved previews and component stories
+
+Use [named scenarios](../examples/design-scenarios.json) in
+`.github/hexybot-design.json` on the default branch. At dispatch, choose
+one scenario by name. Each scenario has its own PR summary. The original
+single-scenario configuration still works without the dispatch input.
+
+For an app preview, set `root` to the self-contained static output and
+`entry` to the page to test. For Storybook, provide the static build from
+both revisions at the configured root and set `story` to the story ID.
+HexyBot opens that story's canvas and requires a visibility or text assertion
+to confirm the expected UI loaded. Commit the static fixture or prebuilt output at the configured root on both
+reviewed revisions. The example reads directly from the two checkouts.
+It serves the supplied files locally and never runs their build scripts.
+
+If the repository already has a Chromatic integration that publishes commit
+statuses, set `HEXYBOT_DESIGN_CHROMATIC` to JSON with the project ID and
+numeric GitHub status creator ID, such as
+`{"project":"example-app-id","producer":12345}`. Find the creator ID and
+project ID in a known good commit's status response. HexyBot shows the
+latest matching **UI Tests** and **UI Review** statuses for the examined
+head, with links to review them in Chromatic. The publisher accepts HTTPS
+links to that project on Chromatic's own domain and leaves baseline approval
+with the reviewers in Chromatic.
+
+## Optional media
+
+Enable `media.recording`, `media.trace`, or `media.chart` on a trusted
+scenario to include a head WEBM recording, a Playwright trace ZIP, or a
+comparison chart in the same private bundle. The head recording follows
+the configured browser steps. The chart compares browser error counts and
+the number of accessibility rules triggered. Use the pinned Playwright CLI
+`show-trace` command to inspect a downloaded trace locally. Traces can contain
+DOM snapshots and request data. Use synthetic fixtures and share the bundle
+only with authorized repository readers.
+
 ## Proposed extensions
 
-Validate app previews and component stories with installation-approved
-scenarios. Map Storybook or Chromatic results into the same publication
-policy once a repository uses those tools. Media adapters can carry
-short recordings, traces and supporting charts. Issue intake can propose a
+Issue intake can propose a
 new ticket for owner approval and send approved media through
 [Linear file uploads][linear-media]. A repository can separately opt into
 blocking checks for stable assertions with owner-approved baselines.

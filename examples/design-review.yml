@@ -11,6 +11,10 @@ on:
         description: Exact PR head commit SHA
         required: true
         type: string
+      scenario:
+        description: Approved scenario name for a named preview or Storybook story
+        required: false
+        type: string
       issue:
         description: Optional open issue to receive a backlink and evidence
         required: false
@@ -19,7 +23,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: hexybot-design-${{ inputs.pull }}
+  group: hexybot-design-${{ inputs.pull }}-${{ inputs.scenario }}
   cancel-in-progress: false
 
 jobs:
@@ -73,6 +77,7 @@ jobs:
       - name: Capture before and after
         id: capture
         env:
+          DESIGN_SCENARIO: ${{ inputs.scenario }}
           DESIGN_BASE: ${{ steps.target.outputs.base }}
           DESIGN_EXPECTED_HEAD: ${{ steps.target.outputs.head }}
         run: node runner/design/capture.mjs .github/hexybot-design.json design-base design-head "$RUNNER_TEMP/design-evidence"
@@ -98,6 +103,7 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
+      statuses: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -110,6 +116,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DESIGN_PULL: ${{ inputs.pull }}
           DESIGN_ISSUE: ${{ inputs.issue }}
+          DESIGN_SCENARIO: ${{ inputs.scenario }}
+          DESIGN_CHROMATIC: ${{ vars.HEXYBOT_DESIGN_CHROMATIC }}
           DESIGN_EXPECTED_HEAD: ${{ inputs.head }}
           DESIGN_BASE: ${{ needs.capture.outputs.base }}
           DESIGN_ARTIFACT: ${{ needs.capture.outputs.artifact }}

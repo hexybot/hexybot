@@ -1,7 +1,14 @@
 import { github, type Repository } from "../sources/github.ts";
 import { GitHubStatusError, object, requireValue as ok, positiveId } from "./rest.ts";
 
-type Scope = Repository & { pull: number; issue?: number; base: string; head: string };
+type Scope = Repository & {
+  pull: number;
+  issue?: number;
+  scenario?: string;
+  chromatic?: unknown;
+  base: string;
+  head: string;
+};
 const sha = (value: unknown): value is string =>
   typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 const count = (value: unknown): value is number =>
@@ -46,6 +53,55 @@ function observation(input: unknown) {
   return { overflow, errors, accessibility: accessibility as string[] };
 }
 
+export async function chromaticEvidence(
+  get: (path: string) => Promise<unknown>,
+  head: string,
+  config: unknown,
+) {
+  const { project, producer } = object(typeof config === "string" ? JSON.parse(config) : config);
+  ok(
+    sha(head) &&
+      positiveId(producer) &&
+      typeof project === "string" &&
+      /^[a-zA-Z0-9-]{1,64}$/.test(project),
+  );
+  const names = new Set(["UI Tests", "UI Review"]);
+  const states = new Set(["pending", "success", "failure", "error"]);
+  const result = [];
+  for (const status of objectList(await get(`/commits/${head}/statuses?per_page=100`))) {
+    const { context, state, target_url } = status;
+    if (
+      typeof context !== "string" ||
+      !names.has(context) ||
+      !status.creator ||
+      object(status.creator).id !== producer ||
+      typeof state !== "string" ||
+      !states.has(state) ||
+      typeof target_url !== "string"
+    )
+      continue;
+    const url = URL.parse(target_url);
+    if (
+      url?.protocol !== "https:" ||
+      !["www.chromatic.com", "chromatic.com"].includes(url.host) ||
+      url.username ||
+      url.password ||
+      !["/build", "/review"].includes(url.pathname) ||
+      url.searchParams.get("appId") !== project
+    )
+      continue;
+    const number = url.searchParams.get("number") ?? "";
+    if (!/^[1-9][0-9]{0,15}$/.test(number)) continue;
+    names.delete(context);
+    result.push({
+      name: context,
+      state,
+      url: `${url.origin}${url.pathname}?appId=${project}&number=${number}`,
+    });
+  }
+  return result;
+}
+
 export async function publishEvidence(
   scope: Scope,
   input: unknown,
@@ -53,7 +109,18 @@ export async function publishEvidence(
   request: typeof fetch = fetch,
 ) {
   const { api, revisions } = designTarget(scope, token, request);
-  const { run, attempt, artifact, width, height, changedPixels } = object(input);
+  const { run, attempt, artifact, width, height, changedPixels, files = [] } = object(input);
+  const mediaNames = new Map([
+    ["after.webm", "head recording"],
+    ["trace.zip", "head trace"],
+    ["comparison.svg", "comparison chart"],
+  ]);
+  ok(
+    Array.isArray(files) &&
+      files.length <= mediaNames.size &&
+      new Set(files).size === files.length &&
+      files.every((name) => mediaNames.has(name)),
+  );
   ok(
     positiveId(run) &&
       positiveId(attempt) &&
@@ -68,6 +135,7 @@ export async function publishEvidence(
       changedPixels <= width * height,
   );
   ok(scope.issue === undefined || (positiveId(scope.issue) && scope.issue !== scope.pull));
+  ok(scope.scenario === undefined || /^[a-z0-9][a-z0-9-]{0,39}$/.test(scope.scenario));
   const before = observation(object(input).before),
     after = observation(object(input).after);
   const fresh = async () => {
@@ -94,9 +162,13 @@ export async function publishEvidence(
       workflow.repository_id === scope.repoId,
   );
 
+  const chromatic =
+    scope.chromatic === undefined
+      ? undefined
+      : await chromaticEvidence(api.get, scope.head, scope.chromatic).catch(() => null);
   const yesNo = (value: boolean) => (value ? "Yes" : "No");
   const result = [
-    "### HexyBot design review",
+    `### HexyBot design review${scope.scenario ? ` · ${scope.scenario}` : ""}`,
     "",
     `Advisory browser evidence at **${width} × ${height}**. Base \`${scope.base}\`, head \`${scope.head}\`.`,
     "",
@@ -109,8 +181,20 @@ export async function publishEvidence(
     `${changedPixels} pixels changed. Review the affected UI before accepting a visual change.`,
     "",
     `[Download screenshots, diff and report](https://github.com/${scope.repo}/actions/runs/${run}/artifacts/${artifact}) · Expires ${new Date(expiry).toISOString().slice(0, 10)}.`,
+    ...(files.length
+      ? [`Also includes ${files.map((name) => mediaNames.get(name)).join(", ")}.`]
+      : []),
+    ...(chromatic === null ? ["", "Chromatic status unavailable."] : []),
+    ...(chromatic
+      ? [
+          "",
+          ...(chromatic.length
+            ? chromatic.map(({ name, state, url }) => `- [Chromatic ${name}](${url}) · ${state}`)
+            : ["No matching Chromatic status for this revision."]),
+        ]
+      : []),
   ].join("\n");
-  const marker = `<!-- hexybot-design-v1 pr-${scope.pull} -->`;
+  const marker = `<!-- hexybot-design-v1 pr-${scope.pull}${scope.scenario ? ` scenario-${scope.scenario}` : ""} -->`;
 
   async function upsert(number: number, body: string) {
     const list = objectList(await api.get(`/issues/${number}/comments?per_page=100`));
