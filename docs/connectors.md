@@ -247,3 +247,17 @@ rejected draft read. The probe then replays the same response in memory
 with only visibility changed to private. A closed ticket, mismatched
 project, disallowed state or failed request cannot prove the denial.
 The replay does not verify live private access or change team settings.
+
+## Serve fixed reads from an HTTP runtime
+
+The portable MCP handler accepts an optional map of source IDs to read
+callbacks from its authorizer. Each request gets a fresh authorization
+decision. A source named `manual` appears as `hexybot_read_manual` and
+takes an empty argument object. The host must enforce current repository
+access, source selection, credential isolation and revocation. Return only
+approved text of up to 8192 UTF-8 bytes. The default status and jobs
+authorizers grant no source reads.
+
+To use the result in Pi or ACP, configure that tool as a
+[private MCP connection](knowledge.md#connect-an-mcp-tool) with fixed
+arguments `{}` and enable delegation on that connection.

@@ -992,7 +992,8 @@ async function callTool(request, endpoint, name, args, token) {
   });
   const post = (message) => {
     const body = JSON.stringify({ jsonrpc: "2.0", ...message });
-    if (Buffer.byteLength(body) > limit) throw new Error("MCP request exceeded limits");
+    if (new TextEncoder().encode(body).length > limit)
+      throw new Error("MCP request exceeded limits");
     return send(request, endpoint, { method: "POST", headers: new Headers(headers), body });
   };
   const init = await post({
