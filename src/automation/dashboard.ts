@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { instructionOverride, riskyText, unsafeChar, unsafeGuidance } from "../core.ts";
-import { requireValue as ok } from "../github/rest.ts";
+import { requireValue as ok, positiveId } from "../github/rest.ts";
 import { adminNav, adminStyle } from "./admin-ui.ts";
 import { decisions, inbox } from "./inbox.ts";
 import { draftCalibration } from "./model-routing.ts";
@@ -172,6 +172,57 @@ function modelActivity(q: Queue) {
  }`;
 }
 
+function handoff(repo: string, job: Record<string, unknown>) {
+  if (!positiveId(job.number) || !["triage", "draft"].includes(String(job.kind))) return "";
+  if (job.kind === "triage" && job.status !== "waiting") return "";
+  const issue = `https://github.com/${htmlText(repo)}/issues/${job.number}`;
+  const approval =
+    job.kind === "draft" && positiveId(job.approvalComment)
+      ? `<a href="${issue}#issuecomment-${job.approvalComment}">Owner approval</a>`
+      : "";
+  const prefix = `https://github.com/${repo}/pull/`;
+  const pull =
+    typeof job.url === "string" && job.url.startsWith(prefix) ? job.url.slice(prefix.length) : "";
+  const href = /^[1-9][0-9]*$/.test(pull)
+    ? `https://github.com/${htmlText(repo)}/pull/${pull}`
+    : "";
+  const revision = (value: unknown) =>
+    typeof value === "string" && /^[a-f0-9]{40}$|^[a-f0-9]{64}$/.test(value) ? value : "";
+  const facts = [
+    ["Approved base", revision(job.base)],
+    ["Verified tree", revision(job.tree)],
+    ["Published head", revision(job.publishedHead)],
+  ].flatMap(([label, value]) => (value ? [`${label} <code>${value}</code>`] : []));
+  const next =
+    job.status === "waiting"
+      ? "Review proposal on GitHub"
+      : href
+        ? "Check the current PR head, reviews and required CI"
+        : job.status === "held"
+          ? "Cancel this held draft"
+          : job.status === "failed" && job.publishing
+            ? "Inspect the GitHub branch and PR before retrying"
+            : job.status === "failed"
+              ? "Inspect the failure and check remaining attempts"
+              : job.waitingGate
+                ? "Wait for the configured prerequisite"
+                : job.status === "done"
+                  ? "Open the issue for the publication record"
+                  : "Check the current draft status";
+  return [
+    `<a href="${issue}">Issue #${job.number}</a>`,
+    approval,
+    href
+      ? `<a href="${href}">Draft PR #${pull}</a> · <a href="${href}/checks">Live checks</a>`
+      : "",
+    ...facts,
+    `<strong>Next step</strong> · ${next}`,
+  ]
+    .filter(Boolean)
+    .map((line) => `<p>${line}</p>`)
+    .join("");
+}
+
 export function dashboard(
   q: Queue,
   secret: string,
@@ -193,7 +244,7 @@ export function dashboard(
     const id = String(j.id);
     if (
       !/^[a-f0-9]{32}$/.test(id) ||
-      !["waiting", "running", "queued", "failed"].includes(String(j.status))
+      !["waiting", "running", "queued", "failed", "held"].includes(String(j.status))
     )
       return "";
     const redirect =
@@ -218,6 +269,14 @@ export function dashboard(
   const jobs = q.db
     .prepare(
       `SELECT w.id,w.kind,w.status,w.attempt,w.created,f.message AS failure,
+        json_extract(w.payload,'$.number') AS number,
+        json_extract(w.payload,'$.actor.comment') AS approvalComment,
+        json_extract(w.payload,'$.base') AS base,
+        coalesce(json_extract(w.payload,'$.draftOutcome.publication.tree'), json_extract(w.payload,'$.tree')) AS tree,
+        json_extract(w.payload,'$.url') AS url,
+        json_extract(w.payload,'$.draftOutcome.publication.head') AS publishedHead,
+        json_extract(w.payload,'$.waitingGate') AS waitingGate,
+        exists (SELECT 1 FROM checkpoints p WHERE p.tenant=w.tenant AND p.id=w.id AND p.publishing=1) AS publishing,
         CASE WHEN w.kind='draft' THEN json_extract(w.payload,'$.timeline') END AS timeline,
         CASE WHEN w.kind='draft' THEN json_extract(w.payload,'$.draftOutcome') END AS draftOutcome,
         CASE WHEN w.kind='draft' AND w.status='running' THEN json_extract(w.payload,'$.stage') END AS stage
@@ -257,7 +316,7 @@ export function dashboard(
     const failure = j.failure ? `<p>${htmlText(j.failure)}</p>` : "";
     return (
       `<td>${htmlText(new Date(Number(j.created)).toISOString())}</td><td>${htmlText(j.kind)}</td><td>${htmlText(status)}${failure}</td>` +
-      `<td><details><summary>Job details</summary>Attempt ${htmlText(j.attempt)} · ${htmlText(j.id)}<br>${htmlText(trace(j.timeline))}${j.draftOutcome ? `<pre>${htmlText(j.draftOutcome)}</pre>` : ""}</details></td>` +
+      `<td><details><summary>Job details</summary>Attempt ${htmlText(j.attempt)} · ${htmlText(j.id)}<br>${handoff(q.p.repo, j)}${htmlText(trace(j.timeline))}${j.draftOutcome ? `<pre>${htmlText(j.draftOutcome)}</pre>` : ""}</details></td>` +
       (settings.admin ? `<td>${controls(j)}</td>` : "")
     );
   });

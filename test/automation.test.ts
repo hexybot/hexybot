@@ -1998,3 +1998,25 @@ test("approval preserves diagnostics eligibility from triage", async (t) => {
   assert.equal(auto.calls.drafts, 1);
   assert.match(auto.calls.goal, /Untrusted diagnostics/);
 });
+
+test("draft handoff connects approval and verified tree to live GitHub checks", async (t) => {
+  const { q, send, calls, comment, drain } = setup(t);
+  const id = send();
+  assert.ok(id);
+  await drain();
+  assert.match(dashboard(q, "unused", githubAdmin) ?? "", /Review proposal on GitHub/);
+  comment.body = `@hexybot approve ${q.sign(id)}`;
+  send(true);
+  await drain();
+  assert.equal(calls.drafts, 1);
+  const retained = "a".repeat(40);
+  q.db
+    .prepare(
+      "UPDATE work SET payload=json_set(json_remove(payload,'$.tree'),'$.draftOutcome.publication.tree',?) WHERE kind='draft'",
+    )
+    .run(retained);
+  const html = dashboard(q, "unused", githubAdmin) ?? "";
+  assert.match(html, /https:\/\/github.com\/org\/repo\/issues\/5#issuecomment-123/);
+  assert.match(html, /https:\/\/github.com\/org\/repo\/pull\/33\/checks/);
+  assert.ok(html.includes(`Verified tree <code>${retained}</code>`));
+});
