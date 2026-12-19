@@ -114,6 +114,7 @@ export function setup(env: Record<string, string | undefined>) {
       calls: (usePlanner ? 1 + Number(jev) : 0) + Math.max(...plans.map((p) => p.calls)),
       router: {
         mode,
+        maxCalls,
         recovery: recoveryName(spec.recovery, plans, mode),
         ...(usePlanner ? { planner: lead } : {}),
         plans,

@@ -284,6 +284,12 @@ pass cannot verify a candidate. The review reports these gaps alongside any
 verified findings. Context gap labels use fixed text. The patch parser checks
 hunk completeness before sending eligible patches to the model.
 
+If one hosted council reviewer fails, a valid response from another reviewer
+can still produce an incomplete advisory review. If the reason job fails
+entirely, the publisher can post a failure notice after rechecking the prepared
+revision and permissions. Use the reason job's sanitized diagnostic and request
+a fresh review if needed. A failure notice records no coverage.
+
 A zero finding count applies only to the reviewed lines. No repository-wide reasoning, automatic merge or build verification is implied. For local reviews the exit codes are `0` for an advisory result or successful preview, `1` for operational failure and `2` for invalid arguments.
 
 The test suite uses synthetic repositories, mocked providers and simulated GitHub requests. Test with a disposable private PR and an approved low-budget account before broader rollout. Report failures without sharing raw credentials or private diffs.

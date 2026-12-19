@@ -136,6 +136,7 @@ export type ReviewDisplay = {
   runtimeOnly?: boolean;
   footer?: string;
   insufficient?: number;
+  failedReviewers?: number;
   gaps?: ContextGap[];
   github?: { repo: string; head: string; maxBytes?: number };
 };
@@ -171,6 +172,10 @@ function coverage(snapshot: Snapshot, display: ReviewDisplay) {
   if (gaps.includes("missing-source") || gaps.includes("missing-caller"))
     steps.push("Compare the changed behavior with its definition and callers.");
   if (gaps.includes("truncated-diff")) steps.push("Inspect the full diff.");
+  if (display.failedReviewers) {
+    limits.push(`${count(display.failedReviewers, "reviewer")} failed.`);
+    steps.push("Request a fresh review for another pass.");
+  }
   if (display.insufficient) {
     limits.push(
       `The available context could not verify ${count(display.insufficient, "candidate finding")}.`,

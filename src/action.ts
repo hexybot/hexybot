@@ -16,7 +16,7 @@ import { readPersonality } from "./personality.ts";
 import { phase } from "./phases.ts";
 import { reviewName } from "./profiles.ts";
 import { recipeAction } from "./recipes/action.ts";
-import { chat, route } from "./review.ts";
+import { chat, retryReviewRequest, reviewFailureMessage, route } from "./review.ts";
 import { setup } from "./teams.ts";
 
 function required(key: string) {
@@ -247,6 +247,7 @@ async function main() {
   };
 
   const run = {
+    hostedRecovery: true,
     compliance: process.env.HEXYBOT_COMPLIANCE === "true" || undefined,
     knowledge,
     style,
@@ -286,9 +287,10 @@ async function main() {
             "/repos/" + required("GITHUB_REPOSITORY"),
           )
         ).data,
-      engine: apply(engine),
+      engine: retryReviewRequest(apply(engine)),
+      reviewerFailed: (error) => console.warn(`::warning::${reviewFailureMessage(error)}`),
       available: (member) => !!process.env[member.secret]?.trim(),
-      worker: (member) => apply(chat(member, required(member.secret))),
+      worker: (member) => retryReviewRequest(apply(chat(member, required(member.secret)))),
       packet: required("INPUT_PACKET"),
     });
     appendFileSync(required("GITHUB_OUTPUT"), `report=${report}\n`);
@@ -335,7 +337,14 @@ async function main() {
       );
     } else {
       try {
-        await phase({ ...run, step, api, report: required("INPUT_REPORT") });
+        const failure = process.env["INPUT_REVIEW-FAILED"] === "true";
+        await phase({
+          ...run,
+          step,
+          api,
+          failure,
+          report: required(failure ? "INPUT_PACKET" : "INPUT_REPORT"),
+        });
       } finally {
         if (appToken)
           await revokeAppToken(appToken).catch(() =>
@@ -356,6 +365,8 @@ try {
   await main();
 } catch (error) {
   if (error instanceof GitHubStatusError) console.error(`::error::${error.message}`);
+  else if (process.env.INPUT_PHASE === "reason")
+    console.error(`::error::${reviewFailureMessage(error)}`);
   console.error(
     ["wip", "recipes"].includes(process.env.INPUT_PHASE ?? "")
       ? "::error::Could not verify the event, repository, configuration or current GitHub evidence."

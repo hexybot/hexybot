@@ -704,3 +704,115 @@ test("the council roster and trace fit the review budget with the findings", asy
   assert.match(body, /Showing 1 of 3/);
   assert.match(body, /Title 0/);
 });
+
+test("hosted council publishes surviving findings as incomplete", async () => {
+  const members = council(catalog(config, { other: { ...config, secret: "HEXYBOT_MODEL_KEY" } }), [
+    "default",
+    "other",
+  ]);
+  let published: [string, boolean | undefined] | undefined;
+  const work = {
+    ...run,
+    members,
+    hostedRecovery: true,
+    api: {
+      ...api,
+      publish: async (
+        _ctx: unknown,
+        _auth: unknown,
+        body: string,
+        _inline?: unknown,
+        complete?: boolean,
+      ) => {
+        published = [body, complete];
+      },
+    },
+  };
+  const packet = await phase({ ...work, step: "prepare" });
+  const worker = (member: (typeof members)[number]) => {
+    if (member.profile === "other") throw new Error("Simulated unavailable credential");
+    return async () =>
+      JSON.stringify({
+        findings: [
+          {
+            path: "file",
+            line: 1,
+            title: "Missing guard",
+            severity: "low",
+            evidence: "Empty input throws",
+            suggestion: "Handle empty input",
+          },
+        ],
+      });
+  };
+  const reason = {
+    ...work,
+    step: "reason" as const,
+    packet,
+    engine: async () => assert.fail(),
+    worker,
+  };
+  const report = await phase(reason);
+  await phase({ ...work, step: "publish", report });
+  assert.match(published?.[0] ?? "", /Review incomplete/);
+  assert.match(published?.[0] ?? "", /Missing guard/);
+  assert.match(published?.[0] ?? "", /failed/);
+  assert.equal(published?.[1], false);
+  await assert.rejects(phase({ ...reason, worker: () => async () => "invalid" }));
+});
+
+test("a failed hosted review publishes a revision-bound notice", async () => {
+  let posted = "";
+  const client = {
+    ...api,
+    publish: async (
+      ctx: { reviewFailure?: boolean },
+      _auth: unknown,
+      body: string,
+      inline?: unknown,
+      complete?: boolean,
+    ) => {
+      assert.equal(ctx.reviewFailure, true);
+      assert.equal(inline, undefined);
+      assert.equal(complete, false);
+      posted = body;
+    },
+  };
+  const packet = await phase({ ...run, step: "prepare", api: client });
+  const notice = { ...run, step: "publish" as const, report: packet, failure: true };
+  await assert.rejects(
+    phase({
+      ...notice,
+      api: { ...client, authorize: async () => ({ ...auth, head: "c".repeat(40) }) },
+    }),
+  );
+  assert.equal(posted, "");
+  await phase({ ...notice, api: client });
+  assert.match(posted, /Review failed/);
+  assert.match(posted, /aaaaaaaaaaaa/);
+});
+
+test("hosted solo review can use the approved backup within its model call budget", async () => {
+  const plan = adaptive(4, ["default", "deep"]);
+  if (plan.mode !== "adaptive") throw Error("Expected adaptive route");
+  const router = { ...plan.router, recovery: "deep", maxCalls: 3 };
+  const work = { ...run, router, hostedRecovery: true };
+  const packet = await phase({ ...work, step: "prepare", api });
+  const calls: string[] = [];
+  const { ReviewFailure } = await import("../src/review.ts");
+  const report = await phase({
+    ...work,
+    step: "reason",
+    packet,
+    engine: async () => assert.fail(),
+    worker: (member) => async (system) => {
+      calls.push(member.profile);
+      if (system.includes("Select exactly one listed scenario")) return '{"scenario":"default"}';
+      if (member.profile === "default") throw new ReviewFailure("Model response was unusable.");
+      return '{"findings":[]}';
+    },
+  });
+  assert.deepEqual(calls, ["default", "default", "deep"]);
+  assert.equal(JSON.parse(Buffer.from(report, "base64").toString()).scenario, "deep");
+  await phase({ ...work, step: "publish", api, report });
+});

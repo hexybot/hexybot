@@ -355,7 +355,10 @@ test("only pre-connection failures are retryable and oversized errors cannot tri
     (request) => chat(route("openai"), "synthetic", request),
     async () => new Response(stream, { status: 403 }),
   );
-  await assert.rejects(engine("", "", AbortSignal.timeout(1000)), /Provider request failed/);
+  await assert.rejects(
+    engine("", "", AbortSignal.timeout(1000)),
+    /^Error: Model provider returned HTTP 403\.$/,
+  );
   assert.equal(cancelled, true);
 });
 

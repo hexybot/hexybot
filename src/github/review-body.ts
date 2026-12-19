@@ -9,7 +9,7 @@ export function reviewFrame(
   requestId: number | string,
   fullCoverage: boolean,
 ) {
-  const marker = `<!-- hexybot-review:${requestId}:${auth.head}:${auth.base} -->`;
+  const marker = `<!-- ${ctx.reviewFailure ? "hexybot-review-failed" : "hexybot-review"}:${requestId}:${auth.head}:${auth.base} -->`;
   const prefix = ctx.since
     ? `Limited to PR files changed since ${ctx.since.slice(0, 12)}.\n\n`
     : "";
