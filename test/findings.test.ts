@@ -381,3 +381,21 @@ test("a grouped inline thread spills whole explanations into the summary at the 
   assert.match(body, /Second concern[\s\S]*Second fix/);
   assert.doesNotMatch(body, /Second concern.*Inline|hexybot-finding:|Showing 1 of 2/);
 });
+
+test("coverage identifies known protected workflows without disclosing other paths", () => {
+  const skipped = [
+    { path: ".github/workflows/hexybot.yml", reason: "protected path" },
+    { path: ".github/workflows/hexybot-private.yml", reason: "protected path" },
+    { path: ".env", reason: "protected path" },
+    { path: "internal.ts", reason: "patch too large" },
+    { path: "other.ts", reason: "@untrusted" },
+  ];
+  for (const files of [snapshot.files, []]) {
+    const body = renderComment({ ...snapshot, files, skipped }, []);
+    assert.match(body, /5 files skipped/);
+    assert.match(body, /HexyBot protects its own workflow.*`\.github\/workflows\/hexybot\.yml`/);
+    assert.match(body, /2 files had protected paths/);
+    assert.match(body, /1 file exceeded the size limit/);
+    assert.doesNotMatch(body, /private|\.env|internal\.ts|other\.ts|untrusted/);
+  }
+});

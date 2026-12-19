@@ -2272,13 +2272,52 @@ function location(f, github) {
 function coverage(snapshot2, display) {
   const files = snapshot2.files.length;
   const skipped = snapshot2.skipped.length;
-  const missing = snapshot2.skipped.filter((item) => item.reason === "no text patch").length;
   const gaps = display.gaps ?? [];
   const limits = [];
   const steps = [];
   if (skipped) {
     limits.push(`${count(skipped, "file")} skipped.`);
-    if (missing) limits.push(`${count(missing, "file")} had no text patch.`);
+    const workflows = [
+      "hexybot",
+      "follow",
+      "independent-review",
+      "remediation",
+      "issue-intake",
+      "governance",
+      "hosted-draft",
+      "takeover"
+    ].map((name) => `.github/workflows/${name}.yml`).filter(
+      (path) => snapshot2.skipped.some((item) => item.reason === "protected path" && item.path === path)
+    );
+    if (workflows.length)
+      limits.push(
+        `HexyBot protects its own workflow${workflows.length === 1 ? "" : "s"} from model review (${workflows.map((path) => "`" + path + "`").join(", ")}).`
+      );
+    if (display.workflowComparison === "pins") {
+      limits.push(
+        "Compared with the base workflow. Only the six HexyBot pins changed, all to the same commit ID."
+      );
+      steps.push("Verify the pinned code before merging.");
+    } else if (display.workflowComparison === "other") {
+      limits.push("The workflow differs from a coordinated six-pin update.");
+      steps.push("Inspect the workflow diff, including permissions and credentials.");
+    } else if (display.workflowComparison === "unavailable") {
+      limits.push("The base and proposed workflow could not be compared.");
+    }
+    for (const [reason, explanation] of [
+      ["protected path", "had protected paths"],
+      ["no text patch", "had no text patch"],
+      ["patch too large", "exceeded the size limit"],
+      ["sensitive or unsafe text", "contained sensitive or unsafe text"],
+      ["no added lines", "had no added lines"],
+      ["incomplete patch", "had an incomplete patch"],
+      ["review byte limit", "exceeded the remaining review budget"]
+    ]) {
+      const total = snapshot2.skipped.filter(
+        (item) => item.reason === reason && !(reason === "protected path" && workflows.includes(item.path))
+      ).length;
+      if (total) limits.push(`${count(total, "file")} ${explanation}.`);
+    }
     steps.push("Check the skipped files separately.");
   }
   for (const gap of gaps) limits.push(gapMessages[gap]);
@@ -4607,6 +4646,42 @@ ${marker}`;
       auth.base
     );
   }
+  async compareReviewWorkflow(ctx, auth) {
+    const path = ".github/workflows/hexybot.yml";
+    const read = async (ref) => {
+      requireValue(sha2(ref));
+      const file = object(
+        (await this.rest.json(`${repositoryPath(ctx.repo)}/contents/${path}?ref=${ref}`)).data
+      );
+      requireValue(
+        file.type === "file" && file.path === path && file.encoding === "base64" && typeof file.content === "string" && file.content.length <= 96e3
+      );
+      const bytes = Buffer.from(file.content, "base64");
+      requireValue(bytes.length === file.size && bytes.length <= 65536);
+      return bytes.toString("latin1");
+    };
+    try {
+      const before = await read(auth.base);
+      const after = await read(auth.head);
+      const pin = /^ {8}uses: hexybot\/hexybot@([0-9a-f]{40})$/m;
+      const oldSha = pin.exec(before)?.[1];
+      const newSha = pin.exec(after)?.[1];
+      if (!oldSha || !newSha || oldSha === newSha) return "other";
+      let actions = 0, refs = 0;
+      const expected = before.replace(
+        /^( {8}uses: hexybot\/hexybot@| {10}repository: hexybot\/hexybot\n {10}ref: )([0-9a-f]{40})$/gm,
+        (line, prefix, value) => {
+          if (value !== oldSha) return line;
+          if (prefix.includes("uses:")) actions++;
+          else refs++;
+          return prefix + newSha;
+        }
+      );
+      return actions === 4 && refs === 2 && expected === after ? "pins" : "other";
+    } catch {
+      return "unavailable";
+    }
+  }
   async nodeMajor(ctx, auth) {
     try {
       const { data } = await this.rest.json(
@@ -6308,6 +6383,9 @@ HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the
     );
     return "published";
   }
+  const workflowComparison = input.skipped.some(
+    (item) => item.path === ".github/workflows/hexybot.yml" && item.reason === "protected path"
+  ) ? await task.api.compareReviewWorkflow?.(ctx, auth) : void 0;
   const checks = policy ? feedback(inspectPatch(policy, input)) : "";
   const inline = ctx.inlineBotId ? [] : void 0;
   const history = inline && ctx.automatic ? await task.api.threadHistory?.(ctx, auth) : void 0;
@@ -6359,6 +6437,7 @@ HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the
       {
         style,
         insufficient: insufficient2,
+        workflowComparison,
         failedReviewers: failed.length,
         gaps,
         github,
@@ -6384,6 +6463,7 @@ HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the
   const body = renderComment(input, kept[0] ?? [], void 0, inline, history, {
     style,
     github,
+    workflowComparison,
     runtimeOnly: !!expected,
     insufficient,
     gaps,

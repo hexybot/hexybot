@@ -980,3 +980,36 @@ test("only a truncated batch gets a compact retry, after reserving all original 
     assert.equal(result.gaps.includes("missing-batch"), budget !== 3);
   }
 });
+
+test("protected workflow comparison stays in publish and never grants coverage", async () => {
+  let calls = 0;
+  let body = "";
+  const client = {
+    ...api,
+    files: async () => [
+      { path: ".github/workflows/hexybot.yml", patch: "@@ -0,0 +1 @@\n+private-setting" },
+    ],
+    compareReviewWorkflow: async () => {
+      calls++;
+      return "pins" as const;
+    },
+    publish: async (
+      _ctx: unknown,
+      _auth: unknown,
+      text: string,
+      _inline: unknown,
+      complete?: boolean,
+    ) => {
+      assert.equal(complete, false);
+      body = text;
+    },
+  };
+  const packet = await phase({ ...run, step: "prepare", api: client });
+  assert.doesNotMatch(Buffer.from(packet, "base64").toString(), /private-setting|hexybot.yml/);
+  const report = await phase({ ...run, step: "reason", packet, engine: async () => assert.fail() });
+  assert.equal(calls, 0);
+  await phase({ ...run, step: "publish", api: client, report });
+  assert.equal(calls, 1);
+  assert.match(body, /Only the six HexyBot pins changed/);
+  assert.doesNotMatch(body, /private-setting/);
+});
