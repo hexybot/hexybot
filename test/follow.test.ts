@@ -226,6 +226,7 @@ test("optional bot notes surface conversation-only reports without accepting vot
       return Response.json([
         ...(ownerApproved ? [review] : []),
         { user: bot, commit_id: sha, state: "COMMENTED", id: 71, body: "private" },
+        { ...review, user: bot, id: 72, body: "" },
       ]);
     if (path.endsWith("/comments"))
       return Response.json([{ user: bot, commit_id: "b".repeat(40) }]);
@@ -236,7 +237,7 @@ test("optional bot notes surface conversation-only reports without accepting vot
     follow("org/example", 5, "fake", { ...external, reviewers: [], advisory }, request);
   const result = await run([20, 21, 22]);
   assert.equal(result.step, "wait-owners");
-  assert.match(result.coverage ?? "", /Bot 20.*1 review.*0 inline/);
+  assert.match(result.coverage ?? "", /Bot 20.*2 review submissions.*0 inline/);
   assert.match(result.coverage ?? "", /Review body.*#pullrequestreview-71/);
   assert.match(result.coverage ?? "", /Review report.*#issuecomment-7/);
   assert.match(result.coverage ?? "", /Quota.*#issuecomment-8/);
