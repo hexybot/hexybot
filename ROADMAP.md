@@ -37,6 +37,9 @@ See the [pilot gates and remaining work](docs/readiness.md) before installation.
 
 ## Harness improvement plan
 
+The [checkout QA pilot](docs/goal-qa.md) compares bounded browser exploration
+with goal-driven discovery and independent replay on GitHub-hosted Ubuntu.
+
 The verified draft pilot remains the priority. These phases propose how to
 measure and improve the work around each model call. Use synthetic tasks
 and fake providers first. Keep authorization, verification and publication
