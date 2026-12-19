@@ -749,6 +749,26 @@ test("draft outcomes reflect elapsed phases, input bytes and the failing operati
   }
 });
 
+test("provider HTTP timeouts are reported while preserving transient retries", async () => {
+  const { chat } = await import("../src/review.ts");
+  const { TransientRequestError } = await import("../src/transient.ts");
+  for (const status of [408, 504, 503]) {
+    const f = fixture();
+    f.options.engine = chat(
+      { provider: "openai", model: "fixture" },
+      "synthetic",
+      async () => new Response("private response", { status }),
+    );
+    const outcomes: string[] = [];
+    f.options.outcome = ({ result }) => {
+      outcomes.push(result);
+    };
+    await assert.rejects(runDraft(f.options, f.verify), TransientRequestError);
+    assert.deepEqual(outcomes, [status === 503 ? "blocked" : "model-timeout"]);
+    assert.deepEqual(f.writes, []);
+  }
+});
+
 test("a rejected async outcome sink preserves publication and reports a fixed warning", async (t) => {
   const f = fixture();
   const warn = t.mock.method(console, "warn", () => {});

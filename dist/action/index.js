@@ -212,11 +212,14 @@ var init_core = __esm({
 
 // src/transient.ts
 function checkTransientStatus(status) {
-  if ([408, 429, 500, 502, 503, 504].includes(status)) {
+  if (status === 408 || status === 504) {
+    throw new TransientTimeoutError("A service request timed out.");
+  }
+  if ([429, 500, 502, 503].includes(status)) {
     throw new TransientRequestError("A service is temporarily unavailable.");
   }
 }
-var TransientRequestError;
+var TransientRequestError, TransientTimeoutError;
 var init_transient = __esm({
   "src/transient.ts"() {
     "use strict";
@@ -226,6 +229,9 @@ var init_transient = __esm({
         super(message);
         this.retryAt = retryAt;
       }
+    };
+    TransientTimeoutError = class extends TransientRequestError {
+      name = "TimeoutError";
     };
   }
 });
