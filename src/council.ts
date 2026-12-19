@@ -21,13 +21,41 @@ export async function collect(
   members: Profile[],
   worker: (member: Profile) => Engine,
   style?: Personality,
+  advisor = false,
 ) {
   ok(members.length >= 2 && members.length <= 3);
   if (!input.files.length) return members.map(() => []);
   const engines = members.map(worker);
-  return Promise.all(
-    engines.map((engine, i) => review(input, engine, style, specialist(i, members.length))),
+  const third = advisor && engines.length === 3 ? engines.pop() : undefined;
+  const votes = await Promise.all(
+    engines.map((engine, i) => review(input, engine, style, specialist(i, engines.length))),
   );
+  if (third) {
+    const location = ({ path, line }: Finding) => JSON.stringify([path, line]);
+    const counts = new Map<string, number>();
+    for (const vote of votes)
+      for (const key of new Set(vote.map(location))) counts.set(key, (counts.get(key) ?? 0) + 1);
+    const disputed = new Set([...counts].filter(([, n]) => n === 1).map(([key]) => key));
+    const extra = await review(
+      input,
+      (system, data, signal) =>
+        disputed.size
+          ? third(
+              system +
+                " Independently review only disputed locations listed in the untrusted input.",
+              JSON.stringify({
+                review: JSON.parse(data),
+                disputed: [...disputed].map((k) => JSON.parse(k)),
+              }),
+              signal,
+            )
+          : third(system, data, signal),
+      style,
+      disputed.size ? undefined : specialist(2, members.length),
+    );
+    votes.push(extra.filter((f) => !disputed.size || disputed.has(location(f))));
+  }
+  return votes;
 }
 
 export function summarize(

@@ -21,13 +21,21 @@ const ctx = {
   triggeringActor: user.login,
   event: {
     action: "created",
-    repository: { full_name: repo, id: 12, owner: { id: 41 }, default_branch: "main" },
+    repository: {
+      full_name: repo,
+      id: 12,
+      owner: { id: 41 },
+      private: true,
+      default_branch: "main",
+    },
     issue: { number: 7, pull_request: {} },
     comment: command,
     sender: user,
   },
 };
-const branch = { repo: { full_name: repo, id: 12, default_branch: "main" } };
+const branch = {
+  repo: { full_name: repo, id: 12, owner: { id: 41 }, private: true, default_branch: "main" },
+};
 const pull = {
   number: 7,
   state: "open",
@@ -255,6 +263,11 @@ if (process.env.TEST_DIST)
         const authHeader = new Headers(init?.headers).get("authorization");
         const stage = process.env.INPUT_PHASE;
         const target = new URL(String(url));
+        if (authHeader === "Bearer scope-only") {
+          assert.equal(stage, "reason");
+          assert.equal(target.pathname, "/repos/" + repo);
+          return Response.json(ctx.event.repository);
+        }
         if (authHeader === "Bearer org-policy") {
           assert.notEqual(stage, "reason");
           assert.equal(target.hostname, "api.github.com");
@@ -285,6 +298,7 @@ if (process.env.TEST_DIST)
           assert.doesNotMatch(String(init?.body), /org-policy|proposed-instructions/);
           if (activeCommand.body.includes("council")) {
             assert.match(String(init?.body), /callFeature/);
+            assert.match(String(init?.body), /Confirm repeated sends/);
             assert.doesNotMatch(String(init?.body), /repo_prefix|linux|blobs/);
           }
           return Response.json({
@@ -359,6 +373,19 @@ if (process.env.TEST_DIST)
       activeCommand = { ...command, body: "@hexybot review council" };
       writeFileSync(event, JSON.stringify({ ...ctx.event, comment: activeCommand }));
       const settings = {
+        HEXYBOT_KNOWLEDGE: JSON.stringify({
+          ownerId: 41,
+          sources: {
+            edge: {
+              kind: "skill",
+              name: "edge",
+              description: "Check edge cases",
+              body: "Confirm repeated sends",
+            },
+          },
+          defaults: { a: "edge" },
+          repositories: { 12: {} },
+        }),
         HEXYBOT_COUNCIL: '["default","edge"]',
         HEXYBOT_REVIEW_PROFILES: JSON.stringify({
           edge: { provider: "command-code", model: "alt", secret: "HEXYBOT_MODEL_KEY_FAST" },
@@ -369,16 +396,20 @@ if (process.env.TEST_DIST)
         HEXYBOT_REVIEW_GRAPH: mapSettings,
         "INPUT_GITHUB-TOKEN": "prepare",
       });
+      assert.match(readFileSync(output, "utf8"), /^lookup_keys=\[\]$/m);
       const votes = await run("reason", {
         ...settings,
         HEXYBOT_MODEL_KEY: "model",
         HEXYBOT_MODEL_KEY_FAST: "model",
         INPUT_PACKET: evidence,
+        HEXYBOT_SCOPE_TOKEN: "scope-only",
       });
       await run("publish", { ...settings, "INPUT_GITHUB-TOKEN": "publish", INPUT_REPORT: votes });
       assert.equal(billed, 3);
       assert.equal(posted.length, 2);
       assert.match(posted[1] ?? "", /default.*edge/);
+      assert.match(posted[1] ?? "", /Additional context.*Skill/);
+      assert.doesNotMatch(posted[1] ?? "", /Confirm repeated sends/);
       assert.equal(posted[1]?.match(/Test regression/g)?.length, 1);
       const bot = { type: "Bot", login: "reviewer[bot]", id: 34 };
       activeCommand = { ...command, user: bot, body: "@hexybot review" };

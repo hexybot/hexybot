@@ -171,3 +171,26 @@ test("ACP receives only the four proxy variables for its selected profile", asyn
     },
   );
 });
+
+test("ACP allowlists cannot forward research grants, keys or catalogs", () => {
+  for (const key of [
+    "BRAVE_SEARCH_API_KEY",
+    "TAVILY_API_KEY",
+    "EXA_API_KEY",
+    "CONTEXT7_API_KEY",
+    "HEXYBOT_KNOWLEDGE",
+    "HEXYBOT_REPOSITORY_KNOWLEDGE",
+    "HEXYBOT_MCP_CONNECTIONS",
+    "HEXYBOT_REPOSITORY_MCP_CONNECTIONS",
+    "HEXYBOT_INSTALLATION_8__HEXYBOT_MCP_CONNECTIONS",
+  ]) {
+    assert.throws(
+      () =>
+        acpEngine(
+          { executable: "/agent", sha256: "0".repeat(64), envAllowlist: [key] },
+          { [key]: "sensitive" },
+        ),
+      /environment/,
+    );
+  }
+});

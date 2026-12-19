@@ -4,9 +4,10 @@ import { digest } from "./core.ts";
 import { mintAppToken, revokeAppToken } from "./github/app.ts";
 import { authority, canReview } from "./github/authority.ts";
 import { acknowledge } from "./github/reactions.ts";
-import { GitHubStatusError, object } from "./github/rest.ts";
+import { GitHubStatusError, object, Rest } from "./github/rest.ts";
 import { GitHub } from "./github.ts";
 import { hostedTriage } from "./hosted.ts";
+import { planKnowledge, repositorySettings } from "./knowledge/index.ts";
 import { guided } from "./learning.ts";
 import { offline } from "./offline.ts";
 import { readPersonality } from "./personality.ts";
@@ -146,6 +147,19 @@ async function main() {
     : undefined;
   if (inlineBotId !== undefined && (!Number.isSafeInteger(inlineBotId) || inlineBotId <= 0))
     throw new Error();
+  const knowledge = process.env.HEXYBOT_KNOWLEDGE
+    ? planKnowledge(
+        JSON.parse(process.env.HEXYBOT_KNOWLEDGE),
+        {
+          ownerId: Number(required("GITHUB_REPOSITORY_OWNER_ID")),
+          repoId: Number(required("GITHUB_REPOSITORY_ID")),
+          private: event.repository.private === true,
+        },
+        "review",
+        undefined,
+        repositorySettings(process.env),
+      )
+    : undefined;
   const ctx = {
     peer: peerGrant(process.env.HEXYBOT_REVIEW_BOTS),
     access: async (pull: Record<string, unknown>) => {
@@ -159,6 +173,11 @@ async function main() {
         required("GITHUB_WORKFLOW_SHA") !== required("GITHUB_SHA")
       )
         throw Error("Stale review workflow.");
+      if (knowledge?.entries.length) {
+        const live = object(object(pull.base).repo);
+        if (live.private !== knowledge.scope.private || object(live.owner).id !== ownerId)
+          throw Error("Repository scope changed.");
+      }
       const access = await authority(
         {
           repo: required("GITHUB_REPOSITORY"),
@@ -183,9 +202,11 @@ async function main() {
   };
 
   const run = {
+    knowledge,
     style,
     ctx,
     config,
+    advisor: process.env.HEXYBOT_COUNCIL_ADVISOR === "true",
     verify: plan.mode !== "adaptive" ? plan.verify : undefined,
     members: plan.mode === "adaptive" ? undefined : members,
     router: plan.mode === "adaptive" ? plan.router : undefined,
@@ -212,6 +233,13 @@ async function main() {
     const report = await phase({
       ...run,
       step,
+      credentials: process.env,
+      liveScope: async () =>
+        (
+          await new Rest(required("HEXYBOT_SCOPE_TOKEN"), fetch).json(
+            "/repos/" + required("GITHUB_REPOSITORY"),
+          )
+        ).data,
       engine: apply(engine),
       available: (member) => !!process.env[member.secret]?.trim(),
       worker: (member) => apply(chat(member, required(member.secret))),
@@ -230,7 +258,11 @@ async function main() {
     const api = new GitHub(required("INPUT_GITHUB-TOKEN"), fetch, app);
     if (step === "prepare") {
       const graph = process.env.HEXYBOT_REVIEW_GRAPH;
+      let lookupKeys: string[] = [];
       const packet = await phase({
+        lookupKeys: (keys) => {
+          lookupKeys = keys;
+        },
         ...run,
         step,
         api,
@@ -240,7 +272,7 @@ async function main() {
       });
       appendFileSync(
         required("GITHUB_OUTPUT"),
-        `key=${config.secret}\nkeys=${JSON.stringify(members?.map((m) => m.secret) ?? [])}\nprovider=${members?.find((m) => m.provider.startsWith("pi/"))?.provider ?? config.provider}\npacket=${packet}\n`,
+        `key=${config.secret}\nkeys=${JSON.stringify(members?.map((m) => m.secret) ?? [])}\nlookup_keys=${JSON.stringify(lookupKeys)}\nprovider=${members?.find((m) => m.provider.startsWith("pi/"))?.provider ?? config.provider}\npacket=${packet}\n`,
       );
     } else {
       try {

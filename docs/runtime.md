@@ -2,6 +2,8 @@
 
 The [review preview](review.md) and [gateway](providers.md) support Codex login through Pi, direct API requests and pinned ACP agents. The broader adapters below are candidates. Documentation establishes an integration path. Certification requires a pinned version, a real fixture run, cancellation, authentication, quota and isolation tests. No provider has been certified in HexyBot yet.
 
+[Review context](knowledge.md) supports bounded documentation and search queries, fixed MCP reads and text-only skills on the host. No extension loader is required.
+
 ## One task, two ways to execute it
 
 Choose [where the job runs](runners.md) independently of the agent. A Linux server can run either option below. Keep one owner for job dispatch, approvals and publishing. An external agent must not start a second queue, forward credentials or provision another machine.

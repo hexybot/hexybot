@@ -2,7 +2,15 @@ import { type CallerHint, digest, type RawFile, type Snapshot, snapshot } from "
 import { collect, summarize } from "./council.ts";
 import { allowed, specialize } from "./decision.ts";
 import { type Finding, type InlineComment, renderComment, validateFindings } from "./findings.ts";
+import { object } from "./github/rest.ts";
 import type { Authorization, Context, GitHub } from "./github.ts";
+import {
+  type Plan as KnowledgePlan,
+  lookupKeys,
+  research,
+  selectKnowledge,
+  validateUsage,
+} from "./knowledge/index.ts";
 import type { Personality } from "./personality.ts";
 import { type Adaptive, choose } from "./planner.ts";
 import { details } from "./presentation.ts";
@@ -43,6 +51,7 @@ function compatibility(input: Snapshot, node: unknown): Finding | undefined {
   };
 }
 type Action = {
+  knowledge?: KnowledgePlan;
   verify?: boolean;
   style?: Personality;
   id: string;
@@ -50,10 +59,12 @@ type Action = {
   config: Route;
   router?: Adaptive;
   members?: Profile[];
+  advisor?: boolean;
   team?: string;
 } & (
   | {
       step: "prepare";
+      lookupKeys?: (keys: string[]) => void;
       api: Client;
       context?: (
         auth: Authorization,
@@ -64,6 +75,9 @@ type Action = {
   | {
       step: "reason";
       packet: string;
+      credentials?: NodeJS.ProcessEnv;
+      liveScope?: () => Promise<unknown>;
+      request?: typeof fetch;
       engine: Engine;
       available?: (member: Profile) => boolean;
       worker?: (member: Profile) => Engine;
@@ -93,8 +107,10 @@ export async function phase(task: Action): Promise<string> {
     style,
     config,
     members: task.members,
+    advisor: task.advisor,
     team: task.team,
     router: task.router,
+    knowledge: task.knowledge,
     inlineBotId: ctx.inlineBotId,
   });
   if (task.step === "reason") {
@@ -116,6 +132,26 @@ export async function phase(task: Action): Promise<string> {
     const incompatible = ctx.handle ? compatibility(input, node) : undefined;
     if (incompatible) return encode({ hash, findings: [incompatible] });
     if (task.router && !input.files.length) return encode({ hash, findings: [] });
+    if (input.files.length && task.knowledge) {
+      const selected = selectKnowledge(task.knowledge, input.files);
+      if (selected.entries.length) {
+        const repo = object(await task.liveScope?.());
+        if (
+          repo.id !== selected.scope.repoId ||
+          object(repo.owner).id !== selected.scope.ownerId ||
+          repo.private !== selected.scope.private
+        )
+          throw Error("Repository scope changed.");
+      }
+      input.knowledge = await research(
+        selected,
+        task.credentials ?? {},
+        task.request,
+        undefined,
+        input,
+      );
+    }
+    const usage = input.knowledge?.usage;
     async function checked(groups: Finding[][], getEngine: () => Engine) {
       if (!task.verify) return {};
       return {
@@ -126,7 +162,7 @@ export async function phase(task: Action): Promise<string> {
     }
     if (!task.members && !task.router) {
       const findings = input.files.length ? await review(input, task.engine, style) : [];
-      return encode({ hash, findings, ...(await checked([findings], () => task.engine)) });
+      return encode({ hash, usage, findings, ...(await checked([findings], () => task.engine)) });
     }
     const { worker: baseWorker, available } = task;
     if (!baseWorker) throw new Error("Missing worker.");
@@ -150,9 +186,10 @@ export async function phase(task: Action): Promise<string> {
     const scenario = selected?.name;
     const kind = selected?.mode ?? (task.team ? "team" : "council");
     if (kind === "council") {
-      const votes = await collect(input, members, worker, style);
+      const votes = await collect(input, members, worker, style, task.advisor);
       return encode({
         hash,
+        usage,
         scenario,
         votes,
         ...(await checked(votes, () => worker(first))),
@@ -163,6 +200,7 @@ export async function phase(task: Action): Promise<string> {
       : [];
     return encode({
       hash,
+      usage,
       scenario,
       findings,
       ...(await checked([findings], () => worker(first))),
@@ -175,6 +213,8 @@ export async function phase(task: Action): Promise<string> {
     ctx.handle && newerNodeTypes(input) ? await task.api.nodeMajor?.(ctx, auth) : undefined;
   const hash = digest({ run, auth, files: input.files, node });
   if (task.step === "prepare") {
+    if (task.knowledge && !(ctx.handle && compatibility(input, node)))
+      task.lookupKeys?.(lookupKeys(selectKnowledge(task.knowledge, input.files)));
     const packet = { job: run, auth, files: input.files, hash, node };
     if (task.context && input.files.length) {
       try {
@@ -194,6 +234,12 @@ export async function phase(task: Action): Promise<string> {
   const inline: InlineComment[] | undefined = ctx.inlineBotId ? [] : undefined;
   const history = inline && ctx.automatic ? await task.api.threadHistory?.(ctx, auth) : undefined;
   const expected = ctx.handle ? compatibility(input, node) : undefined;
+  const plan =
+    task.knowledge && !expected && input.files.length
+      ? selectKnowledge(task.knowledge, input.files)
+      : undefined;
+  const usage = validateUsage(report.usage, plan);
+  if (usage.length) input.knowledge = { usage, evidence: [] };
   const routed = task.router && !expected && input.files.length;
   const selected = routed
     ? allowed(task.router?.plans ?? [], {

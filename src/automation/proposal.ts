@@ -5,6 +5,7 @@ export function proposalText(
   p: Policy,
   input: {
     recommendation: string;
+    choices?: string[];
     message: string;
     ref: string;
     base: string;
@@ -38,6 +39,11 @@ export function proposalText(
           : undefined;
   const context = source ? [`${source} · evidence \`${evidenceHash.slice(0, 16)}\``] : [];
   if (recommendation === "clarify") {
+    if (input.choices)
+      body.push(
+        input.choices.map((choice, i) => String(i + 1) + ". " + safeText(choice)).join("\n"),
+        "Reply with a number or your own answer.",
+      );
     body.push(
       "An owner can replace `<details>` with the answer in a new comment.",
       `\`@hexybot answer ${ref} <details>\``,

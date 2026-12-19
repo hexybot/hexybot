@@ -142,7 +142,13 @@ function setup(
     labels: [{ name: "small" }],
     user,
   };
-  const repository = { private: security, id: 7, full_name: "org/repo", default_branch: "main" };
+  const repository = {
+    owner: { id: 12 },
+    private: security,
+    id: 7,
+    full_name: "org/repo",
+    default_branch: "main",
+  };
   const comment = {
     id: 123,
     user,
@@ -167,6 +173,10 @@ function setup(
     messages: [] as string[],
     notices: [] as string[],
     drafts: 0,
+    interrupt: false,
+    branchExists: false,
+    interruptedId: "",
+    resumed: "",
     goal: "",
     permission: "admin",
     answer: "accept",
@@ -179,10 +189,18 @@ function setup(
     fork: false,
     notifyOk: true,
     owners: "* @maintainer",
+    choices: undefined as string[] | undefined,
     message: "Add a missing value test.",
   };
   const request: typeof fetch = async (url, init) => {
     const path = String(url).replace("https://api.github.com/repos/org/repo", "");
+    if (path === "/git/ref/heads/hexybot/draft-" + calls.interruptedId)
+      return calls.branchExists
+        ? Response.json({
+            ref: "refs/heads/hexybot/draft-" + calls.interruptedId,
+            object: { type: "commit", sha: "f".repeat(40) },
+          })
+        : new Response(null, { status: 404 });
     if (path === "/issues/5/events?per_page=100") return Response.json([]);
     if (path === "https://api.github.com/graphql")
       return Response.json({
@@ -269,11 +287,13 @@ function setup(
     assert.ok(Object.hasOwn(routes, path), path);
     return Response.json(routes[path]);
   };
+  const extra: NodeJS.ProcessEnv = {};
   const run = () =>
     work(q, {
       request,
       appId: 11,
       env: {
+        ...extra,
         HEXYBOT_BOT_ID: calls.botAccount,
         HEXYBOT_SCANNING_READ: "mock-reader",
         HEXYBOT_DEPENDABOT_READ: "synthetic",
@@ -290,7 +310,11 @@ function setup(
           calls.goal = data;
           return JSON.stringify({ message: calls.message });
         }
-        return JSON.stringify({ recommendation: calls.answer, message: calls.message });
+        return JSON.stringify({
+          recommendation: calls.answer,
+          message: calls.message,
+          choices: calls.choices,
+        });
       },
       ...(routed
         ? {
@@ -321,7 +345,13 @@ function setup(
       publish: async (opts) => {
         await opts.authorize();
         if (team) assert.equal(await opts.engine("draft", "{}", opts.signal), "final");
-        calls.goal = opts.goal;
+        calls.goal = opts.goal + (opts.supplemental ?? "");
+        if (calls.interrupt) {
+          calls.interruptedId = opts.taskId;
+          opts.checkpoint?.publishing();
+          throw Error("lost acknowledgement");
+        }
+        calls.resumed = opts.resumeCommit ?? "";
         calls.drafts++;
         return { tree: "c".repeat(40), url: "https://github.com/org/repo/pull/33" };
       },
@@ -338,7 +368,7 @@ function setup(
     }
     assert.fail("queue never emptied");
   };
-  return { q, send, calls, issue, comment, drain, run };
+  return { q, send, calls, issue, comment, drain, run, repository, extra };
 }
 test("signed intake, one proposal, verified approval, one draft and metadata-only notifications", async (t) => {
   const { q, send, calls, comment, drain } = setup(t);
@@ -1179,3 +1209,126 @@ test("the request in the proposal cannot inject Markdown or hide the decision", 
   assert.doesNotMatch(body, /<details> and add|`code`/);
   assert.match(body, /@hexybot approve /);
 });
+
+for (const changed of [false, true])
+  test(`owner knowledge remains private and draft approval requires unchanged skills (changed=${changed})`, async (t) => {
+    const { extra, repository, comment, calls, q, send, drain } = setup(
+      t,
+      "approval",
+      false,
+      false,
+      false,
+      true,
+    );
+    const configure = (body: string) => {
+      extra.HEXYBOT_KNOWLEDGE = JSON.stringify({
+        ownerId: 12,
+        sources: {
+          check: {
+            kind: "skill",
+            name: "safety",
+            description: "Check boundaries",
+            body,
+            paths: ["src/"],
+            tasks: ["question", "work"],
+          },
+        },
+        defaults: { a: "check" },
+        repositories: { 7: {} },
+      });
+    };
+    configure("Confirm empty input.");
+    comment.body = "@hexybot ask Explain addition";
+    send(true);
+    await drain();
+    assert.doesNotMatch(calls.goal, /Confirm empty input/);
+    repository.private = true;
+    comment.id++;
+    comment.body = "@hexybot ask Explain subtraction";
+    send(true);
+    await drain();
+    assert.match(calls.goal, /Confirm empty input/);
+    assert.match(calls.messages.at(-1) ?? "", /Additional context.*Skill/);
+    comment.id++;
+    comment.body = "@hexybot fix";
+    const id = send(true);
+    assert.ok(id);
+    await drain();
+    assert.equal(q.get(id)?.status, "waiting");
+    assert.match(calls.messages.at(-1) ?? "", /Additional context.*Skill/);
+    assert.doesNotMatch(calls.messages.at(-1) ?? "", /Confirm empty input/);
+    if (changed) configure("Confirm new semantics.");
+    comment.id++;
+    comment.body = "@hexybot approve " + q.sign(id);
+    send(true);
+    await drain();
+    assert.equal(calls.drafts, changed ? 0 : 1);
+    if (!changed) assert.match(calls.goal, /Confirm empty input/);
+  });
+
+test("owners pick a numbered clarification and the proposal binds the expanded text", async (t) => {
+  const { q, calls, send, comment, drain } = setup(t);
+  calls.answer = "clarify";
+  calls.choices = ["Return null", "Throw an error"];
+  const id = send();
+  assert.ok(id);
+  await drain();
+  assert.match(calls.messages[0] ?? "", /1\. Return null/);
+  comment.body = "@hexybot answer " + q.sign(id) + " 2";
+  calls.answer = "accept";
+  calls.choices = undefined;
+  send(true);
+  await drain();
+  const proposal = q.list("waiting")[0];
+  assert.ok(proposal);
+  assert.equal(q.get(String(proposal.id))?.payload.answer, "Throw an error");
+});
+test("owner annotations reference a numbered plan step and require a fresh approval", async (t) => {
+  const { q, calls, send, comment, drain } = setup(t, "approval", false, false, false, true);
+  calls.message = "1. Add test 2. Fix parser";
+  comment.body = "@hexybot plan Update parser";
+  const id = send(true);
+  assert.ok(id);
+  await drain();
+  comment.id++;
+  comment.body = "@hexybot implement-plan " + q.sign(id) + " step 2 Preserve whitespace";
+  const proposed = send(true);
+  assert.ok(proposed);
+  await drain();
+  assert.match(String(q.get(proposed)?.payload.instruction), /Preserve whitespace/);
+  assert.equal(q.get(proposed)?.status, "waiting");
+  assert.equal(calls.drafts, 0);
+});
+
+for (const exists of [true, false])
+  test(
+    "interrupted approval with changed knowledge reconciles only an existing branch " + exists,
+    async (t) => {
+      const { q, repository, comment, send, drain, extra, calls } = setup(t, "approval");
+      repository.private = true;
+      extra.HEXYBOT_KNOWLEDGE = JSON.stringify({
+        ownerId: 12,
+        repositories: { 7: {} },
+        sources: { guide: { kind: "skill", builtin: "performance", tasks: ["work"] } },
+        defaults: { guide: "guide" },
+      });
+      comment.body = "@hexybot fix";
+      const id = send(true);
+      assert.ok(id);
+      await drain();
+      comment.id++;
+      comment.body = "@hexybot approve " + q.sign(id);
+      calls.interrupt = true;
+      send(true);
+      await drain();
+      assert.ok(calls.interruptedId);
+      calls.interrupt = false;
+      calls.branchExists = exists;
+      delete extra.HEXYBOT_KNOWLEDGE;
+      q.retry(calls.interruptedId);
+      await drain();
+      assert.equal(q.get(calls.interruptedId)?.status, exists ? "done" : "failed");
+      assert.equal(calls.resumed, exists ? "f".repeat(40) : "");
+      assert.equal(calls.drafts, Number(exists));
+    },
+  );
