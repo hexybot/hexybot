@@ -122,8 +122,7 @@ function requestPlan(
         !riskyText.test(note) &&
         !instructionOverride(note),
     );
-  return q.enqueue(
-    "triage",
+  return q.enqueuePlanProposal(
     {
       ...input,
       actor,
@@ -194,7 +193,6 @@ function planEdit(
     {
       comment: c.id,
       app: offer.app,
-      expires: offer.expires,
       hash: digest(c.body),
     },
   );
@@ -506,7 +504,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
   const checkPlanRequest = async () => {
     if (!input.checkbox) return;
     const checkbox = object(input.checkbox);
-    ok(p.planCheckbox && positiveId(checkbox.comment) && Number(checkbox.expires) > Date.now());
+    ok(p.planCheckbox && positiveId(checkbox.comment));
     const c = await read(`/issues/comments/${checkbox.comment}`);
     ok(
       c.id === checkbox.comment &&
@@ -714,8 +712,11 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       comment = object((await writer.json(path, { body })).data);
       ok(positiveId(comment.id));
     }
+    const publishedAt =
+      typeof comment.created_at === "string" ? Date.parse(comment.created_at) : NaN;
     const offer =
       input.planOffer &&
+      Number.isFinite(publishedAt) &&
       positiveId(deps.appId) &&
       comment.performed_via_github_app &&
       object(comment.performed_via_github_app).id === deps.appId &&
@@ -727,7 +728,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
             original: digest(body),
             app: deps.appId,
             comment: comment.id,
-            expires: job.created + 86_400_000,
+            expires: publishedAt + 86_400_000,
           }
         : undefined;
     q.finish(job, "done", { number, ...(offer ? { offer } : {}) });
@@ -1172,7 +1173,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
     ref,
     base,
     automatic,
-    canAutoDraft: p.mode === "automatic" && !task && !input.instruction,
+    canAutoDraft,
     waiting,
     task,
     evidenceHash,

@@ -940,10 +940,13 @@ Start in a disposable repository and use a synthetic issue.
    The typed `@hexybot implement-plan REF` command remains available,
    including for step annotations or clients that cannot edit bot comments.
 
-The checkbox is for the original plan requester and expires after 24 hours.
+The checkbox is for the original plan requester and accepts new requests
+for 24 hours after publication. An accepted request can wait in the queue.
 Replays and the equivalent command share one job. A checked box records
 the requested action in the comment. Look for the proposal or check the
-operator queue for its outcome. If a request fails after the issue, policy
+operator queue for its outcome. If the checkbox comment changed, the
+requester can use the typed command once the checkbox job has failed. If a
+request fails after the issue, policy
 or branch changes, get a fresh plan. Clear the setting to retire the
 checkbox route. Existing queued work is governed by the gateway’s current
 policy and cancellation controls.

@@ -178,6 +178,7 @@ function setup(
     user: { id: 111, type: "Bot" },
     performed_via_github_app: { id: 11 },
     issue_url: comment.issue_url,
+    created_at: new Date().toISOString(),
     body: "",
   };
   const edit = (body: string, sender = user) => {
@@ -254,7 +255,10 @@ function setup(
     }
     if (path === "/issues/5/comments" && init?.method === "POST") {
       calls.messages.push(JSON.parse(String(init.body)).body);
-      if (calls.messages.length === 1) planComment.body = calls.messages[0] ?? "";
+      if (calls.messages.length === 1) {
+        planComment.body = calls.messages[0] ?? "";
+        planComment.created_at = new Date(Date.now()).toISOString();
+      }
       return Response.json(planComment, { status: 201 });
     }
     const bytes = Buffer.from("function add(a,b){return a+b}");
@@ -1440,3 +1444,88 @@ for (const change of ["issue", "base", "permission", "comment"]) {
     assert.equal(calls.drafts, 0);
   });
 }
+
+test("plan offers need configured context", () => {
+  assert.throws(
+    () =>
+      policy({
+        ...config,
+        mode: "approval",
+        planCheckbox: true,
+        paths: ["src/math.js"],
+        image: `node@sha256:${"a".repeat(64)}`,
+        check: ["node", "--test"],
+      }),
+    /contextPaths/,
+  );
+});
+
+test("an unlabelled issue does not advertise automatic drafting after clarification", async (t) => {
+  const { issue, send, calls, drain } = setup(t, "automatic");
+  issue.labels = [];
+  calls.answer = "clarify";
+  assert.ok(send());
+  await drain();
+  assert.match(calls.messages[0] ?? "", /ask for approval/);
+  assert.doesNotMatch(calls.messages[0] ?? "", /queue a draft automatically/);
+});
+
+test("the plan checkbox expires from publication and accepted requests survive queue delays", async (t) => {
+  const { q, send, comment, drain, run, edit, planComment } = setup(
+    t,
+    "approval",
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    true,
+  );
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  comment.body = "@hexybot plan Handle missing input";
+  assert.ok(send(true));
+  assert.ok(await run());
+  now += 25 * 60 * 60 * 1000;
+  assert.ok(await run());
+  const offer = planComment.body;
+  now += 23 * 60 * 60 * 1000;
+  const request = edit(offer.replace("- [ ]", "- [x]"));
+  assert.ok(request);
+  now += 2 * 60 * 60 * 1000;
+  await drain();
+  assert.equal(q.get(request)?.status, "waiting");
+  planComment.body = offer;
+  assert.equal(edit(offer.replace("- [ ]", "- [x]")), undefined);
+});
+
+test("the typed plan request can recover a failed checkbox job once", async (t) => {
+  const { q, send, calls, comment, drain, edit, planComment } = setup(
+    t,
+    "approval",
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    true,
+  );
+  comment.body = "@hexybot plan Handle missing input";
+  const plan = send(true);
+  assert.ok(plan);
+  await drain();
+  const request = edit(planComment.body.replace("- [ ]", "- [x]"));
+  assert.ok(request);
+  planComment.body = "Edited";
+  await drain();
+  assert.equal(q.get(request)?.status, "failed");
+  comment.id++;
+  comment.body = `@hexybot implement-plan ${q.sign(plan)}`;
+  assert.equal(send(true), request);
+  await drain();
+  assert.equal(q.get(request)?.status, "waiting");
+  assert.equal(q.cost(), 2);
+  assert.equal(calls.drafts, 0);
+});

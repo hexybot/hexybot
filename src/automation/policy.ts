@@ -141,6 +141,8 @@ export function policy(input: unknown) {
   );
   ok(typeof image === "string" && typeof autoLabel === "string");
   const contextPaths = texts(c.contextPaths ?? []);
+  if (c.planCheckbox && !contextPaths.length)
+    throw new Error("planCheckbox requires at least one contextPaths entry.");
   ok(
     contextPaths.length <= 8 &&
       new Set(contextPaths).size === contextPaths.length &&
