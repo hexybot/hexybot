@@ -10,6 +10,9 @@ test("rounds each billable job separately", () => {
 test("accounts for skipped jobs and exact minute boundaries", () => {
   assert.equal(estimateMinutes([0, 60, 60.01]), 3);
 });
+test("rounds jobs straddling the exact hour boundary separately", () => {
+  assert.equal(estimateMinutes([59.999, 60, 60.001]), 4);
+});
 test("rejects missing, negative or nonfinite times", () => {
   for (const jobs of [[], [-1], [Number.NaN], [Number.POSITIVE_INFINITY]]) {
     assert.throws(() => estimateMinutes(jobs), RangeError);
