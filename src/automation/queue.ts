@@ -76,6 +76,10 @@ export class Queue {
   CREATE TABLE IF NOT EXISTS concepts(tenant TEXT,id TEXT,terms TEXT,PRIMARY KEY(tenant,id));
   CREATE TABLE IF NOT EXISTS stops(tenant TEXT PRIMARY KEY);
   CREATE INDEX IF NOT EXISTS ready ON work(tenant,revision,status,created);
+  CREATE INDEX IF NOT EXISTS recent_jobs ON work(tenant,revision,created DESC,id)
+    WHERE kind IN ('draft','question','triage');
+  CREATE INDEX IF NOT EXISTS issue_jobs ON work(tenant,revision,json_extract(payload,'$.number'),created DESC,id)
+    WHERE kind IN ('draft','question','triage');
   CREATE TABLE IF NOT EXISTS checkpoints(tenant TEXT, id TEXT, input TEXT, patch TEXT, publishing INTEGER NOT NULL DEFAULT 0, fresh INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(tenant,id));
   CREATE TABLE IF NOT EXISTS sessions(tenant TEXT,id TEXT,binding TEXT,reference TEXT,PRIMARY KEY(tenant,id,binding));
   CREATE TABLE IF NOT EXISTS team_steps(tenant TEXT,id TEXT,slot INTEGER,input TEXT,value TEXT,PRIMARY KEY(tenant,id,slot));

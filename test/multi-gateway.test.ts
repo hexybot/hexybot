@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
@@ -342,4 +342,118 @@ test("self-hosted gateway rejects a second owner even with the same installation
   const path = join(dir, "r2.json");
   writeFileSync(path, readFileSync(path, "utf8").replace("org/r2", "another/r2"));
   assert.throws(() => multiGateway(dir, dir, env), /one GitHub organization/);
+});
+
+test("MCP status reads only the bearer grant's current, active repository", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "hexy-mcp-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const token = "a".repeat(64);
+  const hash = createHash("sha256").update(token).digest("hex");
+  const expired = "b".repeat(64);
+  const expiredHash = createHash("sha256").update(expired).digest("hex");
+  const grant = { installation: 8, repoId: 1, expires: Date.now() + 60000 };
+  const env: NodeJS.ProcessEnv = {
+    HEXYBOT_APP_ID: "22",
+    HEXYBOT_PRIVATE_KEY: "fake",
+    HEXYBOT_WEBHOOK_SECRET: "h".repeat(36),
+    HEXYBOT_MCP_GRANTS: JSON.stringify({ [hash]: grant, [expiredHash]: { ...grant, expires: 1 } }),
+  };
+  policies(dir, env, 2);
+  assert.throws(
+    () => multiGateway(dir, dir, { ...env, HEXYBOT_MCP_GRANTS: "{" }),
+    /Invalid HEXYBOT_MCP_GRANTS/,
+  );
+  let admitted = true,
+    remaining = Infinity;
+  const group = multiGateway(
+    dir,
+    dir,
+    env,
+    fetch,
+    (installation, repoId) => --remaining >= 0 && admitted && installation === 8 && repoId === 1,
+  );
+  t.after(() => group.close());
+  const [one, two] = group.queues;
+  assert.ok(one && two);
+  one.enqueue("draft", { number: 12, instruction: "private", stage: "verifying" }, "first");
+  one.enqueue("question", { number: 13, stage: "private" }, "second");
+  one.enqueue("comment", { number: 14 }, "third");
+  two.enqueue("draft", { number: 15 }, "other");
+  const stale = one.enqueue("triage", { number: 16 }, "stale");
+  one.db.prepare("UPDATE work SET revision='old' WHERE id=?").run(stale);
+  await new Promise<void>((resolve) => group.server.listen(0, "127.0.0.1", resolve));
+  const address = group.server.address();
+  assert.ok(address && typeof address === "object");
+  const url = "http://127.0.0.1:" + address.port + "/mcp";
+  const send = (method: string, params = {}, headers = {}, id: number | null = 1) =>
+    fetch(url, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        Accept: "application/json, text/event-stream",
+        "Content-Type": "application/json",
+        "MCP-Protocol-Version": "2025-11-25",
+        ...headers,
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", method, params, id: id ?? undefined }),
+    });
+  const jobs = { name: "hexybot_list_jobs" };
+  assert.equal((await send("tools/list", {}, { Authorization: "" })).status, 401);
+  assert.equal((await send("tools/list", {}, { Origin: "https://other.example" })).status, 403);
+  assert.equal((await send("tools/list", {}, { "MCP-Protocol-Version": "invalid" })).status, 400);
+  assert.equal((await send("tools/list", {}, { Accept: "text/html" })).status, 406);
+  assert.equal((await send("tools/list", { large: "x".repeat(17000) })).status, 413);
+  const init = await send("initialize", {
+    protocolVersion: "2025-11-25",
+    capabilities: {},
+    clientInfo: { name: "fixture", version: "1" },
+  });
+  assert.equal(init.headers.get("MCP-Protocol-Version"), "2025-11-25");
+  assert.deepEqual((await init.json()).result.capabilities, { tools: {} });
+  assert.equal((await send("notifications/initialized", {}, {}, null)).status, 202);
+  assert.equal((await send("ping", {}, {}, 0).then((r) => r.json())).id, 0);
+  const list = (await (await send("tools/list")).json()).result.tools;
+  assert.deepEqual(
+    list.map((x: { name: string }) => x.name),
+    ["hexybot_repository_status", jobs.name],
+  );
+  const call = async (params: object) => (await send("tools/call", params)).json();
+  assert.equal((await call({ name: "approve" })).error.code, -32602);
+  assert.equal((await call({ ...jobs, arguments: { repoId: 2 } })).error.code, -32602);
+  const status = (await call({ name: "hexybot_repository_status" })).result.structuredContent;
+  assert.deepEqual(status, { repository: "org/r1", repoId: 1, installation: 8, gateway: "active" });
+  const result = (await call(jobs)).result;
+  assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
+  assert.doesNotMatch(JSON.stringify(result), /private/);
+  assert.deepEqual(
+    result.structuredContent.jobs.map((j: { number: number }) => j.number).sort(),
+    [12, 13],
+  );
+  const single = (await call({ ...jobs, arguments: { number: 12 } })).result.structuredContent;
+  assert.equal(single.jobs.length, 1);
+  assert.equal(single.jobs[0].stage, "verifying");
+  for (let i = 20; i < 72; i++) one.enqueue("triage", { number: i }, String(i));
+  const page = (await call(jobs)).result.structuredContent;
+  assert.equal(page.jobs.length, 50);
+  assert.equal(page.partial, true);
+  const policyPath = join(dir, "r1.json");
+  const saved = readFileSync(policyPath, "utf8");
+  writeFileSync(policyPath, JSON.stringify({ ...JSON.parse(saved), maxCalls: 9 }));
+  assert.equal((await send("tools/call", jobs)).status, 403);
+  writeFileSync(policyPath, saved);
+  admitted = false;
+  assert.equal((await send("tools/call", jobs)).status, 403);
+  admitted = true;
+  assert.equal(
+    (await send("tools/call", jobs, { Authorization: "Bearer " + expired })).status,
+    401,
+  );
+  remaining = 1;
+  assert.equal((await call(jobs)).result.isError, true);
+  remaining = Infinity;
+  for (let i = 0; i < 120; i++) await (await send("ping", {}, { Authorization: "" })).arrayBuffer();
+  assert.equal((await send("ping", {}, { Authorization: "" })).status, 429);
+  assert.equal((await send("ping")).status, 200);
+  one.stop();
+  assert.equal((await send("tools/call", jobs)).status, 403);
 });
