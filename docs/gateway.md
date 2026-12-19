@@ -346,6 +346,49 @@ the signed proposal before implementation, even in automatic mode.
 Use a single line of up to 600 characters. A question or plan never grants
 edit authority. See [draft controls](drafts.md#context-and-revisions).
 
+### Optional follow-ups for issue questions
+
+With [plan checkboxes enabled](#pilot-a-plan-checkbox), an answer can offer
+**Plan this fix** when the model identifies a concrete failure and cites an
+excerpt from an allowed file. The answer and evidence come from the same
+model call. Routine answers and diagnoses without supporting code should stay
+quiet. The gateway offers at most one follow-up to a requester for the same
+issue version and source commit, and stays quiet when they already have a
+plan at that revision.
+
+The original requester can check the box within 24 hours to use the existing
+read-only planning route. The gateway rechecks permissions, the issue
+version and the source commit before using the model budget. The resulting
+plan can lead to a proposal. Drafting still requires separate approval.
+
+#### Include a linked tracker ticket
+
+For a private repository, a gateway operator can map a GitHub issue to one
+external ticket. First configure the gateway process with the same
+[scoped tracker configuration and read credentials](connectors.md#configure-external-trackers)
+used for manual ticket reads. Then set `HEXYBOT_QUESTION_TICKETS` to a JSON
+object keyed by installation ID, repository ID and issue number. For example,
+the value below links installation 3, repository 7 and GitHub issue 5 to a
+Linear issue.
+
+```json
+{
+  "3/7#5": {
+    "source": "linear",
+    "id": "11111111-1111-4111-8111-111111111111"
+  }
+}
+```
+
+Use `linear`, `trello` or `itsaplan` with the canonical ticket ID. Configure
+only mappings whose ticket content is appropriate for the repository's
+readers and configured model provider. Question and plan prompts can include
+the mapped ticket's title and description as untrusted context, up to 1,600
+characters of encoded content. Missing, ineligible or oversized mapped
+tickets leave the regular answer available and suppress the follow-up offer.
+Public repositories and PR discussions skip these lookups. The gateway
+does not follow arbitrary links in issue text.
+
 ## Monitor the queue
 
 The **Owner inbox** lists up to 50 of the oldest waiting triage decisions under the current policy across repositories you can see. Follow the issue link to respond. Existing owner checks still apply. For separate maintenance reports and optional chat summaries, see [engineering recipes](recipes.md).

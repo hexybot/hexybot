@@ -174,15 +174,26 @@ export class Queue {
         .run(JSON.stringify({ ...report, attempt: job.attempt }), this.p.tenant, job.id);
     });
   }
-  history(number: number, owner: number, base: string, version: string) {
+  history(number: number, owner: number, base: string, version: string, privateOwner?: number) {
     return this.db
       .prepare(`SELECT json_extract(payload,'$.question') AS question,json_extract(payload,'$.message') AS answer
       FROM work WHERE tenant=? AND revision=? AND kind='question' AND status='done'
       AND json_extract(payload,'$.number')=? AND json_extract(payload,'$.actor.id')=?
       AND json_extract(payload,'$.base')=? AND json_extract(payload,'$.version')=?
+      AND (json_extract(payload,'$.ticketOwner') IS NULL OR json_extract(payload,'$.ticketOwner')=?)
       ORDER BY created DESC,rowid DESC LIMIT 3`)
-      .all(this.p.tenant, this.p.revision, number, owner, base, version)
+      .all(this.p.tenant, this.p.revision, number, owner, base, version, privateOwner ?? null)
       .reverse();
+  }
+  hasQuestionFollowUp(number: number, owner: number, base: string, version: string) {
+    return Boolean(
+      this.db
+        .prepare(`SELECT 1 FROM work WHERE tenant=? AND revision=? AND kind='question' AND status='done'
+      AND json_extract(payload,'$.number')=? AND json_extract(payload,'$.actor.id')=?
+      AND json_extract(payload,'$.base')=? AND json_extract(payload,'$.version')=?
+      AND (json_extract(payload,'$.followUp')=1 OR json_extract(payload,'$.verb')='plan') LIMIT 1`)
+        .get(this.p.tenant, this.p.revision, number, owner, base, version),
+    );
   }
   linkedIssue(id: string) {
     const row = this.db

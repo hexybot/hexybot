@@ -221,9 +221,29 @@ function setup(
     owners: "* @maintainer",
     choices: undefined as string[] | undefined,
     message: "Add a missing value test.",
+    followUp: undefined as unknown,
+    ticketReads: 0,
   };
   const request: typeof fetch = async (url, init) => {
     const path = String(url).replace("https://api.github.com/repos/org/repo", "");
+    if (path === "https://api.linear.app/graphql") {
+      calls.ticketReads++;
+      return Response.json({
+        data: {
+          organization: { id: "workspace" },
+          issue: {
+            id: "ticket-fixture",
+            title: "Duplicate rows",
+            description: "Two rows share a timestamp.",
+            updatedAt: "2026-01-01",
+            archivedAt: null,
+            trashed: false,
+            team: { id: "team", visibility: "private" },
+            state: { id: "ready", type: "started" },
+          },
+        },
+      });
+    }
     if (path === "/git/ref/heads/hexybot/draft-" + calls.interruptedId)
       return calls.branchExists
         ? Response.json({
@@ -344,7 +364,7 @@ function setup(
         );
         if (context && !system.includes("recommendation")) {
           calls.goal = data;
-          return JSON.stringify({ message: calls.message });
+          return JSON.stringify({ message: calls.message, followUp: calls.followUp });
         }
         return JSON.stringify({
           recommendation: calls.answer,
@@ -1324,6 +1344,123 @@ test("signed closure leaves one clear outcome without starting work", async (t) 
   assert.equal(calls.messages.filter((m) => m.includes("Proposal closed")).length, 1);
   assert.equal(calls.drafts, 0);
 });
+test("a grounded answer offers one read-only plan for the requester", async (t) => {
+  const { send, calls, comment, drain, edit, planComment, q } = setup(
+    t,
+    "approval",
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    true,
+  );
+  comment.body = "@hexybot ask Why does addition concatenate strings?";
+  calls.message = "Addition uses the plus operator without validating inputs.";
+  calls.followUp = { path: "src/math.js", quote: "return a+b" };
+  assert.ok(send(true));
+  await drain();
+  assert.match(planComment.body, /- \[ \] Plan this fix/);
+  const next = edit(planComment.body.replace("- [ ]", "- [x]"));
+  assert.ok(next);
+  calls.followUp = undefined;
+  calls.message = "1. Validate inputs. 2. Test string inputs.";
+  await drain();
+  assert.equal(q.get(next)?.status, "done");
+  assert.match(calls.messages[1] ?? "", /Proposed plan/);
+  assert.match(calls.messages[1] ?? "", /implement-plan/);
+  assert.equal(calls.drafts, 0);
+});
+
+for (const invalid of ["no evidence", "wrong file", "wrong excerpt"]) {
+  test(`question replies stay quiet with ${invalid}`, async (t) => {
+    const { send, calls, comment, drain } = setup(
+      t,
+      "approval",
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+    );
+    comment.body = "@hexybot ask How does addition work?";
+    calls.message = "It adds two values.";
+    calls.followUp =
+      invalid === "no evidence"
+        ? undefined
+        : {
+            path: invalid === "wrong file" ? "src/other.js" : "src/math.js",
+            quote: invalid === "wrong excerpt" ? "return a-b" : "return a+b",
+          };
+    assert.ok(send(true));
+    await drain();
+    assert.match(calls.messages[0] ?? "", /It adds two values/);
+    assert.doesNotMatch(calls.messages[0] ?? "", /Plan this fix/);
+  });
+}
+
+test("a repeated suggestion is suppressed and its old checkbox cannot plan a new base", async (t) => {
+  const { send, calls, comment, drain, edit, planComment, q } = setup(
+    t,
+    "approval",
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    true,
+  );
+  comment.body = "@hexybot ask Why does addition concatenate strings?";
+  calls.followUp = { path: "src/math.js", quote: "return a+b" };
+  assert.ok(send(true));
+  await drain();
+  const offer = planComment.body;
+  comment.id++;
+  assert.ok(send(true));
+  await drain();
+  assert.doesNotMatch(calls.messages[1] ?? "", /Plan this fix/);
+  calls.changed = true;
+  const checked = offer.replace("- [ ]", "- [x]");
+  const next = edit(checked);
+  assert.ok(next);
+  planComment.body = offer;
+  assert.equal(edit(checked), next);
+  await drain();
+  assert.equal(q.get(next)?.status, "failed");
+  assert.equal(q.cost(), 2);
+});
+
+for (const privateRepo of [true, false]) {
+  test(`mapped Linear evidence is scoped to private issues (private=${privateRepo})`, async (t) => {
+    const { send, calls, comment, drain, extra, repository } = setup(
+      t,
+      "approval",
+      false,
+      false,
+      false,
+      true,
+    );
+    repository.private = privateRepo;
+    extra.HEXYBOT_QUESTION_TICKETS = JSON.stringify({
+      "3/7#5": { source: "linear", id: "ticket-fixture" },
+    });
+    extra.HEXYBOT_TRACKERS = JSON.stringify({
+      linear: { tenant: "workspace", scope: "team", states: ["ready"] },
+    });
+    extra.HEXYBOT_LINEAR_READ = "fixture-linear-token";
+    comment.body = "@hexybot ask What causes duplicate results?";
+    assert.ok(send(true));
+    await drain();
+    assert.equal(calls.ticketReads, privateRepo ? 1 : 0);
+    assert.equal(calls.goal.includes("Two rows share a timestamp."), privateRepo);
+    assert.doesNotMatch(calls.messages[0] ?? "", /Two rows share a timestamp|fixture-linear-token/);
+  });
+}
+
 test("a plan lists ordered steps and only an issue offers a signed next step", async (t) => {
   const { send, calls, comment, drain } = setup(t, "approval", false, false, false, true);
   comment.body = "@hexybot plan Check missing values";
