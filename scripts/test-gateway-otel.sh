@@ -15,7 +15,7 @@ chmod 755 "$test_dir" "$test_dir/var" "$test_dir/var/log" "$test_dir/var/log/hex
 cp "$repo_root/deploy/gateway-otel.yaml" "$test_dir/etc/otelcol-contrib/config.yaml"
 cat > "$test_dir/etc/otelcol-contrib/test.yaml" <<'YAML'
 receivers:
-  filelog/gateway:
+  file_log/gateway:
     start_at: beginning
 exporters:
   debug:
@@ -32,7 +32,25 @@ cat > "$test_dir/var/log/hexybot/gateway.jsonl" <<'JSONL'
 {"event":"gateway.failed","code":"synthetic-sensitive-value"}
 {"event":"synthetic-sensitive-value"}
 synthetic-sensitive-value
+{"event":"draft.attempt.finished","operationId":"synthetic-sensitive-value","result":"published"}
 JSONL
+(
+  cd "$repo_root"
+  node --input-type=module <<'JS'
+import { gatewayDraftFinished } from "./src/automation/gateway-log.ts";
+
+gatewayDraftFinished("f7769fd0-0aae-4c90-ac2d-adb9cd6b6777", 2, {
+  result: "published",
+  candidatesChecked: 1,
+  publication: { url: "synthetic-sensitive-value" },
+  phases: { generating: {
+    elapsedMs: 42,
+    modelCalls: 1,
+    usage: { pricedResponses: 1, estimatedCostUsd: 0.12 },
+  } },
+});
+JS
+) 2>> "$test_dir/var/log/hexybot/gateway.jsonl"
 
 collector_id=$(docker create --network none \
   --env HEXYBOT_OTLP_ENDPOINT=https://example.invalid \
@@ -45,12 +63,15 @@ docker start "$collector_id" >/dev/null
 for ((attempt=0; attempt<20; attempt++)); do
   docker logs "$collector_id" > "$test_dir/output" 2>&1
   if grep -q 'Body: Str(gateway.started)' "$test_dir/output" &&
-     grep -q 'LINKED_REFRESH_FAILED' "$test_dir/output"; then
+     grep -q 'LINKED_REFRESH_FAILED' "$test_dir/output" &&
+     grep -q 'Body: Str(draft.attempt.finished)' "$test_dir/output" &&
+     grep -Eq 'durationMs: (Int|Double)\(42\)' "$test_dir/output" &&
+     grep -Eq 'estimatedCostUsd: Double\(0\.12\)' "$test_dir/output"; then
     if grep -qF 'synthetic-sensitive-value' "$test_dir/output"; then
       echo "Unexpected fixture data in Collector output" >&2
       exit 1
     fi
-    echo "Collector emitted both expected gateway events and excluded the fixture data."
+    echo "Collector emitted the expected gateway and draft events and excluded the fixture data."
     exit 0
   fi
   sleep 1

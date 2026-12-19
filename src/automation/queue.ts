@@ -180,14 +180,20 @@ export class Queue {
     });
   }
   draftOutcome(job: Job, report: import("../drafts/workflow.ts").DraftOutcome) {
-    this.tx(() => {
+    return this.tx(() => {
       this.guard(job);
       ok(job.kind === "draft");
+      const operationId = randomUUID();
       this.db
         .prepare(
           "UPDATE work SET payload=json_set(payload,'$.draftOutcome',json(?)) WHERE tenant=? AND id=?",
         )
-        .run(JSON.stringify({ ...report, attempt: job.attempt }), this.p.tenant, job.id);
+        .run(
+          JSON.stringify({ ...report, attempt: job.attempt, operationId }),
+          this.p.tenant,
+          job.id,
+        );
+      return operationId;
     });
   }
   history(number: number, owner: number, base: string, version: string, ticketContext?: string) {

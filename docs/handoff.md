@@ -41,3 +41,13 @@ The details link the issue, owner approval when supplied as a comment, draft
 PR and live GitHub checks. The verified tree and published head describe the
 recorded publication. Open the PR to inspect its current head and reviews.
 For interrupted publication, inspect the branch and existing PR before retrying.
+
+### Find a gateway draft attempt in the logs
+
+Open the draft's **Job details** in the operator dashboard and copy its
+`operationId`. Search the gateway or its configured log destination for that
+ID. The corresponding `draft.attempt.finished` event records the attempt,
+result, phase time, model calls and candidates checked. It includes an
+estimate for priced responses when rates are available. Unpriced responses
+are excluded from that estimate. Check the queue and GitHub before retrying
+an interrupted publication.
