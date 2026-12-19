@@ -278,16 +278,20 @@ export function multiGateway(
         }
         const { installation } = delivery;
         if (delivery.kind === "installation") {
-          const targets = queues.filter((q) => q.p.installation === installation);
-          ok(targets.length);
-          for (const q of targets) receiveVerified(q, delivery);
-        } else {
-          const target = records.get(`${installation}/${delivery.repoId}`);
-          if (!target && !ids.has(delivery.repoId)) {
+          const targets = [...records.values()].filter(
+            (target) => target.q.p.installation === installation && target.current(),
+          );
+          for (const { q } of targets) receiveVerified(q, delivery);
+          if (!targets.length) {
             res.writeHead(204).end();
             return;
           }
-          ok(target && target.current());
+        } else {
+          const target = records.get(`${installation}/${delivery.repoId}`);
+          if (!target?.current()) {
+            res.writeHead(204).end();
+            return;
+          }
           if (receiveVerified(target.q, delivery, target.site.signal)) target.site.drain();
           if (delivery.kind === "work" && event !== "issue_comment") {
             for (const other of records.values()) {

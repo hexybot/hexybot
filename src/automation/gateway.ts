@@ -418,9 +418,11 @@ export function repositoryGateway(
           res.writeHead(204).end();
           return;
         }
-        ok(current());
+        if (!current() || delivery.installation !== p.installation) {
+          res.writeHead(204).end();
+          return;
+        }
         if (delivery.kind !== "installation" && delivery.repoId !== p.repoId) {
-          ok(delivery.installation === p.installation);
           const matched = delivery.kind === "work" && hint(q, delivery.event, delivery.data);
           if (matched) signal();
           res.writeHead(matched ? 202 : 204).end();

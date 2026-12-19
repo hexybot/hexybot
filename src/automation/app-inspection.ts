@@ -54,6 +54,7 @@ export async function inspectApp(p: Policy, env: NodeJS.ProcessEnv, request: typ
   return {
     appId,
     installation: p.installation,
+    repositoryIdVerified: false,
     suspended: installation.suspended_at !== null,
     requested,
     granted,

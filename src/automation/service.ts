@@ -326,7 +326,7 @@ export function receiveVerified(q: Queue, delivery: Delivery, signal?: () => voi
   const routeTask = isTask(verb) && q.p.routes[verb] ? verb : undefined;
   return q.enqueue("triage", { ...input, actor, task, routeTask }, digest([input, c.id]), user.id);
 }
-async function notify(q: Queue, job: Job, deps: Deps) {
+async function notify(q: Queue, job: Job, deps: Deps, request: typeof fetch) {
   const url = new URL(deps.notification ?? "");
   ok(url.protocol === "https:" && !url.username && !url.password && q.p.notify !== "none");
   if (q.p.notify === "slack") ok(url.hostname === "hooks.slack.com");
@@ -341,7 +341,7 @@ async function notify(q: Queue, job: Job, deps: Deps) {
       ? { id: job.id, task, status }
       : { text: `${statusText(String(status))} · HexyBot task ${task}` };
   q.guard(job);
-  const response = await (deps.request ?? fetch)(url, {
+  const response = await request(url, {
     method: "POST",
     redirect: "error",
     body: JSON.stringify(body),
@@ -357,6 +357,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
     input = job.payload,
     number = input.number,
     request: typeof fetch = (url, init) => {
+      guard();
       if (
         init?.method &&
         ["POST", "PATCH", "PUT", "DELETE"].includes(init.method) &&
@@ -372,7 +373,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
   guard();
   if (job.kind === "notify") {
     if (input.destination) await deliver(q, job, deps.env ?? {}, request);
-    else await notify(q, job, deps);
+    else await notify(q, job, deps, request);
     q.finish(job, "done", input);
     return;
   }

@@ -98,7 +98,13 @@ test("one listener isolates repo dashboards, queues, removals and installation s
   }
   const stopped = () =>
     group.queues.toSorted((a, b) => a.p.repoId - b.p.repoId).map((q) => q.stopped());
-  assert.equal(await send("issues", { installation: { id: 9 }, repository: { id: 3 } }), 400);
+  assert.equal(
+    await send("issues", { action: "closed", installation: { id: 9 }, repository: { id: 3 } }),
+    204,
+  );
+  const policyPath = join(dir, "two.json");
+  const previousPolicy = readFileSync(policyPath, "utf8");
+  writeFileSync(policyPath, JSON.stringify({ ...JSON.parse(previousPolicy), maxCalls: 3 }));
   assert.equal(
     await send("installation_target", {
       action: "renamed",
@@ -107,7 +113,8 @@ test("one listener isolates repo dashboards, queues, removals and installation s
     }),
     202,
   );
-  assert.deepEqual(stopped(), [true, true, false]);
+  assert.deepEqual(stopped(), [true, false, false]);
+  writeFileSync(policyPath, previousPolicy);
   for (const q of group.queues) q.start();
   assert.equal(
     await send("repository", {
@@ -126,7 +133,10 @@ test("one listener isolates repo dashboards, queues, removals and installation s
   assert.deepEqual(stopped(), [true, false, false]);
   assert.equal(await send("installation", { installation: { id: 8 }, action: "suspend" }), 202);
   assert.deepEqual(stopped(), [true, true, false]);
-  assert.equal(await send("issues", { installation: { id: 9 }, repository: { id: 2 } }), 400);
+  assert.equal(
+    await send("issues", { action: "closed", installation: { id: 9 }, repository: { id: 2 } }),
+    204,
+  );
 });
 
 function policies(dir: string, env: NodeJS.ProcessEnv, count: number) {

@@ -223,31 +223,31 @@ export function lifecycle(q: Queue, { event, data }: Delivery) {
       !data.repositories_removed.some((r) => r?.id === q.p.repoId)
     )
       return;
-    q.stop();
-    q.notice(event, "removed");
+    q.notice(event, "removed", { pause: true });
     return;
   }
   const action = data.action;
   ok(typeof action === "string");
-  if (
+  let pause =
     event === "installation_target" ||
-    (event === "installation" && ["deleted", "suspend"].includes(action))
-  ) {
-    q.stop();
-  } else if (event === "repository") {
+    (event === "installation" && ["deleted", "suspend"].includes(action));
+  if (event === "repository") {
     const repo = object(data.repository);
     ok(repo.id === q.p.repoId);
-    if (
-      ["archived", "deleted", "privatized", "publicized", "renamed", "transferred"].includes(action)
-    )
-      q.stop();
-    else ok(sameName(repo.full_name, q.p.repo));
+    pause = ["archived", "deleted", "privatized", "publicized", "renamed", "transferred"].includes(
+      action,
+    );
+    if (!pause) ok(sameName(repo.full_name, q.p.repo));
   } else if (event === "dependabot_alert" || event === "code_scanning_alert") {
     const repo = object(data.repository);
-    const number = object(data.alert).number;
+    const { number, updated_at } = object(data.alert);
     ok(repo.id === q.p.repoId && sameName(repo.full_name, q.p.repo) && positiveId(number));
-    q.notice(event, action, number);
+    const occurred = typeof updated_at === "string" ? Date.parse(updated_at) : NaN;
+    q.notice(event, action, {
+      subject: number,
+      occurred: Number.isFinite(occurred) ? occurred : undefined,
+    });
     return;
   }
-  q.notice(event, action);
+  q.notice(event, action, { pause });
 }

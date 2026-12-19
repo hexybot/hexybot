@@ -73,7 +73,10 @@ The command reads the [App registration and repository installation](https://doc
 and [webhook configuration](https://docs.github.com/en/rest/apps/webhooks).
 It checks the App and installation IDs, reports suspension, compares requested
 permissions with actual grants, and checks for HTTPS, JSON and TLS verification.
-It prints neither the hook URL nor credentials. Review `requestedBeyondGrant`
+The repository installation lookup uses the repository name. The App endpoints
+do not verify the numeric repository ID, which the report marks as unchecked
+with `repositoryIdVerified: false`. Confirm the ID against the repository on
+GitHub. The report omits the hook URL and credentials. Review `requestedBeyondGrant`
 with the installation owner. Confirm repository selection and approve only
 the intended changes. Compare `events` with `installationEvents`. An empty
 installation list alone cannot establish whether deliveries work. Check recent
@@ -101,14 +104,19 @@ describes each event and its actions.
 | Meta                                                                                       | App-level Meta read                  | Warn on App hook deletion. Unscoped messages never pause unrelated queues. |
 
 GitHub also delivers installation and repository access changes automatically.
-Suspension, uninstall and repository removal pause affected queues. Check the
-policy IDs, repository name, visibility and grants before using `admin resume`.
-Reinstatement and permission acceptance never resume work automatically.
+Suspension, uninstall and repository removal pause affected queues. A lifecycle
+pause records a notice and revokes running leases in the same transaction. A
+request already sent can still complete. Check for partial GitHub effects and
+verify policy IDs, repository name, visibility and grants before resuming the
+queue or retrying a failed job. Reinstatement and permission acceptance never
+resume work automatically.
 
 `admin status` and the administrator dashboard show up to 20 recent notices per
-repository. A newer delivery for the same alert or lifecycle event replaces its
-previous notice. Only the event, action, alert number if present and local receipt
-time are retained. Confirm current state on GitHub before acting. No alert text,
+repository. A delivery replaces an earlier notice for the same subject. When
+GitHub supplies an alert update timestamp, older updates cannot replace the
+latest timestamped notice. The queue retains the event, action, alert number
+if present, receipt time and alert update timestamp if supplied. Confirm
+current state on GitHub before acting. No alert text,
 source or credentials go to a model. Private fixes still require the separate
 rules and credentials described below.
 
@@ -121,7 +129,8 @@ needed for webhook tracking.
 
 Both Node listeners authenticate the body before routing. Signed JSON objects
 for other GitHub events, future event names and unsupported actions get HTTP
-204, even without installation or repository data. The native intake Worker
+204, even without installation or repository data. Valid deliveries without a
+current matching tenant also get HTTP 204. The native intake Worker
 and relay keep their smaller trigger sets and ignore the rest. Keep the
 signature, 1 MiB limit and tenant checks enabled. Invalid deliveries may
 return a 4xx response. The event header alone never authorizes work.

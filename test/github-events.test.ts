@@ -10,6 +10,7 @@ import { repositoryGateway } from "../src/automation/gateway.ts";
 import { multiGateway } from "../src/automation/multi-gateway.ts";
 import { policy } from "../src/automation/policy.ts";
 import { Queue } from "../src/automation/queue.ts";
+import { work } from "../src/automation/service.ts";
 import { nativeIntake } from "../src/native-intake.ts";
 import { relay } from "../src/relay.ts";
 
@@ -185,7 +186,11 @@ test("all GitHub deliveries are safe on both gateways, the relay and native inta
   assert.deepEqual([...new Set(errors)], []);
 });
 test("irrelevant events bypass routing only after signature verification", async (t) => {
+  const setTimeout = t.mock.method(globalThis, "setTimeout");
   for (const { send, q } of await gateways(t)) {
+    const claims = t.mock.method(q, "claim");
+    const timerCount = () => setTimeout.mock.calls.filter((c) => c.arguments[1] === 250).length;
+    const timersBefore = timerCount();
     const fake = {
       ...scope,
       action: "deleted",
@@ -233,6 +238,9 @@ test("irrelevant events bypass routing only after signature verification", async
     for (const [event, body] of Object.entries(handled)) {
       assert.equal(await send(event, { ...body, action: "future-action" }), 204, event);
     }
+    assert.equal(await send("installation", { installation: { id: 98 }, action: "suspend" }), 204);
+    assert.equal(claims.mock.callCount(), 0);
+    assert.equal(timerCount(), timersBefore);
     assert.deepEqual(q.notices(), []);
     assert.equal(q.stopped(), false);
     assert.deepEqual(q.list(), []);
@@ -245,6 +253,12 @@ test("alerts stay private and bounded, lifecycle changes stop the matching queue
       assert.equal(await send(name, handled[name]), 202);
     }
     assert.equal(q.notices().length, 2);
+    for (const [action, updated_at] of [
+      ["fixed", "2026-12-18T00:00:00Z"],
+      ["created", "2026-12-17T00:00:00Z"],
+    ])
+      await send("dependabot_alert", { ...scope, action, alert: { number: 72, updated_at } });
+    assert.equal(q.notices().find((n) => n.subject === 72)?.action, "fixed");
     const html = dashboard(q, secret, githubAdmin, { admin: true }) ?? "";
     assert.match(html, /dependabot_alert #72/);
     assert.doesNotMatch(html, /private-alert-sentinel/);
@@ -266,6 +280,12 @@ test("alerts stay private and bounded, lifecycle changes stop the matching queue
     assert.equal(q.notices().length, 20);
     assert.equal(await send("repository", { ...scope, action: "archived" }, "bad"), 400);
     assert.equal(q.stopped(), false);
+    q.db.exec(
+      "CREATE TRIGGER fail_notice BEFORE INSERT ON github_notices BEGIN SELECT RAISE(ABORT,'test'); END;",
+    );
+    assert.equal(await send("repository", { ...scope, action: "archived" }), 400);
+    assert.equal(q.stopped(), false);
+    q.db.exec("DROP TRIGGER fail_notice");
     assert.equal(await send("repository", { ...scope, action: "archived" }), 202);
     assert.equal(q.stopped(), true);
     await send("repository", { ...scope, action: "unarchived" });
@@ -273,6 +293,31 @@ test("alerts stay private and bounded, lifecycle changes stop the matching queue
     q.purge();
     assert.deepEqual(q.notices(), []);
   }
+});
+
+test("a lifecycle pause revokes running work even if an operator resumes", async (t) => {
+  const [gateway] = await gateways(t);
+  assert.ok(gateway);
+  const { q, send } = gateway;
+  const id = q.enqueue("triage", { number: 12 }, "running");
+  let release: (value: string) => void = () => assert.fail("token promise missing");
+  const token = new Promise<string>((resolve) => {
+    release = resolve;
+  });
+  const fetchMock = t.mock.fn<typeof fetch>(async () => Response.json({}));
+  const active = work(q, {
+    token: () => token,
+    appId: 44,
+    engine: async () => assert.fail("unexpected model call"),
+    request: fetchMock,
+  });
+  assert.equal(q.get(id)?.status, "running");
+  assert.equal(await send("repository", { ...scope, action: "archived" }), 202);
+  q.start();
+  release("fake");
+  await active;
+  assert.equal(fetchMock.mock.callCount(), 0);
+  assert.equal(q.get(id)?.status, "failed");
 });
 
 test("App inspection distinguishes requested permissions from active grants and never prints hook details", async () => {
@@ -320,13 +365,38 @@ test("App inspection distinguishes requested permissions from active grants and 
     }
   };
   const result = await inspectApp(policy(config), credentials, request);
-  assert.ok(result.requestedBeyondGrant.includes("members"));
-  assert.ok(result.requestedBeyondGrant.includes("checks"));
-  assert.ok(result.missingEvents.includes("meta"));
-  assert.ok(!result.missingEvents.includes("issues"));
+  assert.deepEqual(result.requestedBeyondGrant, [
+    "actions",
+    "checks",
+    "contents",
+    "issues",
+    "members",
+    "statuses",
+  ]);
+  assert.deepEqual(result.missingEvents, [
+    "issue_dependencies",
+    "issue_relates_to",
+    "sub_issues",
+    "pull_request",
+    "pull_request_review",
+    "pull_request_review_thread",
+    "pull_request_review_comment",
+    "check_run",
+    "check_suite",
+    "push",
+    "status",
+    "workflow_job",
+    "workflow_run",
+    "repository",
+    "dependabot_alert",
+    "code_scanning_alert",
+    "installation_target",
+    "meta",
+  ]);
+  assert.equal(result.repositoryIdVerified, false);
   assert.deepEqual(result.extraEvents, ["label"]);
   assert.deepEqual(result.installationEvents, []);
-  assert.ok(result.missingGatewayPermissions.includes("issues"));
+  assert.deepEqual(result.missingGatewayPermissions, ["contents", "issues"]);
   assert.equal(result.webhook.https, true);
   assert.doesNotMatch(JSON.stringify(result), /private|Bearer/);
   installation.id = 8;
