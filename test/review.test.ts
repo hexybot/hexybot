@@ -114,3 +114,29 @@ test("hosted provider retries one temporary server failure and respects the orig
   );
   assert.equal(calls, 3);
 });
+
+test("only hosted Command Code DeepSeek V4.1 Flash gets extra output space", async () => {
+  const model = "deepseek/deepseek-v4.1-flash";
+  for (const [name, scope, expected] of [
+    [model, "hosted-review", 8192],
+    [model, undefined, 4096],
+    ["other", "hosted-review", 4096],
+  ] as const) {
+    let limit = 0;
+    const engine = chat(
+      { provider: "command-code", model: name },
+      "synthetic",
+      async (_, init) => {
+        limit = JSON.parse(String(init?.body)).max_tokens;
+        return Response.json({
+          choices: [{ message: { content: '{"findings":[]}' }, finish_reason: "stop" }],
+        });
+      },
+      undefined,
+      {},
+      scope,
+    );
+    await review(input, engine);
+    assert.equal(limit, expected);
+  }
+});

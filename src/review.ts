@@ -188,6 +188,7 @@ export function chat(
   transport: typeof fetch = fetch,
   record?: Usage,
   env: NodeJS.ProcessEnv = process.env,
+  scope?: "hosted-review",
 ): Engine {
   const request: typeof fetch = (input, init) =>
     providerNetwork(config.provider, () => transport(input, init), env);
@@ -221,7 +222,12 @@ export function chat(
           model: config.model,
           stream: false,
           ...(cmd
-            ? { max_tokens: 4096 }
+            ? {
+                max_tokens:
+                  scope === "hosted-review" && config.model === "deepseek/deepseek-v4.1-flash"
+                    ? 8192
+                    : 4096,
+              }
             : {
                 max_completion_tokens: 4096,
                 store: false,

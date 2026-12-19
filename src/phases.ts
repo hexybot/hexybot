@@ -419,7 +419,7 @@ export async function phase(task: Action): Promise<string> {
       auth,
       `## Review failed
 
-HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the \`reason\` job in GitHub Actions for details. A maintainer can request a fresh review with \`/hexybot review\`.`,
+HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the \`reason\` job in [this workflow run](https://github.com/${ctx.repo}/actions/runs/${id}) for details. A maintainer can request a fresh review with \`/hexybot review\`.`,
       undefined,
       false,
     );

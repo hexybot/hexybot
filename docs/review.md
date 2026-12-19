@@ -302,6 +302,11 @@ incremental review based on full coverage. Small diffs, fixed routes, and
 reviews with scoped knowledge or applicable compliance policy keep their
 existing review path.
 
+Hosted Command Code reviews using `deepseek/deepseek-v4.1-flash` request up to
+8,192 output tokens per call because this model repeatedly exhausted 4,096
+tokens before returning findings. This can increase usage and cost. The
+90-second request deadline and call limits still apply.
+
 If a hosted adaptive solo review hits its output limit or times out, the
 Action can retry once on the approved solo recovery route, even if it is
 the same route. The retry keeps the review input and asks for at most two
@@ -311,7 +316,8 @@ calls. Truncated output is discarded.
 If one hosted council reviewer fails, a valid response from another reviewer
 can still produce an incomplete advisory review. If the reason job fails
 entirely, the publisher can post a failure notice after rechecking the prepared
-revision and permissions. Use the reason job's sanitized diagnostic and request
+revision and permissions. Follow the notice link to that workflow run.
+Use the reason job's sanitized diagnostic and request
 a fresh review if needed. A failure notice records no coverage.
 
 A zero finding count applies only to the reviewed lines. No repository-wide reasoning, automatic merge or build verification is implied. For local reviews the exit codes are `0` for an advisory result or successful preview, `1` for operational failure and `2` for invalid arguments.
