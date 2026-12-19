@@ -104,8 +104,9 @@ policy.
 - Set `release` only after mapping the affected build, execution or
   deployment to a full Git SHA from trusted build metadata. Supply
   repository-relative `paths` after symbolication or source mapping.
-  Missing values stay visible as evidence to collect. An exact SHA and
-  path overlap suggest where to investigate.
+  When the release is missing, the report asks you to map the affected
+  build to a commit. Once the release is mapped, the report flags missing
+  paths. An exact SHA and path overlap suggest where to investigate.
 - Existing numeric incident records with `release` and `paths` still work.
   Mark truncated or unavailable sources in `partial`. Keep raw payloads,
   stack traces, breadcrumbs, logs, tester details and customer data in
