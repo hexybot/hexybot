@@ -2,20 +2,15 @@ import type { Snapshot } from "./core.ts";
 import { type Finding, type InlineComment, renderComment, validateFindings } from "./findings.ts";
 import { requireValue as ok } from "./github/rest.ts";
 import type { Personality } from "./personality.ts";
+import { specialist } from "./perspectives.ts";
 import { details } from "./presentation.ts";
 import { type Profile, select } from "./profiles.ts";
 import { type Engine, review } from "./review.ts";
-
-const briefs = [
-  "Compare inputs and outputs against visible contracts. Which guarantee was lost or restored elsewhere?",
-  "Try a boundary, retry or partial write. Check existing guards before proposing a regression test.",
-  "Trace producer and consumer compatibility through wrappers, state transitions and concurrent operations.",
-];
 export function council(profiles: Map<string, Profile>, names: unknown) {
   ok(
     Array.isArray(names) &&
       names.length >= 2 &&
-      names.length <= briefs.length &&
+      names.length <= 3 &&
       new Set(names).size === names.length &&
       !profiles.has("council"),
   );
@@ -27,17 +22,11 @@ export async function collect(
   worker: (member: Profile) => Engine,
   style?: Personality,
 ) {
-  ok(members.length >= 2 && members.length <= briefs.length);
+  ok(members.length >= 2 && members.length <= 3);
   if (!input.files.length) return members.map(() => []);
   const engines = members.map(worker);
   return Promise.all(
-    engines.map((engine, i) =>
-      review(
-        input,
-        (system, data, signal) => engine(`${system} ${briefs[i]}`, data, signal),
-        style,
-      ),
-    ),
+    engines.map((engine, i) => review(input, engine, style, specialist(i, members.length))),
   );
 }
 
