@@ -208,7 +208,9 @@ rechecks authorization and consumes a reservation. A failed worker does not
 discard another worker's successful response. Use the admin restart command
 to clear both notes and the patch before publication. Completion, cancellation
 and tenant deletion remove saved notes. Protect the database and backups as
-source code. Schema version 3 requires a matching gateway binary.
+source code. Schema version 4 requires a matching gateway binary. Stop old
+workers and back up the database before upgrading. To downgrade, restore
+the backup with the matching older binary. See [draft verification](router.md#escalate-verified-drafts-in-the-approval-gateway).
 
 ## Resume a GitHub-hosted draft
 
