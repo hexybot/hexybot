@@ -284,6 +284,22 @@ test("publishes the verified tree once and replays the existing draft", async ()
   assert.deepEqual(writes, ["/git/blobs", "/git/trees", "/git/commits", "/git/refs", "/pulls"]);
 });
 
+test("replay tolerates an appended Sourcery summary only after the complete verified body", async () => {
+  const { options, verify, pull, writes } = fixture();
+  const published = await runDraft(options, verify);
+  const count = writes.length;
+  const original = pull.body;
+  const summary = "\n\n## Summary by Sourcery\n\nEnhancements:\n- Updated the source.";
+  options.engine = async () => assert.fail("replay called the model");
+  pull.body = original + summary;
+  assert.deepEqual(await runDraft(options, verify), published);
+  for (const edited of [original + " edited", marker, original.slice(1)]) {
+    pull.body = edited + summary;
+    await assert.rejects(runDraft(options, verify));
+  }
+  assert.equal(writes.length, count);
+});
+
 test("publication outcome identifies the exact reconciled head", async () => {
   const f = fixture();
   const reports: import("../src/drafts/workflow.ts").DraftOutcome[] = [];
