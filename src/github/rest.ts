@@ -47,7 +47,7 @@ export class Rest {
       | { query: string; variables: Record<string, unknown> }
       | {
           body: string;
-          event?: "COMMENT";
+          event?: "COMMENT" | "REQUEST_CHANGES";
           commit_id?: string;
           comments?: import("../findings.ts").InlineComment[];
         },

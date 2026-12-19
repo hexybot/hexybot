@@ -216,6 +216,28 @@ A changed head, superseded review, pagination, CODEOWNERS requirement or
 multiple-owner policy blocks this mode. Leave automatic remediation
 off for projects requiring human approval of each change.
 
+### Run the independent draft reviewer
+
+The [independent review workflow](../.github/workflows/independent-review.yml)
+can submit up to three deterministic JavaScript or TypeScript findings as
+one formal change request. It runs after the configured PR Checks workflow
+passes and only reads patches on eligible managed draft heads. Only files
+listed in the remediation policy are eligible. No findings, incomplete patch
+evidence or an existing review from the same App on that head produce no
+new request.
+
+Install a separate GitHub App on the repository with Pull requests write
+and Metadata read. Set the repository variables
+`HEXYBOT_INDEPENDENT_APP_ID`, `HEXYBOT_INDEPENDENT_INSTALLATION_ID`,
+`HEXYBOT_INDEPENDENT_REVIEWER_USER_ID` and
+`HEXYBOT_INDEPENDENT_CHECKS_WORKFLOW` to their respective numeric IDs.
+Restrict the `hexybot-independent-review` environment to the default
+branch and add the App private key there as `HEXYBOT_INDEPENDENT_APP_KEY`.
+Add only the reviewer's bot user ID to the follow-up and remediation
+reviewer lists. The review workflow uses no model credential. The verified
+follow-up workflow checks its own authorization and publishes a separate
+draft unless in-place updates are explicitly configured.
+
 ### Signed clean-room spec-bot bridge
 
 Use the [issue intake workflow](../examples/issue-intake.yml) for a bot

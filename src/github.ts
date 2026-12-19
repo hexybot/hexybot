@@ -77,7 +77,7 @@ function count(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-function rawFile(value: unknown): RawFile {
+export function rawFile(value: unknown): RawFile {
   const file = object(value);
   requireValue(
     typeof file.filename === "string" &&

@@ -260,7 +260,7 @@ import { createHash } from "node:crypto";
 function controlPath(path) {
   return /(?:^|\/)(?:\.hexybot|\.?hexybot(?:[.-][\w-]+(?:\.[\w-]+)*)?\.(?:jsonc?|ya?ml|toml)|codeowners|\.mcp\.json|(?:agents|claude|gemini|qwen|skill)\.md)$/i.test(
     path
-  ) || /(?:^|\/)\.hexybot\//i.test(path) || /^\.github\/workflows\/(?:hexybot[\w-]*|follow|remediation|issue-intake|governance|hosted-draft|takeover)\.ya?ml$/i.test(
+  ) || /(?:^|\/)\.hexybot\//i.test(path) || /^\.github\/workflows\/(?:hexybot[\w-]*|independent-review|follow|remediation|issue-intake|governance|hosted-draft|takeover)\.ya?ml$/i.test(
     path
   );
 }

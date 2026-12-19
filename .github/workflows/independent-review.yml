@@ -1,0 +1,50 @@
+name: HexyBot independent draft review
+
+on:
+  workflow_run:
+    workflows: [Checks]
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  review:
+    if: >-
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
+      vars.HEXYBOT_AUTO_REVIEW_FIXES == 'true' &&
+      vars.HEXYBOT_INDEPENDENT_APP_ID != '' &&
+      vars.HEXYBOT_REMEDIATION != '' &&
+      github.ref_name == github.event.repository.default_branch &&
+      github.run_attempt == '1' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.workflow_id == fromJSON(vars.HEXYBOT_INDEPENDENT_CHECKS_WORKFLOW || '0') &&
+      github.event.workflow_run.head_repository.id == github.repository_id &&
+      github.event.workflow_run.pull_requests[0].number &&
+      !github.event.workflow_run.pull_requests[1].number &&
+      startsWith(github.event.workflow_run.pull_requests[0].head.ref, 'hexybot/draft-')
+    environment: hexybot-independent-review
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    concurrency: hexybot-independent-review-${{ github.event.workflow_run.pull_requests[0].number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+      - run: node scripts/independent-review.ts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEXYBOT_REMEDIATION: ${{ vars.HEXYBOT_REMEDIATION }}
+          HEXYBOT_INDEPENDENT_CHECKS_WORKFLOW: ${{ vars.HEXYBOT_INDEPENDENT_CHECKS_WORKFLOW }}
+          HEXYBOT_INDEPENDENT_APP_ID: ${{ vars.HEXYBOT_INDEPENDENT_APP_ID }}
+          HEXYBOT_INDEPENDENT_INSTALLATION_ID: ${{ vars.HEXYBOT_INDEPENDENT_INSTALLATION_ID }}
+          HEXYBOT_INDEPENDENT_REVIEWER_USER_ID: ${{ vars.HEXYBOT_INDEPENDENT_REVIEWER_USER_ID }}
+          HEXYBOT_INDEPENDENT_APP_KEY: ${{ secrets.HEXYBOT_INDEPENDENT_APP_KEY }}
