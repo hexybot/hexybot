@@ -1,5 +1,6 @@
 import { digest } from "../core.ts";
 import { capacity, Exhausted } from "../credentials.ts";
+import { scoreCard, specialize, supports } from "../decision.ts";
 import { requireValue as ok } from "../github/rest.ts";
 import { providerNetwork } from "../proxy.ts";
 import type { Engine, Usage } from "../review.ts";
@@ -11,6 +12,7 @@ import { accounting, tokenRates } from "./usage.ts";
 
 const minute = 60000;
 type Hints = ReturnType<typeof capacity> & {
+  latencyMs?: number;
   failures: number;
   exhausted: number;
   balance?: string;
@@ -115,7 +117,7 @@ function quality(q: Queue, job: Job, model: string) {
  WHERE i.tenant=? AND i.kind=? AND i.model=? AND i.result='ok' AND w.status IN ('done','failed')
  ORDER BY w.created DESC LIMIT 30)`)
     .get(q.p.tenant, job.kind, model);
-  return row && Number(row.n) >= 5 ? Number(row.good) / Number(row.n) : 0.8;
+  return row && Number(row.n) >= 5 ? (Number(row.good) + 4) / (Number(row.n) + 5) : 0.8;
 }
 
 function variants(p: GatewayProfile): GatewayProfile[][] {
@@ -170,6 +172,8 @@ export function dispatchEngine(
       let retry = Infinity;
       const choices = [];
       for (const p of pool) {
+        const card = r?.cards?.[p.profile];
+        if (!supports(card, job.kind, estimate)) continue;
         const open = nextOpen(r?.windows[p.profile], now);
         if (open > now) {
           retry = Math.min(retry, open);
@@ -222,6 +226,7 @@ export function dispatchEngine(
             }
             const low = h.low > now || (h.tokensUntil > now && h.tokens < estimate + 4096);
             const score =
+              scoreCard(card) +
               (low ? 10 : 0) +
               (included ? 0 : 2) +
               (r?.learn
@@ -306,12 +311,17 @@ export function dispatchEngine(
             ).lastInsertRowid,
         );
       });
+      const started = performance.now();
       let result = "failed";
       try {
-        const answer = await engine(system, data, signal);
+        const answer = await specialize(r?.cards?.[v.profile], engine)(system, data, signal);
         signal.throwIfAborted();
         result = "ok";
-        Object.assign(h, hints, { failures: 0 });
+        const elapsed = performance.now() - started;
+        Object.assign(h, hints, {
+          failures: 0,
+          latencyMs: Math.round(0.8 * (h.latencyMs ?? elapsed) + 0.2 * elapsed),
+        });
         return answer;
       } catch (error) {
         signal.throwIfAborted();

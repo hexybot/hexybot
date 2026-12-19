@@ -82,6 +82,11 @@ export function summarize(
   if (!input.files.length) return body;
   return [
     body,
-    details("Council and review details", ...roster, ...(display?.trace ? [display.trace] : [])),
+    details(
+      "Council and review details",
+      `${members.length} perspectives · ${new Set(members.map((m) => m.model)).size} distinct model IDs`,
+      ...roster,
+      ...(display?.trace ? [display.trace] : []),
+    ),
   ].join("\n\n");
 }

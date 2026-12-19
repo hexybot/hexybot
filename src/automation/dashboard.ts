@@ -54,6 +54,7 @@ export function operator(
 }
 function modelActivity(q: Queue) {
   const now = Date.now();
+  const registry = Object.entries(q.p.routing?.cards ?? {});
   const limits = q.db
     .prepare("SELECT model,hints FROM capacity WHERE tenant=? ORDER BY warning DESC LIMIT 50")
     .all(q.p.tenant);
@@ -62,6 +63,18 @@ function modelActivity(q: Queue) {
       "SELECT id,kind,model,profile,at,input,output,micros,fallback,result FROM inference WHERE tenant=? ORDER BY at DESC,rowid DESC LIMIT 30",
     )
     .all(q.p.tenant);
+  const outcomes = q.db
+    .prepare(`WITH jobs AS (
+    SELECT i.kind,i.model,i.id,w.status,w.attempt,
+    sum(i.micros) cost,count(*)=count(i.micros) priced,max(i.at) recent
+    FROM inference i JOIN work w USING(tenant,id)
+    WHERE i.tenant=? AND i.at>=? AND w.status IN ('done','failed')
+    GROUP BY i.kind,i.model,i.id,w.status,w.attempt
+  ) SELECT kind,model,count(*) jobs,sum(status='done') done,
+    sum(status='done' AND attempt=1) first,
+    CASE WHEN min(priced)=1 THEN sum(cost)*1.0/nullif(sum(status='done'),0) END unit
+    FROM jobs GROUP BY kind,model ORDER BY max(recent) DESC LIMIT 50`)
+    .all(q.p.tenant, now - 7 * 86400000);
   const usd = (n: unknown) => (n == null ? "unknown" : (Number(n) / 1e6).toFixed(6));
   const date = (n: number) => new Date(n).toISOString();
   const spend = q.spending();
@@ -76,6 +89,7 @@ function modelActivity(q: Queue) {
     const blocked = Math.max(h.exhausted, h.blocked);
     return [
       row.model,
+      h.latencyMs ?? "unknown",
       remaining("requests"),
       remaining("tokens"),
       ["primary", "secondary"]
@@ -93,7 +107,31 @@ function modelActivity(q: Queue) {
   const table = (headers: string[], data: unknown[][]) =>
     `<div><table><thead><tr>${headers.map((s) => `<th>${s}</th>`).join("")}</tr></thead><tbody>${data.map((row) => `<tr>${row.map((s) => `<td>${htmlText(s)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
   return `<h2>Model capacity · UTC</h2><p>Estimated USD including reservations · ${budget.join(" · ")}. Unpriced calls excluded.</p>
- ${rows.length ? table(["Model", "Requests", "Tokens", "Plan remaining", "Balance", "Unavailable until"], rows) : ""}
+ ${
+   registry.length
+     ? `<h3>Configured routing profiles</h3>${table(
+         ["Profile", "Role", "Tasks", "Byte cap", "Cost weight", "Expected ms", "Quality"],
+         registry.map(([name, c]) => [
+           name,
+           c.role ?? "general",
+           c.tasks?.join(", ") ?? "all",
+           c.maxBytes ?? "none",
+           c.cost ?? "unknown",
+           c.latencyMs ?? "unknown",
+           c.quality ?? "default",
+         ]),
+       )}`
+     : ""
+ }
+ ${
+   outcomes.length
+     ? `<h3>Routing outcomes · 7 days</h3><p>Jobs can involve several models. Completion measures workflow status, not correctness.</p>${table(
+         ["Task", "Model", "Jobs", "Completed", "First attempt", "USD per completion"],
+         outcomes.map((r) => [r.kind, r.model, r.jobs, r.done, r.first, usd(r.unit)]),
+       )}`
+     : ""
+ }
+ ${rows.length ? table(["Model", "Smoothed ms", "Requests", "Tokens", "Plan remaining", "Balance", "Unavailable until"], rows) : ""}
  ${
    calls.length
      ? table(

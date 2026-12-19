@@ -1,5 +1,6 @@
 import { digest, riskyText, unsafeChar, unsafeGuidance } from "./core.ts";
 import { council } from "./council.ts";
+import { cards, eligible, isMode, planned, recoveryName } from "./decision.ts";
 import { object, requireValue as ok } from "./github/rest.ts";
 import type { Adaptive } from "./planner.ts";
 import { catalog, type Profile, select } from "./profiles.ts";
@@ -20,7 +21,13 @@ export function setup(env: Record<string, string | undefined>) {
     JSON.parse(env.HEXYBOT_REVIEW_PROFILES || "{}"),
   );
   const settings = object(JSON.parse(env.HEXYBOT_ORCHESTRATION || "{}"));
-  ok(Object.keys(settings).every((k) => ["routes", "teams", "routers", "verify"].includes(k)));
+  ok(
+    Object.keys(settings).every((k) =>
+      ["routes", "teams", "routers", "cards", "verify"].includes(k),
+    ),
+  );
+  for (const [name, card] of Object.entries(cards(settings.cards, profiles)))
+    select(profiles, name).card = card;
   const routes = object(settings.routes ?? {});
   ok(Object.keys(routes).every((k) => ["review", "handle", "draft"].includes(k)));
   const teams = new Map<string, Plan>();
@@ -66,12 +73,14 @@ export function setup(env: Record<string, string | undefined>) {
         !teams.has(name) &&
         !profiles.has(name) &&
         typeof jev === "boolean" &&
-        Object.keys(spec).length === (Object.hasOwn(spec, "jev") ? 5 : 4) &&
-        (mode === "balanced" || mode === "quality") &&
+        Object.keys(spec).every((k) =>
+          ["mode", "planner", "choices", "maxCalls", "jev", "recovery"].includes(k),
+        ) &&
+        isMode(mode) &&
         typeof planner === "string" &&
         typeof maxCalls === "number" &&
         Number.isInteger(maxCalls) &&
-        maxCalls >= 2 &&
+        maxCalls >= (planned(mode) ? 2 : 1) &&
         maxCalls <= 5 &&
         Array.isArray(choices) &&
         choices.length &&
@@ -79,7 +88,7 @@ export function setup(env: Record<string, string | undefined>) {
         new Set(choices).size === choices.length,
     );
     const lead = select(profiles, planner);
-    const cap = Math.min(maxCalls, mode === "balanced" ? 4 : 5);
+    const usePlanner = planned(mode);
     const plans = choices
       .map((choice): Plan => {
         ok(typeof choice === "string");
@@ -92,15 +101,23 @@ export function setup(env: Record<string, string | undefined>) {
           }
         );
       })
-      .filter((p) => p.calls + 1 + Number(jev) <= cap);
+      .filter((p) => eligible(mode, maxCalls, jev, p));
     ok(plans.length);
-    const members = [...new Set([lead, ...plans.flatMap((p) => p.members)])];
+    const members = [
+      ...new Set([...(usePlanner ? [lead] : []), ...plans.flatMap((p) => p.members)]),
+    ];
     routers.set(name, {
       name,
       mode: "adaptive",
       members,
-      calls: 1 + Number(jev) + Math.max(...plans.map((p) => p.calls)),
-      router: { mode, planner: lead, plans, ...(jev ? { jev } : {}) },
+      calls: (usePlanner ? 1 + Number(jev) : 0) + Math.max(...plans.map((p) => p.calls)),
+      router: {
+        mode,
+        recovery: recoveryName(spec.recovery, plans, mode),
+        ...(usePlanner ? { planner: lead } : {}),
+        plans,
+        ...(jev && usePlanner ? { jev } : {}),
+      },
     });
   }
   const verify = settings.verify === undefined ? [] : settings.verify;

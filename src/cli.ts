@@ -119,12 +119,34 @@ async function main() {
       ? snapshot(stagedFiles(process.cwd()))
       : { task: task ?? "", input: load(path) };
     if (v["dry-run"]) {
-      if ("task" in input) (await import("./shadow.ts")).plan(input.task, input.input);
-      console.log(JSON.stringify(preview(routes(config, mode))));
+      const { simulate, isMode } = await import("./decision.ts");
+      const menu = routes(config, mode);
+      const data =
+        "task" in input
+          ? {
+              task: input.task,
+              ...(await import("./shadow.ts")).plan(input.task, input.input).state,
+            }
+          : { task: "review", files: input.files, callers: input.callers };
+      console.log(
+        JSON.stringify({
+          ...preview(menu),
+          ...(isMode(mode) ? { simulation: simulate(menu.plans, mode, data) } : {}),
+        }),
+      );
       return 0;
     }
     const { codex, account } = await import("./codex.ts");
     const menu = routes(config, mode);
+    const jevKey = process.env.TYPESAFE_API_KEY;
+    const health =
+      menu.jev && jevKey && !process.env.CI && !process.env.GITHUB_ACTIONS
+        ? (await import("./health.ts")).breaker(
+            resolve((await import("node:os")).homedir(), ".hexybot", "health"),
+            JSON.stringify([process.cwd(), resolve(file)]),
+            (message) => console.warn(message),
+          )
+        : undefined;
     const connected =
       menu.plans.some((p) => p.members.some((m) => m.subscription)) || menu.planner?.subscription;
     const signedIn = connected && (await account("status").catch(() => undefined)) === "connected";
@@ -137,6 +159,7 @@ async function main() {
           (p) => (p.subscription ? codex(p.model) : chat(p, process.env[p.secret] ?? "")),
           (p) => (p.subscription ? !!signedIn : !!process.env[p.secret]?.trim()),
           readPersonality(process.env.HEXYBOT_PERSONALITY || undefined),
+          health,
         ),
       ),
     );

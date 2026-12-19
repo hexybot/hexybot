@@ -1,5 +1,6 @@
 import { type CallerHint, digest, type RawFile, type Snapshot, snapshot } from "./core.ts";
 import { collect, summarize } from "./council.ts";
+import { allowed, specialize } from "./decision.ts";
 import { type Finding, type InlineComment, renderComment, validateFindings } from "./findings.ts";
 import type { Authorization, Context, GitHub } from "./github.ts";
 import type { Personality } from "./personality.ts";
@@ -127,18 +128,20 @@ export async function phase(task: Action): Promise<string> {
       const findings = input.files.length ? await review(input, task.engine, style) : [];
       return encode({ hash, findings, ...(await checked([findings], () => task.engine)) });
     }
-    const { worker, available } = task;
-    if (!worker) throw new Error("Missing worker.");
+    const { worker: baseWorker, available } = task;
+    if (!baseWorker) throw new Error("Missing worker.");
+    const worker = (p: Profile) => specialize(p.card, baseWorker(p));
     const selected = task.router
       ? await choose(
           {
             planner: task.router.planner,
+            recovery: task.router.recovery,
             jev: task.router.jev,
             plans: task.router.plans.filter((p) => !available || p.members.every(available)),
           },
           task.router.mode,
           { task: "review", files: input.files, callers: input.callers },
-          worker,
+          baseWorker,
         )
       : undefined;
     const members = selected?.members ?? task.members;
@@ -192,7 +195,13 @@ export async function phase(task: Action): Promise<string> {
   const history = inline && ctx.automatic ? await task.api.threadHistory?.(ctx, auth) : undefined;
   const expected = ctx.handle ? compatibility(input, node) : undefined;
   const routed = task.router && !expected && input.files.length;
-  const selected = routed ? task.router?.plans.find((p) => p.name === report.scenario) : undefined;
+  const selected = routed
+    ? allowed(task.router?.plans ?? [], {
+        task: "review",
+        files: input.files,
+        callers: input.callers,
+      }).find((p) => p.name === report.scenario)
+    : undefined;
   if (routed ? !selected : report.scenario !== undefined) throw new Error("Invalid review route.");
   const members = selected?.members ?? task.members;
   function verified(groups: Finding[][]) {

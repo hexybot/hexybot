@@ -1,3 +1,4 @@
+import { cards } from "../decision.ts";
 import { object, requireValue as ok } from "../github/rest.ts";
 import { select } from "../profiles.ts";
 import { TransientRequestError } from "../transient.ts";
@@ -45,6 +46,7 @@ export function routingPolicy(raw: unknown, profiles: Map<string, GatewayProfile
         "taskUsd",
         "checkBalance",
         "learn",
+        "cards",
       ].includes(k),
     ),
   );
@@ -118,5 +120,6 @@ export function routingPolicy(raw: unknown, profiles: Map<string, GatewayProfile
     task: limit(r.taskUsd),
     checkBalance: flag(r.checkBalance),
     learn: flag(r.learn),
+    ...(r.cards !== undefined ? { cards: cards(r.cards, profiles) } : {}),
   };
 }
