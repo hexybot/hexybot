@@ -136,6 +136,18 @@ test("headless Pi refresh persists, quota advances and revoked credentials stop 
  writeFileSync(dir+scope.id+".json",scope.encrypt({type:"oauth",access:token(name),refresh:"synthetic",expires:name==="one"?1:Date.now()+3600000}),{mode:0o600});
  return scope;
  });
+ const astra={...p.routes.triage,model:"gpt-6.3-astra",credentials:["two"]};
+ const build=effort=>gatewayEngine(astra,p.tenant,{HEXYBOT_CODEX_SECRET:secret,HEXYBOT_CODEX_REASONING_EFFORT:effort});
+ const efforts=[];
+ globalThis.fetch=async(_,opts)=>{
+ const {zstdDecompressSync}=await import("node:zlib");
+ const body=new Headers(opts.headers).get("content-encoding")==="zstd"?zstdDecompressSync(opts.body):Buffer.from(opts.body);
+ efforts.push(JSON.parse(body.toString()).reasoning?.effort);
+ return new Response("",{status:400});
+ };
+ for(const effort of [undefined,"medium","high"])await assert.rejects(build(effort)("system","data",AbortSignal.timeout(4000)));
+ assert.deepEqual(efforts,[undefined,"medium","high"]);
+ for(const invalid of ["off","invalid",""])assert.throws(()=>build(invalid),/reasoning effort/);
  const {TransientRequestError}=await import("./src/transient.ts");
  globalThis.fetch=async()=>new Response("synthetic-private",{status:503});
  const temporary=gatewayEngine(p.routes.triage,p.tenant,{HEXYBOT_CODEX_SECRET:secret});
