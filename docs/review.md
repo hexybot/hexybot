@@ -230,10 +230,11 @@ Offline CI review accepts up to 1,000 changed files, analyzes each JavaScript an
 
 Staged and model reviews reject changes over 100 files. The reviewer selects at most 48 KiB of serialized file records and accepts up to 10 findings. Binary data, missing or incomplete patches, deletion-only files, common credential paths and text matching secret patterns are excluded. Local extraction also skips symlinks and submodules. These filters can miss secrets or omit safe files. Review the preview before sending sensitive code.
 
-Hosted reviews display an incomplete heading when files were skipped, a model
-reports missing source or caller context, or the optional second pass cannot
-verify a candidate. The review reports these gaps alongside any verified
-findings. Context gap labels use fixed text and carry no model-authored prose.
+Hosted reviews show **Review skipped** when no files are eligible. When some
+files are eligible, they show **Review incomplete** if any files were skipped,
+the model reports missing source or caller context, or the optional second
+pass cannot verify a candidate. The review reports these gaps alongside any
+verified findings. Context gap labels use fixed text.
 
 A zero finding count applies only to the reviewed lines. No repository-wide reasoning, automatic merge or build verification is implied. For local reviews the exit codes are `0` for an advisory result or successful preview, `1` for operational failure and `2` for invalid arguments.
 
