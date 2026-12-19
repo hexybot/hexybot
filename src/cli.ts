@@ -149,10 +149,11 @@ async function main() {
     const input = v.staged
       ? snapshot(stagedFiles(process.cwd()))
       : { task: task ?? "", input: load(path) };
-    if ("files" in input) {
-      const policy = localPolicy();
-      if (policy?.review.pullRequests) input.compliance = reviewScope(policy, input);
-    }
+    const policy = "files" in input ? localPolicy() : undefined;
+    const compliance =
+      policy?.review.pullRequests && "files" in input ? inspectPatch(policy, input) : undefined;
+    if (policy?.review.pullRequests && "files" in input)
+      input.compliance = reviewScope(policy, input);
     const shadowResult = async () =>
       v.panda ? { panda: (await import("./panda.ts")).pandaShadow(input) } : {};
     if (v["dry-run"]) {
@@ -168,6 +169,7 @@ async function main() {
       console.log(
         JSON.stringify({
           ...preview(menu),
+          compliance,
           ...(await shadowResult()),
           ...(isMode(mode) ? { simulation: simulate(menu.plans, mode, data) } : {}),
         }),
@@ -201,6 +203,7 @@ async function main() {
     const signedIn = connected && (await account("status").catch(() => undefined)) === "connected";
     console.log(
       JSON.stringify({
+        compliance,
         ...(await dispatch(
           config,
           mode,

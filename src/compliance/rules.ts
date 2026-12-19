@@ -29,8 +29,12 @@ const transport = {
 // Match direct field arguments only. A field inside a redaction call is not
 // evidence that its raw value reaches the logger.
 function logged(field: string) {
+  const direct = String.raw`(?:[\w$]+\.)*(?:${field})`;
+  const objectField = String.raw`(?:(?:["'][\w$]+["']|[\w$]+)\s*:\s*)?${direct}\s*[,}]`;
+  // Restrict the match to one flat object argument and simple preceding values.
+  const preceding = String.raw`(?:(?:["'][\w$]+["']|[\w$]+)(?:\s*:\s*(?:[\w$.]+|["'][^"'\n]{0,80}["']))?\s*,\s*){0,12}`;
   return new RegExp(
-    String.raw`\b(?:console|log|logger|logging)\.(?:log|info|debug|warn|error|trace)\(\s*(?:["'][^"'\n]{0,80}["']\s*,\s*)?(?:[\w$]+\.)*(?:${field})\s*[,)]`,
+    String.raw`\b(?:console|log|logger|logging)\.(?:log|info|debug|warn|error|trace)\(\s*(?:["'][^"'\n]{0,80}["']\s*,\s*)?(?:${direct}\s*[,)]|\{\s*${preceding}${objectField})`,
     "i",
   );
 }

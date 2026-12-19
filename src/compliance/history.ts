@@ -3,6 +3,7 @@ import { isAbsolute } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { requireValue as ok } from "../github/rest.ts";
 import type { Scan } from "./local.ts";
+import { rules } from "./rules.ts";
 
 type Evidence = ReturnType<typeof evidence>;
 export function evidence(report: Scan) {
@@ -51,7 +52,16 @@ export function delta(current: Evidence, prior?: Evidence) {
     previous: prior?.commit,
     new: added,
     recurring,
-    resolved: partial ? [] : remaining.map((f) => f.fingerprint),
+    resolved: partial
+      ? []
+      : remaining.map(({ fingerprint, path, line, rule, controls }) => ({
+          fingerprint,
+          path,
+          line,
+          rule,
+          controls,
+          fix: rules.find((r) => r.id === rule)?.fix,
+        })),
   };
 }
 export function journal(file: string, ids: string[], write: boolean) {
@@ -71,8 +81,13 @@ export function journal(file: string, ids: string[], write: boolean) {
   try {
     if (write)
       db.exec(
-        "CREATE TABLE IF NOT EXISTS compliance_runs(repo TEXT NOT NULL, stamp TEXT NOT NULL, data TEXT NOT NULL); CREATE INDEX IF NOT EXISTS compliance_repo ON compliance_runs(repo); BEGIN IMMEDIATE;",
+        "CREATE TABLE IF NOT EXISTS compliance_runs(repo TEXT NOT NULL, stamp TEXT NOT NULL, data TEXT NOT NULL); CREATE INDEX IF NOT EXISTS compliance_repo ON compliance_runs(repo);",
       );
+    function version(id: string) {
+      return (
+        db.prepare("SELECT max(rowid) AS id FROM compliance_runs WHERE repo=?").get(id)?.id ?? null
+      );
+    }
     function history(id: string, limit = 100) {
       ok(ids.includes(id));
       return db
@@ -82,6 +97,7 @@ export function journal(file: string, ids: string[], write: boolean) {
     }
     return {
       history,
+      version,
       portfolio() {
         return ids.map((id) => {
           const current = history(id, 1)[0];
@@ -98,17 +114,29 @@ export function journal(file: string, ids: string[], write: boolean) {
           };
         });
       },
-      record(id: string, report: Scan) {
+      record(id: string, report: Scan, expected: ReturnType<typeof version>) {
         ok(ids.includes(id) && write);
-        db.prepare("INSERT INTO compliance_runs VALUES (?,?,?)").run(
-          id,
-          new Date().toISOString(),
-          JSON.stringify(evidence(report)),
-        );
-        db.prepare(
-          "DELETE FROM compliance_runs WHERE repo=? AND rowid NOT IN (SELECT rowid FROM compliance_runs WHERE repo=? ORDER BY rowid DESC LIMIT 100)",
-        ).run(id, id);
-        db.exec("COMMIT");
+        const data = JSON.stringify(evidence(report));
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          if (version(id) !== expected) {
+            db.exec("ROLLBACK");
+            return false;
+          }
+          db.prepare("INSERT INTO compliance_runs VALUES (?,?,?)").run(
+            id,
+            new Date().toISOString(),
+            data,
+          );
+          db.prepare(
+            "DELETE FROM compliance_runs WHERE repo=? AND rowid NOT IN (SELECT rowid FROM compliance_runs WHERE repo=? ORDER BY rowid DESC LIMIT 100)",
+          ).run(id, id);
+          db.exec("COMMIT");
+          return true;
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
       },
       close: () => db.close(),
     };

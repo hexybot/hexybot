@@ -32,9 +32,22 @@ export async function compliance(args: string[]) {
         (changes.new.includes(f.fingerprint) || f.status === "expired"),
     );
     const hold = policy.review.mode === "gate" && (partial || blocking.length > 0);
+    if (mode === "gate") {
+      return output(
+        {
+          enabled: true,
+          hold,
+          coverage: report.coverage,
+          baseCoverage: prior.coverage,
+          summary: report.summary,
+          delta: { new: changes.new.length, resolved: changes.resolved.length },
+        },
+        partial ? 3 : hold ? 2 : 0,
+      );
+    }
     return output(
       { ...report, base, delta: changes, baseCoverage: prior.coverage, hold },
-      partial ? 3 : mode === "gate" && hold ? 2 : 0,
+      partial ? 3 : 0,
     );
   }
   if (mode === "scan" || mode === "plan") {
@@ -71,6 +84,7 @@ export async function compliance(args: string[]) {
     return output({ enabled: false, due: false });
   const log = journal(file, [id], true);
   try {
+    const version = log.version(id);
     const history = log.history(id);
     const latest = history[0];
     if (
@@ -85,7 +99,15 @@ export async function compliance(args: string[]) {
     }
     const report = scan(policy, sha);
     const previous = history.find((r) => r.scope === report.scope && !r.coverage.partial);
-    log.record(id, report);
+    if (commit() !== sha || !log.record(id, report, version))
+      return output(
+        {
+          recorded: false,
+          retry:
+            "Repository or journal changed during the scan. Retry with the current default branch.",
+        },
+        3,
+      );
     return output(
       {
         ...report,

@@ -213,7 +213,7 @@ test("PR guidance and independent feedback are bound to base policy, with no pri
   });
   const publish = { ...run, step: "publish" as const, api, report };
   await phase(publish);
-  assert.match(body, /PCI-DSS/);
+  assert.match(body, /PCI-DSS Req\. 3.*src\/pay\.ts:1/);
   assert.match(body, /src\/pay.ts:1/);
   assert.doesNotMatch(body, /card\.cvv|private-team|ZZ-99/);
   current = config({ frameworks: ["GDPR"] });
@@ -263,8 +263,12 @@ test("CLI baselines, staged feedback, release gate, history and portfolio isolat
   writeFileSync(policy, "{}");
   git("add", ".");
   assert.equal(run(["review", "--staged", "--dry-run", "--json"]).compliance.findings.length, 1);
+  mkdirSync(join(cwd, ".github/workflows"), { recursive: true });
+  writeFileSync(join(cwd, ".github/workflows/hexybot.yml"), "name: HexyBot");
   const head = commit();
-  assert.equal(run(["compliance", "gate", base, head], 2).delta.new.length, 1);
+  const gate = run(["compliance", "gate", base, head], 2);
+  assert.equal(gate.delta.new, 1);
+  assert.doesNotMatch(JSON.stringify(gate), /app\.ts/);
   assert.equal(audit("release", base, head).findings.length, 1);
   git("restore", "--source", base, "--", ".hexybot/config.json");
   commit();
@@ -272,9 +276,63 @@ test("CLI baselines, staged feedback, release gate, history and portfolio isolat
   assert.equal(audit("due", db, "1/2").due, false);
   writeFileSync(file, "logger.info('paid')");
   commit();
-  assert.equal(audit("record", db, "1/2").delta.resolved.length, 1);
+  assert.equal(audit("record", db, "1/2").delta.resolved[0]?.path, "app.ts");
   assert.equal(audit("history", db, "1/2").length, 3);
   assert.equal(audit("history", db, "1/3").length, 0);
   assert.equal(audit("portfolio", db, "1/2", "1/3")[1].status, "unknown");
   run(["compliance", "portfolio", db, "1/2", "2/2"], 1);
+});
+
+test("structured logging detects direct values and recognizes additional documentation filenames", () => {
+  const input = snapshot([
+    patch(
+      "src/a.ts",
+      "logger.info({ cvv, password })",
+      "logger.info({ hidden: redact(user.password) })",
+      "logger.info({ diagnosis: patient.diagnosis })",
+    ),
+    patch("docs/guide.markdown", "We retain personal data indefinitely."),
+    patch("docs/README", "We retain personal data indefinitely."),
+  ]);
+  assert.deepEqual(
+    inspectPatch(config({ frameworks: [...settings.frameworks, "HIPAA"] }), input).findings.map(
+      (f) => [f.rule, f.line],
+    ),
+    [
+      ["payment-log", 1],
+      ["credential-log", 1],
+      ["health-log", 3],
+      ["retention-doc", 1],
+      ["retention-doc", 1],
+    ],
+  );
+});
+
+test("concurrent audit readers do not lock the journal or overwrite a newer scan", async (t) => {
+  const { journal } = await import("../src/compliance/history.ts");
+  const { inspector } = await import("../src/compliance/index.ts");
+  const dir = mkdtempSync(join(tmpdir(), "hex-journal-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "records.sqlite"),
+    id = "1/2";
+  const first = journal(path, [id], true);
+  const version = first.version(id);
+  const second = journal(path, [id], true);
+  try {
+    const scan = inspector(config());
+    scan.file("app.ts", [[1, "const ready = true;"]]);
+    const report = scan.report();
+    assert.equal(
+      second.record(id, { ...report, commit: "b".repeat(40), treeEntries: 1 }, version),
+      true,
+    );
+    assert.equal(
+      first.record(id, { ...report, commit: "a".repeat(40), treeEntries: 1 }, version),
+      false,
+    );
+    assert.equal(first.history(id)[0]?.commit, "b".repeat(40));
+  } finally {
+    second.close();
+    first.close();
+  }
 });

@@ -713,7 +713,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
   }
   const compliance =
     !resumeCommit &&
-    input.actor &&
+    (input.actor || job.kind === "triage") &&
     deps.env?.HEXYBOT_COMPLIANCE === "true" &&
     ["triage", "question", "draft"].includes(job.kind)
       ? await repositoryPolicy(read, base)

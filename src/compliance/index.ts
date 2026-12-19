@@ -138,7 +138,7 @@ function matches(paths: string[], path: string) {
   return paths.some((p) => (p.endsWith("/") ? path.startsWith(p) : path === p));
 }
 export function kind(policy: Policy, path: string) {
-  if (path.toLowerCase().startsWith(".hexybot/")) return;
+  if (protectedPath(path)) return;
   if ((policy.include.length && !matches(policy.include, path)) || matches(policy.exclude, path))
     return;
   if (
@@ -148,8 +148,8 @@ export function kind(policy: Policy, path: string) {
   )
     return;
   if (
-    /\.(?:mdx?|rst|adoc|asciidoc)$/i.test(path) ||
-    /^(?:docs\/.*\.txt|README(?:\.txt)?)$/i.test(path)
+    /\.(?:mdx?|markdown|rst|adoc|asciidoc)$/i.test(path) ||
+    /(?:^|\/)README(?:\.txt)?$|^docs\/.*\.txt$/i.test(path)
   )
     return "docs";
   if (
@@ -279,14 +279,23 @@ export function feedback(report: Report) {
   ];
   if (coverage.partial)
     out.push("Partial coverage. Check omissions before relying on these results.");
-  for (const f of findings.slice(0, 5)) {
+  const ranked = [...findings].sort(
+    (a, b) =>
+      Number(a.status === "excepted") - Number(b.status === "excepted") ||
+      Number(b.severity === "high") - Number(a.severity === "high"),
+  );
+  for (const f of ranked.slice(0, 10)) {
     const path = /^[\w./-]{1,160}$/.test(f.path) ? f.path : "[file]";
     out.push(
       `**${f.severity} · ${f.controls.join(", ")} · ${f.status}** at \`${path}:${f.line}\`\n\n${f.evidence} ${f.fix} ${f.verify}`,
     );
   }
-  if (findings.length > 5)
-    out.push(`${findings.length - 5} additional matches. Run the private scan for details.`);
+  if (ranked.length > 10) {
+    const additional = ranked.slice(10);
+    out.push(
+      `${additional.length} additional matches (${additional.filter((f) => f.severity === "high").length} high severity). Run the private scan for locations and fixes.`,
+    );
+  }
   if (!findings.length) out.push("No matches in the checked lines.");
   out.push(report.limits);
   return out.join("\n\n");

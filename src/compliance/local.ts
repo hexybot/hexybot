@@ -1,6 +1,6 @@
 import { isUtf8 } from "node:buffer";
 import { execFileSync, spawnSync } from "node:child_process";
-import { protectedPath, unsafeChar } from "../core.ts";
+import { unsafeChar } from "../core.ts";
 import { requireValue as ok } from "../github/rest.ts";
 import { inspector, kind, type Policy, parseConfig, today } from "./index.ts";
 
@@ -49,6 +49,9 @@ function entries(sha: string, path?: string) {
 }
 export function localPolicy(sha = commit()) {
   if (!sha) return;
+  const directory = git(["ls-tree", "-z", "--full-tree", sha, "--", ".hexybot"]).toString();
+  if (!directory) return;
+  ok(/^040000 tree [a-f0-9]+\t\.hexybot\0$/.test(directory));
   const [file] = entries(sha, ".hexybot/config.json");
   if (!file) return;
   ok(file.regular && file.size <= 32768);
@@ -63,11 +66,18 @@ export function scan(policy: Policy, sha: string, date = today()) {
   const audit = inspector(policy, date);
   let total = 0;
   const files: ReturnType<typeof entries> = [];
-  const tree = entries(sha);
+  let tree: ReturnType<typeof entries>;
+  try {
+    tree = entries(sha);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOBUFS") throw error;
+    audit.skip("tree listing limit");
+    return { ...audit.report(), commit: sha, treeEntries: null };
+  }
   for (const f of tree) {
     if (!kind(policy, f.path)) continue;
-    if (!f.regular || protectedPath(f.path)) {
-      audit.skip("protected or non-regular");
+    if (!f.regular) {
+      audit.skip("non-regular file");
       continue;
     }
     if (f.size > 512 * 1024) {

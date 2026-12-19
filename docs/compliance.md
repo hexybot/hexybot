@@ -20,7 +20,7 @@ Run `hexybot review --staged --dry-run --json` from the repository root. It read
 
 For GitHub reviews, use the example workflow pinned to a revision that includes this feature and set the repository Actions variable `HEXYBOT_COMPLIANCE=true`. The bot reads configuration at the protected base commit and independently recomputes fixed matches before publishing. Use CODEOWNERS and branch protection for configuration and workflow changes. The optional triage job needs read access to contents. With `featureRequests` enabled, the existing triage command can suggest code or documentation checks for a proposed change. Use `hexybot compliance plan` to print the same review criteria for design work. Approved hosted drafts use the framework guidance when `codeGeneration` is enabled. For gateway plans use the same opt-in environment variable in the trusted repository runtime.
 
-A match shows a file and line, related controls, likely consequence, suggested fix and a way to verify it. The PR summary shows up to five fixed matches. Ordinary reviewer findings also go through the existing line validation. The scheduled and release commands use fixed checks without a model.
+A match shows a file and line, related controls, likely consequence, suggested fix and a way to verify it. The PR summary shows up to ten fixed matches, prioritising actionable and high-severity findings. Ordinary reviewer findings also go through the existing line validation. The scheduled and release commands use fixed checks without a model.
 
 ## Keep an evidence history
 
@@ -42,7 +42,7 @@ To track an exception, add the finding's `fingerprint`, an `owner`, a `ticket` a
 
 ## Release evidence and gates
 
-Run `hexybot compliance release BASE_SHA HEAD_SHA` with full commit IDs to compare trees under the same base policy. For enforcement, set the base policy to `review.mode: gate` and run `hexybot compliance gate BASE_SHA HEAD_SHA` with a trusted HexyBot build. A trusted CI workflow can require this command through existing branch protections. The command returns 2 for new high-severity fixed matches or expired high-severity exceptions, 3 for incomplete coverage and 1 for absent policy or invalid input. Advisory mode reports findings. Keep the CLI and workflow revision outside the candidate tree and use a trusted checkout with both Git objects available.
+Run `hexybot compliance release BASE_SHA HEAD_SHA` with full commit IDs to compare trees under the same base policy. Save its JSON output in a private location for release evidence. The journal records scheduled and explicit baseline scans. `scan`, `release`, `record`, `history` and a due audit can print paths and exception metadata. Avoid sending their output to shared CI logs. `gate` prints counts and its decision. For enforcement, set the base policy to `review.mode: gate` and run `hexybot compliance gate BASE_SHA HEAD_SHA` with a trusted HexyBot build. A trusted CI workflow can require this command through existing branch protections. The command returns 2 for new high-severity fixed matches or expired high-severity exceptions, 3 for incomplete coverage and 1 for absent policy or invalid input. Advisory mode reports findings. Keep the CLI and workflow revision outside the candidate tree and use a trusted checkout with both Git objects available.
 
 These checks support readiness reviews and evidence collection. They assess visible repository artifacts and heuristic signals. Formal certification, framework applicability and evidence outside the repository require independent assessment. Start with advisory mode on synthetic changes and confirm matches against your own control interpretation before requiring a gate.
 
@@ -51,3 +51,5 @@ These checks support readiness reviews and evidence collection. They assess visi
 A practical rollout enrolls one repository and compares reports against a known-good commit with seeded regressions. Next, review owners and exception expiry, then compare activity across repositories. Assign a maintainer to approve catalog updates and changes to control mappings. [Vanta custom frameworks](https://www.vanta.com/products/custom-frameworks) and [Drata controls and evidence](https://drata.com/products/compliance/controls-and-evidence) describe comparable cross-framework and evidence workflows.
 
 Proposed follow-ups include centrally enforced framework minimums, signed control bundles, delegated policy administration, GRC evidence export and configurable retention. Each needs a separate authorization and tenant-isolation design.
+
+See the [software and artifact assurance catalog proposal](compliance-roadmap.md) for additional profiles and their evidence requirements.

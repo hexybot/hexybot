@@ -69,7 +69,21 @@ export async function hostedTriage(input: Input) {
   const version = (item: Record<string, unknown>) => digest([item.id, item.title, item.body]);
   const pin = version(issue);
   const spec = signedSpec(issue, input.trustedSpecBots);
+  const read = async (suffix: string) => object((await api.json(root + suffix)).data);
+  async function defaultRevision() {
+    const repository = await read("");
+    ok(
+      repository.id === repoId &&
+        sameName(repository.full_name, repo) &&
+        typeof repository.default_branch === "string",
+    );
+    const { sha } = await read("/commits/" + encodeURIComponent(repository.default_branch));
+    ok(typeof sha === "string");
+    return sha;
+  }
+  let policyRevision: string | undefined;
   const recheck = async () => {
+    if (policyRevision !== undefined) ok((await defaultRevision()) === policyRevision);
     if (!peer) {
       const permission = object((await api.json(`${root}/collaborators/${actor}/permission`)).data);
       ok(
@@ -123,20 +137,8 @@ export async function hostedTriage(input: Input) {
       !instructionOverride(goal) &&
       !unsafeChar.test(goal.replace(/[\r\n\t]/g, "")),
   );
-  const settings = input.compliance
-    ? await (async () => {
-        const read = async (suffix: string) => object((await api.json(root + suffix)).data);
-        const repo = await read("");
-        ok(
-          repo.id === repoId &&
-            sameName(repo.full_name, input.repo) &&
-            typeof repo.default_branch === "string",
-        );
-        const { sha } = await read("/commits/" + encodeURIComponent(repo.default_branch));
-        ok(typeof sha === "string");
-        return repositoryPolicy(read, sha);
-      })()
-    : undefined;
+  policyRevision = input.compliance ? await defaultRevision() : undefined;
+  const settings = policyRevision ? await repositoryPolicy(read, policyRevision) : undefined;
   const criteria = settings?.review.featureRequests ? " " + guidance(settings.frameworks) : "";
   const text = await engine(
     personality(input.style).triage +

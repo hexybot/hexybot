@@ -20,6 +20,9 @@ concurrency:
   group: hexybot-draft-${{ github.repository_id }}-${{ inputs.issue }}
   cancel-in-progress: false
 
+env:
+  HEXYBOT_COMPLIANCE: ${{ vars.HEXYBOT_COMPLIANCE }}
+
 jobs:
   preview:
     if: >-
