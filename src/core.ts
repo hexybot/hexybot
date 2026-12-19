@@ -17,6 +17,7 @@ export type CallerHint = {
 };
 export type ReviewFeedback = { body: string; path?: string; line?: number };
 export type Snapshot = {
+  compliance?: { ids: import("./compliance/catalog.ts").Framework[]; indices: number[] };
   feedback?: ReviewFeedback[];
   callers?: CallerHint[];
   knowledge?: import("./knowledge/index.ts").Knowledge;

@@ -140,3 +140,73 @@ test("issue triage checks the peer's command, identity, live comment and self ID
   assert.equal(calls, 1);
   assert.equal(messages.length, 1);
 });
+
+test("hosted triage refuses to publish guidance after the default branch moves", async () => {
+  const base = "a".repeat(40),
+    tree = "b".repeat(40),
+    directory = "c".repeat(40),
+    blob = "d".repeat(40);
+  const bytes = Buffer.from(
+    JSON.stringify({ compliance: { enabled: true, frameworks: ["GDPR"] } }),
+  );
+  let head = base;
+  let called = false;
+  let wrote = false;
+  await assert.rejects(
+    hostedTriage({
+      compliance: true,
+      actor: "maintainer",
+      repo: "example/repo",
+      repoId: 8,
+      event,
+      eventName: "issue_comment",
+      readToken: "read",
+      write: async () => {
+        wrote = true;
+        return { token: "write" };
+      },
+      engine: async (system) => {
+        assert.match(system, /GDPR/);
+        called = true;
+        head = "e".repeat(40);
+        return '{"recommendation":"clarify","message":"Which shipping options are affected?"}';
+      },
+      request: async (input) => {
+        const path = new URL(String(input)).pathname.replace("/repos/example/repo", "");
+        if (path.endsWith("/permission")) return Response.json({ permission: "write", user });
+        if (path === "/issues/comments/22") return Response.json(comment);
+        if (path === "/issues/2") return Response.json(issue);
+        if (path === "/issues/2/comments") return Response.json([]);
+        if (path === "")
+          return Response.json({ id: 8, full_name: "example/repo", default_branch: "main" });
+        if (path === "/commits/main") return Response.json({ sha: head });
+        if (path === `/git/commits/${base}`)
+          return Response.json({ sha: base, tree: { sha: tree } });
+        if (path === `/git/trees/${tree}`)
+          return Response.json({
+            sha: tree,
+            truncated: false,
+            tree: [{ path: ".hexybot", mode: "040000", type: "tree", sha: directory }],
+          });
+        if (path === `/git/trees/${directory}`)
+          return Response.json({
+            sha: directory,
+            truncated: false,
+            tree: [
+              { path: "config.json", mode: "100644", type: "blob", sha: blob, size: bytes.length },
+            ],
+          });
+        if (path === `/git/blobs/${blob}`)
+          return Response.json({
+            sha: blob,
+            encoding: "base64",
+            content: bytes.toString("base64"),
+            size: bytes.length,
+          });
+        throw new Error("Unexpected request");
+      },
+    }),
+  );
+  assert.equal(called, true);
+  assert.equal(wrote, false);
+});
