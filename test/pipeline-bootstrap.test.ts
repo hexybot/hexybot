@@ -86,12 +86,12 @@ test("pipeline setup discovers committed candidates and prepares reviewable file
     assert.match(job.if, /refs\/heads/);
     assert.match(job.if, /HEXYBOT_REPOSITORIES/);
     assert.deepEqual(job.steps[1].with, {
-      ref: "${{ inputs.candidate_sha }}",
+      ref: `\${{ inputs.candidate_sha }}`,
       "persist-credentials": false,
     });
     assert.equal(
       job.steps[2].name,
-      "HexyBot verified ${{ inputs.candidate_sha }} attempt ${{ github.run_attempt }}",
+      `HexyBot verified \${{ inputs.candidate_sha }} attempt \${{ github.run_attempt }}`,
     );
     assert.match(job.steps[3].run, /bash -- 'qa\/ios.sh'/);
     assert.equal(job.steps[4].with["retention-days"], 7);
