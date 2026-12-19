@@ -1,5 +1,11 @@
 import { repositoryPolicy } from "./compliance/github.ts";
-import type { RawFile, Snapshot } from "./core.ts";
+import {
+  instructionOverride,
+  type RawFile,
+  type ReviewFeedback,
+  riskyText,
+  type Snapshot,
+} from "./core.ts";
 import type { InlineComment } from "./findings.ts";
 import { type PeerGrant, permittedPeer } from "./github/peers.ts";
 import {
@@ -279,6 +285,98 @@ export class GitHub {
       }
     }
     return files;
+  }
+
+  async reviewFeedback(ctx: Context, auth: Authorization, input: Snapshot) {
+    const [owner, name] = ctx.repo.split("/");
+    const query = `query($owner:String!,$name:String!,$number:Int!){
+      repository(owner:$owner,name:$name){pullRequest(number:$number){
+        headRefOid baseRefOid
+        comments(last:12){nodes{body bodyText isMinimized}}
+        reviews(last:12){nodes{body bodyText state commit{oid}}}
+        reviewThreads(last:12){nodes{path line diffSide isResolved isOutdated
+          comments(last:3){nodes{body bodyText isMinimized state}}
+        }}
+      }}
+    }`;
+    const { data } = await this.rest.json(
+      "/graphql",
+      { query, variables: { owner, name, number: auth.number } },
+      AbortSignal.timeout(2_000),
+    );
+    const response = object(data);
+    const pull = object(object(object(response.data).repository).pullRequest);
+    if (pull.headRefOid !== auth.head || pull.baseRefOid !== auth.base) return [];
+
+    function newest(connection: unknown) {
+      const nodes = (connection as { nodes?: unknown } | null)?.nodes;
+      return Array.isArray(nodes)
+        ? nodes
+            .slice(-12)
+            .reverse()
+            .flatMap((node) =>
+              node && typeof node === "object" && !Array.isArray(node) ? [object(node)] : [],
+            )
+        : [];
+    }
+    const feedback: ReviewFeedback[] = [];
+    const seen = new Set<string>();
+    function add(item: Record<string, unknown>, anchor?: { path: string; line: number }) {
+      const { body: markdown, bodyText } = item;
+      if (
+        typeof markdown !== "string" ||
+        typeof bodyText !== "string" ||
+        /<!-- hexybot-(?:review|finding|topic):/i.test(markdown) ||
+        riskyText.test(markdown) ||
+        riskyText.test(bodyText)
+      )
+        return false;
+      // GitHub renders the Markdown. Preserve visible literal syntax as escaped text.
+      const visibleText = bodyText.replaceAll("<!--", "&lt;!--");
+      if (instructionOverride(visibleText)) return false;
+      const body = visibleText.replace(/\s+/g, " ").trim().slice(0, 450);
+      const key = JSON.stringify([body, anchor?.path, anchor?.line]);
+      if (!body || seen.has(key)) return false;
+      seen.add(key);
+      feedback.push({ body, ...anchor });
+      return true;
+    }
+
+    for (const thread of newest(pull.reviewThreads)) {
+      const { path, line } = thread;
+      if (
+        thread.isResolved !== false ||
+        thread.isOutdated !== false ||
+        thread.diffSide !== "RIGHT" ||
+        typeof path !== "string" ||
+        !positiveId(line) ||
+        !input.files.some((file) => file.path === path && file.lines.includes(line))
+      )
+        continue;
+      for (const comment of newest(thread.comments)) {
+        if (comment.isMinimized === false && comment.state === "SUBMITTED")
+          add(comment, { path, line });
+        if (feedback.length === 4) break;
+      }
+      if (feedback.length === 4) break;
+    }
+    let summaries = 0;
+    for (const review of newest(pull.reviews)) {
+      if (
+        ["APPROVED", "CHANGES_REQUESTED", "COMMENTED"].includes(String(review.state)) &&
+        review.commit &&
+        object(review.commit).oid === auth.head &&
+        add(review)
+      )
+        summaries++;
+      if (summaries === 2) break;
+    }
+    let comments = 0;
+    for (const comment of newest(pull.comments)) {
+      if (comment.isMinimized === false && add(comment)) comments++;
+      if (comments === 2) break;
+    }
+    return feedback;
   }
 
   async reviewHints(

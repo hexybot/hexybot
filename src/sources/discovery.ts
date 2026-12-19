@@ -1,4 +1,35 @@
 import { parse } from "yaml";
+import { secretPath } from "../drafts/tree.ts";
+import { object, requireValue as ok, positiveId } from "../github/rest.ts";
+
+const documents =
+  /(?:^|\/)(?:agents\.md|claude\.md|gemini\.md|qwen\.md|readme(?:\.[a-z-]+)?\.md|contributing\.md|architecture\.md|runbook\.md|copilot-instructions\.md|codeowners)$|(?:^|\/)docs\/.*\.md$|^\.github\/instructions\/.+\.instructions\.md$/i;
+const automation =
+  /(?:^|\/)(?:\.github\/workflows\/[^/]+\.ya?ml|\.buildkite\/pipeline\.ya?ml|\.gitlab-ci\.ya?ml|\.circleci\/config\.ya?ml|azure-pipelines\.ya?ml|bitbucket-pipelines\.ya?ml|jenkinsfile)$/i;
+const stackSignals = {
+  infrastructure:
+    /(?:\.tf(?:\.json)?|\.bicep)$|(?:^|\/)(?:terragrunt\.hcl|cdk\.json|pulumi\.ya?ml|kustomization\.ya?ml|chart\.ya?ml|ansible\.cfg)$/i,
+  containers:
+    /(?:^|\/)(?:dockerfile(?:\.[^/]+)?|containerfile(?:\.[^/]+)?|(?:docker-)?compose\.ya?ml)$/i,
+  web: /(?:^|\/)(?:index\.html|(?:vite|next|nuxt|astro|svelte|playwright|cypress)\.config\.[cm]?[jt]s)$/i,
+  application:
+    /(?:^|\/)(?:package\.json|pyproject\.toml|requirements\.txt|go\.mod|cargo\.toml|pom\.xml|build\.gradle(?:\.kts)?|gemfile|composer\.json|mix\.exs|package\.swift|[^/]+\.(?:[cf]sproj|sln))$/i,
+};
+
+function evidence(paths: string[], pattern: RegExp) {
+  const matches = paths.filter((path) => pattern.test(path));
+  return { paths: matches.slice(0, 24), count: matches.length };
+}
+
+export function repositorySignals(regularPaths: string[]) {
+  const paths = regularPaths.filter((path) => !/[\p{Cc}\p{Cf}]/u.test(path) && !secretPath(path));
+  const stacks = Object.fromEntries(
+    Object.entries(stackSignals)
+      .map(([kind, pattern]) => [kind, evidence(paths, pattern)] as const)
+      .filter(([, summary]) => summary.count > 0),
+  );
+  return { documents: evidence(paths, documents), automation: evidence(paths, automation), stacks };
+}
 
 function mapping(x: unknown): x is Record<string, unknown> {
   return !!x && typeof x === "object" && !Array.isArray(x);
@@ -37,7 +68,6 @@ export function inspectWorkflow(text: string) {
   }
 }
 
-import { object, requireValue as ok, positiveId } from "../github/rest.ts";
 export async function workflowIds(get: (path: string) => Promise<unknown>, head: string) {
   ok(/^[0-9a-f]{40}$/.test(head));
   const files = await get(`/contents/.github/workflows?ref=${head}`);

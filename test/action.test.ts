@@ -509,3 +509,75 @@ test("council labels duplicate model perspectives and merges equivalent evidence
   assert.match(body, /Parser throws/);
   assert.doesNotMatch(body, /Missing check/);
 });
+
+test("hosted review considers existing PR feedback without publishing it or requiring a lookup", async () => {
+  const feedback = [{ body: "The empty-input behavior may have changed." }];
+  const client = { ...api, reviewFeedback: async () => feedback };
+  const context = async () => [
+    { path: "file", symbol: "load", caller: "testLoad", callerPath: "test.ts", line: 2 },
+  ];
+  const packet = await phase({ ...run, step: "prepare", api: client, context });
+  const report = await phase({
+    ...run,
+    step: "reason",
+    packet,
+    engine: async (system, data) => {
+      assert.match(system, /feedback.*untrusted/i);
+      assert.deepEqual(JSON.parse(data).feedback, feedback);
+      assert.deepEqual(JSON.parse(data).callers, await context());
+      return '{"findings":[]}';
+    },
+  });
+  assert.doesNotMatch(Buffer.from(report, "base64").toString(), /empty-input/);
+  let published = "";
+  await phase({
+    ...run,
+    step: "publish",
+    report,
+    api: {
+      ...client,
+      reviewFeedback: async () => assert.fail("unexpected lookup at publish"),
+      publish: async (_ctx, _auth, body) => {
+        published = body;
+      },
+    },
+  });
+  assert.match(published, /advisory review/i);
+  assert.doesNotMatch(published, /empty-input/);
+  assert.equal(
+    await phase({
+      ...run,
+      step: "prepare",
+      api: {
+        ...api,
+        reviewFeedback: async () => {
+          throw Error("unavailable");
+        },
+      },
+    }),
+    await phase({ ...run, step: "prepare", api }),
+  );
+});
+
+test("malformed optional caller context does not discard bounded multilingual feedback", async () => {
+  const feedback = Array.from({ length: 8 }, (_, index) => ({
+    body: String(index) + "確認".repeat(224),
+  }));
+  const packet = await phase({
+    ...run,
+    step: "prepare",
+    api: { ...api, reviewFeedback: async () => feedback },
+    context: () => JSON.parse("{"),
+  });
+  await phase({
+    ...run,
+    step: "reason",
+    packet,
+    engine: async (_system, data) => {
+      const context = JSON.parse(data);
+      assert.deepEqual(context.feedback, feedback.slice(0, 6));
+      assert.equal(context.callers, undefined);
+      return '{"findings":[]}';
+    },
+  });
+});

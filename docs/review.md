@@ -97,6 +97,21 @@ with `review --staged --dry-run --graph /trusted/review.json --json`. All
 selected reviewers may receive this metadata. Leave the setting unset for
 diff-only review.
 
+## Existing PR feedback
+
+During GitHub review preparation, HexyBot makes a single short lookup for
+recent PR comments, review summaries on the current revision and open inline
+threads on the selected changed lines. It sends bounded excerpts from human
+and automated reviewers to the configured model alongside the diff. Treat PR
+discussion as model input when deciding what to share on a private repository.
+
+The model checks the selected excerpts against the patch and uses them to
+avoid repeating confirmed findings described in those excerpts. Comments
+cannot expand review coverage or grant permissions. HexyBot continues if feedback is absent or unavailable.
+Feedback posted after preparation can be considered on the next normal review.
+Runtime compatibility findings come from the deterministic compatibility check
+and are reported independently of PR discussion.
+
 ## Install in a GitHub repository
 
 Use the [review template](../examples/review.yml) in a disposable repository you administer. For the first test, request a single review on a synthetic PR. Leave automatic reviews, App credentials, issue triage and draft workflows disabled.
@@ -149,7 +164,7 @@ Give the policy token read-only access to the contents of the organization's `.g
 
 ![Prepare reads GitHub, Reason gets the model key and Publish posts the checked result.](../assets/review-flow.svg)
 
-`prepare` checks the request and fetches the PR files via GitHub's API. The workflow never checks out the contributor's code. `reason` receives the selected patches, paths and line numbers and runs with `permissions: {}`. With a knowledge catalog, it uses the workflow token to confirm live repository metadata before a matched lookup. It cannot fetch repository contents or post comments. `publish` fetches the diff again, checks every finding, rechecks authorization and looks for an existing bot comment. It has no model key.
+`prepare` checks the request and fetches the PR files via GitHub's API. The workflow never checks out the contributor's code. `reason` receives the selected patches, paths, line numbers and any selected PR feedback and runs with `permissions: {}`. With a knowledge catalog, it uses the workflow token to confirm live repository metadata before a matched lookup. It cannot fetch repository contents or post comments. `publish` fetches the diff again, checks every finding, rechecks authorization and looks for an existing bot comment. It has no model key.
 
 Treat workflow outputs and logs as readable by anyone with Actions access. Base64 encoding is transport only. Review within a single repository whose GitHub audience is allowed to see the diff. Each job can incur a rounded runner-minute charge. See [runner choices](runners.md).
 

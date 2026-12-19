@@ -21,7 +21,7 @@ import { teamEngine } from "./teams.ts";
 import { reconcile, verifyCandidates } from "./verification.ts";
 
 type Client = Pick<GitHub, "authorize" | "files" | "publish"> &
-  Partial<Pick<GitHub, "nodeMajor" | "threadHistory" | "compliance">>;
+  Partial<Pick<GitHub, "nodeMajor" | "threadHistory" | "compliance" | "reviewFeedback">>;
 function newerNodeTypes(input: Snapshot) {
   const manifest = input.files.find((f) => f.path === "package.json");
   if (!manifest) return;
@@ -98,6 +98,8 @@ function decode(value: string) {
   return JSON.parse(Buffer.from(value, "base64").toString("utf8"));
 }
 
+const maxFeedbackBytes = 8 * 1024;
+
 export async function phase(task: Action): Promise<string> {
   const { ctx, id, config, style } = task;
   if (task.verify && task.router) throw new Error("Verification requires a fixed route.");
@@ -117,9 +119,19 @@ export async function phase(task: Action): Promise<string> {
     inlineBotId: ctx.inlineBotId,
   });
   if (task.step === "reason") {
-    const { job, auth, files, hash, node, callers, contextHash, policyHash, compliance } = decode(
-      task.packet,
-    );
+    const {
+      job,
+      auth,
+      files,
+      hash,
+      node,
+      callers,
+      contextHash,
+      policyHash,
+      compliance,
+      feedback,
+      feedbackHash,
+    } = decode(task.packet);
     if (job !== run || !Array.isArray(files)) throw new Error("Stale input.");
     const input = snapshot(files);
     if (!task.compliance && (compliance !== undefined || policyHash !== undefined))
@@ -139,6 +151,16 @@ export async function phase(task: Action): Promise<string> {
       )
         throw new Error("Invalid caller hints.");
       input.callers = callers;
+    }
+    if (feedback !== undefined) {
+      if (
+        !Array.isArray(feedback) ||
+        feedback.length > 8 ||
+        Buffer.byteLength(JSON.stringify(feedback)) > maxFeedbackBytes ||
+        digest({ hash, feedback }) !== feedbackHash
+      )
+        throw new Error("Invalid review feedback.");
+      input.feedback = feedback;
     }
     const incompatible = ctx.handle ? compatibility(input, node) : undefined;
     if (incompatible) return encode({ hash, findings: [incompatible] });
@@ -229,19 +251,48 @@ export async function phase(task: Action): Promise<string> {
   const compliance = policy ? reviewScope(policy, input) : undefined;
   const hash = digest({ run, auth, files: input.files, node, policyHash, compliance });
   if (task.step === "prepare") {
-    if (task.knowledge && !(ctx.handle && compatibility(input, node)))
+    const runtimeOnly = ctx.handle && compatibility(input, node);
+    if (task.knowledge && !runtimeOnly)
       task.lookupKeys?.(lookupKeys(selectKnowledge(task.knowledge, input.files)));
-    const packet = { job: run, auth, files: input.files, hash, node, policyHash, compliance };
-    if (task.context && input.files.length) {
+    const packet: {
+      job: string;
+      auth: Authorization;
+      files: Snapshot["files"];
+      hash: string;
+      node?: number;
+      policyHash?: string;
+      compliance?: Snapshot["compliance"];
+      callers?: CallerHint[];
+      contextHash?: string;
+    } = { job: run, auth, files: input.files, hash, node, policyHash, compliance };
+    if (!input.files.length || runtimeOnly) return encode(packet);
+    const [hints, prior] = await Promise.allSettled([
+      Promise.resolve().then(() => task.context?.(auth, raw, input)),
+      Promise.resolve().then(() => task.api.reviewFeedback?.(ctx, auth, input)),
+    ]);
+    let encoded = encode(packet);
+    if (hints.status === "fulfilled" && hints.value?.length) {
+      const callers = hints.value;
+      const contextHash = digest({ hash, callers });
       try {
-        const callers = await task.context(auth, raw, input);
-        if (callers?.length)
-          return encode({ ...packet, callers, contextHash: digest({ hash, callers }) });
+        encoded = encode({ ...packet, callers, contextHash });
+        Object.assign(packet, { callers, contextHash });
       } catch {
-        /* A failed lookup or oversized packet costs no review coverage. */
+        /* Omit optional context if it exceeds the packet limit. */
       }
     }
-    return encode(packet);
+    const feedback = prior.status === "fulfilled" ? (prior.value?.slice(0, 8) ?? []) : [];
+    while (feedback.length) {
+      if (Buffer.byteLength(JSON.stringify(feedback)) <= maxFeedbackBytes) {
+        try {
+          return encode({ ...packet, feedback, feedbackHash: digest({ hash, feedback }) });
+        } catch {
+          /* Try fewer excerpts if the complete packet exceeds its limit. */
+        }
+      }
+      feedback.pop();
+    }
+    return encoded;
   }
 
   // Reconstruct the line map from GitHub. Only the findings cross the model boundary.
