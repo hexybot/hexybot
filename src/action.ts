@@ -94,6 +94,7 @@ async function main() {
 
     try {
       await hostedTriage({
+        compliance: process.env.HEXYBOT_COMPLIANCE === "true",
         style,
         peer: peerGrant(process.env.HEXYBOT_TRIAGE_BOTS),
         trustedSpecBots: process.env.HEXYBOT_TRUSTED_SPEC_BOTS
@@ -202,6 +203,7 @@ async function main() {
   };
 
   const run = {
+    compliance: process.env.HEXYBOT_COMPLIANCE === "true" || undefined,
     knowledge,
     style,
     ctx,

@@ -16,6 +16,7 @@ export type CallerHint = {
   line: number;
 };
 export type Snapshot = {
+  compliance?: { ids: import("./compliance/catalog.ts").Framework[]; indices: number[] };
   callers?: CallerHint[];
   knowledge?: import("./knowledge/index.ts").Knowledge;
   files: { path: string; patch: string; lines: number[] }[];

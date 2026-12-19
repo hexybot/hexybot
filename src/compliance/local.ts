@@ -1,0 +1,109 @@
+import { isUtf8 } from "node:buffer";
+import { execFileSync, spawnSync } from "node:child_process";
+import { protectedPath, unsafeChar } from "../core.ts";
+import { requireValue as ok } from "../github/rest.ts";
+import { inspector, kind, type Policy, parseConfig, today } from "./index.ts";
+
+const env = {
+  ...process.env,
+  GIT_OPTIONAL_LOCKS: "0",
+  GIT_NO_LAZY_FETCH: "1",
+  GIT_NO_REPLACE_OBJECTS: "1",
+};
+function git(args: string[], input?: string) {
+  return execFileSync("git", args, {
+    input,
+    env,
+    stdio: "pipe",
+    timeout: 15000,
+    maxBuffer: 24 * 1024 * 1024,
+  });
+}
+export function commit(value?: string) {
+  ok(value === undefined || /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(value));
+  const result = spawnSync(
+    "git",
+    ["rev-parse", "--verify", "--quiet", (value ?? "HEAD") + "^{commit}"],
+    { env, timeout: 5000, encoding: "utf8" },
+  );
+  if (value === undefined && result.status === 1) return;
+  const id = result.stdout?.trim();
+  ok(result.status === 0 && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(id) && (!value || value === id));
+  return id;
+}
+function entries(sha: string, path?: string) {
+  return git(["ls-tree", "-rlz", "--full-tree", sha, "--", ...(path ? [path] : [])])
+    .toString()
+    .split("\0")
+    .filter(Boolean)
+    .map((line) => {
+      const m = /^(\d+) (?:blob|commit) ([a-f0-9]+) +(-|\d+)\t([\s\S]+)$/.exec(line);
+      ok(m?.[1] && m[2] && m[3] && m[4]);
+      return {
+        regular: ["100644", "100755"].includes(m[1]),
+        id: m[2],
+        size: Number(m[3]),
+        path: m[4],
+      };
+    });
+}
+export function localPolicy(sha = commit()) {
+  if (!sha) return;
+  const [file] = entries(sha, ".hexybot/config.json");
+  if (!file) return;
+  ok(file.regular && file.size <= 32768);
+  return parseConfig(git(["cat-file", "blob", file.id]));
+}
+function* rows(text: string): Generator<[number, string]> {
+  let line = 0;
+  for (const value of text.split("\n")) yield [++line, value];
+}
+// Read immutable blobs in one bounded batch. No checkout, filters or hooks.
+export function scan(policy: Policy, sha: string, date = today()) {
+  const audit = inspector(policy, date);
+  let total = 0;
+  const files: ReturnType<typeof entries> = [];
+  const tree = entries(sha);
+  for (const f of tree) {
+    if (!kind(policy, f.path)) continue;
+    if (!f.regular || protectedPath(f.path)) {
+      audit.skip("protected or non-regular");
+      continue;
+    }
+    if (f.size > 512 * 1024) {
+      audit.skip("large blob");
+      continue;
+    }
+    if (files.length >= 5000 || total + f.size > 20 * 1024 * 1024) {
+      audit.skip("tree limit");
+      continue;
+    }
+    files.push(f);
+    total += f.size;
+  }
+  if (files.length) {
+    const batch = git(["cat-file", "--batch"], files.map((f) => f.id + "\n").join(""));
+    let offset = 0;
+    for (const file of files) {
+      const end = batch.indexOf(10, offset);
+      ok(end >= offset && batch.toString("ascii", offset, end) === file.id + " blob " + file.size);
+      offset = end + 1;
+      const bytes = batch.subarray(offset, offset + file.size);
+      offset += file.size;
+      ok(batch[offset++] === 10);
+      if (!isUtf8(bytes)) {
+        audit.skip("non-UTF8");
+        continue;
+      }
+      const text = bytes.toString();
+      if (unsafeChar.test(text.replace(/[\r\n\t]/g, ""))) {
+        audit.skip("binary or unsafe");
+        continue;
+      }
+      audit.file(file.path, rows(text));
+    }
+    ok(offset === batch.length);
+  }
+  return { ...audit.report(), commit: sha, treeEntries: tree.length };
+}
+export type Scan = ReturnType<typeof scan>;

@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "compliance": {
+    "enabled": true,
+    "frameworks": ["SOC2", "ISO27001", "GDPR", "PCI-DSS"],
+    "owner": "product-security",
+    "exclude": ["fixtures/"],
+    "review": {
+      "mode": "advisory",
+      "pullRequests": true,
+      "featureRequests": true,
+      "codeGeneration": true,
+      "scheduledAudit": "weekly"
+    },
+    "custom": [{ "id": "ENG-12", "rule": "credential-log" }]
+  }
+}

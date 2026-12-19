@@ -45,6 +45,7 @@ jobs:
           node-version-file: .node-version
       - run: node scripts/hosted-draft.ts
         env:
+          HEXYBOT_COMPLIANCE: ${{ vars.HEXYBOT_COMPLIANCE }}
           GH_TOKEN: ${{ github.token }}
           HEXYBOT_SOURCE: ${{ inputs.source }}
           HEXYBOT_TRACKERS: ${{ vars.HEXYBOT_TRACKERS }}
@@ -101,6 +102,7 @@ jobs:
       - run: node scripts/hosted-draft.ts
         id: execute
         env:
+          HEXYBOT_COMPLIANCE: ${{ vars.HEXYBOT_COMPLIANCE }}
           HEXYBOT_CHECKPOINT_KEY: ${{ inputs.approval != '' && secrets.HEXYBOT_CHECKPOINT_KEY || '' }}
           GH_TOKEN: ${{ github.token }}
           HEXYBOT_SOURCE: ${{ inputs.source }}

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { guidance } from "./compliance/catalog.ts";
 import type { Snapshot } from "./core.ts";
 import { validateFindings } from "./findings.ts";
 import { object, requireValue as ok } from "./github/rest.ts";
@@ -82,7 +83,13 @@ export async function review(
   style?: Personality,
   focus = priorities(input),
 ) {
-  const system = `${personality(style).review} ${instructions}${focus ? ` ${focus} ${sweep}` : ""}`;
+  const criteria = input.compliance
+    ? " Apply these additional review criteria only to zero-based file indices " +
+      input.compliance.indices.join(", ") +
+      ". " +
+      guidance(input.compliance.ids)
+    : "";
+  const system = `${personality(style).review}${criteria} ${instructions}${focus ? ` ${focus} ${sweep}` : ""}`;
   if (!input.files.length) throw new Error("Nothing to review.");
   const signal = AbortSignal.timeout(90_000);
   const knowledge = input.knowledge?.evidence;
