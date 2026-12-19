@@ -33,7 +33,7 @@ async function readBody(body: ReadableStream<Uint8Array>) {
 
 function targets(raw: string | undefined) {
   const entries: unknown = JSON.parse(raw ?? "[]");
-  ok(Array.isArray(entries) && entries.length <= 200);
+  ok(Array.isArray(entries) && entries.length > 0 && entries.length <= 200);
   const allowed = new Map<string, string>();
   for (const entry of entries) {
     const { installation, repoId, repo } = object(entry);
@@ -94,9 +94,15 @@ export async function nativeIntake(req: Request, env: Env) {
   } catch {
     return reply(400);
   }
+  let configured: string | undefined;
   try {
-    const configured = targets(env.HEXYBOT_ROUTES).get(tenant);
-    if (!configured || !sameName(configured, repo)) return reply(204);
+    configured = targets(env.HEXYBOT_ROUTES).get(tenant);
+  } catch {
+    console.warn("Native intake route configuration is invalid.");
+    return reply(503);
+  }
+  if (!configured || !sameName(configured, repo)) return reply(204);
+  try {
     const result = await env.RECEIPTS.getByName(tenant).fetch(
       new Request("https://receipt.internal/", {
         method: "POST",
@@ -108,10 +114,12 @@ export async function nativeIntake(req: Request, env: Env) {
       }),
     );
     if (result.status === 201) return reply(202);
-    return reply(result.status === 204 ? 204 : 503);
+    if (result.status === 204) return reply(204);
   } catch {
-    return reply(503);
+    // The exception may contain request details. Emit a fixed message below.
   }
+  console.warn("Native intake receipt storage failed.");
+  return reply(503);
 }
 
 export class ReceiptStore {

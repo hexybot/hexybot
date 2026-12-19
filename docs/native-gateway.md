@@ -14,22 +14,70 @@ secrets or repository routes.
 wrangler deploy --config deploy/native-intake.wrangler.jsonc --dry-run
 ```
 
-For an isolated pilot, configure a dedicated `HEXYBOT_WEBHOOK_SECRET` and set
-`HEXYBOT_ROUTES` to a JSON array of approved installation IDs, repository IDs
-and repository names. Use synthetic IDs while testing.
+From the same account, deploy the dedicated pilot Worker and enter a unique
+webhook secret of at least 32 characters at the secret prompt. At the second
+prompt, paste the synthetic repository route as compact JSON.
+
+```sh
+wrangler deploy --config deploy/native-intake.wrangler.jsonc
+wrangler secret put HEXYBOT_WEBHOOK_SECRET --config deploy/native-intake.wrangler.jsonc
+wrangler secret put HEXYBOT_ROUTES --config deploy/native-intake.wrangler.jsonc
+```
 
 ```json
 [{ "installation": 123, "repoId": 456, "repo": "example/test" }]
+```
+
+Use the HTTPS Worker origin printed by Wrangler. Run this in Bash and enter
+the same pilot secret at the hidden prompt. The secret stays out of the
+request output and command arguments.
+
+```bash
+read -r -p 'Pilot Worker origin: ' hexy_pilot_origin
+read -rs -p 'Pilot webhook secret: ' hexy_pilot_secret
+printf '\n'
+printf '%s' "$hexy_pilot_secret" | node --input-type=module -e '
+  import { readFileSync } from "node:fs";
+  import { createHmac } from "node:crypto";
+
+  const secret = readFileSync(0, "utf8");
+  const body = JSON.stringify({
+    action: "opened",
+    installation: { id: 123 },
+    repository: { id: 456, full_name: "example/test" },
+    issue: { number: Date.now() },
+  });
+  const signature = createHmac("sha256", secret).update(body).digest("hex");
+  for (const expected of [202, 204]) {
+    const response = await fetch(new URL("/github", process.argv[1]), {
+      method: "POST",
+      headers: { "x-github-event": "issues", "x-hub-signature-256": "sha256=" + signature },
+      redirect: "error",
+      body,
+    });
+    console.log(response.status);
+    if (response.status !== expected) process.exit(1);
+  }
+' "$hexy_pilot_origin"
+unset hexy_pilot_secret
 ```
 
 `GET /healthz` reports Worker liveness. `POST /github` verifies the GitHub
 signature against the bounded request body. It only records opened, edited
 and reopened GitHub issues on an approved repository. A Durable Object per
 installation and repository stores the issue number, action, receipt time
-and body digest. It stores no raw webhook body. Identical approved
-deliveries return 204 after the first 202. Invalid signatures return 401.
+and body digest. It stores no raw webhook body. Byte-identical bodies for
+the same repository collapse into one receipt. The first returns 202 and
+later copies return 204, even if their unsigned delivery IDs differ. This
+pilot counts distinct signed payloads. Invalid signatures return 401, and
+missing or empty route configuration returns 503 for a signed issue event.
 Old receipts are removed on the next write after their seven-day retention
 window. There is no public receipt read endpoint.
+
+For a signed delivery returning 503, look for the fixed route-configuration
+or receipt-storage warning in Workers Logs. The pilot disables invocation
+logs and emits no webhook bodies, repository identifiers, secrets or
+exception text.
 
 ## Proposed production rollout
 

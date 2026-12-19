@@ -5,7 +5,7 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "preview_urls": false,
-  "observability": { "enabled": false },
+  "observability": { "logs": { "enabled": true, "invocation_logs": false } },
   "durable_objects": {
     "bindings": [{ "name": "RECEIPTS", "class_name": "ReceiptStore" }]
   },
