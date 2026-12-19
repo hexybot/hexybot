@@ -21,6 +21,31 @@
       "id": 17,
       "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "paths": ["src/cart.ts"]
+    },
+    {
+      "format": "incident-v1",
+      "source": "testflight",
+      "platform": "ios",
+      "kind": "crash",
+      "id": "crash-42",
+      "build": "310"
+    },
+    {
+      "format": "incident-v1",
+      "source": "cloudflare",
+      "platform": "workers",
+      "kind": "log",
+      "id": "incident-8",
+      "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "format": "incident-v1",
+      "source": "trigger-dev",
+      "platform": "backend",
+      "kind": "failed-run",
+      "id": "run_7",
+      "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "paths": ["src/cart.ts"]
     }
   ],
   "commits": [

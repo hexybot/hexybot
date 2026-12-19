@@ -55,6 +55,66 @@ Use the [import policy](../examples/recipe-import.json) and [synthetic evidence]
 
 Use a trusted exporter for each repository and set `repoId` to match. Mark unavailable or truncated arrays in `partial` by name. Add `--github` to combine imported evidence with live reports. Local data cannot replace failed GitHub reads.
 
+### Triage crashes and service incidents
+
+The `errors` recipe accepts the same incident format from a trusted
+exporter for any platform or provider. Use one export per enrolled repository.
+For example, save this as a private evidence file:
+
+```json
+{
+  "repoId": 7,
+  "errors": [
+    {
+      "format": "incident-v1",
+      "source": "testflight",
+      "platform": "ios",
+      "kind": "crash",
+      "id": "crash-42",
+      "build": "310"
+    },
+    {
+      "format": "incident-v1",
+      "source": "trigger-dev",
+      "platform": "backend",
+      "kind": "failed-run",
+      "id": "run_7",
+      "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "paths": ["trigger/report.ts"]
+    }
+  ],
+  "commits": [
+    {
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "paths": ["trigger/report.ts"]
+    }
+  ]
+}
+```
+
+Run `node dist/cli.js recipes run examples/recipe-import.json INCIDENTS.json`
+using a policy with `errors` selected. The example import policy selects
+other reports as well. Supply their arrays or remove those recipes from the
+policy.
+
+- Set `format` to `incident-v1` for cross-platform records. Use lowercase
+  source and platform labels with letters, digits, dots and hyphens. Set `kind` to `crash`, `anr`, `error`, `log`, `failed-run`,
+  `deployment` or `configuration-change`. Use a stable, non-sensitive
+  incident ID and an optional build ID.
+- Set `release` only after mapping the affected build, execution or
+  deployment to a full Git SHA from trusted build metadata. Supply
+  repository-relative `paths` after symbolication or source mapping.
+  When the release is missing, the report asks you to map the affected
+  build to a commit. Once the release is mapped, the report flags missing
+  paths. An exact SHA and path overlap suggest where to investigate.
+- Existing numeric incident records with `release` and `paths` still work.
+  Mark truncated or unavailable sources in `partial`. Keep raw payloads,
+  stack traces, breadcrumbs, logs, tester details and customer data in
+  the original system. The report shows identifiers and correlation status.
+- Use [the incident source guide](integrations.md#incident-evidence) to
+  qualify the exporter and choose a verifier. This recipe reads an export
+  and produces a report. Provider polling and draft approval are separate.
+
 ## Keep history and deliver status
 
 Use a private directory outside the checkout and a separate SQLite database per installation. To try history locally, run the following in the HexyBot checkout.

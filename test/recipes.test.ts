@@ -162,7 +162,16 @@ test("doc hits, test gaps, production error correlation and support intake use b
       .length,
     0,
   );
-  const errors = [{ id: 42, release: sha, paths: ["src/parse.ts"], body: "private" }];
+  const errors = [
+    {
+      id: 42,
+      source: "sentry",
+      platform: "ios",
+      release: sha,
+      paths: ["src/parse.ts"],
+      body: "private",
+    },
+  ];
   const commits = [{ sha, paths: ["src/parse.ts"] }];
   assert.match(run("errors", { errors, commits }).items[0] ?? "", /42.*aaaaaaaa/);
   assert.doesNotMatch(JSON.stringify(run("errors", { errors, commits: [] })), /private|aaaaaaaa/);
@@ -171,6 +180,79 @@ test("doc hits, test gaps, production error correlation and support intake use b
     { id: 2, component: "login", fingerprint: "abc" },
   ];
   assert.deepEqual(run("support", { tickets }).items, ["Draft issue · login · reports #1, #2"]);
+});
+
+test("incident triage distinguishes runtime failures and correlates only exact release evidence", () => {
+  assert.deepEqual(propose("Android crashes from Firebase Crashlytics"), ["errors"]);
+  assert.deepEqual(propose("Trigger.dev run failures and Cloudflare Workers logs"), ["errors"]);
+  const events = [
+    {
+      format: "incident-v1",
+      source: "rustrak",
+      platform: "ios",
+      kind: "crash",
+      id: "group-3",
+      release: sha,
+      paths: ["src/app.ts"],
+      log: "raw log",
+    },
+    {
+      format: "incident-v1",
+      source: "google-play",
+      platform: "android",
+      kind: "anr",
+      id: "group-3",
+      build: "310",
+    },
+    {
+      format: "incident-v1",
+      source: "cloudflare",
+      platform: "workers",
+      kind: "configuration-change",
+      id: "version-a",
+      release: sha,
+    },
+    {
+      format: "incident-v1",
+      source: "trigger-dev",
+      platform: "backend",
+      kind: "failed-run",
+      id: "run_7",
+      release: "b".repeat(40),
+      paths: ["src/app.ts"],
+    },
+    {
+      format: "incident-v1",
+      source: "another-provider",
+      platform: "web",
+      kind: "error",
+      id: "group-4",
+      release: sha,
+      paths: ["src/other.ts"],
+    },
+  ];
+  const commits = [
+    { sha, paths: ["src/other-commit.ts"] },
+    { sha, paths: ["src/app.ts"] },
+  ];
+  const section = run("errors", { errors: events, commits });
+  assert.equal(section.incomplete, false);
+  assert.deepEqual(section.items, [
+    "rustrak / ios / crash #group-3 · inspect overlapping paths at aaaaaaaaaaaa",
+    "google-play / android / anr #group-3 (build 310) · map the affected build to a commit",
+    "cloudflare / workers / configuration-change #version-a · no repository path evidence",
+    "trigger-dev / backend / failed-run #run_7 · no matching commit evidence",
+    "another-provider / web / error #group-4 · no matching commit evidence",
+  ]);
+  assert.doesNotMatch(JSON.stringify(section), /raw log|src\/app/);
+  for (const invalid of [
+    { id: "https://private.example/123" },
+    { release: "v1" },
+    { platform: "ios\n@here" },
+  ]) {
+    assert.ok(run("errors", { errors: [{ ...events[0], ...invalid }], commits }).incomplete);
+  }
+  assert.ok(run("errors", { errors: events, commits, partial: ["errors"] }).incomplete);
 });
 
 test("malformed or conflicting evidence never clears a hold or suggests a branch", () => {
