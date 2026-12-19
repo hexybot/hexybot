@@ -44,8 +44,9 @@ export function inspectWorkflow(text: string) {
     if (!events.length || !events.every((x) => typeof x === "string" && /^[a-z_]+$/.test(x)))
       return null;
     const dispatch = mapping(on) ? on.workflow_dispatch : null;
-    const input =
-      mapping(dispatch) && mapping(dispatch.inputs) ? dispatch.inputs.candidate_sha : null;
+    const inputs = mapping(dispatch) && mapping(dispatch.inputs) ? dispatch.inputs : {};
+    const requiredString = (value: unknown) =>
+      mapping(value) && value.required === true && value.type === "string";
     const jobs = [];
     let sensitive = /\bsecrets\s*[.[]|\bwrite(-all)?\b|\binherit\b/i.test(text);
     for (const [id, job] of Object.entries(doc.jobs)) {
@@ -59,7 +60,8 @@ export function inspectWorkflow(text: string) {
     }
     return {
       events,
-      candidateInput: mapping(input) && input.required === true && input.type === "string",
+      candidateInput: requiredString(inputs.candidate_sha),
+      ...(requiredString(inputs.sha) ? { releaseInput: true } : {}),
       sensitive,
       jobs,
     };

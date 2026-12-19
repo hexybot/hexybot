@@ -126,6 +126,13 @@ export function setupPage(
 ) {
   const target = form.get("target") ?? "local",
     gateway = target === "gateway";
+  const pipelineSetup = `<h2>Simulator and release pipelines</h2><div class="box">
+    <p>Run the installer from your app checkout to discover committed mobile files and existing workflows.</p>
+    <pre>node "$HEXYBOT" init --pipelines
+node "$HEXYBOT" init --pipelines pipeline-plan.json
+node "$HEXYBOT" init --pipelines pipeline-plan.json --write</pre>
+    <p>Reuse existing jobs or prepare workflow files for a setup PR. Release dispatch starts disabled.</p>
+    <a href="${docs}/pipeline-bootstrap.md">Configure the plan</a></div>`;
   if (target === "recipes") return recipePage(form);
   let content = "";
   if (form.has("repo")) {
@@ -146,11 +153,16 @@ export function setupPage(
    ["recipes", "Engineering recipes", "Choose reports and preview a sample run."],
    ["local", "On this computer", "Review staged changes and try a model."],
    ["actions", "GitHub Actions", "Review pull requests without a server."],
+   [
+     "pipelines",
+     "Simulator and release pipelines",
+     "Discover existing jobs and prepare workflow files.",
+   ],
    ["gateway", "App gateway", "Run a persistent queue with admin controls."],
  ]
    .map(
      ([id, name, desc]) =>
-       `<a class="choice" href="/operator?target=${id}${found && id === "recipes" ? "&amp;repo=" + found.repo + "&amp;repoId=" + found.repoId : found && id !== "local" ? `&amp;inspect=${found.repo}` : ""}"${target === id ? ' aria-current="step"' : ""}><b>${name}</b>${desc}</a>`,
+       `<a class="choice" href="/operator?target=${id}${found && id === "recipes" ? "&amp;repo=" + found.repo + "&amp;repoId=" + found.repoId : found && id !== "local" && id !== "pipelines" ? `&amp;inspect=${found.repo}` : ""}"${target === id ? ' aria-current="step"' : ""}><b>${name}</b>${desc}</a>`,
    )
    .join("")}</div>
  <section class="box"><form method="get" action="/operator"><label>Check a repository or organization<input required name="inspect" maxlength="150" placeholder="owner/repository or organization" value="${found?.repo ?? ""}"></label><button>Check GitHub setup</button> <small>Uses your GitHub CLI account. Read-only.</small></form></section>
@@ -158,13 +170,15 @@ export function setupPage(
  ${
    target === "inventory"
      ? ""
-     : target === "local"
-       ? `<h2>Try a review</h2><div class="box"><h3>1. Check staged changes offline</h3><p>Build from the HexyBot checkout, then switch to your project with a staged change.</p><pre>npm run build
+     : target === "pipelines"
+       ? pipelineSetup
+       : target === "local"
+         ? `<h2>Try a review</h2><div class="box"><h3>1. Check staged changes offline</h3><p>Build from the HexyBot checkout, then switch to your project with a staged change.</p><pre>npm run build
 export HEXYBOT="$PWD/dist/cli.js"</pre><pre>node "$HEXYBOT" review --staged --dry-run
 node "$HEXYBOT" analyze --staged</pre>
  <h3>2. Connect a model when you’re ready</h3><p>Sign-in persists after setup closes. Connection tests use one call each. Only send code you’re authorized to share.</p><a class="primary" href="/operator/codex">Manage model connections →</a></div>`
-       : content ||
-         `<h2>${gateway ? "Create a gateway policy" : "Prepare a review workflow"}</h2>
+         : content ||
+           `<h2>${gateway ? "Create a gateway policy" : "Prepare a review workflow"}</h2>
  <div class="box">${found ? `<p>Loaded ${found.private ? "a private repository" : "a repository"} from GitHub CLI. Check the IDs before continuing.${found.private ? " GitHub Free limits private repositories to repository-level Actions secrets." : ""}</p>` : `<p>Enter IDs, never tokens. Find the repository and account IDs with GitHub CLI.</p><pre>gh api repos/OWNER/REPO --jq '{repoId: .id, ownerId: .owner.id}'${gateway ? "\ngh api user --jq .id" : ""}</pre>`}
  ${gateway ? '<p><a href="https://github.com/settings/apps/new">Register a GitHub App</a> with metadata and contents read, issues write, and issue and issue comment events. Install it on the selected repository. The installation ID is in the installation settings URL.</p>' : ""}
  <form method="get" action="/operator"><input type="hidden" name="target" value="${gateway ? "gateway" : "actions"}"><div class="cards"><label>Repository<input name="repo" value="${found?.repo ?? ""}" required placeholder="owner/repository" maxlength="150"></label>${numeric("Repository ID", "repoId")}${gateway ? `${numeric("App installation ID", "installation") + numeric("Your GitHub user ID", "user")}<label>Daily call limit<input type="number" min="1" max="1000" name="maxCalls" value="10" required></label>` : numeric("Repository owner ID", "ownerId")}
