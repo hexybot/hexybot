@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { cases, improves, score } from "../scripts/review-cases.ts";
 
@@ -145,4 +146,50 @@ test("verification receives only a scoped caller excerpt relevant to a candidate
       return '{"decisions":[{"id":0,"verdict":"contradicted","refs":[0]}]}';
     },
   );
+});
+
+test("rotating the large fixture preserves seeded findings and reports exhausted batches", async () => {
+  const { probe } = await import("../scripts/bench-batches.ts");
+  for (const offset of [0, 7, 19]) {
+    const single = await probe(offset, 0);
+    const batches = await probe(offset, 4);
+    assert.equal(single.hits, 3);
+    assert.equal(batches.hits, 3);
+    assert.equal(batches.duplicates, 0);
+    assert.equal(batches.lines, 750);
+    assert.equal(batches.partial, false);
+    const limited = await probe(offset, 2);
+    assert.ok(limited.lines < 750);
+    assert.equal(limited.partial, true);
+  }
+});
+
+test("subscription evaluation refuses CI before attempting a model request", () => {
+  const result = spawnSync(
+    process.execPath,
+    ["scripts/eval-review.ts", "live", "baseline", "codex", "gpt-6.1-terra"],
+    { encoding: "utf8", env: { CI: "true", PATH: process.env.PATH } },
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Local POSIX login only/);
+  assert.equal(result.stdout, "");
+});
+
+test("subscription trials can score accuracy without treating unknown cost as free", () => {
+  const rows = cases.map((c) => ({
+    id: c.id,
+    findings: [...c.causes],
+    grades: c.causes.map((_, i) => i),
+    ms: 1,
+    costMicros: null,
+  }));
+  const result = score(rows);
+  assert.equal(result.recall, 1);
+  assert.equal(result.costMicros, null);
+  assert.equal(result.costPerHitMicros, null);
+  const baseline = structuredClone(rows);
+  baseline[0]?.grades.pop();
+  baseline[0]?.findings.pop();
+  assert.equal(improves(baseline, rows), false);
+  assert.throws(() => score(rows.map((r) => ({ ...r, costMicros: -1 }))));
 });
