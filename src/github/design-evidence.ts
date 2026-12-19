@@ -7,6 +7,7 @@ type Scope = Repository & {
   issue?: number;
   scenario?: string;
   chromatic?: unknown;
+  proposeIssue?: boolean;
   base: string;
   head: string;
 };
@@ -129,6 +130,9 @@ async function verifiedArtifact(
   return {
     url: `https://github.com/${scope.repo}/actions/runs/${run}/artifacts/${artifact}`,
     expiry,
+    run,
+    attempt,
+    artifact,
   };
 }
 
@@ -262,13 +266,51 @@ export async function publishEvidence(
   await fresh();
   await checkIssue();
 
-  const { url, expiry } = await verifiedArtifact(api.get, scope, input);
+  const { url, expiry, run, attempt, artifact } = await verifiedArtifact(api.get, scope, input);
 
   const chromatic =
     scope.chromatic === undefined
       ? undefined
       : await chromaticEvidence(api.get, scope.head, scope.chromatic).catch(() => null);
   const yesNo = (value: boolean) => (value ? "Yes" : "No");
+  const newRules = after.accessibility.filter((id) => !before.accessibility.includes(id));
+  const findings = [
+    ...(after.overflow
+      ? [
+          before.overflow
+            ? "Horizontal overflow also appears in the baseline."
+            : "The head introduces horizontal overflow.",
+        ]
+      : []),
+    ...(after.errors
+      ? [`Browser errors: ${before.errors} on the baseline, ${after.errors} on the head.`]
+      : []),
+    ...(newRules.length
+      ? [`${newRules.length} automated accessibility rule(s) newly triggered.`]
+      : []),
+  ];
+  const proposal =
+    scope.proposeIssue && !scope.issue && findings.length
+      ? {
+          request_id: `design-${digest([scope.repoId, scope.pull, scope.scenario ?? ""]).slice(0, 24)}`,
+          title: `Investigate ${scope.scenario || "design"} at ${width} × ${height}`,
+          description: [
+            `Evidence from https://github.com/${scope.repo}/pull/${scope.pull} at head ${scope.head} and baseline ${scope.base}.`,
+            ...findings,
+            "Review the captured UI and fill in the expected behavior before submitting.",
+          ].join("\n\n"),
+        }
+      : undefined;
+  const proposalMedia = {
+    run_id: run,
+    artifact_id: artifact,
+    pull: scope.pull,
+    attempt,
+    base: scope.base,
+    head: scope.head,
+    ...(scope.scenario && { scenario: scope.scenario }),
+    files: ["after.png"],
+  };
   const result = [
     `### HexyBot design review${scope.scenario ? ` · ${scope.scenario}` : ""}`,
     "",
@@ -293,6 +335,27 @@ export async function publishEvidence(
           ...(chromatic.length
             ? chromatic.map(({ name, state, url }) => `- [Chromatic ${name}](${url}) · ${state}`)
             : ["No matching Chromatic status for this revision."]),
+        ]
+      : []),
+    ...(proposal
+      ? [
+          "",
+          "<details>",
+          "<summary>Proposed Linear issue</summary>",
+          "",
+          "An approved maintainer can review and dispatch this payload to the private Linear QA workflow.",
+          "",
+          "```json",
+          JSON.stringify({ event_type: "hexybot-linear-qa", client_payload: proposal }, null, 2),
+          "```",
+          "",
+          "When design media is enabled for the private team, add this value as `client_payload.evidence` after reviewing the screenshot.",
+          "",
+          "```json",
+          JSON.stringify(proposalMedia, null, 2),
+          "```",
+          "",
+          "</details>",
         ]
       : []),
   ].join("\n");
