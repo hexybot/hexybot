@@ -23,7 +23,10 @@
     "test:eval": "node scripts/eval.ts",
     "bench:context": "node scripts/bench-context.ts",
     "test:sandbox": "node --test test/drafts.test.ts test/sandbox.test.ts",
-    "test:publish": "node --test test/drafts.test.ts test/automation.test.ts"
+    "test:publish": "node --test test/drafts.test.ts test/automation.test.ts",
+    "test:actions": "node --test test/actions-pilot.test.ts test/drafts.test.ts test/hosted-draft.test.ts test/follow.test.ts",
+    "test:actions:local": "bash scripts/actions-local.sh",
+    "test:actions:live": "node scripts/actions-pilot.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",

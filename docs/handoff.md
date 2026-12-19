@@ -51,3 +51,46 @@ result, phase time, model calls and candidates checked. It includes an
 estimate for priced responses when rates are available. Unpriced responses
 are excluded from that estimate. Check the queue and GitHub before retrying
 an interrupted publication.
+
+## Repeat the synthetic Actions pilot before release
+
+Run `npm run test:actions` offline. These tests also run in the normal PR
+checks. They cover approval changes, denied writes, lost publication responses,
+duplicate deliveries, repairs and reviewer decisions. After workflow changes,
+use Docker, actionlint and act with `npm run test:actions:local`. It copies only
+the fixture into a temporary repository and requires the synthetic PR job to
+fail on the candidate and pass on the repair.
+
+For the live check, use a new private repository named
+`hexybot-actions-sandbox` with issues and Actions enabled. Push only the
+contents of [the fixture](../scripts/actions-fixture/source.txt), including
+[its workflow](../scripts/actions-fixture/.github/workflows/fixture.yml),
+to an empty main branch using SHA-1 Git and LF endings. Keep other writers,
+secrets and automatic PR description editors out of the sandbox. Editing
+the draft body can prevent HexyBot from recognizing it on replay.
+
+From a trusted checkout with Node 24 and Linux Docker at
+`/var/run/docker.sock`, supply a sandbox-only `GH_TOKEN` with contents, issues
+and pull requests write access and checks read access. Use a token that can
+trigger PR workflows. Substitute the owner and numeric repository ID below.
+
+```sh
+docker pull node@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
+npm run test:actions:live -- OWNER/hexybot-actions-sandbox 12345 --create-and-close
+```
+
+The command authorizes one synthetic issue and its fixed repair. It checks
+repository identity and the fixture tree, runs the draft engine with canned
+edits and real Docker verification, drops the branch creation response and
+retries. It expects one draft, a failing GitHub Actions job, an in-place
+repair and a passing job on the new head. The review request is simulated
+against that head. This exercises the engine from the operator machine.
+Use the installed pilot above for live owner approval and reviewer identities.
+
+Record the final JSON from each run. Average the passed and recovered flags
+over completed runs, and track extra publication writes during recovery,
+elapsed milliseconds and estimated rounded fixture job minutes. These
+exclude other apps and runner queue time from the minute estimate. The
+command closes the draft and issue and removes the temporary branch.
+After a hard interruption inspect the printed issue and branch before
+cleaning up. Never merge the synthetic draft.
