@@ -983,6 +983,28 @@ test("repeated exploration evidence advances directly to an independently verifi
   assert.equal(reports[0]?.candidatesChecked, 1);
 });
 
+test("distinct exploration queries keep their matches when they find the same file", async () => {
+  const { prepareDraft } = await import("../src/drafts/workflow.ts");
+  const f = fixture();
+  const created = "created.ts";
+  f.options.paths = [created];
+  f.options.createPaths = [created];
+  f.options.contextPaths = [path];
+  f.options.explore = 4;
+  let calls = 0;
+  f.options.engine = async (system, data) => {
+    if (++calls === 1) return JSON.stringify({ list: "source" });
+    if (calls === 2) return JSON.stringify({ search: "before" });
+    assert.equal(calls, 3);
+    assert.match(system, /Alternatively request/);
+    assert.deepEqual(JSON.parse(data).observations, [{ paths: [path] }, { paths: [path] }]);
+    return JSON.stringify({ edits: [{ path: created, before: null, content: "export {};\n" }] });
+  };
+  const candidate = await prepareDraft(f.options, f.verify);
+  assert.equal(candidate.files.get(created)?.bytes.toString(), "export {};\n");
+  assert.equal(calls, 3);
+});
+
 test("repeated exploration only counts when the final response yields a valid patch", async () => {
   for (const response of [{ search: "missing" }, { edits: [] }]) {
     const f = fixture();

@@ -403,8 +403,8 @@ async function generate(
     }
     const result = inspectContext(base, options.contextPaths ?? [], allowed, action);
     const evidence = checkCredentials(JSON.stringify(result), options.token);
-    // Two different queries returning no paths eliminate different possibilities.
-    const key = "paths" in result && !result.paths?.length ? JSON.stringify(action) : evidence;
+    // Different queries can establish different matches even when the returned paths agree.
+    const key = "paths" in result ? JSON.stringify(action) : evidence;
     if (observed.has(key)) {
       repeated = true;
     } else {

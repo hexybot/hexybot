@@ -322,8 +322,8 @@ repository and a trusted verifier. Each setting affects the policy revision.
 ## Inspect draft outcomes
 
 The gateway dashboard shows the most recent reported attempt under **Job
-details**. The GitHub Action writes the outcome to its run summary. Source
-workers include it in their summary. Reports include a result code, the
+details**. The **HexyBot verified draft** workflow writes the outcome to its
+run summary. Source workers include it in their summary. Reports include a result code, the
 number of candidates sent for checks and elapsed milliseconds per phase.
 Model request counts and input bytes measure calls made by the draft
 workflow. Team engines and provider retries may make additional calls.
@@ -340,13 +340,19 @@ stopped exploring because it saw the same evidence again. The candidate
 still needs to pass verification. The counter is separate from
 the final result, such as `repeated-candidate` or `model-timeout`.
 
-The hosted GitHub Actions summary records the HexyBot checkout revision,
-run ID and attempt, then appends draft phases as they start. Before publication
-it records the verified Git tree. After GitHub confirms a new, updated or reconciled
-draft, the outcome also reports its URL and the exact head that matched
-that tree. Use the draft's Checks tab and confirm its current head matches
-the recorded head before relying on those results. If the run stops during publication, use the run summary to decide
-where to start investigating. Check for an existing draft before retrying.
+The **HexyBot verified draft** workflow summary records the HexyBot checkout
+revision, run ID and attempt, then appends draft phases as they start.
+Before publication it records the verified Git tree. After GitHub confirms
+publication, the outcome also reports the draft URL and the exact head
+that matched that tree. Use the draft's Checks tab and confirm its current
+head matches the recorded head before relying on those results.
+
+The follow-up remediation workflow reports the PR link and whether the
+configured check passed. It currently omits the verified tree and head from
+its summary, including for managed updates.
+
+If the verified draft run stops during publication, use its run summary to
+decide where to start investigating. Check for an existing draft before retrying.
 A phase entry records the start of a phase. Publication still requires the
 existing authorization and reconciliation checks. A replay checks approval
 again after verifying the candidate and before looking up the existing draft.
@@ -404,8 +410,9 @@ most 32 paths. The worker rejects unapproved reads. Exploration cannot change
 the edit grants or run commands. A read may request up to 120 lines using
 `{"read":{"path":"src/example.ts","start":8,"lines":20}}`. Line numbers
 start at 1, and the result includes the source blob SHA and exact text.
-If an observation repeats, the next model call must propose a patch.
-Different queries that return no paths still count as distinct evidence.
+If a list or search request repeats, or a read returns evidence already
+provided, the next model call must propose a patch. Distinct list and search
+requests each contribute an observation even when their path lists match.
 Budget one extra model call per configured lookup. This option excludes
 draft teams.
 
