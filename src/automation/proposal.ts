@@ -10,6 +10,7 @@ export function proposalText(
     ref: string;
     base: string;
     automatic: boolean;
+    canAutoDraft?: boolean;
     waiting: boolean;
     task?: unknown;
     evidenceHash: string;
@@ -47,6 +48,11 @@ export function proposalText(
     body.push(
       "An owner can replace `<details>` with the answer in a new comment.",
       `\`@hexybot answer ${ref} <details>\``,
+      input.canAutoDraft
+        ? "I’ll reassess the issue. If the standing rule still applies, I can queue a draft automatically with a 15-minute correction window. Add `hexybot:stop` to block drafting."
+        : p.mode === "triage"
+          ? "I’ll update the recommendation. Drafting is disabled."
+          : "I’ll reassess the issue and ask for approval before drafting.",
     );
   } else if (automatic || waiting) {
     const paths = (values?: string[]) => values?.map((path) => `\`${path}\``).join(", ") || "none";
@@ -56,6 +62,7 @@ export function proposalText(
     context.push(
       `Read-only context · ${paths([...new Set([...(p.contextPaths ?? []), ...(p.workflow?.documents ?? [])])])}`,
       `Base \`${base}\``,
+      "Verification runs the configured checks on the baseline and candidate.",
     );
     if (automatic)
       body.push(

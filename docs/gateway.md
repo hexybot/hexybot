@@ -924,6 +924,33 @@ invalidates the handoff. Review the new proposal before approving a draft.
 PR plans remain advisory. The authenticated operator dashboard retains the
 last 32 draft stages with UTC times and attempt numbers for each recent job.
 
+### Pilot a plan checkbox
+
+Set `"planCheckbox": true` in an enabled approval-mode Node gateway
+with GitHub issue commands and context paths configured. Restart with the
+updated policy. The GitHub App must receive **Issue comment** webhook events.
+Start in a disposable repository and use a synthetic issue.
+
+1. As a configured owner, request a plan on the issue with
+   `@hexybot plan TEXT`.
+2. In the App’s comment, select **Prepare a proposal from this plan**.
+   This requests triage under the existing budget. Check that one proposal
+   appears, with no draft yet.
+3. Use the separate signed approval on that proposal to authorize drafting.
+   The typed `@hexybot implement-plan REF` command remains available,
+   including for step annotations or clients that cannot edit bot comments.
+
+The checkbox is for the original plan requester and expires after 24 hours.
+Replays and the equivalent command share one job. A checked box records
+the requested action in the comment. Look for the proposal or check the
+operator queue for its outcome. If a request fails after the issue, policy
+or branch changes, get a fresh plan. Clear the setting to retire the
+checkbox route. Existing queued work is governed by the gateway’s current
+policy and cancellation controls.
+
+This pilot covers issue plans on the Node gateway. Actions-only and native
+gateway installations use their existing commands and workflow inputs.
+
 ### Path-specific instructions and checks
 
 An installation can attach instructions, Markdown references and additional
