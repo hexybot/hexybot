@@ -75,6 +75,7 @@ async function main() {
           required("GITHUB_STEP_SUMMARY"),
           `### Draft outcome\n\n\`\`\`json\n${JSON.stringify(report, null, 2)}\n\`\`\`\n\n`,
         ),
+      compliance: process.env.HEXYBOT_COMPLIANCE === "true",
       quorum,
       recovery:
         restoreKey && !repair

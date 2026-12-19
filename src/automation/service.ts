@@ -1,4 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { guidance } from "../compliance/catalog.ts";
+import { repositoryPolicy } from "../compliance/github.ts";
 import {
   digest,
   escapeMessage,
@@ -709,6 +711,19 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       );
     }
   }
+  const compliance =
+    !resumeCommit &&
+    (input.actor || job.kind === "triage") &&
+    deps.env?.HEXYBOT_COMPLIANCE === "true" &&
+    ["triage", "question", "draft"].includes(job.kind)
+      ? await repositoryPolicy(read, base)
+      : undefined;
+  const featureCriteria = compliance?.review.featureRequests
+    ? guidance(compliance.frameworks)
+    : undefined;
+  const draftCriteria = compliance?.review.codeGeneration
+    ? guidance(compliance.frameworks)
+    : undefined;
   const usage = context ? usageText(context.usage) : "";
   const previous = input.instruction ? [evidence, input.instruction] : evidence;
   const reminders = context ? deps.extensions?.profile() : undefined;
@@ -796,7 +811,9 @@ async function execute(q: Queue, job: Job, deps: Deps) {
         files,
         supplemental,
         knowledge: context?.evidence,
-        guidance: p.workflow?.guidance,
+        guidance: featureCriteria
+          ? [...(p.workflow?.guidance ?? []), featureCriteria]
+          : p.workflow?.guidance,
       }),
       readToken,
     );
@@ -859,7 +876,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
     ok(input.actor && p.mode !== "triage");
     if (p.draftReviewers) ok(deps.reviewers?.length === p.draftReviewers.length);
     let supplemental: string | undefined;
-    if (!resumeCommit && (p.knowledge?.drafts || context)) {
+    if (!resumeCommit && (p.knowledge?.drafts || context || draftCriteria)) {
       await recheck();
       supplemental = checkCredentials(
         JSON.stringify({
@@ -867,6 +884,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
             ? await knowledge(q, readToken, request, base, p.paths, goal, deps.env ?? {})
             : {}),
           knowledge: context?.evidence,
+          compliance: draftCriteria,
         }),
         readToken,
       );
@@ -967,7 +985,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
   const result = object(
     JSON.parse(
       await engine(
-        prompt,
+        featureCriteria ? prompt + " " + featureCriteria : prompt,
         checkCredentials(
           JSON.stringify({ goal, paths: p.paths, knowledge: context?.evidence }),
           readToken,

@@ -8,6 +8,8 @@ Choose a [voice for reviews and triage](communication.md) with `HEXYBOT_PERSONAL
 
 Add [optional review context](knowledge.md) to check library documentation, search approved providers or include a team skill. Preview selected sources offline before enabling live calls.
 
+Use [compliance review](compliance.md) to opt a repository into framework-specific code and documentation feedback.
+
 ## Build once
 
 Use Node.js 24 and Git. Clone [HexyBot](https://github.com/hexybot/hexybot) and choose one package manager. All three commands build the same CLI and standalone Action. No global package or cloud account is required.

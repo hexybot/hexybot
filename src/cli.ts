@@ -2,6 +2,8 @@
 import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { feedback, inspectPatch, reviewScope } from "./compliance/index.ts";
+import { localPolicy } from "./compliance/local.ts";
 import { riskyText, snapshot } from "./core.ts";
 import { renderComment } from "./findings.ts";
 import { localKnowledge, research, selectKnowledge } from "./knowledge/index.ts";
@@ -13,6 +15,10 @@ import { chat, defaults, isPiProvider, review, route } from "./review.ts";
 const help = `HexyBot · advisory review
   hexybot route MODE CONFIG.json --staged [--dry-run] [--panda]
   hexybot route MODE CONFIG.json TASK INPUT.json [--dry-run] [--panda]
+  hexybot compliance list|plan|scan
+  hexybot compliance record|due|history HISTORY.sqlite OWNER_ID/REPO_ID
+  hexybot compliance portfolio HISTORY.sqlite OWNER_ID/REPO_ID [...]
+  hexybot compliance release|gate BASE_SHA HEAD_SHA
   hexybot recipes list
   hexybot recipes try CONFIG.json
   hexybot recipes run CONFIG.json [EVIDENCE.json] [--github]
@@ -99,6 +105,10 @@ async function main() {
     console.log(JSON.stringify(importSkill(readFileSync(args[1], "utf8")), null, 2));
     return 0;
   }
+  if (command === "compliance" && only()) {
+    const { compliance } = await import("./compliance/cli.ts");
+    return compliance(args.slice(1));
+  }
   if (command === "recipes") {
     if (!only("github")) return invalid();
     const { recipes } = await import("./recipes/cli.ts");
@@ -139,6 +149,11 @@ async function main() {
     const input = v.staged
       ? snapshot(stagedFiles(process.cwd()))
       : { task: task ?? "", input: load(path) };
+    const policy = "files" in input ? localPolicy() : undefined;
+    const compliance =
+      policy?.review.pullRequests && "files" in input ? inspectPatch(policy, input) : undefined;
+    if (policy?.review.pullRequests && "files" in input)
+      input.compliance = reviewScope(policy, input);
     const shadowResult = async () =>
       v.panda ? { panda: (await import("./panda.ts")).pandaShadow(input) } : {};
     if (v["dry-run"]) {
@@ -154,6 +169,7 @@ async function main() {
       console.log(
         JSON.stringify({
           ...preview(menu),
+          compliance,
           ...(await shadowResult()),
           ...(isMode(mode) ? { simulation: simulate(menu.plans, mode, data) } : {}),
         }),
@@ -187,6 +203,7 @@ async function main() {
     const signedIn = connected && (await account("status").catch(() => undefined)) === "connected";
     console.log(
       JSON.stringify({
+        compliance,
         ...(await dispatch(
           config,
           mode,
@@ -390,6 +407,9 @@ async function main() {
   const model = v.model ?? (provider ? defaults[provider as keyof typeof defaults] : undefined);
   const raw = stagedFiles(process.cwd());
   const input = snapshot(raw);
+  const policy = localPolicy();
+  const compliance = policy?.review.pullRequests ? inspectPatch(policy, input) : undefined;
+  if (policy?.review.pullRequests) input.compliance = reviewScope(policy, input);
   if (v.graph) {
     try {
       const { load } = await import("./commands.ts");
@@ -431,6 +451,7 @@ async function main() {
       console.log(
         JSON.stringify({
           dryRun: true,
+          compliance,
           knowledge,
           provider: provider ?? null,
           model: model ?? null,
@@ -445,6 +466,7 @@ async function main() {
         console.log(
           `\n${f.path} · ${count(f.lines.length, "added line")}\n${f.patch.replaceAll("\r", "")}`,
         );
+      if (compliance) console.log(feedback(compliance));
       if (knowledge?.length)
         console.log("Planned context · " + knowledge.map((s) => s.id).join(", "));
       if (input.callers) console.log(JSON.stringify(input.callers));
@@ -507,9 +529,11 @@ async function main() {
           findings,
           digest: input.digest,
           skipped: input.skipped,
+          compliance,
           knowledge: input.knowledge?.usage,
         })
-      : renderComment(input, findings, undefined, undefined, undefined, { style }),
+      : renderComment(input, findings, undefined, undefined, undefined, { style }) +
+          (compliance ? "\n\n" + feedback(compliance) : ""),
   );
   return 0;
 }

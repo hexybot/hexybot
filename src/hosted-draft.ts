@@ -1,5 +1,7 @@
 import { policy } from "./automation/policy.ts";
 import { signedSpec } from "./automation/spec-handoff.ts";
+import { guidance } from "./compliance/catalog.ts";
+import { repositoryPolicy } from "./compliance/github.ts";
 import type { draftSource } from "./connectors/source.ts";
 import { digest, instructionOverride, riskyText, unsafeChar } from "./core.ts";
 import { draft } from "./drafts/index.ts";
@@ -13,6 +15,7 @@ import type { Engine } from "./review.ts";
 import type { Plan } from "./teams.ts";
 
 type Request = {
+  compliance?: boolean;
   repo: string;
   repoId: number;
   ref: string;
@@ -275,6 +278,7 @@ export async function hostedDraft(input: Request) {
   await input.started?.();
   await input.prepareImage(config.image);
   await authorize();
+  const settings = input.compliance ? await repositoryPolicy(get, approved.base) : undefined;
   const result = await (input.publish ?? draft)({
     outcome: input.outcome,
     repo,
@@ -299,7 +303,9 @@ export async function hostedDraft(input: Request) {
     buildRepair: config.buildRepair,
     revisions: config.revisions,
     contextPaths,
-    guidance: config.workflow?.guidance,
+    guidance: settings?.review.codeGeneration
+      ? [...(config.workflow?.guidance ?? []), guidance(settings.frameworks)]
+      : config.workflow?.guidance,
     additionalChecks: config.workflow?.checks,
     createPaths: config.createPaths,
     deletePaths: config.deletePaths,

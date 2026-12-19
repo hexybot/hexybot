@@ -1,3 +1,4 @@
+import { skills } from "../compliance/catalog.ts";
 import { instructionOverride, protectedPath, riskyText, unsafeChar } from "../core.ts";
 import { object, requireValue as ok, positiveId } from "../github/rest.ts";
 import { engines, searchOptions } from "./search.ts";
@@ -43,6 +44,7 @@ function safe(value: unknown, limit: number): asserts value is string {
   );
 }
 export const builtins = {
+  ...skills,
   accessibility:
     "Check keyboard navigation, accessible names, focus restoration and error announcements.",
   performance: "Trace unbounded work, repeated queries and avoidable allocations on hot paths.",

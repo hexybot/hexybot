@@ -1,3 +1,4 @@
+import { feedback, inspectPatch, reviewScope, validateScope } from "./compliance/index.ts";
 import { type CallerHint, digest, type RawFile, type Snapshot, snapshot } from "./core.ts";
 import { collect, summarize } from "./council.ts";
 import { allowed, specialize } from "./decision.ts";
@@ -20,7 +21,7 @@ import { teamEngine } from "./teams.ts";
 import { reconcile, verifyCandidates } from "./verification.ts";
 
 type Client = Pick<GitHub, "authorize" | "files" | "publish"> &
-  Partial<Pick<GitHub, "nodeMajor" | "threadHistory" | "reviewFeedback">>;
+  Partial<Pick<GitHub, "nodeMajor" | "threadHistory" | "compliance" | "reviewFeedback">>;
 function newerNodeTypes(input: Snapshot) {
   const manifest = input.files.find((f) => f.path === "package.json");
   if (!manifest) return;
@@ -52,6 +53,7 @@ function compatibility(input: Snapshot, node: unknown): Finding | undefined {
 }
 type Action = {
   knowledge?: KnowledgePlan;
+  compliance?: boolean;
   verify?: boolean;
   style?: Personality;
   id: string;
@@ -113,15 +115,32 @@ export async function phase(task: Action): Promise<string> {
     team: task.team,
     router: task.router,
     knowledge: task.knowledge,
+    compliance: task.compliance,
     inlineBotId: ctx.inlineBotId,
   });
   if (task.step === "reason") {
-    const { job, auth, files, hash, node, callers, contextHash, feedback, feedbackHash } = decode(
-      task.packet,
-    );
+    const {
+      job,
+      auth,
+      files,
+      hash,
+      node,
+      callers,
+      contextHash,
+      policyHash,
+      compliance,
+      feedback,
+      feedbackHash,
+    } = decode(task.packet);
     if (job !== run || !Array.isArray(files)) throw new Error("Stale input.");
     const input = snapshot(files);
-    if (hash !== digest({ run, auth, files: input.files, node }) || input.skipped.length)
+    if (!task.compliance && (compliance !== undefined || policyHash !== undefined))
+      throw Error("Unexpected policy.");
+    if (compliance !== undefined) input.compliance = validateScope(compliance, input);
+    if (
+      hash !== digest({ run, auth, files: input.files, node, policyHash, compliance }) ||
+      input.skipped.length
+    )
       throw new Error("Invalid input.");
     if (callers !== undefined) {
       if (
@@ -225,7 +244,12 @@ export async function phase(task: Action): Promise<string> {
   const input = snapshot(raw);
   const node =
     ctx.handle && newerNodeTypes(input) ? await task.api.nodeMajor?.(ctx, auth) : undefined;
-  const hash = digest({ run, auth, files: input.files, node });
+  if (task.compliance && !task.api.compliance) throw Error("Missing compliance reader.");
+  const settings = task.compliance ? await task.api.compliance?.(ctx, auth) : undefined;
+  const policy = settings?.review.pullRequests ? settings : undefined;
+  const policyHash = policy ? digest(policy) : undefined;
+  const compliance = policy ? reviewScope(policy, input) : undefined;
+  const hash = digest({ run, auth, files: input.files, node, policyHash, compliance });
   if (task.step === "prepare") {
     const runtimeOnly = ctx.handle && compatibility(input, node);
     if (task.knowledge && !runtimeOnly)
@@ -236,9 +260,11 @@ export async function phase(task: Action): Promise<string> {
       files: Snapshot["files"];
       hash: string;
       node?: number;
+      policyHash?: string;
+      compliance?: Snapshot["compliance"];
       callers?: CallerHint[];
       contextHash?: string;
-    } = { job: run, auth, files: input.files, hash, node };
+    } = { job: run, auth, files: input.files, hash, node, policyHash, compliance };
     if (!input.files.length || runtimeOnly) return encode(packet);
     const [hints, prior] = await Promise.allSettled([
       Promise.resolve().then(() => task.context?.(auth, raw, input)),
@@ -272,6 +298,8 @@ export async function phase(task: Action): Promise<string> {
   // Reconstruct the line map from GitHub. Only the findings cross the model boundary.
   const report = decode(task.report);
   if (hash !== report.hash) throw new Error("Stale review.");
+  const appendChecks = (body: string) =>
+    policy ? body + "\n\n" + feedback(inspectPatch(policy, input)) : body;
   const inline: InlineComment[] | undefined = ctx.inlineBotId ? [] : undefined;
   const history = inline && ctx.automatic ? await task.api.threadHistory?.(ctx, auth) : undefined;
   const expected = ctx.handle ? compatibility(input, node) : undefined;
@@ -308,7 +336,12 @@ export async function phase(task: Action): Promise<string> {
       style,
       trace: [commit + attribution, summary].filter(Boolean).join("\n\n"),
     });
-    await task.api.publish(ctx, auth, input.files.length ? body : `${body}\n\n${commit}`, inline);
+    await task.api.publish(
+      ctx,
+      auth,
+      appendChecks(input.files.length ? body : `${body}\n\n${commit}`),
+      inline,
+    );
     return "published";
   }
   const findings = validateFindings({ findings: report.findings }, input);
@@ -330,7 +363,7 @@ export async function phase(task: Action): Promise<string> {
     ctx,
     auth,
     [
-      body,
+      appendChecks(body),
       summary,
       input.files.length ? details("Review details", `${commit} · ${by}${attribution}`) : commit,
     ].join("\n\n"),

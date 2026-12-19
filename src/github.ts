@@ -1,3 +1,4 @@
+import { repositoryPolicy } from "./compliance/github.ts";
 import {
   instructionOverride,
   type RawFile,
@@ -424,6 +425,13 @@ export class GitHub {
       }
       return { tree, blobs };
     });
+  }
+
+  async compliance(ctx: Context, auth: Authorization) {
+    return repositoryPolicy(
+      async (path) => object((await this.rest.json(repositoryPath(ctx.repo) + path)).data),
+      auth.base,
+    );
   }
 
   async nodeMajor(ctx: Context, auth: Authorization): Promise<number | undefined> {

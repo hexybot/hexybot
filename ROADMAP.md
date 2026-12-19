@@ -25,6 +25,8 @@ See the [pilot gates and remaining work](docs/readiness.md) before installation.
 
 [Scoped review context](docs/knowledge.md) has synthetic coverage for organization and repository MCP grants, Context7, DeepWiki, multi-provider search and skills. Live provider compatibility and cache policy checks remain pilot work.
 
+[Compliance review](docs/compliance.md) supports opt-in framework guidance and private code and documentation evidence. Live hosted and enterprise rollout checks remain open.
+
 ## Communication milestone
 
 [HexyBot’s voice and communication](docs/communication.md) now have synthetic coverage for four presets, scope-specific approvals, advisory coverage, draft summaries and handoffs. The next pilot should verify a managed draft conversation, review limits and tracker status delivery on the published revision. Existing workflow pins still need an explicit upgrade.

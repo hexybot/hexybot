@@ -1,0 +1,123 @@
+import { digest } from "../core.ts";
+import { requireValue as ok } from "../github/rest.ts";
+import { catalog, guidance, revision, today } from "./index.ts";
+import { commit, localPolicy, scan } from "./local.ts";
+import { rules } from "./rules.ts";
+
+export async function compliance(args: string[]) {
+  const [mode, file, id, ...rest] = args;
+  function output(data: unknown, status = 0) {
+    console.log(JSON.stringify(data));
+    return status;
+  }
+  if (mode === "list" && args.length === 1)
+    return output({ revision, catalog, rules: rules.map(({ pattern, ...rule }) => rule) });
+  if (mode === "release" || mode === "gate") {
+    ok(file && id && !rest.length);
+    const base = commit(file),
+      head = commit(id);
+    ok(base && head);
+    const policy = localPolicy(base);
+    if (!policy) return output({ enabled: false }, mode === "gate" ? 1 : 0);
+    const date = today();
+    const prior = scan(policy, base, date);
+    const report = scan(policy, head, date);
+    const { delta, evidence } = await import("./history.ts");
+    const changes = delta(evidence(report), evidence(prior));
+    const partial = prior.coverage.partial || report.coverage.partial;
+    const blocking = report.findings.filter(
+      (f) =>
+        f.severity === "high" &&
+        f.status !== "excepted" &&
+        (changes.new.includes(f.fingerprint) || f.status === "expired"),
+    );
+    const hold = policy.review.mode === "gate" && (partial || blocking.length > 0);
+    if (mode === "gate") {
+      return output(
+        {
+          enabled: true,
+          hold,
+          coverage: report.coverage,
+          baseCoverage: prior.coverage,
+          summary: report.summary,
+          delta: { new: changes.new.length, resolved: changes.resolved.length },
+        },
+        partial ? 3 : hold ? 2 : 0,
+      );
+    }
+    return output(
+      { ...report, base, delta: changes, baseCoverage: prior.coverage, hold },
+      partial ? 3 : 0,
+    );
+  }
+  if (mode === "scan" || mode === "plan") {
+    ok(args.length === 1);
+    const sha = commit();
+    ok(sha);
+    const policy = localPolicy(sha);
+    if (!policy) return output({ enabled: false });
+    if (mode === "plan")
+      return output(
+        policy.review.featureRequests
+          ? { commit: sha, guidance: guidance(policy.frameworks) }
+          : { enabled: false },
+      );
+    const report = scan(policy, sha);
+    return output(report, report.coverage.partial ? 3 : 0);
+  }
+  ok(file && id);
+  const { journal, delta, evidence } = await import("./history.ts");
+  if (mode === "portfolio" || mode === "history") {
+    ok(mode === "portfolio" || !rest.length);
+    const log = journal(file, [id, ...rest], false);
+    try {
+      return output(mode === "portfolio" ? log.portfolio() : log.history(id));
+    } finally {
+      log.close();
+    }
+  }
+  ok((mode === "record" || mode === "due") && !rest.length);
+  const sha = commit();
+  ok(sha);
+  const policy = localPolicy(sha);
+  if (!policy || (mode === "due" && policy.review.scheduledAudit === "off"))
+    return output({ enabled: false, due: false });
+  const log = journal(file, [id], true);
+  try {
+    const version = log.version(id);
+    const history = log.history(id);
+    const latest = history[0];
+    if (
+      mode === "due" &&
+      latest &&
+      !latest.coverage.partial &&
+      latest.policyDigest === digest(policy) &&
+      latest.revision === revision
+    ) {
+      const days = policy.review.scheduledAudit === "weekly" ? 7 : 1;
+      if (Date.now() - Date.parse(latest.at) < days * 86400000) return output({ due: false });
+    }
+    const report = scan(policy, sha);
+    const previous = history.find((r) => r.scope === report.scope && !r.coverage.partial);
+    if (commit() !== sha || !log.record(id, report, version))
+      return output(
+        {
+          recorded: false,
+          retry:
+            "Repository or journal changed during the scan. Retry with the current default branch.",
+        },
+        3,
+      );
+    return output(
+      {
+        ...report,
+        id,
+        due: mode === "due" ? true : undefined,
+        delta: delta(evidence(report), previous),
+      },
+      report.coverage.partial ? 3 : 0,
+    );
+  } finally {
+    log.close();
+  }
+}

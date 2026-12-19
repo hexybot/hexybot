@@ -2,6 +2,8 @@
 
 This is a proposal for a shared settings format. The current CLI does not read these JSON profiles. For working settings, see [review variables and secrets](review.md#install-in-a-github-repository), [organization policy](authority.md), [model profiles](orchestration.md) or the [gateway installation file](gateway.md#connect-a-repository).
 
+The [compliance section](compliance.md) is implemented independently of the rest of this proposed profile.
+
 ## Installation paths
 
 1. **Local.** Run `hexybot init --local`. Select a provider profile or an existing approved agent, review the destination, run `hexybot doctor --offline`, then `hexybot review --staged --dry-run`. Enable a synthetic connectivity check explicitly. Show how to revoke a login. No GitHub account needed for local diffs.
