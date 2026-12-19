@@ -16,6 +16,24 @@ try {
       env.GITHUB_OUTPUT,
       `base=${base}\nhead=${head}\nattempt=${env.GITHUB_RUN_ATTEMPT}\n`,
     );
+  } else if (process.argv[2] === "gate-pending" || process.argv[2] === "gate-failed") {
+    ok(env.DESIGN_GATE);
+    const { base, head } = await designTarget(repo, token).revisions(pull);
+    ok(head === env.DESIGN_EXPECTED_HEAD);
+    const phase = process.argv[2] === "gate-pending" ? "pending" : "failed";
+    const active = await publishDesignGate(
+      { ...repo, pull, base, head, scenario: env.DESIGN_SCENARIO },
+      { run: Number(env.GITHUB_RUN_ID) },
+      JSON.parse(env.DESIGN_GATE),
+      token,
+      fetch,
+      phase,
+    );
+    if (active && phase === "pending") {
+      ok(env.GITHUB_OUTPUT);
+      const { appendFile } = await import("node:fs/promises");
+      await appendFile(env.GITHUB_OUTPUT, "active=true\n");
+    }
   } else {
     ok(
       (process.argv[2] === "publish" || process.argv[2] === "gate") &&

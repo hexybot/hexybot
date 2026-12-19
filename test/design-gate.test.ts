@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { publishDesignGate } from "../src/github/design-evidence.ts";
 
-test("posts the approved design gate only for fresh evidence and updates it on retry", async () => {
+test("keeps the required design status pending until the approved scenario finishes", async () => {
   const base = "a".repeat(40);
   const head = "b".repeat(40);
   const scope = { repo: "demo/design", repoId: 1, pull: 2, scenario: "mobile", base, head };
@@ -19,8 +19,7 @@ test("posts the approved design gate only for fresh evidence and updates it on r
   };
   let liveHead = head;
   let liveBase = base;
-  let check: Record<string, unknown> | undefined;
-  const writes: string[] = [];
+  const writes: Array<{ state: string; context: string; description: string }> = [];
   const fake: typeof fetch = async (url, init) => {
     const path = new URL(String(url)).pathname.replace("/repos/demo/design", "");
     if (path === "")
@@ -48,48 +47,48 @@ test("posts the approved design gate only for fresh evidence and updates it on r
         expires_at: "2099-01-01T00:00:00Z",
         workflow_run: { id: 3, repository_id: 1 },
       });
-    if (path === `/commits/${head}/check-runs`)
-      return Response.json({ check_runs: check ? [check] : [] });
-    if (path === "/check-runs" || path === "/check-runs/5") {
-      const body = JSON.parse(String(init?.body));
-      writes.push(`${init?.method} ${path}`);
-      check = { ...check, ...body, app: { slug: "github-actions" }, id: 5 };
-      return Response.json({}, { status: path === "/check-runs" ? 201 : 200 });
+    if (path === `/statuses/${head}`) {
+      assert.equal(init?.method, "POST");
+      writes.push(JSON.parse(String(init?.body)));
+      return Response.json({}, { status: 201 });
     }
     throw Error(`Unexpected request ${path}`);
   };
-  const latest = () => check;
-  await publishDesignGate({ ...scope, scenario: "wide" }, evidence, policy, "synthetic", fake);
-  assert.equal(writes.length, 0);
-  await publishDesignGate(scope, evidence, policy, "synthetic", fake);
-  assert.equal(latest()?.head_sha, head);
-  assert.equal(latest()?.conclusion, "failure");
-  assert.match(String(JSON.stringify(latest()?.output)), /New horizontal overflow/);
+  const publish = (
+    input: unknown,
+    phase: "pending" | "result" | "failed" = "result",
+    config = policy,
+  ) => publishDesignGate(scope, input, config, "synthetic", fake, phase);
   await publishDesignGate(
-    scope,
-    { ...evidence, after: { overflow: false, errors: 1 } },
+    { ...scope, scenario: "wide" },
+    evidence,
     policy,
     "synthetic",
     fake,
+    "pending",
   );
-  assert.equal(latest()?.conclusion, "success");
+  assert.equal(writes.length, 0);
   const passing = { ...evidence, after: { overflow: false, errors: 1 } };
-  await publishDesignGate(
-    scope,
-    { ...passing, after: { overflow: false, errors: 2 } },
-    { ...policy, noNewBrowserErrors: true },
-    "synthetic",
-    fake,
-  );
-  assert.equal(latest()?.conclusion, "failure");
-  assert.match(String(JSON.stringify(latest()?.output)), /More browser errors/);
-  await publishDesignGate(scope, { ...passing, changedPixels: 181 }, policy, "synthetic", fake);
-  assert.equal(latest()?.conclusion, "failure");
-  assert.match(String(JSON.stringify(latest()?.output)), /exceeding the approved limit of 180/);
+  await publish(passing);
+  assert.equal(writes.at(-1)?.state, "success");
+  await publish({ run: 3 }, "pending");
+  assert.equal(writes.at(-1)?.state, "pending");
+  await publish({ run: 3 }, "failed");
+  assert.equal(writes.at(-1)?.state, "failure");
+  assert.equal(writes[0]?.context, writes[2]?.context);
+  await publish(evidence);
+  assert.match(writes.at(-1)?.description ?? "", /New horizontal overflow/);
+  const errorPolicy = { ...policy, noNewBrowserErrors: true };
+  await publish({ ...passing, after: { overflow: false, errors: 2 } }, "result", errorPolicy);
+  assert.equal(writes.at(-1)?.state, "failure");
+  assert.match(writes.at(-1)?.description ?? "", /More browser errors/);
+  assert.notEqual(writes.at(-1)?.context, writes[0]?.context);
+  await publish({ ...passing, changedPixels: 181 });
+  assert.match(writes.at(-1)?.description ?? "", /exceeding the approved limit of 180/);
   liveHead = "c".repeat(40);
-  await assert.rejects(publishDesignGate(scope, evidence, policy, "synthetic", fake));
+  await assert.rejects(publish(evidence));
   liveHead = head;
   liveBase = "d".repeat(40);
-  await assert.rejects(publishDesignGate(scope, evidence, policy, "synthetic", fake));
-  assert.deepEqual(writes, ["POST /check-runs", ...Array(3).fill("PATCH /check-runs/5")]);
+  await assert.rejects(publish(evidence));
+  assert.equal(writes.length, 6);
 });

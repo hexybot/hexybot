@@ -129,15 +129,23 @@ by the PR. `noNewBrowserErrors` rejects an increased error count.
 default-branch capture. Use a scenario with trusted fixtures and a stable
 rendering environment.
 
+The overflow assertion checks the final state after the configured steps.
+Use a scenario that ends at the screen you intend to gate.
+
 Dispatch the approved scenario against the current head. The gate publishes
-**HexyBot design gate** on that commit, and only for a PR targeting the
-current default branch. Verify the check on a pilot PR before requiring it
-in a GitHub rule. Choose GitHub Actions as the expected source and require
-the branch to be up to date. Dispatch again when the head changes. A skipped
-or failed capture cannot supply a new passing check. When changing gate
-policy, rerun affected PRs before relying on earlier results. Removing the
-repository variable disables new gate checks. Update any branch rule that
-requires the gate separately.
+a **HexyBot design gate / …** commit status with a context derived from the
+policy. It marks the status pending before capture, then updates it on
+completion. A failed capture produces a failure status. An interrupted
+capture can leave the status pending until a rerun. It applies to PRs
+against the current default branch only.
+
+Verify the exact status context on a pilot PR, then require that context
+in your GitHub branch rule. Choose GitHub Actions as the expected source
+and require the branch to be up to date. Dispatch again when the head
+changes. A policy change creates a different context. Update the required
+branch rule to use the new context before relying on the new policy.
+Removing the variable disables new gate runs. Remove its required status
+from the branch rule separately.
 
 ## Proposed extensions
 

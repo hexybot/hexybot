@@ -1,3 +1,4 @@
+import { digest } from "../core.ts";
 import { github, type Repository } from "../sources/github.ts";
 import { GitHubStatusError, object, requireValue as ok, positiveId } from "./rest.ts";
 
@@ -158,6 +159,7 @@ export async function publishDesignGate(
   config: unknown,
   token: string,
   request: typeof fetch = fetch,
+  phase: "pending" | "failed" | "result" = "result",
 ) {
   const policy = object(config);
   const { scenario, noNewOverflow, noNewBrowserErrors, maxChangedPixels } = policy;
@@ -172,71 +174,58 @@ export async function publishDesignGate(
       (maxChangedPixels === undefined || count(maxChangedPixels)) &&
       (noNewOverflow || noNewBrowserErrors || maxChangedPixels !== undefined),
   );
-  if (scope.scenario !== scenario) return;
-  const { before, after, changedPixels } = measurements(input);
-  const failures = [];
-  if (noNewOverflow && !before.overflow && after.overflow)
-    failures.push("New horizontal overflow.");
-  if (noNewBrowserErrors && after.errors > before.errors)
-    failures.push("More browser errors than the baseline.");
-  if (count(maxChangedPixels) && changedPixels > maxChangedPixels) {
-    failures.push(
-      `${changedPixels} pixels changed, exceeding the approved limit of ${maxChangedPixels}.`,
-    );
-  }
+  if (scope.scenario !== scenario) return false;
+  const context = `HexyBot design gate / ${digest([
+    scenario,
+    noNewOverflow === true,
+    noNewBrowserErrors === true,
+    maxChangedPixels ?? null,
+  ]).slice(0, 16)}`;
+  const { run } = object(input);
+  ok(positiveId(run));
   const { api, revisions } = designTarget(scope, token, request);
   const fresh = async () => {
     const current = await revisions(scope.pull, true);
     ok(current.base === scope.base && current.head === scope.head);
   };
   await fresh();
-  const { url } = await verifiedArtifact(api.get, scope, input);
-  const name = "HexyBot design gate";
-  const externalId = `hexybot-design-gate-v1:${scope.head}`;
-  const query = new URLSearchParams({ check_name: name, filter: "all", per_page: "100" });
-  const checkRuns = object(await api.get(`/commits/${scope.head}/check-runs?${query}`)).check_runs;
-  const matches = objectList(checkRuns).filter(
-    (run) =>
-      run.name === name &&
-      run.head_sha === scope.head &&
-      run.external_id === externalId &&
-      run.app &&
-      object(run.app).slug === "github-actions",
-  );
-  ok(matches.length <= 1);
-  const previous = matches[0];
-  if (previous) ok(positiveId(previous.id));
-  await fresh();
 
-  const path = previous ? `/check-runs/${previous.id}` : "/check-runs";
-  const result = await request(`https://api.github.com/repos/${scope.repo}${path}`, {
-    method: previous ? "PATCH" : "POST",
-    redirect: "error",
-    signal: AbortSignal.timeout(15_000),
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      name,
-      ...(!previous && { head_sha: scope.head }),
-      external_id: externalId,
-      details_url: url,
-      status: "completed",
-      conclusion: failures.length ? "failure" : "success",
-      output: {
-        title: `Design gate for ${scenario}`,
-        summary: [
-          `Compared base \`${scope.base}\` with head \`${scope.head}\`.`,
-          ...(failures.length
-            ? failures.map((failure) => `- ${failure}`)
-            : ["The configured assertions passed."]),
-          `[Download the verified browser evidence](${url}).`,
-        ].join("\n\n"),
-      },
-    }),
-  });
-  await result.body?.cancel();
-  if (result.status !== (previous ? 200 : 201)) {
-    throw new GitHubStatusError(result.status, "design gate write");
+  let target = `https://github.com/${scope.repo}/actions/runs/${run}`;
+  let state = phase === "pending" ? "pending" : "failure";
+  let description =
+    phase === "pending"
+      ? "Waiting for the approved scenario."
+      : "The approved capture did not complete.";
+  if (phase === "result") {
+    const { before, after, changedPixels } = measurements(input);
+    const failures = [];
+    if (noNewOverflow && !before.overflow && after.overflow)
+      failures.push("New horizontal overflow.");
+    if (noNewBrowserErrors && after.errors > before.errors)
+      failures.push("More browser errors than the baseline.");
+    if (count(maxChangedPixels) && changedPixels > maxChangedPixels)
+      failures.push(
+        `${changedPixels} pixels changed, exceeding the approved limit of ${maxChangedPixels}.`,
+      );
+    target = (await verifiedArtifact(api.get, scope, input)).url;
+    state = failures.length ? "failure" : "success";
+    description = failures.join(" ").slice(0, 140) || "The configured assertions passed.";
+    await fresh();
   }
+
+  const result = await request(
+    `https://api.github.com/repos/${scope.repo}/statuses/${scope.head}`,
+    {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ context, state, target_url: target, description }),
+    },
+  );
+  await result.body?.cancel();
+  if (result.status !== 201) throw new GitHubStatusError(result.status, "design gate status");
+  return true;
 }
 
 export async function publishEvidence(
