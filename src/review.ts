@@ -131,7 +131,7 @@ export async function review(
   const gapInstructions = reportGaps
     ? ' The supplied hunks have been validated. Normal hunk boundaries and omitted unchanged lines do not imply a truncated diff. If a missing source definition or caller prevents a concrete review judgment, add "contextGaps" to the JSON object using unique values from ["missing-source","missing-caller"]. Omit the field if no such gap affects the review.'
     : "";
-  const system = `${personality(style).review}${criteria} ${findingLimit === 10 ? instructions : instructions.replace("at most 10 entries", `at most ${findingLimit} entries`)}${gapInstructions}${focus ? ` ${focus} ${sweep}` : ""}`;
+  const system = `${personality(style).review}${criteria} ${findingLimit === 10 ? instructions : instructions.replace("at most 10 entries", findingLimit === 1 ? "at most 1 entry" : `at most ${findingLimit} entries`)}${gapInstructions}${focus ? ` ${focus} ${sweep}` : ""}`;
   if (!input.files.length) throw new Error("Nothing to review.");
   const signal = AbortSignal.timeout(90_000);
   const knowledge = input.knowledge?.evidence;

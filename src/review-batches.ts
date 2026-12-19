@@ -1,7 +1,7 @@
 import { type Snapshot, snapshot } from "./core.ts";
 import type { ContextGap } from "./findings.ts";
 import type { Personality } from "./personality.ts";
-import { type Engine, ReviewFailure, review } from "./review.ts";
+import { type Engine, OutputLimitError, ReviewFailure, review } from "./review.ts";
 
 export const reviewBatchBytes = 12 * 1024;
 
@@ -90,30 +90,47 @@ export async function reviewBatches(
   const gaps = new Set<ContextGap>(["batched-review"]);
   let completed = 0;
   const findings: Awaited<ReturnType<typeof review>> = [];
-  for (let i = 0; i < batches.length; i += 2) {
+  // Reserve all initial batches before spending spare calls on retries.
+  const queue = batches.map((files) => ({ files, retry: false }));
+  let calls = queue.length;
+  while (queue.length) {
+    const wave = queue.splice(0, 2);
     const results = await Promise.allSettled(
-      batches.slice(i, i + 2).map(async (files) => {
+      wave.map(async ({ files, retry }) => {
         const paths = new Set(files.map((file) => file.path));
         const callers = input.callers?.filter((hint) => paths.has(hint.path));
         return review(
           { ...input, files, callers, feedback: undefined },
           engine,
           style,
-          "Review this batch of complete hunks. Report only the highest-impact regressions.",
+          retry
+            ? "Report only the highest-impact regression, if any. Keep evidence and suggestions concise."
+            : "Review this batch of changed lines. Report only the highest-impact regressions.",
           (values) => {
             for (const gap of values) gaps.add(gap);
           },
-          2,
+          retry ? 1 : 2,
         );
       }),
     );
-    for (const result of results) {
+    for (const [index, result] of results.entries()) {
       if (result.status === "fulfilled") {
         completed++;
         findings.push(...result.value);
       } else {
-        skipped = true;
         warn?.(result.reason);
+        const batch = wave[index];
+        const error = result.reason;
+        if (
+          batch &&
+          !batch.retry &&
+          calls < Math.min(maxCalls, 4) &&
+          (error instanceof OutputLimitError ||
+            (error instanceof Error && error.name === "TimeoutError"))
+        ) {
+          queue.push({ files: batch.files, retry: true });
+          calls++;
+        } else skipped = true;
       }
     }
   }

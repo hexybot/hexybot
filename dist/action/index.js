@@ -3824,7 +3824,7 @@ function checkSupport(value, knowledge) {
 async function review(input, engine, style, focus = priorities(input), reportGaps, findingLimit = 10) {
   const criteria = input.compliance ? " Apply these additional review criteria only to zero-based file indices " + input.compliance.indices.join(", ") + ". " + guidance(input.compliance.ids) : "";
   const gapInstructions = reportGaps ? ' The supplied hunks have been validated. Normal hunk boundaries and omitted unchanged lines do not imply a truncated diff. If a missing source definition or caller prevents a concrete review judgment, add "contextGaps" to the JSON object using unique values from ["missing-source","missing-caller"]. Omit the field if no such gap affects the review.' : "";
-  const system = `${personality(style).review}${criteria} ${findingLimit === 10 ? instructions : instructions.replace("at most 10 entries", `at most ${findingLimit} entries`)}${gapInstructions}${focus ? ` ${focus} ${sweep}` : ""}`;
+  const system = `${personality(style).review}${criteria} ${findingLimit === 10 ? instructions : instructions.replace("at most 10 entries", findingLimit === 1 ? "at most 1 entry" : `at most ${findingLimit} entries`)}${gapInstructions}${focus ? ` ${focus} ${sweep}` : ""}`;
   if (!input.files.length) throw new Error("Nothing to review.");
   const signal = AbortSignal.timeout(9e4);
   const knowledge = input.knowledge?.evidence;
@@ -5527,30 +5527,38 @@ ${part.patch}`,
   const gaps = /* @__PURE__ */ new Set(["batched-review"]);
   let completed = 0;
   const findings = [];
-  for (let i = 0; i < batches.length; i += 2) {
+  const queue = batches.map((files) => ({ files, retry: false }));
+  let calls = queue.length;
+  while (queue.length) {
+    const wave = queue.splice(0, 2);
     const results2 = await Promise.allSettled(
-      batches.slice(i, i + 2).map(async (files) => {
+      wave.map(async ({ files, retry }) => {
         const paths2 = new Set(files.map((file) => file.path));
         const callers = input.callers?.filter((hint) => paths2.has(hint.path));
         return review(
           { ...input, files, callers, feedback: void 0 },
           engine,
           style,
-          "Review this batch of complete hunks. Report only the highest-impact regressions.",
+          retry ? "Report only the highest-impact regression, if any. Keep evidence and suggestions concise." : "Review this batch of changed lines. Report only the highest-impact regressions.",
           (values) => {
             for (const gap of values) gaps.add(gap);
           },
-          2
+          retry ? 1 : 2
         );
       })
     );
-    for (const result2 of results2) {
+    for (const [index, result2] of results2.entries()) {
       if (result2.status === "fulfilled") {
         completed++;
         findings.push(...result2.value);
       } else {
-        skipped = true;
         warn?.(result2.reason);
+        const batch = wave[index];
+        const error = result2.reason;
+        if (batch && !batch.retry && calls < Math.min(maxCalls, 4) && (error instanceof OutputLimitError || error instanceof Error && error.name === "TimeoutError")) {
+          queue.push({ files: batch.files, retry: true });
+          calls++;
+        } else skipped = true;
       }
     }
   }
