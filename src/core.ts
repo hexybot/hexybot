@@ -119,6 +119,20 @@ function changedLines(patch: string, raw: RawFile) {
   return lines;
 }
 
+export function addedRows(patch: string) {
+  const rows = new Map<number, string>();
+  let line = 0;
+  for (const row of patch.split("\n")) {
+    if (row.startsWith("@@")) line = Number(/^@@ -\d+(?:,\d+)? \+(\d+)/.exec(row)?.[1]);
+    if (row.startsWith(" ")) line++;
+    if (row.startsWith("+")) {
+      if (rows.has(line)) throw new Error("Overlapping changed lines");
+      rows.set(line++, row.slice(1).replace(/\r$/, ""));
+    }
+  }
+  return rows;
+}
+
 export function snapshot(raw: RawFile[]): Snapshot {
   if (raw.length > 100) throw new Error("Review limit exceeded (100 files).");
   const files: Snapshot["files"] = [],

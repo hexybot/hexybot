@@ -4,7 +4,13 @@ import type { Snapshot } from "../src/core.ts";
 import { renderComment, validateFindings } from "../src/findings.ts";
 
 const snapshot: Snapshot = {
-  files: [{ path: "src/example.ts", patch: "@@ -1 +1 @@", lines: [4, 5] }],
+  files: [
+    {
+      path: "src/example.ts",
+      patch: "@@ -4,2 +4,2 @@\n-old\n-old2\n+  return x;\n+other();",
+      lines: [4, 5],
+    },
+  ],
   skipped: [{ path: "private.txt", reason: "excluded" }],
   digest: "abc123",
   bytes: 12,
@@ -102,10 +108,23 @@ test("model findings cannot publish actionable commands, hidden links or role ov
 
 test("only safe single-line replacements become applicable inline suggestions", () => {
   const comments: import("../src/findings.ts").InlineComment[] = [];
-  const parse = (replacement: string) =>
-    validateFindings({ findings: [{ ...finding, replacement }] }, snapshot);
-  renderComment(snapshot, parse("  return x ?? 0;"), undefined, comments);
+  const parse = (replacement: string, sourceQuote?: string) =>
+    validateFindings(
+      {
+        findings: [
+          { ...finding, replacement, ...(sourceQuote === undefined ? {} : { sourceQuote }) },
+        ],
+      },
+      snapshot,
+    );
+  renderComment(snapshot, parse("  return x ?? 0;", "  return x;"), undefined, comments);
   assert.ok(comments[0]?.body.endsWith("```suggestion\n  return x ?? 0;\n```"));
+  for (const quote of [undefined, "other();", "return x;"]) {
+    const [prose] = parse("  return x ?? 0;", quote);
+    assert.equal(prose?.replacement, undefined);
+    assert.equal(prose?.suggestion, finding.suggestion);
+  }
+  assert.doesNotMatch(comments[0]?.body ?? "", /return x;/);
   for (const input of ["x\ny", "```", " ", "@someone", "~~~"]) assert.throws(() => parse(input));
 });
 
@@ -178,4 +197,19 @@ test("inline-only summaries lead with the top concern and explain safe coverage 
   assert.equal(body.match(/high/g)?.length, 1);
   assert.match(body, /no text patch/i);
   assert.doesNotMatch(body, /hidden-path|Value may be null/);
+});
+
+test("a long source quote drops the replacement and preserves the prose finding", () => {
+  const line = "  return " + "x".repeat(600);
+  const input = {
+    ...snapshot,
+    files: [{ path: finding.path, lines: [4], patch: `@@ -4 +4 @@\n-return null;\n+${line}` }],
+  };
+  assert.deepEqual(
+    validateFindings(
+      { findings: [{ ...finding, sourceQuote: line, replacement: "return 1;" }] },
+      input,
+    ),
+    [finding],
+  );
 });

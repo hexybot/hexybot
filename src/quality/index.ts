@@ -1,4 +1,4 @@
-import { digest, type RawFile, riskyText, snapshot, unsafeChar } from "../core.ts";
+import { addedRows, digest, type RawFile, riskyText, snapshot, unsafeChar } from "../core.ts";
 import { type Finding, validateFindings } from "../findings.ts";
 
 export { buildRepositoryMap, restoreRepositoryMap } from "./map.ts";
@@ -47,20 +47,6 @@ function object(value: unknown): Record<string, unknown> {
 function array(value: unknown, limit: number): unknown[] {
   if (!Array.isArray(value) || value.length > limit) throw new Error("Invalid diagnostics array");
   return value;
-}
-
-function addedRows(patch: string) {
-  const rows = new Map<number, string>();
-  let line = 0;
-  for (const row of patch.split("\n")) {
-    if (row.startsWith("@@")) line = Number(/^@@ -\d+(?:,\d+)? \+(\d+)/.exec(row)?.[1]);
-    if (row.startsWith(" ")) line++;
-    if (row.startsWith("+")) {
-      if (rows.has(line)) throw new Error("Overlapping changed lines");
-      rows.set(line++, row.slice(1).replace(/\r$/, ""));
-    }
-  }
-  return rows;
 }
 
 function buildContext(evidence: Map<string, Map<number, string>>) {

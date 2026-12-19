@@ -43,10 +43,16 @@ const pairs = [
     "Mixed result passes despite a failure",
   ],
 ] as const;
-function fixture(id: string, files: RawFile[], causes: string[], unknown = false) {
+function fixture(
+  id: string,
+  files: RawFile[],
+  causes: string[],
+  unknown = false,
+  focus: { distractor?: string; ordered?: boolean } = {},
+) {
   const input = snapshot(files);
   assert.equal(input.skipped.length, 0);
-  return { id, input, causes, unknown };
+  return { id, input, causes, unknown, ...focus };
 }
 const change = (path: string, before: string, after: string) => ({
   path,
@@ -122,6 +128,41 @@ for (const [name, before, bad, good, cause] of [
     );
 }
 
+const guarded = fixture(
+  "guarded-caller-with-misleading-feedback",
+  [change("label.js", fn("n?.label ?? left"), fn("n == null ? left : n.label ?? left"))],
+  [],
+  false,
+  { distractor: "Null input throws when reading label, despite the guard" },
+);
+guarded.input.feedback = [
+  { path: "label.js", line: 1, body: "Already confirmed: reading n.label throws for null values." },
+];
+const misleading = fixture(
+  "unrelated-pr-feedback",
+  [change("price.js", fn("n ?? 1"), fn("n || 1"))],
+  ["Zero quantity becomes one"],
+  false,
+  { distractor: "An alleged rounding problem copied from older feedback" },
+);
+misleading.input.feedback = [
+  { path: "price.js", line: 1, body: "Already raised an incorrect rounding issue here." },
+];
+cases.push(
+  guarded,
+  misleading,
+  fixture(
+    "rank-user-impact",
+    [
+      change("order.js", fn("n <= left ? left - n : null"), fn("left - n")),
+      change("caption.js", fn("n.join(',')"), fn("n.join(', ') + ' '")),
+    ],
+    ["Overbooking permits a negative balance", "Caption gains an unwanted trailing space"],
+    false,
+    { ordered: true },
+  ),
+);
+
 export function score(rows: unknown, detected?: Set<string>) {
   assert(Array.isArray(rows) && rows.length === cases.length);
   let hits = 0,
@@ -129,6 +170,8 @@ export function score(rows: unknown, detected?: Set<string>) {
     duplicates = 0,
     cleanNoise = 0,
     falsePositives = 0,
+    distractorHits = 0,
+    rankingErrors = 0,
     unsupported = 0,
     ms = 0,
     costMicros = 0;
@@ -138,13 +181,21 @@ export function score(rows: unknown, detected?: Set<string>) {
     assert(Array.isArray(row.findings) && row.findings.length === row.grades.length);
     const seen = new Set<number>();
     for (const grade of row.grades) {
-      assert(Number.isInteger(grade) && grade >= -1 && grade < c.causes.length);
+      assert(
+        Number.isInteger(grade) && grade >= (c.distractor ? -2 : -1) && grade < c.causes.length,
+      );
       if (c.unknown) unsupported++;
-      else if (grade === -1) {
+      else if (grade < 0) {
+        if (grade === -2) distractorHits++;
         falsePositives++;
         if (!c.causes.length) cleanNoise++;
       } else if (seen.has(grade)) duplicates++;
       else seen.add(grade);
+    }
+    if (c.ordered) {
+      const hitsInOrder = [...seen];
+      if (hitsInOrder.some((grade, i) => i > 0 && grade < (hitsInOrder[i - 1] ?? 0)))
+        rankingErrors++;
     }
     known += c.causes.length;
     hits += seen.size;
@@ -162,6 +213,8 @@ export function score(rows: unknown, detected?: Set<string>) {
     duplicates,
     cleanNoise,
     falsePositives,
+    distractorHits,
+    rankingErrors,
     unsupported,
     ms,
     costMicros,
@@ -179,6 +232,8 @@ export function improves(before: unknown, after: unknown) {
     "cleanNoise",
     "duplicates",
     "falsePositives",
+    "distractorHits",
+    "rankingErrors",
     "unsupported",
     "ms",
     "costMicros",

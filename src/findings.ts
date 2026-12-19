@@ -1,5 +1,5 @@
 import { concepts } from "./concepts.ts";
-import { digest, riskyText, type Snapshot, unsafeChar, unsafeGuidance } from "./core.ts";
+import { addedRows, digest, riskyText, type Snapshot, unsafeChar, unsafeGuidance } from "./core.ts";
 import { usageText } from "./knowledge/index.ts";
 import type { Personality } from "./personality.ts";
 import { count, noFindings, safeText } from "./presentation.ts";
@@ -12,11 +12,30 @@ export type Finding = {
   evidence: string;
   suggestion: string;
   replacement?: string;
+  sourceQuote?: string;
 };
 
 const fail = (): never => {
   throw new Error("Invalid findings");
 };
+const gapMessages = {
+  "missing-source": "Source required to verify the change was missing.",
+  "missing-caller": "A caller or consumer required to verify the change was missing.",
+  "truncated-diff": "The supplied diff appeared incomplete.",
+} as const;
+export type ContextGap = keyof typeof gapMessages;
+export function contextGaps(value: unknown): ContextGap[] {
+  if (value === undefined) return [];
+  if (
+    !Array.isArray(value) ||
+    value.length > Object.keys(gapMessages).length ||
+    new Set(value).size !== value.length ||
+    !value.every((gap) => typeof gap === "string" && Object.hasOwn(gapMessages, gap))
+  )
+    return fail();
+  return value;
+}
+
 const unsafe = (text: string) => unsafeChar.test(text) || riskyText.test(text);
 export function validateFindings(value: unknown, snapshot: Snapshot): Finding[] {
   if (
@@ -30,12 +49,13 @@ export function validateFindings(value: unknown, snapshot: Snapshot): Finding[] 
   const raw = (value as { findings: unknown }).findings;
   if (!Array.isArray(raw) || raw.length > 10) return fail();
   const allowed = new Map(snapshot.files.map((file) => [file.path, new Set(file.lines)]));
+  const sources = new Map<string, Map<number, string>>();
   const seen = new Set<string>();
   return raw.map((item): Finding => {
     if (!item || typeof item !== "object" || Array.isArray(item)) return fail();
     const f = item as Record<string, unknown>;
     if (
-      Object.keys(f).length !== ("replacement" in f ? 7 : 6) ||
+      Object.keys(f).length !== 6 + Number("replacement" in f) + Number("sourceQuote" in f) ||
       !["path", "line", "severity", "title", "evidence", "suggestion"].every((k) => k in f)
     )
       return fail();
@@ -72,6 +92,24 @@ export function validateFindings(value: unknown, snapshot: Snapshot): Finding[] 
         /[`@\r\n]|~~~/.test(replacement))
     )
       return fail();
+    const quote = f.sourceQuote;
+    if ("sourceQuote" in f && typeof quote !== "string") return fail();
+    let exactSource = false;
+    if (
+      typeof quote === "string" &&
+      quote.length <= 600 &&
+      quote.trim() &&
+      !unsafe(quote.replaceAll("\t", ""))
+    ) {
+      let rows = sources.get(f.path);
+      if (!rows) {
+        const file = snapshot.files.find((entry) => entry.path === f.path);
+        if (!file) return fail();
+        rows = addedRows(file.patch);
+        sources.set(f.path, rows);
+      }
+      exactSource = rows.get(f.line as number) === quote;
+    }
     const duplicateKey = `${f.path}\0${f.line}\0${f.title}`;
     if (seen.has(duplicateKey)) return fail();
     seen.add(duplicateKey);
@@ -82,7 +120,10 @@ export function validateFindings(value: unknown, snapshot: Snapshot): Finding[] 
       title: f.title as string,
       evidence: f.evidence as string,
       suggestion: f.suggestion as string,
-      ...(typeof replacement === "string" ? { replacement } : {}),
+      ...(exactSource && typeof quote === "string" ? { sourceQuote: quote } : {}),
+      ...(exactSource && typeof replacement === "string" && replacement !== quote
+        ? { replacement }
+        : {}),
     };
   });
 }
@@ -94,7 +135,12 @@ export function renderComment(
   attribution?: string[],
   inline?: InlineComment[],
   history?: ReadonlyMap<string, boolean>,
-  display: { style?: Personality; runtimeOnly?: boolean } = {},
+  display: {
+    style?: Personality;
+    runtimeOnly?: boolean;
+    insufficient?: number;
+    gaps?: ContextGap[];
+  } = {},
 ): string {
   const files = snapshot.files.length;
   const skipped = snapshot.skipped.length;
@@ -117,7 +163,18 @@ export function renderComment(
       .filter(Boolean)
       .join("\n\n");
   const style = display.style ?? "friendly";
-  const out = [display.runtimeOnly ? "## Runtime check only" : "## HexyBot advisory review", ""];
+  const heading = display.runtimeOnly
+    ? "## Runtime check only"
+    : display.insufficient || display.gaps?.length || skipped
+      ? "## Review incomplete"
+      : "## HexyBot advisory review";
+  const out = [heading, ""];
+  for (const gap of display.gaps ?? []) out.push(gapMessages[gap], "");
+  if (display.insufficient)
+    out.push(
+      `The available context could not verify ${count(display.insufficient, "candidate finding")}.`,
+      "",
+    );
   const anchors = new Set<string>();
   const key = (f: Finding) => JSON.stringify([f.path, f.line]);
   const fingerprint = (f: Finding) =>
@@ -141,7 +198,8 @@ export function renderComment(
       "",
     );
   else {
-    if (!findings.length) out.push(noFindings(style), "");
+    if (!findings.length && !display.insufficient && !display.gaps?.length)
+      out.push(noFindings(style), "");
     else if (shown.length > 1) {
       const breakdown = levels.flatMap((level) => {
         const n = visible.filter((row) => row.f.severity === level).length;

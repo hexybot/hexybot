@@ -84,3 +84,28 @@ test("only recommend a graded improvement with no lost causes, extra noise or hi
   if (rows[1]) rows[1].costMicros++;
   assert.equal(improves(baseline, rows), false);
 });
+
+test("grading counts known false positives and prioritization errors separately", () => {
+  const rows = cases.map((c) => ({
+    id: c.id,
+    grades: c.causes.map((_, i) => i),
+    findings: [...c.causes],
+    ms: 2,
+    costMicros: 0,
+  }));
+  const trap = rows.find((row) => row.id === "guarded-caller-with-misleading-feedback");
+  const ranked = rows.find((row) => row.id === "rank-user-impact");
+  assert.ok(trap && ranked);
+  const correct = structuredClone(rows);
+  assert.equal(score(correct).rankingErrors, 0);
+  trap.grades.push(-2);
+  trap.findings.push("Null input throws");
+  ranked.grades.reverse();
+  ranked.findings.reverse();
+  const scored = score(rows);
+  assert.equal(scored.distractorHits, 1);
+  assert.equal(scored.falsePositives, 1);
+  assert.equal(scored.rankingErrors, 1);
+  assert.equal(improves(rows, correct), true);
+  assert.equal(improves(correct, rows), false);
+});

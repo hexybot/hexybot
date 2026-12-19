@@ -196,11 +196,12 @@ human with current write or admin access. Forks, drafts, non-default targets,
 reruns and stale heads are ineligible. Some events can fail authorization
 before inference. Disable automatic review by removing the variable.
 
-On a push, HexyBot looks for an automatic bot review of the previous head on
-the same base. For a forward comparison with fewer than 300 returned files,
-it reviews the current PR diff for files touched by that push. Other pushes
-get the full eligible diff when the comparison is unavailable due to history
-or size. API errors stop the run. Manual reviews always use the full scope.
+On a push, HexyBot narrows to touched files only when the previous head has an
+automatic review that recorded complete coverage on the same base and the
+forward comparison returns fewer than 300 files. A scoped, skipped,
+incomplete or older review without a coverage record leads to a full eligible
+diff on the next push. API errors stop the run. Manual reviews always use the
+full eligible diff.
 
 Automatic inline reviews attach a fingerprint to each finding. On a push,
 HexyBot checks up to 500 GitHub review threads for matching root comments
@@ -212,9 +213,11 @@ resolves or reopens threads. Outdated threads, older comments without
 fingerprints and histories over the limit cannot suppress findings.
 A failed thread lookup stops publication.
 
-Inline mode can include an applicable single-line replacement supplied by the
-model. Only the first finding in an inline thread can propose a replacement.
-Review the code before applying it. HexyBot does not execute or test the suggestion.
+Inline mode can include a single-line replacement when the model quotes the
+full added source line exactly. The publisher checks the quote again against
+the reviewed revision. If the quote is missing or differs, the prose remedy
+remains visible. Review the code before applying a suggestion. HexyBot does
+not execute or test it. The internal source quote is omitted from comments.
 
 Automatic reviews also compare normalized title terms, including a small
 local vocabulary of common programming synonyms. A match on the same line
@@ -226,6 +229,12 @@ alone never suppresses a finding or changes a thread.
 Offline CI review accepts up to 1,000 changed files, analyzes each JavaScript and TypeScript file with its own 48 KiB budget, and reports up to 50 findings in total.
 
 Staged and model reviews reject changes over 100 files. The reviewer selects at most 48 KiB of serialized file records and accepts up to 10 findings. Binary data, missing or incomplete patches, deletion-only files, common credential paths and text matching secret patterns are excluded. Local extraction also skips symlinks and submodules. These filters can miss secrets or omit safe files. Review the preview before sending sensitive code.
+
+Hosted reviews show **Review skipped** when no files are eligible. When some
+files are eligible, they show **Review incomplete** if any files were skipped,
+the model reports missing source or caller context, or the optional second
+pass cannot verify a candidate. The review reports these gaps alongside any
+verified findings. Context gap labels use fixed text.
 
 A zero finding count applies only to the reviewed lines. No repository-wide reasoning, automatic merge or build verification is implied. For local reviews the exit codes are `0` for an advisory result or successful preview, `1` for operational failure and `2` for invalid arguments.
 

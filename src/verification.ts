@@ -41,6 +41,7 @@ export function reconcile(input: Snapshot, groups: Finding[][], raw: unknown) {
   );
   return {
     kept,
+    insufficient: counts.insufficient,
     summary: all.length
       ? `Second pass · ${counts.supported} supported · ${counts.contradicted} contradicted · ${counts.insufficient} insufficient evidence · ${counts.duplicate} duplicate`
       : "",
