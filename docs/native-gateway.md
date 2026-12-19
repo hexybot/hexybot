@@ -122,21 +122,24 @@ candidate using the repository's pinned verifier. Cloudflare stores intake
 and dispatch receipts. The Worker needs no model key or GitHub write token
 for source files.
 
-1. Install the updated [verified draft workflow](drafts.md#run-a-draft-entirely-on-github-actions)
-   in the test repository and configure its normal enrollment, draft policy,
-   model and publication settings. Set `HEXYBOT_GATEWAY_ACTOR` to the
-   dispatch App's bot login, such as `hexybot-native-intake-pilot[bot]`.
+1. Install the [updated workflow template](../examples/hosted-draft.yml)
+   as `.github/workflows/hosted-draft.yml` on the test repository's default
+   branch. Follow the [verified draft setup](drafts.md#run-a-draft-entirely-on-github-actions)
+   for enrollment, draft policy, model and publication. Restrict default
+   branch changes to trusted maintainers. Set `HEXYBOT_GATEWAY_ACTOR` in
+   GitHub Actions and on the Worker to the dispatch App's exact bot login,
+   such as `hexybot-native-intake-pilot[bot]`.
 2. Subscribe the dedicated test App to **Issues** and **Issue comment**, with
    read access to Issues and write access to Actions. Install it only on the
    test repository. Set `HEXYBOT_APP_ID` and `HEXYBOT_PRIVATE_KEY` on the
    Worker from that App's settings and keep its webhook secret separate.
 3. Add the following `draft` field to the test repository's entry in
-   `HEXYBOT_ROUTES`. Use its actual default branch and the GitHub numeric
-   IDs of the owners allowed to request drafts. The installed workflow
-   also checks its own owner list and live repository access.
+   `HEXYBOT_ROUTES`. Use the GitHub numeric IDs of the owners allowed to
+   request drafts. The Worker resolves the live default branch through
+   GitHub. The workflow also checks its own owner list and live access.
 
    ```json
-   { "draft": { "ref": "main", "owners": [42] } }
+   { "draft": { "owners": [42] } }
    ```
 
 4. Run the Actions preview for the test issue with Approval and Gateway
@@ -147,10 +150,13 @@ for source files.
    publication. If the policy requires multiple owners, use distinct
    owners posting the same digest.
 
-An accepted dispatch returns 202. A repeat delivery of the same comment
-returns 204. If the gateway could not confirm the dispatch, check the
-repository's Actions runs before posting a fresh approval comment. An
-ambiguous dispatch is fenced in durable storage to avoid creating another
-run from a replay. Remove `draft` from the route to stop new gateway
-dispatches. Disable the workflow or revoke its App access to stop GitHub
-publication.
+An accepted dispatch returns 202. A repeat delivery of a confirmed comment
+returns 204. If the gateway cannot confirm the dispatch, it returns 503.
+Redelivery checks for the matching GitHub Actions run without starting a
+second one. If GitHub never accepted the dispatch, verify that in Actions
+before posting a fresh approval. GitHub queues up to 100 runs per issue.
+A configured owner can rerun a failed run while its approval is still
+fresh. For canceled runs or approvals older than 24 hours, get a fresh
+preview before approving again. Remove `draft` from the route to stop new
+gateway dispatches. Disable the workflow or revoke its publication App
+access to stop GitHub publication.
