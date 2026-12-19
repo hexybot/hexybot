@@ -6,6 +6,7 @@ body:
     attributes:
       value: |
         [Report vulnerabilities privately](https://github.com/hexybot/hexybot/security/advisories/new).
+        Search existing issues for the same failure and add new evidence there if it matches.
         Use synthetic examples. Leave out credentials, private code, prompts and raw logs.
   - type: textarea
     id: reproduction
@@ -30,5 +31,5 @@ body:
   - type: input
     id: version
     attributes:
-      label: Environment
-      description: Include the HexyBot commit or Action pin, OS or runner and Node version if known.
+      label: Environment and regression history
+      description: Include the HexyBot commit or Action pin, OS or runner and Node version if known. Include the last working revision if you tested one.
