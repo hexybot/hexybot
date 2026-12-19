@@ -24,9 +24,11 @@ try {
         env.DESIGN_EXPECTED_HEAD,
     );
     const report = object(JSON.parse(env.DESIGN_REPORT));
-    const { base, head, run, attempt } = object(report.source);
+    const { base, head, run, attempt, scenario } = object(report.source);
+    const requestedScenario = env.DESIGN_SCENARIO ?? "";
     ok(
       report.version === 1 &&
+        (scenario ?? "") === requestedScenario &&
         base === env.DESIGN_BASE &&
         head === env.DESIGN_EXPECTED_HEAD &&
         run === Number(env.GITHUB_RUN_ID) &&
@@ -36,6 +38,8 @@ try {
       {
         ...repo,
         pull,
+        scenario: requestedScenario || undefined,
+        chromatic: env.DESIGN_CHROMATIC || undefined,
         issue: env.DESIGN_ISSUE ? Number(env.DESIGN_ISSUE) : undefined,
         base: env.DESIGN_BASE,
         head: env.DESIGN_EXPECTED_HEAD,
