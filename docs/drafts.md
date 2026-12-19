@@ -107,7 +107,10 @@ verified one. The PR description lists changed paths, tested revisions and verif
 default branch. Normal draft creation never advances an existing ref. A retry can reverify an existing task
 branch, finish an interrupted publication, or return the existing pull request,
 including one a maintainer has since closed or promoted. A conflicting branch
-or unrelated pull request fails closed. Use a new task ID for a new decision.
+or unrelated pull request fails closed. On replay, a Sourcery summary appended
+after the complete current HexyBot description is ignored. The heading does
+not authenticate the author. Changes inside the generated description still
+stop replay. Use a new task ID for a new decision.
 
 The worker checks the default branch before generation and again during
 publication. GitHub provides separate read, ref creation and PR creation calls,
