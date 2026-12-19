@@ -12,6 +12,9 @@ permissions:
 jobs:
   review:
     if: >-
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
       vars.HEXYBOT_AUTO_REVIEW_FIXES == 'true' &&
       vars.HEXYBOT_INDEPENDENT_APP_ID != '' &&
       vars.HEXYBOT_REMEDIATION != '' &&
