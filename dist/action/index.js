@@ -454,6 +454,24 @@ var init_catalog = __esm({
   "src/compliance/catalog.ts"() {
     "use strict";
     catalog = {
+      SLSA: {
+        version: "1.2 Build provenance",
+        skill: "slsa",
+        code: "Trace release bytes to their digest, trusted signer, builder, build type, inputs and source commit. Test rejection of a substituted artifact and an unexpected build parameter.",
+        docs: "Document the trust anchors, expected source and reproducible verification command. Distinguish signed evidence from a SLSA level assessment."
+      },
+      SPDX: {
+        version: "2.3 JSON",
+        skill: "spdx",
+        code: "Trace the packaged artifact to the signed SBOM subject and described package checksum. Check package identifiers, dependency inventory and omissions.",
+        docs: "Document generation and verification of the SPDX inventory. Check how missing packages and unknown licenses are handled."
+      },
+      CycloneDX: {
+        version: "1.6 JSON",
+        skill: "cyclonedx",
+        code: "Match the signed SBOM subject and primary component hash to the release. Check the component inventory and how dependency versions are collected.",
+        docs: "Document the CycloneDX format and generation step. Test that a stale primary hash or empty component list fails verification."
+      },
       SOC2: {
         version: "TSC 2017 (2022 points of focus)",
         skill: "soc2",
@@ -2548,7 +2566,8 @@ function configure(value) {
     "exclude",
     "owner",
     "exceptions",
-    "custom"
+    "custom",
+    "release"
   ]);
   if (!flag(c.enabled, false)) return;
   const selected = frameworks(c.frameworks);
@@ -2585,7 +2604,7 @@ function configure(value) {
     },
     30
   );
-  return {
+  const policy = {
     frameworks: selected,
     custom,
     exceptions,
@@ -2600,18 +2619,70 @@ function configure(value) {
       codeGeneration: flag(options.codeGeneration)
     }
   };
+  const release = c.release === void 0 ? void 0 : releasePolicy(c.release, policy);
+  return { ...policy, release };
+}
+function releasePolicy(value, policy) {
+  const { artifact, sbom, requirements = [] } = fields(value, ["artifact", "sbom", "requirements"]);
+  requireValue(sbom === void 0 || sbom === "SPDX" || sbom === "CycloneDX");
+  requireValue(typeof artifact === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,159}$/.test(artifact));
+  function file(value2, type) {
+    requireValue(typeof value2 === "string" && /^[\w./-]+$/.test(value2) && kind(policy, value2) === type);
+    return value2;
+  }
+  const rows = list(requirements, (item) => {
+    const { id: id2, framework, control, document, design, implementation, test } = fields(item, [
+      "id",
+      "framework",
+      "control",
+      "document",
+      "design",
+      "implementation",
+      "test"
+    ]);
+    requireValue(typeof id2 === "string" && /^[a-zA-Z][\w.-]{0,47}\/[a-zA-Z][\w.-]{0,47}$/.test(id2));
+    const [selected] = frameworks([framework]);
+    requireValue(selected && policy.frameworks.includes(selected));
+    requireValue(
+      typeof control === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_. ()/-]{0,63}$/.test(control) && control.trim() === control
+    );
+    requireValue(implementation !== test && document !== design);
+    return {
+      id: id2,
+      framework: selected,
+      control,
+      document: file(document, "docs"),
+      design: design === void 0 ? void 0 : file(design, "docs"),
+      implementation: file(implementation, "code"),
+      test: file(test, "code")
+    };
+  });
+  requireValue(new Set(rows.map((r) => r.id)).size === rows.length);
+  return { artifact, sbom, requirements: rows };
 }
 function parseConfig(bytes) {
   requireValue(bytes.length <= 32768);
+  return configure(strictJson(bytes));
+}
+function strictJson(bytes) {
   const text = new TextDecoder("utf8", { fatal: true }).decode(bytes);
   const parsed = JSON.parse(text);
-  const names = [...text.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?/g)].filter((match) => match[1]);
-  function count3(v) {
-    if (!v || typeof v !== "object") return 0;
-    return (Array.isArray(v) ? 0 : Object.keys(v).length) + Object.values(v).reduce((n, item) => n + count3(item), 0);
+  let names = 0, quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    if (quoted && text[i] === "\\") i++;
+    else if (text[i] === '"') quoted = !quoted;
+    else if (!quoted && text[i] === ":") names++;
   }
-  requireValue(count3(parsed) === names.length);
-  return configure(parsed);
+  function count3(v, depth = 0) {
+    requireValue(depth <= 64);
+    if (typeof v === "number") requireValue(Number.isFinite(v));
+    if (!v || typeof v !== "object") return 0;
+    let n = Array.isArray(v) ? 0 : Object.keys(v).length;
+    for (const item of Object.values(v)) n += count3(item, depth + 1);
+    return n;
+  }
+  requireValue(count3(parsed) === names);
+  return parsed;
 }
 function matches(paths2, path) {
   return paths2.some((p) => p.endsWith("/") ? path.startsWith(p) : path === p);
@@ -2750,7 +2821,11 @@ ${f.evidence} ${f.fix} ${f.verify}`
       `${additional.length} additional matches (${additional.filter((f) => f.severity === "high").length} high severity). Run the private scan for locations and fixes.`
     );
   }
-  if (!findings.length) out.push("No matches in the checked lines.");
+  if (!findings.length && report3.checks.length) out.push("No matches in the checked lines.");
+  if (report3.frameworks.some(({ id: id2 }) => id2 === "SLSA" || id2 === "SPDX" || id2 === "CycloneDX"))
+    out.push(
+      "This patch review provides release guidance only for SLSA and SBOM profiles. Verify the built artifact separately with a configured `compliance release-gate`."
+    );
   out.push(report3.limits);
   return out.join("\n\n");
 }

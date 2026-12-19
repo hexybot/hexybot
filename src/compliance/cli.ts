@@ -2,7 +2,9 @@ import { digest } from "../core.ts";
 import { requireValue as ok } from "../github/rest.ts";
 import { catalog, guidance, revision, today } from "./index.ts";
 import { commit, localPolicy, scan } from "./local.ts";
+import { checkpointRelease, releaseEvidence } from "./release.ts";
 import { rules } from "./rules.ts";
+import { trace } from "./trace.ts";
 
 export async function compliance(args: string[]) {
   const [mode, file, id, ...rest] = args;
@@ -12,31 +14,53 @@ export async function compliance(args: string[]) {
   }
   if (mode === "list" && args.length === 1)
     return output({ revision, catalog, rules: rules.map(({ pattern, ...rule }) => rule) });
-  if (mode === "release" || mode === "gate") {
-    ok(file && id && !rest.length);
+  if (mode === "release" || mode === "gate" || mode === "release-gate") {
+    const releaseGate = mode === "release-gate";
+    ok(
+      file &&
+        id &&
+        rest.every(Boolean) &&
+        (!rest.length ||
+          (mode !== "gate" && rest.length === 2) ||
+          (mode === "release" && rest.length === 4)),
+    );
     const base = commit(file),
       head = commit(id);
     ok(base && head);
     const policy = localPolicy(base);
+    if ((releaseGate || rest.length) && !policy?.release)
+      return output({ enabled: false, hold: true }, 1);
     if (!policy) return output({ enabled: false }, mode === "gate" ? 1 : 0);
+    const release = mode === "gate" ? undefined : policy.release;
+    const links = release && trace(release);
     const date = today();
-    const prior = scan(policy, base, date);
-    const report = scan(policy, head, date);
+    const prior = scan(policy, base, date, links?.base);
+    const report = scan(policy, head, date, links?.head);
     const { delta, evidence } = await import("./history.ts");
     const changes = delta(evidence(report), evidence(prior));
-    const partial = prior.coverage.partial || report.coverage.partial;
+    const evidenceReport =
+      release &&
+      links &&
+      releaseEvidence(release, links, head, prior.coverage.partial, rest[0], rest[1]);
+    const partial =
+      prior.coverage.partial || report.coverage.partial || evidenceReport?.complete === false;
     const blocking = report.findings.filter(
       (f) =>
         f.severity === "high" &&
         f.status !== "excepted" &&
         (changes.new.includes(f.fingerprint) || f.status === "expired"),
     );
-    const hold = policy.review.mode === "gate" && (partial || blocking.length > 0);
-    if (mode === "gate") {
+    const hold =
+      (!!release && partial) || (policy.review.mode === "gate" && (partial || blocking.length > 0));
+    if (mode === "gate" || releaseGate) {
       return output(
         {
           enabled: true,
           hold,
+          releaseEvidence: evidenceReport && {
+            complete: evidenceReport.complete,
+            coverage: evidenceReport.coverage,
+          },
           coverage: report.coverage,
           baseCoverage: prior.coverage,
           summary: report.summary,
@@ -45,8 +69,19 @@ export async function compliance(args: string[]) {
         partial ? 3 : hold ? 2 : 0,
       );
     }
+    const checkpoint =
+      evidenceReport && rest[2] && rest[3] && rest[1]
+        ? await checkpointRelease(rest[2], rest[3], rest[1], evidenceReport, report, !hold)
+        : undefined;
     return output(
-      { ...report, base, delta: changes, baseCoverage: prior.coverage, hold },
+      {
+        ...report,
+        base,
+        delta: changes,
+        baseCoverage: prior.coverage,
+        hold,
+        releaseEvidence: evidenceReport && { ...evidenceReport, checkpoint },
+      },
       partial ? 3 : 0,
     );
   }

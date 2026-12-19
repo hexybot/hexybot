@@ -29,7 +29,7 @@ See the [pilot gates and remaining work](docs/readiness.md) before installation.
 
 [Scoped review context](docs/knowledge.md) has synthetic coverage for organization and repository MCP grants, Context7, DeepWiki, multi-provider search and skills. Live provider compatibility and cache policy checks remain pilot work.
 
-[Compliance review](docs/compliance.md) supports opt-in framework guidance and private code and documentation evidence. Live hosted and enterprise rollout checks remain open.
+[Compliance review](docs/compliance.md) supports opt-in framework guidance and private code and documentation evidence. [Release checks](docs/release-evidence.md) trace requirements to signed test results, provenance and inventory for one artifact. Offline synthetic fixtures cover both supported SBOM formats. Live hosted and enterprise rollout checks remain open.
 
 ## Communication milestone
 

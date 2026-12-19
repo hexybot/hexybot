@@ -2,6 +2,8 @@
 
 Choose profiles by product, deployed artifact, target market and contractual scope. A single repository can support multiple products and releases. Track edition, applicable level or profile, the reviewed commit and artifact digest, and scope owned by the project. Keep organizational evidence and external assessments with the people and systems responsible for them.
 
+[Release evidence and traceability](release-evidence.md) now supports a bounded offline profile for SLSA provenance, SPDX or CycloneDX inventory and signed test results. The broader assessments below remain proposals.
+
 ## Prioritize evidence shared by multiple profiles
 
 | Priority | Profile                                                                                                                                                                                                                                       | First repository evidence                                                                                                       |

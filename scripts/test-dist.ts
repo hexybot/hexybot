@@ -10,6 +10,7 @@ execFileSync(
   [
     "--test",
     "test/cli.test.ts",
+    "test/release-evidence.test.ts",
     "test/graph.test.ts",
     "test/github.test.ts",
     "test/recipe-action.test.ts",

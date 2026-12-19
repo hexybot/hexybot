@@ -19,6 +19,9 @@ function git(args: string[], input?: string) {
     maxBuffer: 24 * 1024 * 1024,
   });
 }
+export function checkoutRoot() {
+  return git(["rev-parse", "--show-toplevel"]).toString().replace(/\n$/, "");
+}
 export function commit(value?: string) {
   ok(value === undefined || /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(value));
   const result = spawnSync(
@@ -62,7 +65,8 @@ function* rows(text: string): Generator<[number, string]> {
   for (const value of text.split("\n")) yield [++line, value];
 }
 // Read immutable blobs in one bounded batch. No checkout, filters or hooks.
-export function scan(policy: Policy, sha: string, date = today()) {
+export type ObserveBlob = (path: string, oid: string, text: string) => void;
+export function scan(policy: Policy, sha: string, date = today(), observe?: ObserveBlob) {
   const audit = inspector(policy, date);
   let total = 0;
   const files: ReturnType<typeof entries> = [];
@@ -110,6 +114,7 @@ export function scan(policy: Policy, sha: string, date = today()) {
         audit.skip("binary or unsafe");
         continue;
       }
+      observe?.(file.path, file.id, text);
       audit.file(file.path, rows(text));
     }
     ok(offset === batch.length);

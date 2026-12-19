@@ -27,6 +27,7 @@ GitHub automation is in preview. Read [pilot evidence and remaining checks](read
 - [Goal-driven checkout QA](goal-qa.md) discovers and replays a synthetic regression on GitHub-hosted runners.
 - [Codex login and recovery](codex.md) covers local accounts, unattended use and a synthetic test. [ACP](acp.md) connects a separately installed review agent.
 - See [model profiles, councils and teams](orchestration.md) for who sees the patch and how many model calls to expect. [Adaptive routing](router.md) lets a planner choose among approved options.
+- [Release evidence](release-evidence.md) links signed provenance, software inventories and passing tests to the artifact and source commit.
 - [Compliance review](compliance.md) covers framework skills, code and documentation checks, and private evidence history.
 - [Review context](knowledge.md) covers organization and repository MCP tools, Context7, search budgets, skills, diagnostics and visual comparison.
 - [Caller maps](quality.md#automatic-caller-selection) add context about affected functions. [Repository learning](quality.md#repository-learning) turns reviewed outcomes into temporary reminders.

@@ -5,6 +5,14 @@ import { requireValue as ok } from "../github/rest.ts";
 import type { Scan } from "./local.ts";
 import { rules } from "./rules.ts";
 
+type VerifiedRelease = {
+  commit: string;
+  sha256: string;
+  policyDigest: string;
+  trustDigest: string;
+  checkedAt: string;
+  evidenceDigest: string;
+};
 type Evidence = ReturnType<typeof evidence>;
 export function evidence(report: Scan) {
   const { commit, date, revision, frameworks, coverage, summary, policyDigest, scope } = report;
@@ -98,6 +106,33 @@ export function journal(file: string, ids: string[], write: boolean) {
     return {
       history,
       version,
+      // Keep the previous verified release separate from ordinary tree scans.
+      // No lock is held while hashing the artifact or checking signatures.
+      checkpoint(id: string, scope: string, current?: VerifiedRelease) {
+        ok(write && ids.includes(id));
+        db.exec(
+          "CREATE TABLE IF NOT EXISTS compliance_releases(repo TEXT NOT NULL, scope TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(repo,scope))",
+        );
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          const row = db
+            .prepare("SELECT data FROM compliance_releases WHERE repo=? AND scope=?")
+            .get(id, scope);
+          const previous = row ? (JSON.parse(String(row.data)) as VerifiedRelease) : undefined;
+          const recorded = !!current && (!previous || previous.checkedAt <= current.checkedAt);
+          if (recorded)
+            db.prepare("INSERT OR REPLACE INTO compliance_releases VALUES (?,?,?)").run(
+              id,
+              scope,
+              JSON.stringify(current),
+            );
+          db.exec("COMMIT");
+          return { recorded, previous: previous && { ...previous, stale: true } };
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
+      },
       portfolio() {
         return ids.map((id) => {
           const current = history(id, 1)[0];
