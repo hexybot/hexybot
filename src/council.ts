@@ -50,7 +50,7 @@ export async function collect(
     for (const vote of votes)
       for (const key of new Set(vote.map(location))) counts.set(key, (counts.get(key) ?? 0) + 1);
     const disputed = new Set([...counts].filter(([, n]) => n === 1).map(([key]) => key));
-    if (!disputed.size && !gaps.size) return [...votes, []];
+    if (!disputed.size && !gaps.size) return [...votes, null];
     const advise = worker(third);
     const extra = await review(
       input,
@@ -86,7 +86,9 @@ export function summarize(
   ok(Array.isArray(votes) && votes.length === members.length);
   const severity = ["high", "medium", "low"];
   const groups = new Map<string, { finding: Finding; attribution: string[] }>();
+  const active = members.filter((_, i) => votes[i] !== null);
   const roster = members.map((member, i) => {
+    if (votes[i] === null) return `\`${member.profile}\` · skipped`;
     const findings = validateFindings({ findings: votes[i] }, input);
     for (const finding of findings) {
       const key = JSON.stringify([
@@ -118,7 +120,7 @@ export function summarize(
     body,
     details(
       "Council and review details",
-      `${members.length} perspectives · ${new Set(members.map((m) => m.model)).size} distinct model IDs`,
+      `${active.length} perspectives · ${new Set(active.map((m) => m.model)).size} distinct model IDs`,
       ...roster,
       ...(display?.trace ? [display.trace] : []),
     ),

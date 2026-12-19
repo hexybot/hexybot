@@ -4143,7 +4143,7 @@ async function collect2(input, members, worker, style, advisor = false, reportGa
     for (const vote of votes)
       for (const key of new Set(vote.map(location))) counts.set(key, (counts.get(key) ?? 0) + 1);
     const disputed = new Set([...counts].filter(([, n]) => n === 1).map(([key]) => key));
-    if (!disputed.size && !gaps.size) return [...votes, []];
+    if (!disputed.size && !gaps.size) return [...votes, null];
     const advise = worker(third);
     const extra = await review(
       input,
@@ -4167,7 +4167,9 @@ function summarize(input, members, votes, inline, history, display) {
   requireValue(Array.isArray(votes) && votes.length === members.length);
   const severity = ["high", "medium", "low"];
   const groups2 = /* @__PURE__ */ new Map();
+  const active = members.filter((_, i) => votes[i] !== null);
   const roster = members.map((member, i) => {
+    if (votes[i] === null) return `\`${member.profile}\` · skipped`;
     const findings = validateFindings({ findings: votes[i] }, input);
     for (const finding of findings) {
       const key = JSON.stringify([
@@ -4199,7 +4201,7 @@ function summarize(input, members, votes, inline, history, display) {
     body,
     details(
       "Council and review details",
-      `${members.length} perspectives · ${new Set(members.map((m) => m.model)).size} distinct model IDs`,
+      `${active.length} perspectives · ${new Set(active.map((m) => m.model)).size} distinct model IDs`,
       ...roster,
       ...display?.trace ? [display.trace] : []
     )
@@ -5088,7 +5090,10 @@ async function phase(task) {
         gaps: [...gaps2].sort(),
         scenario,
         votes,
-        ...await checked(votes, () => worker(first))
+        ...await checked(
+          votes.map((vote) => vote ?? []),
+          () => worker(first)
+        )
       });
     }
     const findings2 = input2.files.length ? await review(
@@ -5180,15 +5185,26 @@ async function phase(task) {
   if (members && !expected && (selected ? selected.mode === "council" : !task.team)) {
     if (!Array.isArray(report3.votes) || report3.votes.length !== members.length)
       throw new Error("Invalid votes.");
-    const { kept: kept2, summary: summary2, insufficient: insufficient2 } = verified(
-      report3.votes.map((findings2) => validateFindings({ findings: findings2 }, input))
-    );
-    const body2 = summarize(input, members, kept2, inline, history, {
-      style,
-      insufficient: insufficient2,
-      gaps,
-      trace: [commit + attribution, summary2].filter(Boolean).join("\n\n")
+    const votes = report3.votes.map((findings2, index) => {
+      if (findings2 === null && task.advisor && members.length === 3 && index === 2) return null;
+      return validateFindings({ findings: findings2 }, input);
     });
+    const { kept: kept2, summary: summary2, insufficient: insufficient2 } = verified(
+      votes.map((vote) => vote ?? [])
+    );
+    const body2 = summarize(
+      input,
+      members,
+      kept2.map((vote, index) => votes[index] === null ? null : vote),
+      inline,
+      history,
+      {
+        style,
+        insufficient: insufficient2,
+        gaps,
+        trace: [commit + attribution, summary2].filter(Boolean).join("\n\n")
+      }
+    );
     await task.api.publish(
       ctx,
       auth,

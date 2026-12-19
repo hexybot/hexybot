@@ -269,3 +269,37 @@ test("the publisher rechecks the full source quote before rendering a replacemen
     });
   }
 });
+
+test("verified hosted reviews report the advisor skip after publication validation", async () => {
+  const run = {
+    ...job,
+    advisor: true,
+    members: [...members, { ...config, profile: "gamma", secret: "unused" }],
+  };
+  const packet = await phase({ ...run, step: "prepare", api });
+  const report = await phase({
+    ...run,
+    step: "reason",
+    packet,
+    engine: async () => assert.fail("unexpected default engine"),
+    worker: (member) => async () => {
+      assert.notEqual(member.profile, "gamma");
+      return '{"findings":[]}';
+    },
+  });
+  let posted = false;
+  await phase({
+    ...run,
+    step: "publish",
+    report,
+    api: {
+      ...api,
+      publish: async (_ctx, _auth, body) => {
+        posted = true;
+        assert.match(body, /2 perspectives · 1 distinct model IDs/);
+        assert.match(body, /`gamma` · skipped/);
+      },
+    },
+  });
+  assert.ok(posted);
+});

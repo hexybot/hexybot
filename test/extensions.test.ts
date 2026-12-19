@@ -469,8 +469,8 @@ test("a stalled hosted reservation is bounded by the lookup deadline", async () 
   }
 });
 
-test("an advisor with two clean reviews uses two calls", async () => {
-  const { collect } = await import("../src/council.ts");
+test("an advisor with two clean reviews is shown as skipped", async () => {
+  const { collect, summarize } = await import("../src/council.ts");
   const members = ["one", "two", "three"].map((profile) => ({
     profile,
     model: profile,
@@ -489,5 +489,8 @@ test("an advisor with two clean reviews uses two calls", async () => {
     true,
   );
   assert.deepEqual(calls, ["one", "two"]);
-  assert.deepEqual(votes, [[], [], []]);
+  assert.deepEqual(votes, [[], [], null]);
+  const body = summarize(diff, members, votes);
+  assert.match(body, /2 perspectives · 2 distinct model IDs/);
+  assert.match(body, /`three` · skipped/);
 });
