@@ -484,6 +484,52 @@ export class GitHub {
     );
   }
 
+  async compareReviewWorkflow(
+    ctx: Context,
+    auth: Authorization,
+  ): Promise<"pins" | "other" | "unavailable"> {
+    const path = ".github/workflows/hexybot.yml";
+    const read = async (ref: string) => {
+      requireValue(sha(ref));
+      const file = object(
+        (await this.rest.json(`${repositoryPath(ctx.repo)}/contents/${path}?ref=${ref}`)).data,
+      );
+      requireValue(
+        file.type === "file" &&
+          file.path === path &&
+          file.encoding === "base64" &&
+          typeof file.content === "string" &&
+          file.content.length <= 96000,
+      );
+      const bytes = Buffer.from(file.content, "base64");
+      requireValue(bytes.length === file.size && bytes.length <= 65536);
+      return bytes.toString("latin1");
+    };
+    try {
+      // Compare bytes without interpreting YAML or evaluating expressions.
+      const before = await read(auth.base);
+      const after = await read(auth.head);
+      const pin = /^ {8}uses: hexybot\/hexybot@([0-9a-f]{40})$/m;
+      const oldSha = pin.exec(before)?.[1];
+      const newSha = pin.exec(after)?.[1];
+      if (!oldSha || !newSha || oldSha === newSha) return "other";
+      let actions = 0,
+        refs = 0;
+      const expected = before.replace(
+        /^( {8}uses: hexybot\/hexybot@| {10}repository: hexybot\/hexybot\n {10}ref: )([0-9a-f]{40})$/gm,
+        (line, prefix: string, value: string) => {
+          if (value !== oldSha) return line;
+          if (prefix.includes("uses:")) actions++;
+          else refs++;
+          return prefix + newSha;
+        },
+      );
+      return actions === 4 && refs === 2 && expected === after ? "pins" : "other";
+    } catch {
+      return "unavailable";
+    }
+  }
+
   async nodeMajor(ctx: Context, auth: Authorization): Promise<number | undefined> {
     try {
       const { data } = await this.rest.json(
