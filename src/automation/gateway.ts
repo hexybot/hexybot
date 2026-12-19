@@ -18,7 +18,7 @@ import { acceptDispatch } from "./dispatch.ts";
 import { ExtensionPanel } from "./extensions.ts";
 import { frontDoor } from "./front-door.ts";
 import { gatewayConfig } from "./gateway-config.ts";
-import { gatewayFailure, gatewayStarted } from "./gateway-log.ts";
+import { gatewayDraftFinished, gatewayFailure, gatewayStarted } from "./gateway-log.ts";
 import { jobSlots } from "./gateway-resources.ts";
 import { duePlans, hint } from "./linked.ts";
 import { dispatchEngine, recordVerdict } from "./model-routing.ts";
@@ -180,6 +180,7 @@ export function repositoryGateway(
       searchCache: monitor ? searchCache.observe(monitor) : searchCache,
       extensions,
       notification: env.HEXYBOT_NOTIFY_URL,
+      draftFinished: gatewayDraftFinished,
       engine,
       taskEngines,
       draftEngine,

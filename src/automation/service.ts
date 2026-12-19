@@ -57,6 +57,8 @@ import { proposalText } from "./proposal.ts";
 import { CancelledDraftError, type Job, type Queue } from "./queue.ts";
 import { replacement, securityEngine, securityPaths, verifyAlert } from "./security-updates.ts";
 
+type DraftOutcome = import("../drafts/workflow.ts").DraftOutcome;
+
 type Deps = {
   token: (scope: "read" | "comment" | "draft" | "ci" | "dependencies" | "reply") => Promise<string>;
   appId: number;
@@ -76,6 +78,7 @@ type Deps = {
   request?: typeof fetch;
   publish?: typeof draft;
   current?: () => boolean;
+  draftFinished?: (operationId: string, attempt: number, report: DraftOutcome) => void;
 };
 const command =
   /^@hexybot (triage|implement|fix|ci|dependencies|upstream-port|approve|approve-original|reject|answer|cancel)(?: ([a-f0-9]{32}\.[a-f0-9]{32})(?: (.{1,600}))?)?$/;
@@ -1253,7 +1256,10 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       verdict: p.routing?.learn && !p.draftWorkers && !p.draftReviewers ? deps.verdict : undefined,
       repairEngine: p.repairProfile && deps.repairEngine ? metered(deps.repairEngine) : undefined,
       progress: (stage) => q.progress(job, stage),
-      outcome: (report) => q.draftOutcome(job, report),
+      outcome: (report) => {
+        const operationId = q.draftOutcome(job, report);
+        deps.draftFinished?.(operationId, job.attempt, report);
+      },
       signal: AbortSignal.timeout(600000),
       checkpoint: {
         restore: (key) => q.restore(job, key),

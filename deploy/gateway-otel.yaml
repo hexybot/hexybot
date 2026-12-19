@@ -1,31 +1,41 @@
 receivers:
-  filelog/gateway:
+  file_log/gateway:
     include: [/var/log/hexybot/gateway.jsonl]
     start_at: end
     operators:
       - type: json_parser
         parse_from: body
         parse_to: attributes
+        parse_ints: true
         on_error: drop_quiet
 
 processors:
   filter/gateway:
     error_mode: propagate
     log_conditions:
-      - log.attributes["event"] != "gateway.started" and log.attributes["event"] != "gateway.failed"
+      - log.attributes["event"] != "gateway.started" and log.attributes["event"] != "gateway.failed" and log.attributes["event"] != "draft.attempt.finished"
       - log.attributes["event"] == "gateway.failed" and log.attributes["code"] != "WORKER_STOPPED" and log.attributes["code"] != "LINKED_REFRESH_FAILED"
+      - log.attributes["event"] == "draft.attempt.finished" and (not IsString(log.attributes["operationId"]) or not IsMatch(log.attributes["operationId"], "^[a-f0-9-]{36}$"))
+      - log.attributes["event"] == "draft.attempt.finished" and (not IsString(log.attributes["result"]) or not IsMatch(log.attributes["result"], "^(published|repeated-candidate|regression|build-failed|model-timeout|timeout|verifier-failure|interrupted|blocked)$"))
   transform/gateway:
     error_mode: propagate
     log_statements:
       - set(log.body, log.attributes["event"])
-      - keep_keys(log.attributes, ["event", "code", "port", "repositories", "severity"])
-      - delete_key(log.attributes, "code") where log.attributes["event"] == "gateway.started"
+      - keep_keys(log.attributes, ["event", "code", "port", "repositories", "severity", "operationId", "attempt", "result", "durationMs", "modelCalls", "candidatesChecked", "pricedResponses", "estimatedCostUsd"])
       - delete_key(log.attributes, "port") where not IsInt(log.attributes["port"])
       - delete_key(log.attributes, "repositories") where not IsInt(log.attributes["repositories"])
-      - set(log.attributes["severity"], "info") where log.attributes["event"] == "gateway.started"
+      - delete_key(log.attributes, "attempt") where not IsInt(log.attributes["attempt"])
+      - delete_key(log.attributes, "durationMs") where not IsInt(log.attributes["durationMs"])
+      - delete_key(log.attributes, "modelCalls") where not IsInt(log.attributes["modelCalls"])
+      - delete_key(log.attributes, "candidatesChecked") where not IsInt(log.attributes["candidatesChecked"])
+      - delete_key(log.attributes, "pricedResponses") where not IsInt(log.attributes["pricedResponses"])
+      - delete_key(log.attributes, "estimatedCostUsd") where not IsInt(log.attributes["estimatedCostUsd"]) and not IsDouble(log.attributes["estimatedCostUsd"])
+      - delete_key(log.attributes, "operationId") where log.attributes["event"] != "draft.attempt.finished"
+      - delete_key(log.attributes, "result") where log.attributes["event"] != "draft.attempt.finished"
+      - delete_key(log.attributes, "code") where log.attributes["event"] != "gateway.failed"
+      - set(log.attributes["severity"], "info") where log.attributes["event"] != "gateway.failed"
       - set(log.attributes["severity"], "error") where log.attributes["event"] == "gateway.failed"
       - set(resource.attributes["service.name"], "hexybot-gateway")
-  batch:
 
 exporters:
   otlphttp/gateway:
@@ -36,6 +46,6 @@ exporters:
 service:
   pipelines:
     logs:
-      receivers: [filelog/gateway]
-      processors: [filter/gateway, transform/gateway, batch]
+      receivers: [file_log/gateway]
+      processors: [filter/gateway, transform/gateway]
       exporters: [otlphttp/gateway]
