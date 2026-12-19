@@ -208,6 +208,7 @@ test("optional bot notes surface conversation-only reports without accepting vot
     mergeable: true,
   };
   let partial = false;
+  let ownerApproved = false;
   const request: typeof fetch = async (url) => {
     const path = new URL(String(url)).pathname;
     if (path.endsWith("/issues/5/comments"))
@@ -223,7 +224,7 @@ test("optional bot notes surface conversation-only reports without accepting vot
       );
     if (path.endsWith("/reviews"))
       return Response.json([
-        review,
+        ...(ownerApproved ? [review] : []),
         { user: bot, commit_id: sha, state: "COMMENTED", id: 71, body: "private" },
       ]);
     if (path.endsWith("/comments"))
@@ -234,7 +235,7 @@ test("optional bot notes surface conversation-only reports without accepting vot
   const run = (advisory: number[]) =>
     follow("org/example", 5, "fake", { ...external, reviewers: [], advisory }, request);
   const result = await run([20, 21, 22]);
-  assert.equal(result.step, "ready-for-human");
+  assert.equal(result.step, "wait-owners");
   assert.match(result.coverage ?? "", /Bot 20.*1 review.*0 inline/);
   assert.match(result.coverage ?? "", /Review body.*#pullrequestreview-71/);
   assert.match(result.coverage ?? "", /Review report.*#issuecomment-7/);
@@ -242,6 +243,8 @@ test("optional bot notes surface conversation-only reports without accepting vot
   assert.match(result.coverage ?? "", /Requirements.*#issuecomment-9/);
   assert.match(result.coverage ?? "", /Bot 22.*0 review/);
   assert.doesNotMatch(result.coverage ?? "", /everyone|private|approved|issuecomment-1/);
+  ownerApproved = true;
+  assert.equal((await run([20, 21, 22])).step, "ready-for-human");
   await assert.rejects(run([20, 20]));
   partial = true;
   assert.match((await run([20])).coverage ?? "", /incomplete/i);
