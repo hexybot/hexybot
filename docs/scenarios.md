@@ -100,9 +100,13 @@ No PR checkout, model key, review write or merge permission is needed.
 For CodeRabbit, Qodo or a custom reviewer, configure the signals it actually
 produces. Use a check for a check-only integration and an empty `reviewers`
 array if no formal approval is expected. Issue-thread summaries are not formal
-reviews. Comments may already be resolved. This advisory reader does not
-infer resolution, process more than one API page or authorize a merge. The
-separate Dependabot policy does not consume this advisory report. Disable
+reviews. The follow-up decision clears an inline-only reminder when complete
+GitHub thread data for the same head and base proves that all of its comments
+are resolved. Partial or unavailable thread data preserves the reminder.
+Written review summaries and change requests still count. Optional coverage
+counts comments separately, including resolved ones. The follow-up reports
+an advisory snapshot and does not authorize a merge. The separate Dependabot
+policy does not consume this advisory report. Disable
 automatic dependency merges where external approval is mandatory.
 
 ## Handoffs that still need integration
@@ -124,7 +128,13 @@ automatic dependency merges where external approval is mandatory.
 The follow-up job takes one snapshot and exits. A waiting result consumes
 no runner time between events. GitHub stores the PR, checks and reviews.
 A new event recomputes the decision from the current revision. There is no
-scheduled polling. A missed event can be recovered with manual dispatch.
+scheduled polling. Resolving or reopening a review thread alone does not
+run this workflow. Use manual dispatch after either action to refresh the
+summary, or after a missed event.
+
+Checks, reviews and threads are read separately. They can change during a
+run without changing the PR head or base. Before acting on a ready summary,
+check the current PR in GitHub and use its native merge protections.
 
 Automatic follow-up requires a repository-specific `repoId` in the follow
 configuration. Set `author` to the numeric HexyBot App bot user ID to follow
