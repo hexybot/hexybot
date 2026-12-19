@@ -207,7 +207,7 @@ test("DeepSeek balance uses a fixed endpoint, no redirects and no prompt", async
 });
 
 test("Codex subscription windows expire independently and reject invalid values", async () => {
-  const { capacity } = await import("../src/credentials.ts");
+  const { capacity } = await import("../src/provider-credentials.ts");
   const reset = Math.floor(Date.now() / 1000) + 4000;
   const h = capacity(
     new Headers({

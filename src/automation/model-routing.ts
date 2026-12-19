@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { digest } from "../core.ts";
-import { capacity, Exhausted } from "../credentials.ts";
 import { scoreCard, specialize, supports } from "../decision.ts";
 import { requireValue as ok } from "../github/rest.ts";
+import { capacity, Exhausted } from "../provider-credentials.ts";
 import { providerNetwork } from "../proxy.ts";
 import type { Engine, Usage } from "../review.ts";
 import { TransientRequestError } from "../transient.ts";

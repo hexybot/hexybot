@@ -199,7 +199,9 @@ with selected repositories. Existing enrollment and review grants still apply.
 On public repositories, GitHub blocks `pull_request_target` by default.
 In **Settings → Actions → Policies**, scope an active event policy to only
 `.github/workflows/hexybot.yml` and allow `pull_request_target` and
-`issue_comment` for that workflow. Confirm that the installed workflow uses
+`issue_comment` for that workflow. GitHub's default public-repository restriction applies
+to `pull_request_target`. The scoped policy leaves other workflows'
+`issue_comment` triggers under their existing policies. Confirm that the installed workflow uses
 pinned HexyBot code before enabling the event. A startup failure appears in
 the run annotations before any job runs. Trigger a fresh eligible event to
 verify the policy. See [GitHub's Actions policy guide](https://docs.github.com/actions/how-tos/administer/control-workflow-execution).
@@ -211,8 +213,8 @@ an automatic revision.
 
 The template runs `pull_request_target` from the trusted branch. Never change
 the pinned checkout to the PR head or execute PR code. The sender must be a
-human with current write or admin access. Forks, drafts, non-default targets,
-reruns and stale heads are ineligible. Some events can fail authorization
+human with current write or admin access. Automatic events exclude forks,
+drafts, non-default targets, reruns and stale heads. Some events can fail authorization
 before inference. Disable automatic review by removing the variable.
 
 On a push, HexyBot narrows to touched files only when the previous head has an
