@@ -1,0 +1,62 @@
+name: Simulator QA pilot
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: simulator-qa-pilot
+  cancel-in-progress: false
+jobs:
+  replay:
+    name: Checkout replay (${{ matrix.platform }})
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      github.event.repository.private &&
+      vars.HEXYBOT_SIMULATOR_PILOT == 'true' &&
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id))
+    runs-on: [self-hosted, "${{ matrix.runner }}"]
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ios
+            runner: ${{ vars.HEXYBOT_IOS_PILOT_RUNNER }}
+            device-variable: HEXYBOT_IOS_PILOT_DEVICE
+          - platform: android
+            runner: ${{ vars.HEXYBOT_ANDROID_PILOT_RUNNER }}
+            device-variable: HEXYBOT_ANDROID_PILOT_DEVICE
+    env:
+      HEXYBOT_ANDROID_DRIVER: uiautomator
+      PLATFORM: ${{ matrix.platform }}
+      DEVICE_ID: ${{ vars[matrix.device-variable] }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - name: Replay the synthetic checkout bug
+        run: |
+          test -n "$DEVICE_ID"
+          node runner/mobile/pilot.mjs "$PLATFORM" "$DEVICE_ID" "$RUNNER_TEMP/checkout-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$PLATFORM"
+      - name: Keep captures and results
+        id: evidence
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checkout-${{ matrix.platform }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/checkout-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.platform }}/*.png
+            ${{ runner.temp }}/checkout-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.platform }}/result.json
+            ${{ runner.temp }}/checkout-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.platform }}/report.md
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Link the evidence
+        if: (success() || failure()) && steps.evidence.outputs.artifact-url != ''
+        env:
+          EVIDENCE_URL: ${{ steps.evidence.outputs.artifact-url }}
+        run: printf '[Checkout screenshots and results](%s)\n' "$EVIDENCE_URL" >> "$GITHUB_STEP_SUMMARY"

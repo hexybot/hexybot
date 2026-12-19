@@ -136,6 +136,34 @@ to work directly from an existing ticket. HexyBot checks the proposed fix with
 the repository verifier. It leaves ticket creation, updates and closure to your
 team. The separate [Linear submission workflow](linear-qa.md) is optional.
 
+### Include reviewed QA evidence
+
+For a single-owner manual draft in a private repository, use the optional
+`qa_evidence` workflow input to supply up to 1,200 UTF-8 bytes of reviewed
+reproduction notes. This works with GitHub Issues and the external trackers
+below. Use a workflow pinned to a HexyBot revision that supports this input.
+The title, description, notes and section heading must fit within the
+3,900-character hosted goal limit. Shorten the notes or ticket if the preview
+exceeds this limit.
+
+Capture expected and observed behavior, the environment and build, and what
+the verifier should assert. For a device or design issue, include the platform
+and approved baseline. For an intermittent or provider issue, include
+reproducible conditions or the result of an authorized retest. Use synthetic
+accounts and omit raw logs, credentials, customer data and private upload URLs.
+Confirm the repository is private before entering the notes. GitHub receives
+the workflow input on dispatch, and an approved model can receive it with
+the ticket. The job summary shows that evidence was included.
+
+Preview with the evidence first and confirm that the job summary says the
+approval digest includes it. Dispatch again with exactly the same evidence
+and the preview digest. Editing or removing the evidence invalidates approval.
+The repository still controls file scope, checks and any required native or
+staging workflows. If the report needs more investigation, use the existing
+[clarification and approval flow](drafts.md#clarify-a-bug-report).
+
+### Configure external trackers
+
 GitHub Issues works without tracker settings. In a **private repository**, add
 only the providers you use to the Actions variable `HEXYBOT_TRACKERS`. Each
 entry selects one private team, project or board and the state IDs eligible for

@@ -50,6 +50,34 @@ but refused a new session during a gateway update pause.
   Verify actual deployment health independently of dispatch. Keep production
   merge and release disabled until these gates pass.
 
+## Proposed QA readiness checks
+
+Use synthetic reports and fake providers to qualify each installed workflow.
+For each case, record the approved reproduction, the revision under test,
+the required checks and the next action if verification stops.
+
+- **Code, API and state.** Reproduce the expected assertion failure, then
+  verify that the candidate passes the assertion and ordinary checks.
+- **Web design, layout and localization.** Assert user-visible behavior and
+  pin viewport, locale and a reviewed baseline where comparison is needed.
+- **Native behavior and device lifecycle.** Require an exact-build native
+  job with an assertion on the affected device state or event sequence.
+- **Data, performance and intermittent failures.** Use a versioned fixture,
+  bounded workload or repeated test, with an explicit success threshold.
+- **External providers and deployment configuration.** Test controlled
+  failure and recovery with a fake provider. Require authorized
+  target-environment evidence when the behavior depends on that environment.
+- **Test harness and CI.** Verify a known-good case and a failing control
+  to distinguish a product defect from a runner or fixture failure.
+
+Try a stale approval, a missing or skipped required check, a report with
+insufficient evidence and a conflicting owner. Verify that the bot asks for
+the missing information or hands off to an operator. Use
+[reviewed QA evidence](connectors.md#include-reviewed-qa-evidence) for context
+and [workflow verification](sources.md#route-verification-to-different-machines)
+for required checks. Treat a newly encountered bug type as a new qualification
+case before enabling its automatic handoff.
+
 ## P2 before wider rollout
 
 - Evaluate curated reminders against held-out reviews. Keep raw feedback

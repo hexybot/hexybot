@@ -149,6 +149,12 @@ test("pilot jobs require an exact owner and repository enrollment", async () => 
         file,
       );
     }
+    if (file === "examples/simulator-qa.yml")
+      assert.ok(
+        jobs.replay.if.includes(
+          "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",
+        ),
+      );
     if (jobs.reason)
       assert.match(jobs.reason.env.HEXYBOT_REVIEW_LEARNING, /vars\.HEXYBOT_REVIEW_LEARNING/);
   }
