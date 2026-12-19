@@ -1,4 +1,4 @@
-/** Estimate runner minutes before included allowances and runner-specific pricing. */
+/** Estimate runner minutes before included allowances and runner-specific pricing. Each job is rounded up separately before the durations are added. */
 export function estimateMinutes(seconds: number[]): number {
   if (seconds.length === 0 || seconds.some((s) => !Number.isFinite(s) || s < 0)) {
     throw new RangeError("Provide the nonnegative duration of each job in seconds.");
