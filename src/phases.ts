@@ -1,4 +1,11 @@
-import { type CallerHint, digest, type RawFile, type Snapshot, snapshot } from "./core.ts";
+import {
+  type CallerHint,
+  digest,
+  type RawFile,
+  type ReviewFeedback,
+  type Snapshot,
+  snapshot,
+} from "./core.ts";
 import { collect, summarize } from "./council.ts";
 import { allowed, specialize } from "./decision.ts";
 import { type Finding, type InlineComment, renderComment, validateFindings } from "./findings.ts";
@@ -20,7 +27,7 @@ import { teamEngine } from "./teams.ts";
 import { reconcile, verifyCandidates } from "./verification.ts";
 
 type Client = Pick<GitHub, "authorize" | "files" | "publish"> &
-  Partial<Pick<GitHub, "nodeMajor" | "threadHistory">>;
+  Partial<Pick<GitHub, "nodeMajor" | "threadHistory" | "reviewFeedback">>;
 function newerNodeTypes(input: Snapshot) {
   const manifest = input.files.find((f) => f.path === "package.json");
   if (!manifest) return;
@@ -96,6 +103,8 @@ function decode(value: string) {
   return JSON.parse(Buffer.from(value, "base64").toString("utf8"));
 }
 
+const maxFeedbackBytes = 8 * 1024;
+
 export async function phase(task: Action): Promise<string> {
   const { ctx, id, config, style } = task;
   if (task.verify && task.router) throw new Error("Verification requires a fixed route.");
@@ -114,7 +123,9 @@ export async function phase(task: Action): Promise<string> {
     inlineBotId: ctx.inlineBotId,
   });
   if (task.step === "reason") {
-    const { job, auth, files, hash, node, callers, contextHash } = decode(task.packet);
+    const { job, auth, files, hash, node, callers, contextHash, feedback, feedbackHash } = decode(
+      task.packet,
+    );
     if (job !== run || !Array.isArray(files)) throw new Error("Stale input.");
     const input = snapshot(files);
     if (hash !== digest({ run, auth, files: input.files, node }) || input.skipped.length)
@@ -128,6 +139,16 @@ export async function phase(task: Action): Promise<string> {
       )
         throw new Error("Invalid caller hints.");
       input.callers = callers;
+    }
+    if (feedback !== undefined) {
+      if (
+        !Array.isArray(feedback) ||
+        feedback.length > 8 ||
+        Buffer.byteLength(JSON.stringify(feedback)) > maxFeedbackBytes ||
+        digest({ hash, feedback }) !== feedbackHash
+      )
+        throw new Error("Invalid review feedback.");
+      input.feedback = feedback;
     }
     const incompatible = ctx.handle ? compatibility(input, node) : undefined;
     if (incompatible) return encode({ hash, findings: [incompatible] });
@@ -213,19 +234,44 @@ export async function phase(task: Action): Promise<string> {
     ctx.handle && newerNodeTypes(input) ? await task.api.nodeMajor?.(ctx, auth) : undefined;
   const hash = digest({ run, auth, files: input.files, node });
   if (task.step === "prepare") {
-    if (task.knowledge && !(ctx.handle && compatibility(input, node)))
+    const runtimeOnly = ctx.handle && compatibility(input, node);
+    if (task.knowledge && !runtimeOnly)
       task.lookupKeys?.(lookupKeys(selectKnowledge(task.knowledge, input.files)));
-    const packet = { job: run, auth, files: input.files, hash, node };
-    if (task.context && input.files.length) {
+    const packet: {
+      job: string;
+      auth: Authorization;
+      files: Snapshot["files"];
+      hash: string;
+      node?: number;
+      callers?: CallerHint[];
+      contextHash?: string;
+    } = { job: run, auth, files: input.files, hash, node };
+    if (!input.files.length || runtimeOnly) return encode(packet);
+    const [hints, prior] = await Promise.allSettled([
+      task.context?.(auth, raw, input),
+      task.api.reviewFeedback?.(ctx, auth, input),
+    ]);
+    let encoded = encode(packet);
+    if (hints.status === "fulfilled" && hints.value?.length) {
+      const callers = hints.value;
+      const contextHash = digest({ hash, callers });
       try {
-        const callers = await task.context(auth, raw, input);
-        if (callers?.length)
-          return encode({ ...packet, callers, contextHash: digest({ hash, callers }) });
+        encoded = encode({ ...packet, callers, contextHash });
+        Object.assign(packet, { callers, contextHash });
       } catch {
-        /* A failed lookup or oversized packet costs no review coverage. */
+        /* Omit optional context if it exceeds the packet limit. */
       }
     }
-    return encode(packet);
+    const feedback: ReviewFeedback[] | undefined =
+      prior.status === "fulfilled" ? prior.value : undefined;
+    if (feedback?.length && Buffer.byteLength(JSON.stringify(feedback)) <= maxFeedbackBytes) {
+      try {
+        return encode({ ...packet, feedback, feedbackHash: digest({ hash, feedback }) });
+      } catch {
+        /* Omit optional context if it exceeds the packet limit. */
+      }
+    }
+    return encoded;
   }
 
   // Reconstruct the line map from GitHub. Only the findings cross the model boundary.

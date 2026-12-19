@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { snapshot } from "../src/core.ts";
 import { GitHub } from "../src/github.ts";
 
 const repo = "example/project";
@@ -295,6 +296,7 @@ if (process.env.TEST_DIST)
           authHeader === "Bearer model"
         ) {
           billed++;
+          assert.match(String(init?.body), /Existing discussion about empty input/);
           assert.doesNotMatch(String(init?.body), /org-policy|proposed-instructions/);
           if (activeCommand.body.includes("council")) {
             assert.match(String(init?.body), /callFeature/);
@@ -328,6 +330,24 @@ if (process.env.TEST_DIST)
           authHeader === `Bearer ${stage}` &&
           stage !== "reason"
         ) {
+          if (target.pathname === "/graphql") {
+            assert.equal(stage, "prepare");
+            return Response.json({
+              data: {
+                repository: {
+                  pullRequest: {
+                    headRefOid: head,
+                    baseRefOid: base,
+                    comments: {
+                      nodes: [
+                        { body: "Existing discussion about empty input.", isMinimized: false },
+                      ],
+                    },
+                  },
+                },
+              },
+            });
+          }
           if (target.pathname.endsWith("/permission"))
             return Response.json({ user, permission: "write" });
           if (target.pathname.endsWith("/issues/comments/23")) return Response.json(activeCommand);
@@ -370,6 +390,7 @@ if (process.env.TEST_DIST)
       assert.equal(billed, 1);
       assert.equal(posted.length, 1);
       assert.match(posted[0] ?? "", /Test regression/);
+      assert.doesNotMatch(posted[0] ?? "", /Existing discussion about empty input/);
       activeCommand = { ...command, body: "@hexybot review council" };
       writeFileSync(event, JSON.stringify({ ...ctx.event, comment: activeCommand }));
       const settings = {
@@ -666,4 +687,63 @@ test("a peer can request only a default review on an eligible live PR", async ()
   state.pull = { ...pull, head: { ...pull.head, repo: { ...branch.repo, id: 999 } } };
   await assert.rejects(client.authorize(request));
   assert.equal(posts(), 1);
+});
+
+test("review feedback is scoped to the authorized revision and selected lines", async () => {
+  const thread = {
+    path: "a.ts",
+    line: 1,
+    isResolved: false,
+    isOutdated: false,
+    diffSide: "RIGHT",
+    comments: {
+      nodes: [
+        { body: "The null case falls through.", state: "SUBMITTED", isMinimized: false },
+        { body: "Unsubmitted reply", state: "PENDING", isMinimized: false },
+      ],
+    },
+  };
+  const data = {
+    headRefOid: head,
+    baseRefOid: base,
+    reviewThreads: {
+      nodes: [thread, { ...thread, isResolved: true }, { ...thread, line: 8 }],
+    },
+    reviews: {
+      nodes: [
+        { body: "Review from an older revision.", state: "COMMENTED", commit: { oid: base } },
+        { body: "Check the error path.", state: "CHANGES_REQUESTED", commit: { oid: head } },
+      ],
+    },
+    comments: {
+      nodes: [
+        { body: "Check empty input. <!-- hidden metadata -->", isMinimized: false },
+        { body: "/hexybot review", isMinimized: false },
+        { body: "Previous review. <!-- hexybot-review:synthetic -->", isMinimized: false },
+        { body: "password = synthetic-value", isMinimized: false },
+      ],
+    },
+  };
+  let requests = 0;
+  const wire: typeof fetch = async (input, init) => {
+    requests++;
+    assert.equal(String(input), "https://api.github.com/graphql");
+    assert.deepEqual(JSON.parse(String(init?.body)).variables, {
+      owner: "example",
+      name: "project",
+      number: 7,
+    });
+    assert.ok(init?.signal);
+    return Response.json({ data: { repository: { pullRequest: data } } });
+  };
+  const client = new GitHub("synthetic", wire);
+  const input = snapshot([{ path: "a.ts", patch: "@@ -0,0 +1 @@\n+test" }]);
+  assert.deepEqual(await client.reviewFeedback(ctx, auth, input), [
+    { body: "The null case falls through.", path: "a.ts", line: 1 },
+    { body: "Check the error path." },
+    { body: "Check empty input." },
+  ]);
+  assert.equal(requests, 1);
+  data.baseRefOid = head;
+  assert.deepEqual(await client.reviewFeedback(ctx, auth, input), []);
 });

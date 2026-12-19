@@ -15,7 +15,9 @@ export type CallerHint = {
   callerPath: string;
   line: number;
 };
+export type ReviewFeedback = { body: string; path?: string; line?: number };
 export type Snapshot = {
+  feedback?: ReviewFeedback[];
   callers?: CallerHint[];
   knowledge?: import("./knowledge/index.ts").Knowledge;
   files: { path: string; patch: string; lines: number[] }[];

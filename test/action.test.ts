@@ -509,3 +509,43 @@ test("council labels duplicate model perspectives and merges equivalent evidence
   assert.match(body, /Parser throws/);
   assert.doesNotMatch(body, /Missing check/);
 });
+
+test("hosted review considers existing PR feedback without publishing it or requiring a lookup", async () => {
+  const feedback = [{ body: "The empty-input behavior may have changed." }];
+  const client = { ...api, reviewFeedback: async () => feedback };
+  const context = async () => [
+    { path: "file", symbol: "load", caller: "testLoad", callerPath: "test.ts", line: 2 },
+  ];
+  const packet = await phase({ ...run, step: "prepare", api: client, context });
+  const report = await phase({
+    ...run,
+    step: "reason",
+    packet,
+    engine: async (system, data) => {
+      assert.match(system, /feedback.*untrusted/i);
+      assert.deepEqual(JSON.parse(data).feedback, feedback);
+      assert.deepEqual(JSON.parse(data).callers, await context());
+      return '{"findings":[]}';
+    },
+  });
+  assert.doesNotMatch(Buffer.from(report, "base64").toString(), /empty-input/);
+  await phase({
+    ...run,
+    step: "publish",
+    report,
+    api: { ...client, reviewFeedback: async () => assert.fail("unexpected lookup at publish") },
+  });
+  assert.equal(
+    await phase({
+      ...run,
+      step: "prepare",
+      api: {
+        ...api,
+        reviewFeedback: async () => {
+          throw Error("unavailable");
+        },
+      },
+    }),
+    await phase({ ...run, step: "prepare", api }),
+  );
+});
