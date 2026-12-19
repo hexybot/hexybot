@@ -151,6 +151,7 @@ if (process.argv[1] === import.meta.filename) {
     const scenario = selectScenario(JSON.parse(await readFile(config, "utf8")), name);
     const report = await capture(scenario, base, head, output, {
       scenario: name,
+      pull: process.env.DESIGN_PULL === undefined ? undefined : Number(process.env.DESIGN_PULL),
       base: process.env.DESIGN_BASE,
       head: process.env.DESIGN_EXPECTED_HEAD,
       run: Number(process.env.GITHUB_RUN_ID),

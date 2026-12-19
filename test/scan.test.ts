@@ -260,3 +260,10 @@ test("review workflow confines approved lookup credentials to the reasoning step
     }
   }
 });
+
+test("checkout QA covers both frozen browser install inputs", async () => {
+  const { parse } = await import("yaml");
+  const workflow = parse(readFileSync(".github/workflows/goal-qa.yml", "utf8"));
+  for (const file of ["package.json", "package-lock.json"])
+    assert.ok(workflow.on.pull_request.paths.includes(`runner/design/${file}`));
+});

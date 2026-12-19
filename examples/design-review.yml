@@ -27,8 +27,45 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  capture:
+  start-gate:
     if: >-
+      github.event.repository.visibility == 'private' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      vars.HEXYBOT_DESIGN_REVIEW == 'true' &&
+      vars.HEXYBOT_DESIGN_GATE != '' &&
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id))
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    outputs:
+      active: ${{ steps.start.outputs.active }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "24"
+      - name: Mark approved scenario pending
+        id: start
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESIGN_GATE: ${{ vars.HEXYBOT_DESIGN_GATE }}
+          DESIGN_PULL: ${{ inputs.pull }}
+          DESIGN_SCENARIO: ${{ inputs.scenario }}
+          DESIGN_EXPECTED_HEAD: ${{ inputs.head }}
+        run: node scripts/design-evidence.ts gate-pending
+
+  capture:
+    needs: start-gate
+    if: >-
+      always() && !cancelled() &&
+      (needs.start-gate.result == 'success' || needs.start-gate.result == 'skipped') &&
       github.event.repository.visibility == 'private' &&
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
       vars.HEXYBOT_DESIGN_REVIEW == 'true' &&
@@ -78,6 +115,7 @@ jobs:
         id: capture
         env:
           DESIGN_SCENARIO: ${{ inputs.scenario }}
+          DESIGN_PULL: ${{ inputs.pull }}
           DESIGN_BASE: ${{ steps.target.outputs.base }}
           DESIGN_EXPECTED_HEAD: ${{ steps.target.outputs.head }}
         run: node runner/design/capture.mjs .github/hexybot-design.json design-base design-head "$RUNNER_TEMP/design-evidence"
@@ -117,6 +155,7 @@ jobs:
           DESIGN_PULL: ${{ inputs.pull }}
           DESIGN_ISSUE: ${{ inputs.issue }}
           DESIGN_SCENARIO: ${{ inputs.scenario }}
+          DESIGN_ISSUE_PROPOSALS: ${{ vars.HEXYBOT_DESIGN_ISSUE_PROPOSALS == 'true' && vars.HEXYBOT_LINEAR_QA == 'true' }}
           DESIGN_CHROMATIC: ${{ vars.HEXYBOT_DESIGN_CHROMATIC }}
           DESIGN_EXPECTED_HEAD: ${{ inputs.head }}
           DESIGN_BASE: ${{ needs.capture.outputs.base }}
@@ -124,3 +163,49 @@ jobs:
           DESIGN_ATTEMPT: ${{ needs.capture.outputs.attempt }}
           DESIGN_REPORT: ${{ needs.capture.outputs.report }}
         run: node scripts/design-evidence.ts publish
+
+  gate:
+    if: >-
+      always() && !cancelled() && needs.start-gate.outputs.active == 'true' &&
+      vars.HEXYBOT_DESIGN_REVIEW == 'true' &&
+      vars.HEXYBOT_DESIGN_GATE != '' &&
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id))
+    needs: [start-gate, capture]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      statuses: write
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "24"
+      - name: Apply approved design assertions
+        if: needs.capture.result == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESIGN_GATE: ${{ vars.HEXYBOT_DESIGN_GATE }}
+          DESIGN_PULL: ${{ inputs.pull }}
+          DESIGN_SCENARIO: ${{ inputs.scenario }}
+          DESIGN_EXPECTED_HEAD: ${{ inputs.head }}
+          DESIGN_BASE: ${{ needs.capture.outputs.base }}
+          DESIGN_ARTIFACT: ${{ needs.capture.outputs.artifact }}
+          DESIGN_ATTEMPT: ${{ needs.capture.outputs.attempt }}
+          DESIGN_REPORT: ${{ needs.capture.outputs.report }}
+        run: node scripts/design-evidence.ts gate
+      - name: Record failed capture
+        if: needs.capture.result != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESIGN_GATE: ${{ vars.HEXYBOT_DESIGN_GATE }}
+          DESIGN_PULL: ${{ inputs.pull }}
+          DESIGN_SCENARIO: ${{ inputs.scenario }}
+          DESIGN_EXPECTED_HEAD: ${{ inputs.head }}
+        run: node scripts/design-evidence.ts gate-failed

@@ -111,12 +111,41 @@ test("publishes once, updates its own summary, and rejects stale or revoked evid
     request,
   );
   assert.match(String(comments.get(7)?.body), /Chromatic UI Review/);
+  await publishEvidence(
+    { ...scope, issue: undefined, proposeIssue: true },
+    evidence,
+    "synthetic",
+    request,
+  );
+  const summary = String(comments.get(7)?.body);
+  assert.match(summary, /Proposed Linear issue/);
+  const [proposal, media] = [...summary.matchAll(/```json\n([\s\S]*?)\n```/g)].map(
+    (match) => match[1],
+  );
+  assert.ok(proposal && media);
+  const dispatch = JSON.parse(proposal);
+  assert.equal(dispatch.event_type, "hexybot-linear-qa");
+  assert.match(dispatch.client_payload.request_id, /^design-[0-9a-f]{24}$/);
+  assert.deepEqual(Object.keys(dispatch.client_payload).sort(), [
+    "description",
+    "request_id",
+    "title",
+  ]);
+  assert.deepEqual(JSON.parse(media), {
+    run_id: 3,
+    artifact_id: 4,
+    pull: 2,
+    attempt: 1,
+    base,
+    head,
+    files: ["after.png"],
+  });
   currentHead = "c".repeat(40);
   await assert.rejects(publishEvidence(scope, evidence, "synthetic", request));
   currentHead = head;
   privateRepo = false;
   await assert.rejects(publishEvidence(scope, evidence, "synthetic", request));
-  assert.equal(writes.length, 8);
+  assert.equal(writes.length, 9);
 });
 
 test("loads only the newest Chromatic status from the approved producer and project", async () => {

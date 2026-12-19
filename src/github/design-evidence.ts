@@ -1,3 +1,4 @@
+import { digest } from "../core.ts";
 import { github, type Repository } from "../sources/github.ts";
 import { GitHubStatusError, object, requireValue as ok, positiveId } from "./rest.ts";
 
@@ -6,6 +7,7 @@ type Scope = Repository & {
   issue?: number;
   scenario?: string;
   chromatic?: unknown;
+  proposeIssue?: boolean;
   base: string;
   head: string;
 };
@@ -16,7 +18,7 @@ const count = (value: unknown): value is number =>
 
 export function designTarget(scope: Repository, token: string, request: typeof fetch = fetch) {
   const api = github(scope, token, request);
-  async function revisions(pull: number) {
+  async function revisions(pull: number, defaultBaseOnly = false) {
     ok(positiveId(pull));
     const repo = object(await api.get(""));
     ok(
@@ -37,6 +39,11 @@ export function designTarget(scope: Repository, token: string, request: typeof f
         sha(base.sha) &&
         sha(head.sha),
     );
+    if (defaultBaseOnly) {
+      ok(typeof repo.default_branch === "string" && base.ref === repo.default_branch);
+      const current = object(await api.get(`/commits/${encodeURIComponent(repo.default_branch)}`));
+      ok(current.sha === base.sha);
+    }
     return { base: base.sha, head: head.sha };
   }
   return { api, revisions };
@@ -102,6 +109,129 @@ export async function chromaticEvidence(
   return result;
 }
 
+async function verifiedArtifact(
+  get: (path: string) => Promise<unknown>,
+  scope: Scope,
+  input: unknown,
+) {
+  const { run, attempt, artifact } = object(input);
+  ok(positiveId(run) && positiveId(attempt) && positiveId(artifact));
+  const media = object(await get(`/actions/artifacts/${artifact}`));
+  const workflow = object(media.workflow_run);
+  const expiry = Date.parse(String(media.expires_at));
+  ok(
+    media.id === artifact &&
+      media.name === `hexybot-design-${scope.pull}-${attempt}` &&
+      media.expired === false &&
+      expiry > Date.now() &&
+      workflow.id === run &&
+      workflow.repository_id === scope.repoId,
+  );
+  return {
+    url: `https://github.com/${scope.repo}/actions/runs/${run}/artifacts/${artifact}`,
+    expiry,
+    run,
+    attempt,
+    artifact,
+  };
+}
+
+function measurements(input: unknown) {
+  const { width, height, changedPixels } = object(input);
+  ok(
+    positiveId(width) &&
+      width >= 240 &&
+      width <= 2560 &&
+      positiveId(height) &&
+      height >= 240 &&
+      height <= 2560 &&
+      count(changedPixels) &&
+      changedPixels <= width * height,
+  );
+  return {
+    width,
+    height,
+    changedPixels,
+    before: observation(object(input).before),
+    after: observation(object(input).after),
+  };
+}
+
+export async function publishDesignGate(
+  scope: Scope,
+  input: unknown,
+  config: unknown,
+  token: string,
+  request: typeof fetch = fetch,
+  phase: "pending" | "failed" | "result" = "result",
+) {
+  const policy = object(config);
+  const { scenario, noNewOverflow, noNewBrowserErrors, maxChangedPixels } = policy;
+  ok(
+    Object.keys(policy).every((key) =>
+      ["scenario", "noNewOverflow", "noNewBrowserErrors", "maxChangedPixels"].includes(key),
+    ) &&
+      typeof scenario === "string" &&
+      /^[a-z0-9][a-z0-9-]{0,39}$/.test(scenario) &&
+      (noNewOverflow === undefined || typeof noNewOverflow === "boolean") &&
+      (noNewBrowserErrors === undefined || typeof noNewBrowserErrors === "boolean") &&
+      (maxChangedPixels === undefined || count(maxChangedPixels)) &&
+      (noNewOverflow || noNewBrowserErrors || maxChangedPixels !== undefined),
+  );
+  if (scope.scenario !== scenario) return false;
+  const context = `HexyBot design gate / ${digest([
+    scenario,
+    noNewOverflow === true,
+    noNewBrowserErrors === true,
+    maxChangedPixels ?? null,
+  ]).slice(0, 16)}`;
+  const { run } = object(input);
+  ok(positiveId(run));
+  const { api, revisions } = designTarget(scope, token, request);
+  const fresh = async () => {
+    const current = await revisions(scope.pull, true);
+    ok(current.base === scope.base && current.head === scope.head);
+  };
+  await fresh();
+
+  let target = `https://github.com/${scope.repo}/actions/runs/${run}`;
+  let state = phase === "pending" ? "pending" : "failure";
+  let description =
+    phase === "pending"
+      ? "Waiting for the approved scenario."
+      : "The approved capture did not complete.";
+  if (phase === "result") {
+    const { before, after, changedPixels } = measurements(input);
+    const failures = [];
+    if (noNewOverflow && !before.overflow && after.overflow)
+      failures.push("New horizontal overflow.");
+    if (noNewBrowserErrors && after.errors > before.errors)
+      failures.push("More browser errors than the baseline.");
+    if (count(maxChangedPixels) && changedPixels > maxChangedPixels)
+      failures.push(
+        `${changedPixels} pixels changed, exceeding the approved limit of ${maxChangedPixels}.`,
+      );
+    target = (await verifiedArtifact(api.get, scope, input)).url;
+    state = failures.length ? "failure" : "success";
+    description = failures.join(" ").slice(0, 140) || "The configured assertions passed.";
+    await fresh();
+  }
+
+  const result = await request(
+    `https://api.github.com/repos/${scope.repo}/statuses/${scope.head}`,
+    {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ context, state, target_url: target, description }),
+    },
+  );
+  await result.body?.cancel();
+  if (result.status !== 201) throw new GitHubStatusError(result.status, "design gate status");
+  return true;
+}
+
 export async function publishEvidence(
   scope: Scope,
   input: unknown,
@@ -109,7 +239,7 @@ export async function publishEvidence(
   request: typeof fetch = fetch,
 ) {
   const { api, revisions } = designTarget(scope, token, request);
-  const { run, attempt, artifact, width, height, changedPixels, files = [] } = object(input);
+  const { files = [] } = object(input);
   const mediaNames = new Map([
     ["after.webm", "head recording"],
     ["trace.zip", "head trace"],
@@ -121,23 +251,9 @@ export async function publishEvidence(
       new Set(files).size === files.length &&
       files.every((name) => mediaNames.has(name)),
   );
-  ok(
-    positiveId(run) &&
-      positiveId(attempt) &&
-      positiveId(artifact) &&
-      positiveId(width) &&
-      width >= 240 &&
-      width <= 2560 &&
-      positiveId(height) &&
-      height >= 240 &&
-      height <= 2560 &&
-      count(changedPixels) &&
-      changedPixels <= width * height,
-  );
   ok(scope.issue === undefined || (positiveId(scope.issue) && scope.issue !== scope.pull));
   ok(scope.scenario === undefined || /^[a-z0-9][a-z0-9-]{0,39}$/.test(scope.scenario));
-  const before = observation(object(input).before),
-    after = observation(object(input).after);
+  const { width, height, changedPixels, before, after } = measurements(input);
   const fresh = async () => {
     const current = await revisions(scope.pull);
     ok(current.base === scope.base && current.head === scope.head);
@@ -150,23 +266,51 @@ export async function publishEvidence(
   await fresh();
   await checkIssue();
 
-  const media = object(await api.get(`/actions/artifacts/${artifact}`));
-  const workflow = object(media.workflow_run);
-  const expiry = Date.parse(String(media.expires_at));
-  ok(
-    media.id === artifact &&
-      media.name === `hexybot-design-${scope.pull}-${attempt}` &&
-      media.expired === false &&
-      expiry > Date.now() &&
-      workflow.id === run &&
-      workflow.repository_id === scope.repoId,
-  );
+  const { url, expiry, run, attempt, artifact } = await verifiedArtifact(api.get, scope, input);
 
   const chromatic =
     scope.chromatic === undefined
       ? undefined
       : await chromaticEvidence(api.get, scope.head, scope.chromatic).catch(() => null);
   const yesNo = (value: boolean) => (value ? "Yes" : "No");
+  const newRules = after.accessibility.filter((id) => !before.accessibility.includes(id));
+  const findings = [
+    ...(after.overflow
+      ? [
+          before.overflow
+            ? "Horizontal overflow also appears in the baseline."
+            : "The head introduces horizontal overflow.",
+        ]
+      : []),
+    ...(after.errors
+      ? [`Browser errors: ${before.errors} on the baseline, ${after.errors} on the head.`]
+      : []),
+    ...(newRules.length
+      ? [`${newRules.length} automated accessibility rule(s) newly triggered.`]
+      : []),
+  ];
+  const proposal =
+    scope.proposeIssue && !scope.issue && findings.length
+      ? {
+          request_id: `design-${digest([scope.repoId, scope.pull, scope.scenario ?? ""]).slice(0, 24)}`,
+          title: `Investigate ${scope.scenario || "design"} at ${width} × ${height}`,
+          description: [
+            `Evidence from https://github.com/${scope.repo}/pull/${scope.pull} at head ${scope.head} and baseline ${scope.base}.`,
+            ...findings,
+            "Review the captured UI and fill in the expected behavior before submitting.",
+          ].join("\n\n"),
+        }
+      : undefined;
+  const proposalMedia = {
+    run_id: run,
+    artifact_id: artifact,
+    pull: scope.pull,
+    attempt,
+    base: scope.base,
+    head: scope.head,
+    ...(scope.scenario && { scenario: scope.scenario }),
+    files: ["after.png"],
+  };
   const result = [
     `### HexyBot design review${scope.scenario ? ` · ${scope.scenario}` : ""}`,
     "",
@@ -180,7 +324,7 @@ export async function publishEvidence(
     "",
     `${changedPixels} pixels changed. Review the affected UI before accepting a visual change.`,
     "",
-    `[Download screenshots, diff and report](https://github.com/${scope.repo}/actions/runs/${run}/artifacts/${artifact}) · Expires ${new Date(expiry).toISOString().slice(0, 10)}.`,
+    `[Download screenshots, diff and report](${url}) · Expires ${new Date(expiry).toISOString().slice(0, 10)}.`,
     ...(files.length
       ? [`Also includes ${files.map((name) => mediaNames.get(name)).join(", ")}.`]
       : []),
@@ -191,6 +335,27 @@ export async function publishEvidence(
           ...(chromatic.length
             ? chromatic.map(({ name, state, url }) => `- [Chromatic ${name}](${url}) · ${state}`)
             : ["No matching Chromatic status for this revision."]),
+        ]
+      : []),
+    ...(proposal
+      ? [
+          "",
+          "<details>",
+          "<summary>Proposed Linear issue</summary>",
+          "",
+          "An approved maintainer can review and dispatch this payload to the private Linear QA workflow.",
+          "",
+          "```json",
+          JSON.stringify({ event_type: "hexybot-linear-qa", client_payload: proposal }, null, 2),
+          "```",
+          "",
+          "When design media is enabled for the private team, add this value as `client_payload.evidence` after reviewing the screenshot.",
+          "",
+          "```json",
+          JSON.stringify(proposalMedia, null, 2),
+          "```",
+          "",
+          "</details>",
         ]
       : []),
   ].join("\n");

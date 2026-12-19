@@ -132,6 +132,7 @@ export async function inspect(
     maxPixels = 0,
   },
   media,
+  hooks = {},
 ) {
   const dir = await realpath(root);
   assert([width, height].every((n) => Number.isInteger(n) && n >= 240 && n <= 2560));
@@ -201,6 +202,7 @@ export async function inspect(
   };
   try {
     const page = await launch(media);
+    await hooks.run?.(page);
     const controls =
       "button:visible,a[href]:visible,[role=button]:visible,input[type=checkbox]:visible,summary:visible";
     const queue = [],
@@ -219,6 +221,7 @@ export async function inspect(
               n.getAttribute("href"),
               n.getAttribute("onclick"),
               n.getAttribute("aria-label"),
+              n.innerText?.trim().slice(0, 128),
             ]),
         );
       for (const [i, item] of items.entries()) {
@@ -246,6 +249,7 @@ export async function inspect(
           await control.click();
           await probe.waitForLoadState();
           if (!before.equals(await capture(probe))) changedControls++;
+          await hooks.observe?.(probe);
           await discover(probe, trail);
         }
       } catch {

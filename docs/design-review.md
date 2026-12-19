@@ -119,13 +119,42 @@ the number of accessibility rules triggered. Use the pinned Playwright CLI
 DOM snapshots and request data. Use synthetic fixtures and share the bundle
 only with authorized repository readers.
 
-## Proposed extensions
+## Opt-in merge gate
 
-Issue intake can propose a
-new ticket for owner approval and send approved media through
-[Linear file uploads][linear-media]. A repository can separately opt into
-blocking checks for stable assertions with owner-approved baselines.
+For a stable named scenario, set `HEXYBOT_DESIGN_GATE` to a policy such as
+`{"scenario":"preferences-mobile","noNewOverflow":true,"maxChangedPixels":120}`.
+Set one or more assertions. `noNewOverflow` rejects an overflow introduced
+by the PR. `noNewBrowserErrors` rejects an increased error count.
+`maxChangedPixels` sets an inclusive limit measured against the current
+default-branch capture. Use a scenario with trusted fixtures and a stable
+rendering environment.
+
+The overflow assertion checks the final state after the configured steps.
+Use a scenario that ends at the screen you intend to gate.
+
+Dispatch the approved scenario against the current head. The gate publishes
+a **HexyBot design gate / …** commit status with a context derived from the
+policy. It marks the status pending before capture, then updates it on
+completion. A failed capture produces a failure status. An interrupted
+capture can leave the status pending until a rerun. It applies to PRs
+against the current default branch only.
+
+Verify the exact status context on a pilot PR, then require that context
+in your GitHub branch rule. Choose GitHub Actions as the expected source
+and require the branch to be up to date. Dispatch again when the head
+changes. A policy change creates a different context. Update the required
+branch rule to use the new context before relying on the new policy.
+Removing the variable disables new gate runs. Remove its required status
+from the branch rule separately.
+
+## Propose a private issue
+
+Set `HEXYBOT_DESIGN_ISSUE_PROPOSALS` and `HEXYBOT_LINEAR_QA` to `true` to
+include a proposed issue payload when the browser report contains a
+candidate defect and no issue is linked. Review the proposal, add the
+expected behavior, and choose the screenshots to share. An allowlisted
+maintainer can approve it through [the private Linear QA workflow](linear-qa.md).
+The proposed request ID stays the same for a PR and scenario across reruns.
 
 [github-media]: https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli
 [github-app-media]: https://github.com/cli/cli/issues/14309
-[linear-media]: https://linear.app/developers/how-to-upload-a-file-to-linear

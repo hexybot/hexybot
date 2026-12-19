@@ -24,6 +24,7 @@ GitHub automation is in preview. Read [pilot evidence and remaining checks](read
 ## Review code
 
 - [Design review and browser evidence](design-review.md) runs a private, opt-in comparison with screenshots and an advisory PR summary.
+- [Goal-driven checkout QA](goal-qa.md) discovers and replays a synthetic regression on GitHub-hosted runners.
 - [Codex login and recovery](codex.md) covers local accounts, unattended use and a synthetic test. [ACP](acp.md) connects a separately installed review agent.
 - See [model profiles, councils and teams](orchestration.md) for who sees the patch and how many model calls to expect. [Adaptive routing](router.md) lets a planner choose among approved options.
 - [Compliance review](compliance.md) covers framework skills, code and documentation checks, and private evidence history.
@@ -54,7 +55,7 @@ GitHub automation is in preview. Read [pilot evidence and remaining checks](read
 - [Cloudflare-native gateway pilot](native-gateway.md) verifies issue delivery and stores a scoped receipt in a Durable Object.
 - [Maintenance reports](maintenance.md) inspect CI, dependencies, alerts and upstream changes. [Connectors](connectors.md) read tickets or run scoped MCP diagnostics. [Linear QA](linear-qa.md) covers private submission. [Automatic work sources](sources.md) are experimental.
 - [Pipeline bootstrap](pipeline-bootstrap.md) prepares simulator verification and optional release handoff.
-- [Simulator QA pilot](simulator-qa.md) covers mobile bug replay and screenshot evidence.
+- [Simulator QA pilot](simulator-qa.md) covers mobile bug replay, screenshots and optional device farms.
 - [Compare runner costs](runners.md) for GitHub-hosted jobs, [one Linux server](vps.md) and [Kubernetes runner scale sets](arc.md). The [optional relay](self-hosting.md#optional-github-app-relay) handles GitHub webhooks separately.
 
 ## Contribute and explore the design
