@@ -155,11 +155,15 @@ The same public image can serve every instance.
    `docker build -f deploy/gateway.Dockerfile -t hexybot-gateway .`.
 2. Copy [gateways.compose.yml](../deploy/gateways.compose.yml) into a private
    deployment directory. Create `alpha/policies` and `beta/policies` next to
-   the file and put each organization's policies in its own directory. Make
-   those files readable by container UID 1000.
+   the file. Start with `alpha/policies/alpha.json` and
+   `beta/policies/beta.json`, one repository policy for each instance.
+   Make the policy files readable by container UID 1000.
 3. Create `alpha/gateway.env` and `beta/gateway.env` in that directory with
-   mode 0600. Use the App, webhook, OAuth and prefixed repository settings
-   above, with separate values per organization. Preserve PEM line breaks
+   mode 0600. Set separate App, webhook and OAuth credentials in each file.
+   Use the `HEXYBOT_REPO_ALPHA__` prefix for `alpha.json` and
+   `HEXYBOT_REPO_BETA__` for `beta.json`. For each additional policy, use
+   its uppercase filename stem in the prefix, even when it differs from
+   the Compose service name. Preserve PEM line breaks
    with a single-quoted multiline value in the Compose environment file.
    Keep the internal listener at its default port of 8484.
 4. Run `docker compose -f gateways.compose.yml up -d` from that private
