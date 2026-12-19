@@ -228,7 +228,13 @@ test("shared dashboard scopes links and forms to a repository and filters non-ad
   const port = addr.port;
   let cookie = "";
   function visit(path: string, body?: string) {
-    return new Promise<{ status?: number; location?: string; html: string }>((resolve, reject) => {
+    return new Promise<{
+      status?: number;
+      location?: string;
+      html: string;
+      csp?: string;
+      referrer?: string;
+    }>((resolve, reject) => {
       request(
         {
           host: "127.0.0.1",
@@ -249,7 +255,13 @@ test("shared dashboard scopes links and forms to a repository and filters non-ad
             html += chunk;
           });
           res.on("end", () =>
-            resolve({ status: res.statusCode, location: res.headers.location, html }),
+            resolve({
+              status: res.statusCode,
+              location: res.headers.location,
+              html,
+              csp: String(res.headers["content-security-policy"]),
+              referrer: String(res.headers["referrer-policy"]),
+            }),
           );
         },
       )
@@ -260,6 +272,15 @@ test("shared dashboard scopes links and forms to a repository and filters non-ad
   const home = await visit("/");
   assert.equal(home.status, 200);
   assert.match(home.html, /Sign in with GitHub/);
+  assert.match(home.html, /Self-hosted/);
+  assert.match(home.html, /admin\.example/);
+  const signedOut = await visit("/operator");
+  assert.equal(signedOut.html, home.html);
+  assert.doesNotMatch(signedOut.html, /org\/r1|<script|name="token"/);
+  const denied = await visit("/operator/callback?state=forged&code=secret-value");
+  assert.equal(denied.status, 403);
+  assert.match(denied.html, /Sign in with GitHub/);
+  assert.doesNotMatch(denied.html, /secret-value|forged|org\/r1/);
   assert.doesNotMatch(home.html, /org\/r1|private details/);
   for (const path of ["/healthz", "/healthz?check=1"]) {
     const health = await visit(path);
@@ -281,6 +302,8 @@ test("shared dashboard scopes links and forms to a repository and filters non-ad
   }
   const index = await visit("/operator");
   assert.match(index.html, /Owner inbox/);
+  assert.match(index.html, /Search repositories/);
+  assert.equal((await visit("/")).location, "/operator");
   assert.match(index.html, /org\/r1\/issues\/901/);
   assert.match(index.html, /org\/r2\/issues\/902/);
   assert.doesNotMatch(index.html, /issues\/903|private details|[a-f0-9]{32}\.[a-f0-9]{32}/);
@@ -289,16 +312,28 @@ test("shared dashboard scopes links and forms to a repository and filters non-ad
   assert.doesNotMatch(index.html, /org\/r3/);
   assert.doesNotMatch(index.html, /org\/r4/);
   const discovery = await visit("/operator?discover=1");
+  assert.equal(discovery.referrer, "same-origin");
   assert.match(discovery.html, /org\/r4/);
   assert.doesNotMatch(discovery.html, /org\/r3/);
   assert.equal((await visit("/operator/r/4")).status, 404);
   const report = await visit("/operator/r/1/checks");
   assert.match(report.html, /Actions checks · org\/r1/);
   assert.match(report.html, /Unverified/);
+  assert.match(report.html, /action="\/operator\/logout"/);
   assert.doesNotMatch(report.html, /synthetic/);
   const one = "/operator/r/1",
     two = "/operator/r/2";
   const first = await visit(one);
+  for (const page of [index, first]) {
+    const code = page.html.match(/<script\s*>(.*?)<\/script\s*>/is)?.[1];
+    assert.ok(code);
+    assert.ok(
+      page.csp?.includes(
+        "script-src 'sha256-" + createHash("sha256").update(code).digest("base64") + "'",
+      ),
+    );
+    assert.ok(page.csp?.includes("form-action 'self'"));
+  }
   assert.match(first.html, /Answer a question/);
   assert.match(first.html, /issues\/901/);
   assert.doesNotMatch(first.html, /issues\/902|private details/);
@@ -309,6 +344,8 @@ test("shared dashboard scopes links and forms to a repository and filters non-ad
   assert.match((await visit(two)).html, /org\/r2/);
   const models = await visit(`${one}/codex`);
   assert.equal(models.status, 200);
+  assert.ok(models.html.includes(`href="${one}/codex#proxies" data-panel="proxies"`));
+  assert.match(models.html, /action="\/operator\/logout"/);
   assert.ok(models.html.includes(`href="${one}"`));
   const form = `action=pause&token=${token}&id=`;
   assert.equal((await visit(two, form)).status, 403);
@@ -317,8 +354,15 @@ test("shared dashboard scopes links and forms to a repository and filters non-ad
     group.queues.map((q) => q.stopped()),
     [true, false, false],
   );
+  assert.match((await visit("/operator")).html, /Paused/);
   access = false;
   assert.equal((await visit(two)).status, 403);
+  assert.match((await visit("/operator")).html, /Sign in with GitHub/);
+  const again = await visit("/operator/login");
+  const next = new URL(again.location!).searchParams.get("state");
+  await visit("/operator/callback?state=" + next + "&code=mock");
+  assert.equal((await visit("/operator/logout", "logout=1")).location, "/operator");
+  assert.equal((await visit("/operator")).html, home.html);
 });
 
 test("cold queues see CLI changes and wake for deferred jobs without reopening on each poll", async (t) => {

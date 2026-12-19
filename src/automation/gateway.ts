@@ -10,7 +10,7 @@ import { SearchCache, type SearchMonitor } from "../knowledge/search.ts";
 import { metered, ordered, withQuota } from "../provider-credentials.ts";
 import { chat, type Usage } from "../review.ts";
 import { actionsSecrets } from "./actions-secrets.ts";
-import { adminNav, adminStyle } from "./admin-ui.ts";
+import { browsePolicy, browseScript, head, navigation, pagePolicy, topBar } from "./admin-ui.ts";
 import { agentRecovery } from "./agent-session.ts";
 import { agentEntry, codexEntry, codexPanel } from "./codex-panel.ts";
 import { authenticated, authorizeForm, dashboard, githubAdmin, operator } from "./dashboard.ts";
@@ -276,11 +276,24 @@ export function repositoryGateway(
   }
   const panel =
     admin && password
-      ? codexPanel(password, [...accounts.values()], current, false, proxies, root, p.repo)
+      ? codexPanel(
+          password,
+          [...accounts.values()],
+          current,
+          false,
+          proxies,
+          root,
+          p.repo,
+          !!extensions,
+        )
       : undefined;
   async function handle(req: IncomingMessage, res: ServerResponse) {
-    if (frontDoor(req, res, !!(login && origin && req.headers.host === new URL(origin).host)))
-      return;
+    const entry = login
+      ? login.entry(req)
+      : password && req.headers.host === `127.0.0.1:${port}`
+        ? "local"
+        : false;
+    if (frontDoor(req, res, entry)) return;
     const protectedPath = req.url?.startsWith("/operator");
     const session =
       login && protectedPath ? await login.authorize(req, res, p, publisher) : undefined;
@@ -294,16 +307,17 @@ export function repositoryGateway(
         res
           .writeHead(200, {
             "Content-Type": "text/html; charset=utf-8",
-            "Content-Security-Policy":
-              "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+            "Content-Security-Policy": browsePolicy,
           })
           .end(
-            `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Review setup · HexyBot</title><style>${adminStyle}</style>${adminNav(false, false, true, root)}${report}<a class="primary" href="${root}/checks">Recheck</a></html>`,
+            `${head("Review setup")}${topBar(true)}<div class="layout">${navigation(root, { models: true, checks: true, extensions: !!extensions, current: "checks" })}<main id="main"><div class="between"><h1>GitHub Actions setup</h1><a class="secondary" href="${root}/checks">Recheck</a></div>${report}</main></div>${browseScript}</html>`,
           );
       } catch {
         res
-          .writeHead(503)
-          .end("Could not verify the repository. Check App permissions and sign in again.");
+          .writeHead(503, { "Content-Type": "text/html; charset=utf-8" })
+          .end(
+            `${head("Review setup")}<h1>Could not verify the repository</h1><p>Check App permissions and sign in again.</p><a href="${root}">Return to overview</a></html>`,
+          );
       }
       return;
     }
@@ -361,7 +375,15 @@ export function repositoryGateway(
         operator(q, session?.id ?? password, authorization, form);
         res.writeHead(303, { Location: root, "Cache-Control": "no-store" }).end();
       } catch {
-        res.writeHead(403).end();
+        res
+          .writeHead(403, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+            "Content-Security-Policy": pagePolicy,
+          })
+          .end(
+            `${head("Request rejected")}<main class="box group"><h1>Could not complete this action</h1><p>Check the latest status before trying again. The form may have expired, the job may have changed or the request may be invalid.</p><a class="primary" href="${root}">Refresh dashboard</a></main></html>`,
+          );
       }
       return;
     }
@@ -374,13 +396,13 @@ export function repositoryGateway(
         root,
       });
       res.setHeader("Cache-Control", "no-store");
+      res.setHeader("Referrer-Policy", "same-origin");
       if (!html) res.writeHead(401, { "WWW-Authenticate": 'Basic realm="HexyBot"' }).end();
       else
         res
           .writeHead(200, {
             "Content-Type": "text/html; charset=utf-8",
-            "Content-Security-Policy":
-              "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            "Content-Security-Policy": browsePolicy,
           })
           .end(html);
       return;

@@ -1,5 +1,5 @@
 import { catalog, configure, propose, type Recipe, report, sample } from "../recipes/index.ts";
-import { adminNav, adminStyle } from "./admin-ui.ts";
+import { adminStyle, localNav } from "./admin-ui.ts";
 import { repoPattern } from "./review-setup.ts";
 
 export function recipePolicy(form: URLSearchParams) {
@@ -45,8 +45,8 @@ export function recipePage(form: URLSearchParams) {
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
  <title>Engineering recipes · HexyBot</title><style>${adminStyle}
  input[type=checkbox]{width:1.1rem;height:1.1rem;accent-color:#115d50;display:inline;vertical-align:middle;margin:0 .5rem 0 0}
- .choice{margin:0;cursor:pointer}.choice:has(:checked){border-color:#147764;background:#edfcf7}.choice small{display:block;margin-top:.6rem;font-weight:400}.choice span{font-weight:400;font-size:.83rem}</style>
- ${adminNav(true, false)}<span class="tag">Read-only</span><h1>Engineering recipes</h1>
+ .choice{margin:0;cursor:pointer}.choice small{display:block;margin-top:.6rem;font-weight:400}.choice span{font-weight:400;font-size:.83rem}</style>
+ ${localNav()}<span class="tag">Read-only</span><h1>Engineering recipes</h1>
  <form class="box" method="get" action="/operator">
  <input type="hidden" name="target" value="recipes">
  <input type="hidden" name="repo" value="${repoPattern.test(repo) ? repo : ""}"><input type="hidden" name="repoId" value="${Number.isSafeInteger(id) && id > 0 ? id : ""}">

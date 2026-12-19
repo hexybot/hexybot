@@ -10,7 +10,7 @@ import {
 } from "../codex.ts";
 import { requireValue as ok } from "../github/rest.ts";
 import { defaults, type Engine } from "../review.ts";
-import { adminNav, adminStyle } from "./admin-ui.ts";
+import { head, localNav, menuScript, navigation, pagePolicy, topBar } from "./admin-ui.ts";
 import { authenticated } from "./dashboard.ts";
 import { proxyPanel } from "./proxy-panel.ts";
 import { type Subscription, subscriptions } from "./subscriptions.ts";
@@ -133,6 +133,7 @@ export function codexPanel(
     : undefined,
   root = "/operator",
   repo = "",
+  extensions = false,
 ) {
   const path = `${root}/codex`;
   const states = new Map<string, State>();
@@ -225,10 +226,7 @@ export function codexPanel(
     // A no-referrer form can send Origin: null, even to this same server.
     res.setHeader("Referrer-Policy", "same-origin");
     let reason = "This request is no longer valid.";
-    res.setHeader(
-      "Content-Security-Policy",
-      `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
-    );
+    res.setHeader("Content-Security-Policy", `${pagePolicy}; script-src 'nonce-${nonce}'`);
     try {
       const host = session ? new URL(session.origin).host : `127.0.0.1:${req.socket.localPort}`;
       reason = "Open the exact panel URL printed at startup.";
@@ -357,7 +355,7 @@ export function codexPanel(
             models.length > 1
               ? `<label>Test model <select name="model">${models.map((m) => `<option${m === entry.model ? " selected" : ""}>${htmlText(m)}</option>`).join("")}</select></label>`
               : `<p>Model · ${htmlText(entry.model)}</p>`;
-          return `<article><small>${htmlText(entry.label ?? entry.name)}</small><h2>${title}</h2><span class="${connected ? "ready" : ""}">${htmlText(status ?? "Unknown")}</span>
+          return `<article class="box"><small>${htmlText(entry.label ?? entry.name)}</small><h2>${title}</h2><span class="tag dot ${connected ? "" : "neutral"}">${htmlText(status ?? "Unknown")}</span>
           <p>${hint}</p>
           ${mine ? `<p role="status">${state.message}</p>` : ""}
           ${url ? `<p><a ${code ? "data-copy" : ""} href="${htmlText(url)}" target="_blank" rel="noopener noreferrer">Open ${title} sign-in ↗</a></p>${code ? `<strong style="user-select:all">${code}</strong><p role="status" data-copy-status>Enter this code on the provider page. Keep this tab open.</p>` : ""}` : ""}
@@ -373,23 +371,30 @@ export function codexPanel(
       const refresh = active.length && !active.some((s) => s.submit);
       res
         .writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
-        .end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${refresh ? '<meta http-equiv="refresh" content="3">' : ""}
-   <title>Model connections · HexyBot</title><style>
-   ${adminStyle}
-   main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,26rem),1fr));gap:1rem}article,details{background:white;border:1px solid #d4deda;border-radius:14px;padding:1.4rem;overflow-wrap:anywhere}article{display:flex;flex-direction:column;align-items:start}form{width:100%;margin-top:auto}h2{margin:.25rem 0}small,label{color:#52647a}span{background:#ecf0f4;border-radius:1rem;padding:.2rem .7rem;font-size:.88rem}.ready{background:#d6f4e2;color:#12563e}button,select,input{border-radius:8px;padding:.7rem;font:inherit}button{background:#155244;color:white;border:0;cursor:pointer;margin:.8rem .5rem 0 0}button:hover{background:#0a3c32}button+button{background:#ebf2ef;color:#155244}select,input{width:100%;box-sizing:border-box;border:1px solid #9fb4ad;background:white;color:inherit}strong{font:700 1.6rem monospace;letter-spacing:.1em}a{color:#155244}details{margin-top:1rem}summary{cursor:pointer;font-weight:600}details a{display:inline-block;margin:.5rem 1rem .5rem 0}
-   </style>
-   ${adminNav(local, true, true, root)}
+        .end(`${head("Model connections", refresh ? 3 : undefined)}
+   ${local ? localNav() : `${topBar(!!session)}<div class="layout">${navigation(root, { models: true, checks: !!session, extensions, current: "models" })}`}
+   <main class="settings"${local ? "" : ' id="main"'}>
    <span class="tag">${local ? "Local session" : repo ? htmlText(repo) : "App gateway"}</span><h1>Model connections</h1>
    ${session?.secrets?.html(tokenFor(owner)) ?? ""}
    <p>${local ? "Local logins persist in private plaintext files under ~/.hexybot. Only Codex shares its login with the CLI." : "Each login is encrypted for this installation."} Reconnecting replaces the saved login after approval.</p>
    <p>Each test sends one synthetic prompt and uses quota. No repository data is sent. Model access depends on your plan. Tests leave task routing unchanged.</p>
-   <main>${cards.join("") || "<article>To enable subscription sign-in, configure a subscription route, credential names and HEXYBOT_CODEX_SECRET on the gateway.</article>"}</main>
+   <div class="connections">${cards.join("") || '<article class="box">To enable subscription sign-in, configure a subscription route, credential names and HEXYBOT_CODEX_SECRET on the gateway.</article>'}</div>
    <section id="proxies">${proxies?.html(tokenFor(owner)) ?? ""}</section>
    <details><summary>API keys and coding plans</summary><p>Store keys in your gateway secret manager. Choose a provider to open its setup page.</p>
    <a href="https://commandcode.ai/docs/studio">Command Code ↗</a><a href="https://z.ai/manage-apikey/apikey-list">GLM Coding ↗</a><a href="https://opencode.ai/console">OpenCode Go ↗</a><a href="https://api-docs.deepseek.com/">DeepSeek ↗</a><a href="https://platform.minimax.io/user-center/basic-information/interface-key">MiniMax Coding ↗</a><a href="https://platform.openai.com/api-keys">OpenAI API ↗</a><a href="https://platform.claude.com/settings/keys">Claude API ↗</a></details>
    <details><summary>Agent sign-in · Claude Code and ACP</summary><p>Sign in on the gateway host using the agent’s own setup. Configure its pinned executable and model in the policy.</p>
    <a href="https://code.claude.com/docs/en/authentication">Claude Code ↗</a><a href="https://antigravity.google/docs/cli/acp/">Gemini via Antigravity ↗</a><a href="https://meta-models.github.io/muse-code-sdk/next/guides/editors-acp/">Muse ACP ↗</a></details>
-   <script nonce="${nonce}">
+   </main>${local ? "" : "</div>"}<script nonce="${nonce}">
+   ${menuScript}
+   function markPanel() {
+     const active = location.hash === "#proxies" ? "proxies" : "models";
+     for (const link of document.querySelectorAll(".nav a[data-panel]")) {
+       if (link.dataset.panel === active) link.setAttribute("aria-current", "page");
+       else link.removeAttribute("aria-current");
+     }
+   }
+   markPanel();
+   window.addEventListener("hashchange",markPanel);
    if (navigator.clipboard?.writeText) {
      for (const link of document.querySelectorAll("a[data-copy]")) {
        const card = link.closest("article");
@@ -411,7 +416,7 @@ export function codexPanel(
       res
         .writeHead(403, { "Content-Type": "text/html; charset=utf-8" })
         .end(
-          `<!doctype html><title>HexyBot · Model connections</title><p>${reason}</p><a href="${path}">Return to model connections</a>`,
+          `${head("Model connections")}<h1>Model connections</h1><p role="alert">${reason}</p><a href="${path}">Return to model connections</a>`,
         );
     }
   }

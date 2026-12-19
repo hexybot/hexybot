@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { pagePolicy } from "../src/automation/admin-ui.ts";
 import { codexPanel, localSubscriptions } from "../src/automation/codex-panel.ts";
 import { authenticated } from "../src/automation/dashboard.ts";
 import { recipePolicy } from "../src/automation/recipes.ts";
@@ -30,10 +31,7 @@ const server = createServer({ requestTimeout: 15000 }, async (req, res) => {
   if (req.url === "/operator/codex") return panel.handle(req, res);
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Referrer-Policy", "no-referrer");
-  res.setHeader(
-    "Content-Security-Policy",
-    "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-  );
+  res.setHeader("Content-Security-Policy", pagePolicy);
   const host = `127.0.0.1:${req.socket.localPort}`;
   if (req.headers.host !== host || req.method !== "GET" || !req.url?.startsWith("/operator")) {
     res.writeHead(404).end();

@@ -1,43 +1,168 @@
+import { createHash } from "node:crypto";
+import { type Icon, icon, mark } from "./console-art.ts";
+import { adminStyle } from "./console-style.ts";
 import { type decisions, inbox } from "./inbox.ts";
-export const adminStyle = `
-*{box-sizing:border-box}html{scroll-padding-top:1rem}body{font:16px/1.55 system-ui,sans-serif;background:#f4f7f6;color:#182f32;max-width:76rem;margin:auto;padding:0 clamp(1rem,4vw,3rem) 4rem}a{color:#136454;text-underline-offset:3px}a:hover{text-decoration-thickness:2px}
-nav{display:flex;flex-wrap:wrap;align-items:center;gap:.45rem 1.25rem;border-bottom:1px solid #d4e1df;padding:1.15rem 0;margin-bottom:2rem}nav a{font-weight:600;text-decoration:none;padding:.35rem 0}nav a:hover,nav a[aria-current]{box-shadow:0 2px #14846e}nav b{margin-right:auto;font-size:1.2rem;letter-spacing:-.04em}nav b:before{content:"⬢";color:#12725d;margin-right:.5rem}
-h1,h2,h3{line-height:1.2;letter-spacing:-.035em}h1{font-size:clamp(1.8rem,4vw,2.65rem);margin:.55rem 0 1rem}h2{margin:2rem 0 .85rem;font-size:1.38rem}h3{margin:.6rem 0}p{max-width:75ch}small,label{color:#4d6268}small{font-size:.9rem}label{display:block;font-weight:550;margin:.75rem 0}
-button,.primary,input,select{border-radius:.55rem;padding:.65rem .9rem;font:inherit}button,.primary{border:0;background:#115d50;color:white;cursor:pointer;display:inline-block;text-decoration:none;font-weight:600;margin:.4rem .35rem .4rem 0}button:hover,.primary:hover{background:#103e37}input,select{display:block;width:100%;border:1px solid #a8bcb8;background:white;color:#173739;margin-top:.25rem}input:focus,select:focus,button:focus-visible,a:focus-visible{outline:3px solid #e0a93c;outline-offset:2px}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:1rem}.box,.choice{display:block;background:white;padding:1.35rem;border:1px solid #d6e2df;border-radius:1rem;overflow-wrap:anywhere}.choice{color:inherit;text-decoration:none}.choice:hover,.choice[aria-current]{border-color:#147764;box-shadow:0 0 0 1px #147764;background:#f3fffb}.box h2:first-child{margin-top:0}.box p:last-child{margin-bottom:0}.choice b,.metric{display:block;font-size:1.2rem;letter-spacing:-.025em}.metric{font-size:1.7rem}.tag{display:inline-block;color:#116552;background:#ddf4eb;padding:.2rem .65rem;border-radius:1rem;font-size:.85rem;font-weight:600}.warn{background:#fff1d6;color:#774914}
-pre{overflow:auto;background:#172f35;color:#edfff9;padding:1rem;border-radius:.65rem;line-height:1.6}code{font-size:.92em}summary{cursor:pointer;font-weight:600}table{width:100%;border-collapse:collapse;background:white}td,th{text-align:left;padding:.85rem;border-bottom:1px solid #e1eae7}th{color:#4c6265;background:#e7efec;font-size:.9rem}meter{accent-color:#147764;max-width:100%;width:14rem}li{margin-bottom:.65rem}.scroll{overflow:auto;border-radius:.7rem}section{margin:1.25rem 0}details{overflow-wrap:anywhere}
+
+export { adminStyle, icon };
+
+export function htmlText(value: unknown) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+export const pagePolicy =
+  "default-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+export function head(title: string, refresh?: number) {
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${refresh ? `<meta http-equiv="refresh" content="${refresh}">` : ""}<title>${htmlText(title)} · HexyBot</title><style>${adminStyle}</style>`;
+}
+
+// No credentials or repository content are interpolated into the script. Without it
+// the same links jump to the corresponding sections of a single document.
+export const menuScript = `
+const toggle = document.querySelector(".nav-toggle");
+if (toggle) {
+  toggle.hidden = false;
+  toggle.addEventListener("click", () => {
+    toggle.setAttribute("aria-expanded", String(toggle.getAttribute("aria-expanded") !== "true"));
+  });
+  document.getElementById("sections").addEventListener("click", () => toggle.setAttribute("aria-expanded","false"));
+}
 `;
-export function adminNav(local: boolean, connections: boolean, models = true, root = "/operator") {
-  const switcher = root === "/operator" ? "" : '<a href="/operator">Switch repository</a>';
-  const overview = `<a href="${root}"${connections ? "" : ' aria-current="page"'}>${local ? "Setup" : "Overview"}</a>`;
-  const sections = local
-    ? ""
-    : `<a href="${root}#inbox">Inbox</a><a href="${root}#configuration">Configuration</a><a href="${root}#usage">Usage</a><a href="${root}#jobs">Jobs</a>`;
-  const links = models
-    ? `<a href="${root}/codex"${connections ? ' aria-current="page"' : ""}>Models</a><a href="${root}/codex#proxies">Proxies</a>`
-    : "";
-  return `<nav aria-label="Administration"><b>HexyBot</b>${switcher}${overview}${sections}${links}</nav>`;
+const browse = `${menuScript}
+const refresh = document.querySelector("[data-refresh]");
+if (refresh) {
+  refresh.hidden = false;
+  refresh.addEventListener("click", () => location.reload());
+}
+const views = Array.from(document.querySelectorAll("main > .view"));
+function navigate() {
+  if (location.hash === "#main" && views.some(v=>v.hidden)) return;
+  const job = document.getElementById(location.hash.slice(1))?.closest(".job");
+  const view = job?.closest(".view") || views.find(v => "#" + v.id === location.hash) || views[0];
+  if (!view) return;
+  for (const v of views) v.hidden = v !== view;
+  for (const link of document.querySelectorAll(".nav a[data-view]")) {
+    if (link.dataset.view === view.id) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  if (job) {
+    for (const field of view.querySelectorAll(".tools input, .tools select")) field.value = "";
+    view.querySelector(".tools")?.dispatchEvent(new Event("input"));
+    job.open = true;
+    job.querySelector("summary").focus();
+    job.scrollIntoView({block:"center"});
+    return;
+  }
+  if (location.hash) view.focus({preventScroll:true});
+  window.scrollTo(0,0);
+}
+
+for (const tools of document.querySelectorAll(".tools")) {
+  const field = tools.querySelector("input");
+  const menu = tools.querySelector("select");
+  const list = tools.nextElementSibling;
+  const entries = Array.from(list.children);
+  const feedback = tools.querySelector("output");
+  function filter() {
+    let shown = 0;
+    const query = field.value.toLowerCase().trim();
+    for (const entry of entries) {
+      entry.hidden = !entry.dataset.search.toLowerCase().includes(query)
+        || Boolean(menu?.value && entry.dataset.status !== menu.value);
+      if (!entry.hidden) shown++;
+    }
+    feedback.textContent = shown ? shown + " of " + entries.length : "No matches";
+    list.hidden = !shown;
+  }
+  tools.addEventListener("input", filter);
+  tools.hidden = false;
+  filter();
+}
+navigate();
+window.addEventListener("hashchange",navigate);
+`;
+export const browsePolicy =
+  pagePolicy + `; script-src 'sha256-${createHash("sha256").update(browse).digest("base64")}'`;
+export const browseScript = `<script>${browse}</script>`;
+export function search(label: string, placeholder: string, states: string[] = []) {
+  return `<div class="tools" hidden><label class="search">${icon("search")}<input type="search" autocomplete="off" aria-label="${label}" placeholder="${placeholder}"></label>
+ ${states.length ? `<select aria-label="Filter by status"><option value="">All statuses</option>${states.map((s) => `<option value="${htmlText(s)}">${htmlText(s)}</option>`).join("")}</select>` : ""}<output class="muted"></output></div>`;
+}
+
+export function topBar(github: boolean, local = false) {
+  return `<a class="skip" href="#main">Skip to content</a><header class="top">
+  <a class="brand" href="/operator"><img alt="" src="${mark}">HexyBot</a>
+  <span class="quiet-link descriptor">${icon("server")}${local ? "Local setup" : "Self-hosted"}</span>
+  <a class="quiet-link" rel="noreferrer" href="https://github.com/hexybot/hexybot/blob/main/docs/gateway.md">${icon("book")}Docs</a>
+  ${github ? `<form method="post" action="/operator/logout"><button aria-label="Sign out of GitHub session">${icon("sign-out")}Sign out</button></form>` : ""}</header>`;
+}
+export function localNav() {
+  return `${topBar(false, true)}<nav class="row group" id="main" aria-label="Local setup">
+ <a class="secondary" href="/operator">${icon("home")}Setup</a>
+ <a class="quiet-link" href="/operator/codex">${icon("plug")}Models</a>
+ <a class="quiet-link" href="/operator/codex#proxies">Proxies</a></nav>`;
+}
+
+export function navigation(
+  root: string,
+  options: {
+    models: boolean;
+    checks: boolean;
+    extensions: boolean;
+    waiting?: number;
+    current?: "models" | "checks";
+  },
+) {
+  const { models, checks, extensions, waiting, current } = options;
+  const page = (id: string, name: string, symbol: Icon, badge = "") => {
+    const href = current ? root + (id === "overview" ? "" : "#" + id) : "#" + id;
+    return `<a href="${href}" data-view="${id}">${icon(symbol)}${name}${badge ? `<span class="count">${badge}</span>` : ""}</a>`;
+  };
+  return `<button class="nav-toggle secondary" hidden aria-controls="sections" aria-expanded="false">${icon("stack")}Menu</button>
+ <nav class="nav" id="sections" aria-label="Repository">
+ ${root === "/operator" ? "" : `<a class="switch" href="/operator">${icon("arrow-switch")}Switch repository</a>`}
+ <small>Workspace</small>${page("overview", "Overview", "home")}${page("inbox", "Owner inbox", "inbox", waiting === undefined ? "" : waiting > 50 ? "50+" : String(waiting))}
+ ${page("jobs", "Jobs", "stack")}${page("usage", "Usage", "graph")}
+ <small>Settings</small>${page("configuration", "Configuration", "gear")}
+ ${models ? `<a href="${root}/codex" data-panel="models"${current === "models" ? ' aria-current="page"' : ""}>${icon("plug")}Models</a><a href="${root}/codex#proxies" data-panel="proxies">${icon("server")}Proxies</a>` : ""}
+ ${checks ? `<a href="${root}/checks"${current === "checks" ? ' aria-current="page"' : ""}>${icon("workflow")}Actions checks</a>` : ""}
+ ${extensions ? page("extensions", "Knowledge", "book") : ""}</nav>`;
 }
 
 export function repositoryList(
-  list: { repoId: number; repo: string; enabled?: boolean }[],
+  list: {
+    repoId: number;
+    repo: string;
+    enabled: boolean;
+    mode: string;
+    paused: boolean;
+    calls: number;
+    maxCalls: number;
+  }[],
   missing?: { repoId: number; repo: string; installation: number }[],
   waiting: ReturnType<typeof decisions> = [],
 ) {
-  const cards = list
-    .map(
-      ({ repoId, repo, enabled }) =>
-        `<a class="choice" href="/operator/r/${repoId}"><b>${repo}</b>${enabled === false ? '<span class="tag warn">Policy disabled</span> ' : ""}Open dashboard →</a>`,
-    )
+  const counts = new Map<string, number>();
+  for (const { repo } of waiting) counts.set(repo, (counts.get(repo) ?? 0) + 1);
+  const rows = list
+    .map(({ repoId, repo, enabled, mode, paused, calls, maxCalls }) => {
+      const n = counts.get(repo) ?? 0;
+      return `<a class="item repository" href="/operator/r/${repoId}" data-search="${htmlText(repo)}">${icon("repo")}<b>${htmlText(repo)}</b>
+ ${n ? `<span class="tag warn">${n > 50 ? "50+" : n} waiting</span>` : ""}
+ <small>${calls} / ${maxCalls} calls today</small>
+ <span class="tag ${!enabled || paused ? "neutral" : ""}">${!enabled ? "Policy disabled" : paused ? "Paused" : htmlText(mode)}</span>${icon("chevron-right")}</a>`;
+    })
     .join("");
-  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
- <title>Repositories · HexyBot</title><style>${adminStyle}</style>
- <nav><b>HexyBot</b><form method="post" action="/operator/logout"><button>Sign out of GitHub session</button></form></nav>
- <h1>Repositories</h1><p>Choose a repository to manage. Only repositories where you have GitHub admin access appear here.</p>
- <main class="cards">${cards || "No accessible repositories found."}</main>
+  return `${head("Repositories")}${topBar(true)}
+ <main id="main"><div class="between"><h1>Repositories <span class="count">${list.length}</span></h1><a class="secondary" href="/operator?discover=1#setup">${icon("search")}${missing ? "Recheck" : "Find unconfigured repositories"}</a></div>
+ <p>Showing gateway repositories you administer on GitHub. Call limits reset at midnight UTC.</p>
+ ${rows ? search("Search repositories", "Search repositories") : ""}
+ <div class="sheet">${rows || '<p class="empty">No accessible repositories found. Check your GitHub App installation and ask the host operator to confirm your repository policy.</p>'}</div>
  ${inbox(waiting)}
- <h2>Gateway onboarding</h2>
- <p>Check your App installations for repositories without a gateway policy. Repositories using Actions alone can stay off the gateway.</p>
- <a class="primary" href="/operator?discover=1">${missing ? "Recheck" : "Find unconfigured repositories"}</a>
- ${missing ? `<h3>${missing.length} without a gateway policy</h3><p>Only active repositories you administer in installations with a dashboard you can access are included.</p><div class="cards">${missing.map((item) => `<div class="box"><b>${item.repo}</b><p>Repository ID ${item.repoId} · Installation ID ${item.installation}</p>From the trusted checkout, run<pre>npm run setup -- ${item.repo}</pre>Choose App gateway. Ask the host operator to review and install the downloaded policy.</div>`).join("")}</div>` : ""}</html>`;
+ <section id="setup"><h2>Gateway onboarding</h2><p>Discovery checks App access without enrolling repositories. Projects using GitHub Actions alone can stay off the gateway.</p>
+ ${missing ? `<h3>${missing.length} without a gateway policy</h3><p>Only active repositories in installations with an accessible dashboard are included.</p><div class="cards">${missing.map((item) => `<article class="box"><b>${htmlText(item.repo)}</b><p>Repository ID ${item.repoId} · Installation ID ${item.installation}</p>Run in a trusted checkout<pre>npm run setup -- ${htmlText(item.repo)}</pre>Choose App gateway. Ask the host operator to review and install the downloaded policy.</article>`).join("")}</div>` : ""}
+ </section></main>${browseScript}</html>`;
 }

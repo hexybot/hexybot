@@ -1022,7 +1022,7 @@ test("context, deletion, and retry policies reject ambiguous grants", () => {
 
 test("progress is visible only while the worker owns its lease", async (t) => {
   const { q } = setup(t);
-  const id = q.enqueue("draft", { number: 5, goal: "hidden" }, "key");
+  const id = q.enqueue("draft", { number: 5, goal: "hidden draft goal" }, "key");
   const job = q.claim();
   assert.ok(job);
   q.progress(job, "verifying");
@@ -1034,7 +1034,7 @@ test("progress is visible only while the worker owns its lease", async (t) => {
     `Basic ${Buffer.from(`operator:${password}`).toString("base64")}`,
   );
   assert.match(page ?? "", /verifying/);
-  assert.doesNotMatch(page ?? "", /hidden/);
+  assert.doesNotMatch(page ?? "", /hidden draft goal/);
   q.cancel(id);
   assert.throws(() => q.progress(job, "publishing"));
 });
