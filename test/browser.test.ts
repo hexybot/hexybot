@@ -82,23 +82,15 @@ test("design capture saves before, after and diff for a mobile regression", {
   await mkdir(base);
   await mkdir(head);
   const html = (broken: boolean) =>
-    `<!DOCTYPE html><html lang="en"><head><title>Preferences</title><script>Object.defineProperty(window, "axe", { value: {} })</script></head><body><main><button style="width:${broken ? 600 : 200}px">${broken ? "" : "Save preferences"}</button></main></body></html>`;
+    `<!DOCTYPE html><html lang="en"><head><title>Preferences</title><script>Object.defineProperty(window, "axe", { value: {} }); ${broken ? 'console.error("Fixture error")' : ""}</script></head><body><main><button style="width:${broken ? 600 : 200}px">${broken ? "" : "Save preferences"}</button></main></body></html>`;
   await writeFile(join(base, "index.html"), html(false));
   await writeFile(join(head, "index.html"), html(true));
-  const report = await capture(
-    {
-      root: ".",
-      entry: "index.html",
-      width: 375,
-      height: 800,
-      steps: [],
-    },
-    base,
-    head,
-    output,
-  );
+  const config = { root: ".", entry: "index.html", width: 375, height: 800, steps: [] };
+  const report = await capture(config, base, head, output);
   assert.equal(report.before.overflow, false);
   assert.equal(report.after.overflow, true);
+  assert.equal(report.before.errors, 0);
+  assert.equal(report.after.errors, 1);
   assert.ok(report.changedPixels > 0);
   assert.ok(report.after.accessibility.includes("button-name"));
   assert.deepEqual((await readdir(output)).sort(), [
@@ -107,4 +99,9 @@ test("design capture saves before, after and diff for a mobile regression", {
     "diff.png",
     "report.json",
   ]);
+  await writeFile(join(head, "index.html"), '<img src="missing.gif" alt="Fixture">');
+  await assert.rejects(
+    capture(config, base, head, join(dir, "missing")),
+    /Fixture assets could not be loaded/,
+  );
 });

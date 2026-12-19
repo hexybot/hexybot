@@ -18,6 +18,9 @@ const types = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".avif": "image/avif",
+  ".woff": "font/woff",
   ".woff2": "font/woff2",
   ".ico": "image/x-icon",
 };
@@ -122,6 +125,8 @@ export async function inspect({
   golden,
   visualDiff = false,
   axePath,
+  strictAssets = false,
+  countConsoleErrors = false,
   ocr,
   maxPixels = 0,
 }) {
@@ -144,6 +149,7 @@ export async function inspect({
   });
   let errors = 0,
     overflow = false,
+    unavailableAssets = 0,
     changedControls = 0;
   const launch = async () => {
     const context = await browser.newContext({
@@ -154,8 +160,8 @@ export async function inspect({
     context.setDefaultTimeout(3500);
     await context.routeWebSocket("**/*", (socket) => socket.close());
     await context.route("**/*", async (route) => {
+      const url = new URL(route.request().url());
       try {
-        const url = new URL(route.request().url());
         const name = decodeURIComponent(url.pathname.slice(1)) || "index.html";
         const type = types[extname(name)];
         assert(
@@ -169,11 +175,15 @@ export async function inspect({
         await route.fulfill({ path: file, contentType: type });
       } catch {
         errors++;
+        if (url.origin === origin) unavailableAssets++;
         await route.abort().catch(() => {});
       }
     });
     const page = await context.newPage();
     page.on("pageerror", () => errors++);
+    page.on("console", (message) => {
+      if (countConsoleErrors && message.type() === "error") errors++;
+    });
     page.on("popup", (p) => p.close().catch(() => {}));
     await page.goto(new URL(entry, origin).href);
     return page;
@@ -248,6 +258,7 @@ export async function inspect({
       else throw Error("Unknown browser step");
     }
     const png = await capture(page);
+    assert(!strictAssets || !unavailableAssets, "Fixture assets could not be loaded");
     let textMismatch = false;
     if (ocr) {
       const normalize = (value) =>

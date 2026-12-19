@@ -26,6 +26,8 @@ export async function capture(config, baseDir, headDir, output, source) {
     height,
     steps,
     explore: 0,
+    strictAssets: true,
+    countConsoleErrors: true,
     axePath: require.resolve("axe-core/axe.min.js"),
   };
   const { png: beforePng, ...before } = await inspect({ ...options, root: roots[0] });

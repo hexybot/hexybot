@@ -46,7 +46,12 @@ publishing. The publisher checks repository visibility and current PR revisions
 again before each comment write. GitHub does not offer a conditional issue
 comment write on a PR revision, so each summary names the exact revisions it
 covers. The workflow does not run the fixture project's build or tests.
-Disable the repository variable to stop new reports.
+Disable the repository variable to stop new runs and cancel any runs in
+progress. The job conditions use the available workflow configuration.
+GitHub writes the PR and issue comments separately. If either write fails,
+rerun the workflow to reconcile both comments. To keep publication bounded,
+threads with more than 1,000 comments require manual publication. A missing
+or unsupported local asset fails the capture.
 
 ## Verify locally
 

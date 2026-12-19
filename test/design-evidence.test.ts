@@ -19,6 +19,7 @@ test("publishes once, updates its own summary, and rejects stale or revoked evid
   };
   let currentHead = head;
   let privateRepo = true;
+  let loseIssueWrite = true;
   const comments = new Map<number, Record<string, unknown>>();
   const writes: string[] = [];
   const request: typeof fetch = async (url, init) => {
@@ -52,6 +53,10 @@ test("publishes once, updates its own summary, and rejects stale or revoked evid
       const id = path === "/issues/6/comments" || path === "/issues/comments/8" ? 8 : 7;
       comments.set(id, { id, body, user: { login: "github-actions[bot]", type: "Bot" } });
       writes.push(`${init.method} ${path}`);
+      if (id === 8 && loseIssueWrite) {
+        loseIssueWrite = false;
+        throw Error("Response lost after write");
+      }
       return Response.json({}, { status: init.method === "POST" ? 201 : 200 });
     }
     if (path === "/issues/2/comments" || path === "/issues/6/comments") {
@@ -62,7 +67,7 @@ test("publishes once, updates its own summary, and rejects stale or revoked evid
     }
     throw Error(`Unexpected GitHub request ${path}`);
   };
-  await publishEvidence(scope, evidence, "synthetic", request);
+  await assert.rejects(publishEvidence(scope, evidence, "synthetic", request));
   assert.deepEqual(writes, ["POST /issues/2/comments", "POST /issues/6/comments"]);
   assert.match(String(comments.get(7)?.body), /Horizontal overflow \| No \| Yes/);
   assert.match(String(comments.get(7)?.body), /actions\/runs\/3\/artifacts\/4/);
