@@ -26,7 +26,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { RegressionObserved, type Verify } from "../src/drafts/sandbox.ts";
 import { gitHash } from "../src/drafts/tree.ts";
-import { type Options, runDraft, targetPasses } from "../src/drafts/workflow.ts";
+import { type Options, RepeatedCandidate, runDraft, targetPasses } from "../src/drafts/workflow.ts";
 
 const base = "a".repeat(40);
 const head = "b".repeat(40);
@@ -687,6 +687,10 @@ test("rejected trees stop revisions even across edit formats and intervening att
   for (const cycle of [false, true]) {
     const f = fixture();
     f.options.revisions = 2;
+    let policyChecks = 0;
+    f.options.verifyCandidate = () => {
+      policyChecks++;
+    };
     let calls = 0;
     f.options.engine = async () => {
       calls++;
@@ -703,9 +707,10 @@ test("rejected trees stop revisions even across edit formats and intervening att
         await f.verify(...args);
         if (f.checked.length > 1) throw new RegressionObserved();
       }),
-      /repeated a rejected candidate/,
+      RepeatedCandidate,
     );
     assert.equal(calls, cycle ? 3 : 2);
+    assert.equal(policyChecks, cycle ? 2 : 1);
     assert.deepEqual(
       f.checked,
       cycle ? ["before\n", "after\n", "other\n"] : ["before\n", "after\n"],

@@ -27,6 +27,12 @@ import {
   treeHash,
 } from "./tree.ts";
 
+export class RepeatedCandidate extends RegressionObserved {
+  constructor() {
+    super("Draft revision repeated a rejected candidate");
+  }
+}
+
 export type Stage =
   "reviewing" | "baseline" | "generating" | "verifying" | "revising" | "publishing";
 export type Options = {
@@ -809,9 +815,9 @@ export async function prepareDraft(input: Options, verify: Verify) {
       options.deletePaths,
       solver?.locks,
     );
-    options.verifyCandidate?.(baseline, attempt.candidate);
     if (rejectedTrees.size && rejectedTrees.has(treeHash(attempt.candidate.values())))
-      throw new RegressionObserved("Draft revision repeated a rejected candidate");
+      throw new RepeatedCandidate();
+    options.verifyCandidate?.(baseline, attempt.candidate);
     const concerns: string[] = [];
     let failed = false;
     try {
