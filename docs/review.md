@@ -293,7 +293,8 @@ caller hints. It omits prior PR discussion to keep the input focused.
 
 Batching respects the router's call budget. A batch that cannot fit or finish
 leaves a coverage gap, and completed batches can still produce findings.
-Batched reviews report limited cross-file context and do not qualify for
+Batched reviews ask you to check interactions across batches because each
+reviewer sees limited cross-file context. These reviews do not qualify for
 incremental review based on full coverage. Small diffs, fixed routes, and
 reviews with scoped knowledge or applicable compliance policy keep their
 existing review path.

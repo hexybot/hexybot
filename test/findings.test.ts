@@ -293,6 +293,14 @@ test("locations cannot inject Markdown, mentions or off-site links", () => {
   assert.doesNotMatch(invalid, /https:|bad\.test/);
 });
 
+test("completed batches give a cross-file next step without claiming missed hunks", () => {
+  const body = renderComment(complete, [finding], undefined, undefined, undefined, {
+    gaps: ["batched-review"],
+  });
+  assert.match(body, /Next step\*\* · Check how changes in different batches interact/);
+  assert.doesNotMatch(body, /unreviewed hunks|skipped or failed/);
+});
+
 test("incomplete reviews state the limits, an action and test status even with no supported findings", () => {
   for (const body of [
     renderComment(snapshot, []),
