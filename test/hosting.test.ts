@@ -5,7 +5,7 @@ import { hosting } from "../src/automation/hosting.ts";
 test("self-hosting is offline and never inherits ambient or other installation keys", () => {
   const resolve = hosting({ CMD_API_KEY: "ambient", HEXYBOT_INSTALLATION_9__CMD_API_KEY: "other" });
   const repo: NodeJS.ProcessEnv = {};
-  assert.equal(resolve(8, repo)(), true);
+  resolve(8, repo);
   assert.deepEqual(repo, {});
 });
 
@@ -28,17 +28,6 @@ test("resolve each model key once, keeping state and authorization repository-lo
   assert.throws(() => resolve(8, { CMD_API_KEY: " " }));
 });
 
-test("hosted admission expires per installation and invalid modes fail closed", () => {
-  let now = 100;
-  const resolve = hosting(
-    { HEXYBOT_HOSTING: "hosted", HEXYBOT_PAID_UNTIL_8: "101", HEXYBOT_PAID_UNTIL_10: "invalid" },
-    () => now,
-  );
-  const allowed = resolve(8, {});
-  assert.equal(allowed(), true);
-  assert.equal(resolve(9, {})(), false);
-  assert.equal(resolve(10, {})(), false);
-  now++;
-  assert.equal(allowed(), false);
-  assert.throws(() => hosting({ HEXYBOT_HOSTING: "host" }));
+test("environment switches cannot enable hosted admission", () => {
+  assert.throws(() => hosting({ HEXYBOT_HOSTING: "hosted" }));
 });

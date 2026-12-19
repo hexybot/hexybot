@@ -86,8 +86,8 @@ and a persistent volume. Put one complete [policy](../examples/installation.json
 per repository in a read-only directory. For example, use `alpha.json` and
 `beta.json`. Names start with a lowercase letter and contain up to 31 lowercase
 letters or digits. There is no fixed repository count limit. Duplicate repository
-IDs, names and dedicated dashboard hosts fail startup. Different installations of the
-same App can share this gateway.
+IDs, names and dedicated dashboard hosts fail startup. Self-hosted gateways accept one GitHub owner and installation per process.
+Split existing multi-owner configurations into separate processes and data directories before upgrading.
 
 Pass the App ID, private key, webhook secret, GitHub client ID and client secret
 as in the single-repository example. For each policy, prefix its other environment
@@ -165,13 +165,11 @@ It needs no subscription, billing connection or HexyBot account. Use your own
 App, callback origin, secrets and persistent storage. GitHub-only workflows
 and the separate tracker worker do not consume these gateway settings.
 
-For an operator-managed pilot, set `HEXYBOT_HOSTING=hosted` and set
-`HEXYBOT_PAID_UNTIL_123` to an exclusive Unix timestamp **in milliseconds**
-for GitHub App installation 123. Restart after changing the environment.
-Missing, invalid or expired grants block ordinary webhook intake and work
-at policy checks. Installation removals and suspensions still take effect.
-Expiry does not interrupt an in-flight job or hide the repository list.
-This is manual admission control. No payments are collected.
+The shared gateway accepts a trusted admission function from an embedding
+service. This function checks each installation and repository ID before
+ordinary work. Returning false or throwing blocks work. Suspension and
+removal events still apply. No environment switch enables multi-tenant
+hosting. Billing and customer signup belong in the hosting service.
 
 For each of `CMD_API_KEY`, `OPENAI_API_KEY` and `HEXYBOT_PI_API_KEY`, the
 gateway selects the first defined value in this order for alpha.json:
@@ -184,7 +182,7 @@ Blank overrides fail startup. Authentication failures never trigger a lookup
 in a lower scope. Existing explicit model rotation still applies. No unprefixed
 model key is inherited. Keep state, subscription encryption and admin settings
 separate per repository. The gateway cannot read GitHub Actions secrets.
-To roll back, restore the previous repository keys and mode and restart.
+To roll back, restore the previous repository keys and gateway version and restart.
 
 **Proposal for paid hosting**. Bind a customer to verified installations.
 Use a separate gateway process and storage per customer behind Cloudflare,
