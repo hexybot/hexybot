@@ -39,6 +39,7 @@ type Request = {
   engine: Engine;
   publish?: typeof draft;
   outcome?: Parameters<typeof draft>[0]["outcome"];
+  progress?: Parameters<typeof draft>[0]["progress"];
 };
 
 export class QaEvidenceGoalLimit extends Error {
@@ -311,6 +312,7 @@ export async function hostedDraft(input: Request) {
   const settings = input.compliance ? await repositoryPolicy(get, approved.base) : undefined;
   const result = await (input.publish ?? draft)({
     outcome: input.outcome,
+    progress: input.progress,
     repo,
     base: approved.base,
     style: config.personality,

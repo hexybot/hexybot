@@ -63,6 +63,25 @@ under independent control.
    after establishing a baseline. Require human review before changing
    defaults. Reject variants that weaken isolation or publication checks.
 
+### Pi package follow-ups
+
+These are proposals for the existing HexyBot runtime.
+
+1. Extend draft recovery visibility in the GitHub run summary. Add stall
+   detection and use reported provider usage to estimate cost by phase.
+   Measure first-pass verification, repairs and human interventions.
+2. Extend signed GitHub clarifications with structured maintainer choices.
+   Bind choices to the task and revision. Evaluate independent checks against
+   issue acceptance criteria and the verified candidate.
+3. Benchmark early diagnostics, bounded context compression and symbol
+   navigation on the same tasks. Compare verified outcomes, latency and cost
+   with the existing checks and context selection.
+4. Propose repository lessons and synthetic regressions from confirmed
+   failures. Require maintainer review and evaluate changes on held-out tasks.
+5. Compare the existing review teams and escalation ladder with an advisor
+   called only when a run needs help. Account for provider capacity and
+   quotas when selecting from approved routes.
+
 ## Future orchestration
 
 [Model profiles and task recovery](docs/orchestration.md) are available. [Council reviews](docs/orchestration.md#council-review) support two or three named profiles. [Named teams](docs/orchestration.md#named-teams-and-task-routing) support a lead and one or two specialists for reviews and approved drafts. [Named local ACP sessions](docs/acp.md#resume-an-interrupted-review) support retry and restart. [Gateway ACP recovery](docs/gateway.md#resume-an-interrupted-gateway-agent) supports interrupted prompts on compatible agents.
