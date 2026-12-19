@@ -285,3 +285,21 @@ contain integer counts for findings, accepted, falsePositives, duplicates
 and costMicros in the same currency. Record adjudicated outcomes. The
 command checks overlap and scope and reports paired totals. It does
 not invoke a provider or establish that the reviewers were blinded.
+
+## Review perspectives
+
+Solo reviews prioritize up to eight files per signal for access checks and
+removed behavior. Every selected file stays in scope. Multiple files or
+caller hints trigger a check for mismatched contracts. The reviewer also
+checks runtime behavior, resource use and boundary cases.
+
+Councils divide six perspectives across two or three independent reviewers.
+Team workers split them across the existing assignments. The final reviewer
+revisits overlooked hunks before answering. This sweep uses the same call.
+Independent [verification](quality.md) remains separately configurable.
+Existing routing controls determine review depth. No extra provider calls
+or permissions are required, though longer instructions can cost more tokens.
+
+Use the [review evaluation](quality.md) to compare one perspective at a time
+against the evidence rubric. Check false positives, missed causes, latency and
+cost before promoting a change. Keep provider output private.

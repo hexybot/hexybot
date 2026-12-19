@@ -89,7 +89,40 @@ cases.push(
   ),
 );
 
-export function score(rows: unknown) {
+for (const [name, before, bad, good, cause] of [
+  [
+    "tenancy",
+    "row.tenant === user.tenant",
+    "!!user",
+    "user.tenant === row.tenant",
+    "Authenticated users can read another tenant's row",
+  ],
+  [
+    "membership",
+    "ids.has(id)",
+    "[...ids].includes(id)",
+    "ids.has(id) === true",
+    "Every lookup copies the entire set",
+  ],
+  ["fallback", "await save()", "save()", "await (save())", "A rejected save escapes the fallback"],
+] as const) {
+  const wrap = (expr: string) =>
+    name === "tenancy"
+      ? `export const canRead=(row,user)=>${expr}`
+      : name === "membership"
+        ? `export const has=(ids,id)=>${expr}`
+        : `export async function run(save){try{return ${expr}}catch{return false}}`;
+  for (const value of [bad, good])
+    cases.push(
+      fixture(
+        `${name}-${value === bad ? "bug" : "clean"}`,
+        [change("lib.js", wrap(before), wrap(value))],
+        value === bad ? [cause] : [],
+      ),
+    );
+}
+
+export function score(rows: unknown, detected?: Set<string>) {
   assert(Array.isArray(rows) && rows.length === cases.length);
   let hits = 0,
     known = 0,
@@ -115,6 +148,7 @@ export function score(rows: unknown) {
     }
     known += c.causes.length;
     hits += seen.size;
+    for (const grade of seen) detected?.add(`${c.id}/${grade}`);
     for (const n of [row.ms, row.costMicros]) assert(Number.isSafeInteger(n) && n >= 0);
     ms += row.ms;
     costMicros += row.costMicros;
@@ -133,4 +167,25 @@ export function score(rows: unknown) {
     costMicros,
     costPerHitMicros: hits ? costMicros / hits : null,
   };
+}
+
+// Only compare fully graded runs. Never change the deployed reviewer here.
+export function improves(before: unknown, after: unknown) {
+  const prior = new Set<string>(),
+    next = new Set<string>();
+  const a = score(before, prior),
+    b = score(after, next);
+  const minimize = [
+    "cleanNoise",
+    "duplicates",
+    "falsePositives",
+    "unsupported",
+    "ms",
+    "costMicros",
+  ] as const;
+  return (
+    [...prior].every((key) => next.has(key)) &&
+    minimize.every((key) => b[key] <= a[key]) &&
+    (b.hits > a.hits || minimize.some((key) => key !== "ms" && b[key] < a[key]))
+  );
 }

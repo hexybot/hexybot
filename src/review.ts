@@ -3,6 +3,7 @@ import type { Snapshot } from "./core.ts";
 import { validateFindings } from "./findings.ts";
 import { object, requireValue as ok } from "./github/rest.ts";
 import { type Personality, personality } from "./personality.ts";
+import { priorities, sweep } from "./perspectives.ts";
 import { providerNetwork } from "./proxy.ts";
 import { checkTransientStatus, TransientRequestError } from "./transient.ts";
 
@@ -75,8 +76,13 @@ function checkSupport(value: unknown, knowledge: NonNullable<Snapshot["knowledge
   }
   return response;
 }
-export async function review(input: Snapshot, engine: Engine, style?: Personality) {
-  const system = `${personality(style).review} ${instructions}`;
+export async function review(
+  input: Snapshot,
+  engine: Engine,
+  style?: Personality,
+  focus = priorities(input),
+) {
+  const system = `${personality(style).review} ${instructions}${focus ? ` ${focus} ${sweep}` : ""}`;
   if (!input.files.length) throw new Error("Nothing to review.");
   const signal = AbortSignal.timeout(90_000);
   const knowledge = input.knowledge?.evidence;

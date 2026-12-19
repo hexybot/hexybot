@@ -2119,6 +2119,39 @@ function personality(style = "friendly") {
   };
 }
 
+// src/perspectives.ts
+var behavior = "Audit removed behavior. Compare old and new paths for lost validation, fallback or cleanup. Check whether another guard restores the guarantee.";
+var compatibility = "Trace producer and consumer together through wrappers. Check arguments, return shape and error propagation against visible caller updates.";
+var runtime = "Check runtime semantics in the changed language, especially coercion, nulls, missing awaits, exceptions and concurrent state transitions.";
+var access = "Check authorization and tenant boundaries on success and failure paths. Identify the affected principal and operation.";
+var efficiency = "Check resource growth under a realistic workload, including repeated reads in loops and unbounded retention. Skip micro-optimizations.";
+var correctness = "Exercise boundary inputs, retries and partial writes. Identify a regression test that would fail.";
+var perspectives = { behavior, compatibility, runtime, access, efficiency, correctness };
+var scopes = Object.values(perspectives);
+function specialist(index, count3) {
+  return scopes.filter((_, i) => i % count3 === index).join(" ");
+}
+function priorities(input) {
+  const removed = [];
+  const sensitive = [];
+  for (const [index, file] of input.files.entries()) {
+    if (/^-./m.test(file.patch)) removed.push(index);
+    if (/\b(?:authorize|permission|tenant|role|session|owner|access|admin)\b/i.test(
+      file.path + "\n" + file.patch
+    ))
+      sensitive.push(index);
+  }
+  const focus = ["Inspect every file."];
+  if (sensitive.length || removed.length) focus.push("Start with these zero-based file indices.");
+  if (sensitive.length)
+    focus.push("Access checks " + sensitive.slice(0, 8).join(",") + ".", access);
+  if (removed.length) focus.push("Replacements " + removed.slice(0, 8).join(",") + ".", behavior);
+  if (input.files.length > 1 || input.callers?.length) focus.push(compatibility);
+  focus.push(runtime, efficiency, correctness);
+  return focus.join(" ");
+}
+var sweep = "Before answering, revisit uncovered hunks for a missed failure. Discard claims contradicted by visible guards or dependent changes, and omit claims requiring unseen facts.";
+
 // src/proxy.ts
 import { AsyncLocalStorage } from "node:async_hooks";
 var proxyKeys = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"];
@@ -2230,8 +2263,8 @@ function checkSupport(value, knowledge) {
   }
   return response;
 }
-async function review(input, engine, style) {
-  const system = `${personality(style).review} ${instructions}`;
+async function review(input, engine, style, focus = priorities(input)) {
+  const system = `${personality(style).review} ${instructions}${focus ? ` ${focus} ${sweep}` : ""}`;
   if (!input.files.length) throw new Error("Nothing to review.");
   const signal = AbortSignal.timeout(9e4);
   const knowledge = input.knowledge?.evidence;
@@ -3114,30 +3147,19 @@ init_core();
 init_findings();
 init_rest();
 init_presentation();
-var briefs = [
-  "Compare inputs and outputs against visible contracts. Which guarantee was lost or restored elsewhere?",
-  "Try a boundary, retry or partial write. Check existing guards before proposing a regression test.",
-  "Trace producer and consumer compatibility through wrappers, state transitions and concurrent operations."
-];
 function council(profiles, names) {
   requireValue(
-    Array.isArray(names) && names.length >= 2 && names.length <= briefs.length && new Set(names).size === names.length && !profiles.has("council")
+    Array.isArray(names) && names.length >= 2 && names.length <= 3 && new Set(names).size === names.length && !profiles.has("council")
   );
   return names.map((name) => select(profiles, name));
 }
 async function collect2(input, members, worker, style, advisor = false) {
-  requireValue(members.length >= 2 && members.length <= briefs.length);
+  requireValue(members.length >= 2 && members.length <= 3);
   if (!input.files.length) return members.map(() => []);
   const engines2 = members.map(worker);
   const third = advisor && engines2.length === 3 ? engines2.pop() : void 0;
   const votes = await Promise.all(
-    engines2.map(
-      (engine, i) => review(
-        input,
-        (system, data, signal) => engine(`${system} ${briefs[i]}`, data, signal),
-        style
-      )
-    )
+    engines2.map((engine, i) => review(input, engine, style, specialist(i, engines2.length)))
   );
   if (third) {
     const location = ({ path, line }) => JSON.stringify([path, line]);
@@ -3154,8 +3176,9 @@ async function collect2(input, members, worker, style, advisor = false) {
           disputed: [...disputed].map((k) => JSON.parse(k))
         }),
         signal
-      ) : third(system + " " + briefs[2], data, signal),
-      style
+      ) : third(system, data, signal),
+      style,
+      disputed.size ? void 0 : specialist(2, members.length)
     );
     votes.push(extra.filter((f) => !disputed.size || disputed.has(location(f))));
   }
@@ -3256,7 +3279,7 @@ function cards(raw, pool) {
   for (const [key, value] of entries) {
     requireValue(pool.has(key));
     for (const [k, v] of Object.entries(object(value))) {
-      if (k === "role") requireValue(typeof v === "string" && Object.hasOwn(briefs2, v));
+      if (k === "role") requireValue(typeof v === "string" && Object.hasOwn(briefs, v));
       else if (k === "tasks")
         requireValue(
           Array.isArray(v) && v.length > 0 && v.length <= 50 && v.every((t) => typeof t === "string" && /^[a-z][a-z0-9-]{0,39}$/.test(t))
@@ -3287,7 +3310,7 @@ function recoveryName(raw, plans, mode) {
 function scoreCard(c) {
   return (100 - (c?.quality ?? 80)) / 100 + 0.1 * (c?.cost ?? 0) / ((c?.cost ?? 0) + 1e4) + 0.1 * (c?.latencyMs ?? 0) / ((c?.latencyMs ?? 0) + 1e3);
 }
-var briefs2 = {
+var briefs = {
   explorer: "Locate relevant dependencies and summarize the evidence.",
   architect: "Identify design constraints and a minimal decomposition.",
   implementer: "Focus on the smallest change meeting the acceptance criteria.",
@@ -3301,7 +3324,7 @@ var briefs2 = {
 };
 function specialize(card, run) {
   const role = card?.role;
-  return role ? (system, ...args) => run(system + " " + briefs2[role], ...args) : run;
+  return role ? (system, ...args) => run(system + " " + briefs[role], ...args) : run;
 }
 
 // src/phases.ts
@@ -3820,7 +3843,18 @@ function teamEngine(members, factory, job = "review", steps) {
     const task = job === "advice" ? "Analyze the supplied task and suggest evidence-based guidance." : job === "draft" ? "Suggest a minimal implementation and tests for the supplied goal." : "Review the supplied diff for concrete regressions.";
     const planPrompt = `${guard} ${task} Plan exactly ${workers.length} distinct specialist assignments.${job === "review" ? " Separate the changed behavior from its strongest counterexample in the supplied hunks." : ""} Return only JSON {"assignments":["one assignment per worker"]}.`;
     const workerPrompt = `${guard} ${task} Evaluate the assigned aspect${job === "review" ? ". State the visible location, trigger, effect and strongest contrary evidence or missing premise. Historical callers alone prove nothing. Then" : " and"} return only JSON {"note":"evidence and recommendation"}.`;
-    const key = digest(["team-v1", members, job, system, data, planPrompt, workerPrompt]);
+    const prompts = workers.map(
+      (_, i) => job === "review" ? workerPrompt + " " + specialist(i, workers.length) : workerPrompt
+    );
+    const key = digest([
+      "team-v1",
+      members,
+      job,
+      system,
+      data,
+      planPrompt,
+      job === "review" ? prompts : workerPrompt
+    ]);
     const prior = steps?.read(0, key);
     const assignments = field(prior ?? await lead(planPrompt, data, signal), "assignments");
     requireValue(
@@ -3837,7 +3871,7 @@ function teamEngine(members, factory, job = "review", steps) {
         const answer = note(
           field(
             await worker(
-              workerPrompt,
+              prompts[i] ?? workerPrompt,
               JSON.stringify({ input: JSON.parse(data), assignment: assignments[i] }),
               signal
             ),
@@ -3928,7 +3962,7 @@ function newerNodeTypes(input) {
     if (raw && line) return { major: Number(raw), line };
   }
 }
-function compatibility(input, node) {
+function compatibility2(input, node) {
   const update = newerNodeTypes(input);
   if (!update || typeof node !== "number" || !Number.isInteger(node) || node < 1 || update.major <= node)
     return;
@@ -3978,7 +4012,7 @@ async function phase(task) {
         throw new Error("Invalid caller hints.");
       input2.callers = callers;
     }
-    const incompatible = ctx.handle ? compatibility(input2, node2) : void 0;
+    const incompatible = ctx.handle ? compatibility2(input2, node2) : void 0;
     if (incompatible) return encode({ hash: hash2, findings: [incompatible] });
     if (task.router && !input2.files.length) return encode({ hash: hash2, findings: [] });
     if (input2.files.length && task.knowledge) {
@@ -4051,7 +4085,7 @@ async function phase(task) {
   const node = ctx.handle && newerNodeTypes(input) ? await task.api.nodeMajor?.(ctx, auth) : void 0;
   const hash = digest({ run, auth, files: input.files, node });
   if (task.step === "prepare") {
-    if (task.knowledge && !(ctx.handle && compatibility(input, node)))
+    if (task.knowledge && !(ctx.handle && compatibility2(input, node)))
       task.lookupKeys?.(lookupKeys(selectKnowledge(task.knowledge, input.files)));
     const packet = { job: run, auth, files: input.files, hash, node };
     if (task.context && input.files.length) {
@@ -4068,7 +4102,7 @@ async function phase(task) {
   if (hash !== report3.hash) throw new Error("Stale review.");
   const inline = ctx.inlineBotId ? [] : void 0;
   const history = inline && ctx.automatic ? await task.api.threadHistory?.(ctx, auth) : void 0;
-  const expected = ctx.handle ? compatibility(input, node) : void 0;
+  const expected = ctx.handle ? compatibility2(input, node) : void 0;
   const plan2 = task.knowledge && !expected && input.files.length ? selectKnowledge(task.knowledge, input.files) : void 0;
   const usage = validateUsage(report3.usage, plan2);
   if (usage.length) input.knowledge = { usage, evidence: [] };
@@ -4838,7 +4872,7 @@ async function main() {
         if (live.private !== knowledge.scope.private || object(live.owner).id !== ownerId)
           throw Error("Repository scope changed.");
       }
-      const access = await authority(
+      const access2 = await authority(
         {
           repo: required("GITHUB_REPOSITORY"),
           repoId,
@@ -4848,8 +4882,8 @@ async function main() {
         process.env.HEXYBOT_ORG_READ_TOKEN ?? "",
         JSON.parse(process.env.HEXYBOT_DISABLE || "[]")
       );
-      if (!canReview(pull, access)) throw Error("Outside configured review scope.");
-      return digest(access);
+      if (!canReview(pull, access2)) throw Error("Outside configured review scope.");
+      return digest(access2);
     },
     inlineBotId,
     profile,

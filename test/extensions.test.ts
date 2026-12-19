@@ -238,11 +238,13 @@ test("advisor reviews disagreements independently without adding unrelated locat
     suggestion: "Use comparison",
   };
   let seen = "";
+  const firstPass: string[] = [];
   const votes = await collect(
     diff,
     members,
     (m) => async (sys, data) => {
       if (m.profile === "three") seen = sys + data;
+      else firstPass.push(sys);
       return JSON.stringify({
         findings:
           m.profile === "two"
@@ -255,6 +257,12 @@ test("advisor reviews disagreements independently without adding unrelated locat
     undefined,
     true,
   );
+  const { perspectives } = await import("../src/perspectives.ts");
+  for (const focus of Object.values(perspectives))
+    assert.ok(
+      firstPass.some((prompt) => prompt.includes(focus)),
+      focus,
+    );
   assert.match(seen, /disputed/);
   assert.doesNotMatch(seen, /Assignment loses state/);
   assert.equal(votes[2]?.length, 1);
