@@ -91,7 +91,7 @@ export async function review(
       guidance(input.compliance.ids)
     : "";
   const gapInstructions = reportGaps
-    ? ' If a missing source definition, missing caller or truncated diff prevents a concrete review judgment, add "contextGaps" to the JSON object using unique values from ["missing-source","missing-caller","truncated-diff"]. Omit the field if no such gap affects the review.'
+    ? ' The supplied hunks have been validated. Normal hunk boundaries and omitted unchanged lines do not imply a truncated diff. If a missing source definition or caller prevents a concrete review judgment, add "contextGaps" to the JSON object using unique values from ["missing-source","missing-caller"]. Omit the field if no such gap affects the review.'
     : "";
   const system = `${personality(style).review}${criteria} ${instructions}${gapInstructions}${focus ? ` ${focus} ${sweep}` : ""}`;
   if (!input.files.length) throw new Error("Nothing to review.");
@@ -114,7 +114,10 @@ export async function review(
   if (Buffer.byteLength(content) > 48 * 1024) throw new Error("Review response exceeds limit.");
   try {
     const result = object(JSON.parse(content));
-    const gaps = reportGaps ? contextGaps(result.contextGaps) : [];
+    // Patch completeness is established by the snapshot parser and its skipped-file records.
+    const gaps = reportGaps
+      ? contextGaps(result.contextGaps).filter((gap) => gap !== "truncated-diff")
+      : [];
     if (reportGaps) Reflect.deleteProperty(result, "contextGaps");
     const findings = validateFindings(
       knowledge?.length ? checkSupport(result, knowledge) : result,
