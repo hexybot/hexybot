@@ -117,6 +117,17 @@ async function scanAccessibility(page, axePath) {
   }
 }
 
+const engines = ["chromium", "firefox", "webkit"];
+
+function requireIsolation(engine) {
+  // Firefox rejects even intercepted fixture navigations in Playwright offline mode.
+  if (engine !== "chromium")
+    assert(
+      process.env.HEXYBOT_BROWSER_ISOLATED === "1",
+      "Firefox and WebKit require HEXYBOT_BROWSER_ISOLATED=1",
+    );
+}
+
 export async function inspect(
   {
     root,
@@ -135,6 +146,7 @@ export async function inspect(
   },
   media,
   hooks = {},
+  engine = "chromium",
 ) {
   const dir = await realpath(root);
   assert([width, height].every((n) => Number.isInteger(n) && n >= 240 && n <= 2560));
@@ -147,12 +159,16 @@ export async function inspect(
       maxPixels >= 0,
   );
   assert(new URL(entry, origin).origin === origin);
-  const { chromium } = createRequire(import.meta.url)(
-    process.env.HEXYBOT_PLAYWRIGHT || "playwright",
+  assert(engines.includes(engine));
+  requireIsolation(engine);
+  const playwright = createRequire(import.meta.url)(process.env.HEXYBOT_PLAYWRIGHT || "playwright");
+  const browser = await playwright[engine].launch(
+    engine === "chromium"
+      ? {
+          args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"],
+        }
+      : {},
   );
-  const browser = await chromium.launch({
-    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"],
-  });
   let errors = 0,
     overflow = false,
     unavailableAssets = 0,
@@ -161,6 +177,7 @@ export async function inspect(
     const context = await browser.newContext({
       viewport: { width, height },
       serviceWorkers: "block",
+      offline: engine === "webkit",
       reducedMotion: "reduce",
       ...(captureMedia?.recording && { recordVideo: { dir: captureMedia.recording.dir } }),
     });
@@ -318,20 +335,65 @@ export async function inspect(
     await browser.close();
   }
 }
+
+export async function* runCases(config, workspace, probe = inspect) {
+  const { cases, browsers = ["chromium"] } = config;
+  const legacy = config.browsers === undefined;
+  assert(Array.isArray(cases) && cases.length);
+  assert(
+    Array.isArray(browsers) &&
+      browsers.length &&
+      browsers.length <= engines.length &&
+      new Set(browsers).size === browsers.length &&
+      browsers.every((name) => engines.includes(name)),
+  );
+  if (probe === inspect) browsers.forEach(requireIsolation);
+  const base = await realpath(workspace);
+  for (const [caseIndex, scenario] of cases.entries()) {
+    const root = await realpath(resolve(base, scenario.root ?? "."));
+    assert(root === base || root.startsWith(base + sep));
+    const paths = [];
+    if (scenario.golden !== undefined) {
+      if (typeof scenario.golden === "string") {
+        assert(browsers.length === 1);
+        paths.push(scenario.golden);
+      } else {
+        for (const name of browsers) paths.push(scenario.golden[name]);
+      }
+      assert(paths.every((path) => typeof path === "string" && path.length));
+      const files = await Promise.all(paths.map((path) => realpath(path)));
+      assert(new Set(files).size === files.length);
+    }
+    for (const [index, browser] of browsers.entries()) {
+      try {
+        const { png, diffPng, ...report } = await probe(
+          {
+            ...scenario,
+            root,
+            golden: paths.length ? await readFile(paths[index]) : undefined,
+          },
+          undefined,
+          {},
+          browser,
+        );
+        yield legacy ? report : { browser, caseIndex, ...report };
+      } catch (error) {
+        if (legacy) throw error;
+        yield { browser, caseIndex, ok: false, harnessError: true };
+      }
+    }
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const config = JSON.parse(await readFile(process.argv[2], "utf8"));
-    assert(Array.isArray(config.cases) && config.cases.length);
-    for (const scenario of config.cases) {
-      const root = await realpath(resolve("/workspace", scenario.root ?? "."));
-      assert(root === "/workspace" || root.startsWith("/workspace/"));
-      const { png, diffPng, ...report } = await inspect({
-        ...scenario,
-        root,
-        golden: scenario.golden ? await readFile(scenario.golden) : undefined,
-      });
+    for await (const report of runCases(config, "/workspace")) {
       console.log(JSON.stringify(report));
-      if (!report.ok) {
+      if (report.harnessError) {
+        console.error("BrowserHarnessError");
+        process.exitCode = 2;
+      } else if (!report.ok) {
         console.error(
           report.errors
             ? "BrowserError"
@@ -341,7 +403,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
                 ? "ScreenTextMismatch"
                 : "ScreenshotMismatch",
         );
-        process.exitCode = config.regression ? 42 : 1;
+        if (process.exitCode !== 2) process.exitCode = config.regression ? 42 : 1;
       }
     }
   } catch {

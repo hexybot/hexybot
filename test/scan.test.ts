@@ -267,3 +267,19 @@ test("checkout QA covers both frozen browser install inputs", async () => {
   for (const file of ["package.json", "package-lock.json"])
     assert.ok(workflow.on.pull_request.paths.includes(`runner/design/${file}`));
 });
+
+test("cross-browser smoke tests require an enrolled checkout job and explicit opt-in", async () => {
+  const { parse } = await import("yaml");
+  const workflow = parse(readFileSync(".github/workflows/goal-qa.yml", "utf8"));
+  assert.ok(workflow.on.pull_request.paths.includes("test/browser-matrix.test.ts"));
+  const job = workflow.jobs.checkout;
+  assert.match(job["timeout-minutes"], /HEXYBOT_BROWSER_MATRIX == 'true' && 15 \|\| 10 \}\}$/);
+  assert.match(job.if, /HEXYBOT_REPOSITORIES/);
+  const steps = job.steps.filter(
+    (step: { run?: string }) =>
+      step.run?.includes("firefox webkit") || step.run?.includes("test/browser-matrix.test.ts"),
+  );
+  assert.equal(steps.length, 2);
+  for (const step of steps) assert.equal(step.if, "vars.HEXYBOT_BROWSER_MATRIX == 'true'");
+  assert.equal(steps[1].env.HEXYBOT_BROWSER_MATRIX, "1");
+});

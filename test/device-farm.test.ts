@@ -41,6 +41,21 @@ test("farm profiles wait for the selected suite and use a fixed artifact layout"
       ],
     ],
     [
+      ["sauce", "web"],
+      [
+        "saucectl",
+        "run",
+        "--config",
+        ".sauce/web.yml",
+        "--select-suite",
+        "hexybot",
+        "--retries",
+        "0",
+        "--dry-run=false",
+        "--async=false",
+      ],
+    ],
+    [
       ["sauce", "ios"],
       [
         "saucectl",
