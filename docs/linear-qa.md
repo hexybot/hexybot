@@ -1,4 +1,4 @@
-# GitHub-hosted Linear QA intake
+# Linear QA intake in GitHub Actions
 
 Already have a QA ticket? [Start a verified draft](connectors.md#draft-from-an-existing-qa-ticket)
 directly from the existing ticket. Leave this workflow disabled unless your

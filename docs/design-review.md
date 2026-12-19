@@ -1,0 +1,98 @@
+# Design review and browser evidence
+
+The [experimental workflow](../examples/design-review.yml) compares the base
+and head of one open, same-repository pull request. A trusted scenario on
+the default branch picks the fixture, viewport and interactions. The runner
+serves static files, captures both revisions in Chromium, creates a PNG
+highlighting changed pixels and records overflow, browser errors and
+automated axe rule IDs. The PR summary links to the images and JSON report in
+one GitHub Actions artifact. It updates on reruns. An optional existing issue
+receives a backlink and the same evidence.
+
+## Run the private pilot
+
+1. Use a disposable private GitHub repository with synthetic fixture data.
+   Include the HexyBot source on its default branch so the example can use
+   the standalone browser runner and GitHub publisher.
+2. Copy [the workflow](../examples/design-review.yml) to
+   `.github/workflows/design-review.yml` and
+   [the scenario](../examples/design-review.json) to
+   `.github/hexybot-design.json`. Set the repository variable
+   `HEXYBOT_DESIGN_REVIEW` to `true`. Add the exact numeric owner and
+   repository ID pair to the [enrollment list](review.md#repository-enrollment).
+   The default fixture is
+   `public/index.html` at 375 × 800. Keep fixture roots limited to static
+   synthetic assets. Use trusted contributors and a disposable hosted
+   runner. The fixture runs browser JavaScript.
+3. Commit the baseline fixture to the default branch. Open a same-repository
+   PR that adds a 600 px-wide control. Dispatch the workflow on the default
+   branch with the PR number and its exact head SHA. Optionally supply the
+   number of an existing open issue in the same repository.
+4. Open the summary and confirm that overflow changes from No to Yes.
+   Download the artifact and inspect `before.png`, `after.png`,
+   `diff.png` and `report.json`. Render changes in the diff are highlighted
+   in pink. Rerun the workflow and confirm it updates the same summary.
+   Dispatch with an old SHA and confirm it fails before capture.
+5. For an inline preview, a maintainer can download the artifact and
+   [attach the approved PNGs with GitHub CLI][github-media]. Native media
+   uploads currently [require user credentials][github-app-media].
+   The workflow uses the scoped Actions token for the summary and keeps
+   the evidence behind repository access. Artifacts are requested with
+   14-day retention and the summary displays the expiration GitHub reports.
+
+The capture job has read-only repository access. A separate job validates PR
+and repository identity, both revisions and artifact ownership before
+publishing. The publisher checks repository visibility and current PR revisions
+again before each comment write. GitHub does not offer a conditional issue
+comment write on a PR revision, so each summary names the exact revisions it
+covers. The workflow does not run the fixture project's build or tests.
+Disable the repository variable to stop new runs and cancel any runs in
+progress. The job conditions use the available workflow configuration.
+GitHub writes the PR and issue comments separately. If either write fails,
+rerun the workflow to reconcile both comments. To keep publication bounded,
+threads with more than 1,000 comments require manual publication. A missing
+or unsupported local asset fails the capture.
+
+## Verify locally
+
+Run these commands at the HexyBot repository root after the main setup.
+Install Tesseract and make sure `tesseract` is on `PATH` for the OCR fixture.
+
+```sh
+npm ci --prefix runner/design --ignore-scripts
+runner/design/node_modules/.bin/playwright install chromium
+HEXYBOT_DESIGN_TEST=1 HEXYBOT_PLAYWRIGHT="$PWD/runner/design/node_modules/playwright" \
+  node --test test/browser.test.ts test/design-evidence.test.ts
+actionlint examples/design-review.yml
+```
+
+## Triage the findings
+
+- **PR regression**. Show the affected user interaction and viewport on the
+  PR. Review pixel changes in context. Intentional design changes can
+  produce large diffs.
+- **Existing bug**. Record steps, expected and actual results, the affected
+  revision and reproduction evidence on an issue. Keep the original report
+  in the issue and link the PR that verifies the repair. Use the existing
+  [verified draft flow](drafts.md) after approval.
+- **Design proposal**. Explain the usability impact and show the screenshot,
+  pinned [Figma reference](gateway.md#native-figma-authorization) or an
+  illustrative mockup. Ask the design owner to confirm the intended behavior.
+  Automated accessibility results are advisory and cover a subset of
+  accessibility concerns. An operator may use the existing
+  [manual vision comparison](knowledge.md) with sanitized PNGs when
+  the installation permits sending them to its configured provider.
+
+## Proposed extensions
+
+Validate app previews and component stories with installation-approved
+scenarios. Map Storybook or Chromatic results into the same publication
+policy once a repository uses those tools. Media adapters can carry
+short recordings, traces and supporting charts. Issue intake can propose a
+new ticket for owner approval and send approved media through
+[Linear file uploads][linear-media]. A repository can separately opt into
+blocking checks for stable assertions with owner-approved baselines.
+
+[github-media]: https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli
+[github-app-media]: https://github.com/cli/cli/issues/14309
+[linear-media]: https://linear.app/developers/how-to-upload-a-file-to-linear

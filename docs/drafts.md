@@ -164,7 +164,7 @@ See [repository style](communication.md#repository-style) for how HexyBot format
 
 ## Public issue intake
 
-Install the [issue intake workflow](../examples/issue-intake.yml) alongside hosted drafts. Set
+Install the [issue intake workflow](../examples/issue-intake.yml) alongside drafts in GitHub Actions. Set
 `HEXYBOT_INTAKE=true` for human-authored issues. The workflow uses the GitHub
 workflow token and Node alone to classify form responses, add one missing
 `bug`, `enhancement` or `question` label and ask for missing details once on
@@ -313,7 +313,7 @@ repository and a trusted verifier. Each setting affects the policy revision.
   when the edit format changes or another attempt intervenes. A restored
   candidate still needs fresh verification on a new run. Raw logs stay local. Infrastructure
   errors and failed authorization stop the run. The final tree must pass.
-- For a gateway proposal or manually dispatched hosted draft, allow removal
+- For a gateway proposal or manually dispatched draft in GitHub Actions, allow removal
   by listing an existing file in both `paths` and `deletePaths` in approval
   mode. To rename, grant removal of the old path and creation of the new
   path separately. Do not enable deletion for public issue intake. Check
@@ -322,7 +322,7 @@ repository and a trusted verifier. Each setting affects the policy revision.
 ## Inspect draft outcomes
 
 The gateway dashboard shows the most recent reported attempt under **Job
-details**. The hosted Action writes the outcome to its run summary. Source
+details**. The GitHub Action writes the outcome to its run summary. Source
 workers include it in their summary. Reports include a result code, the
 number of candidates sent for checks and elapsed milliseconds per phase.
 Model request counts and input bytes measure calls made by the draft

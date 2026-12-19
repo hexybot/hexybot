@@ -120,7 +120,7 @@ Each profile can have one daily window in a named time zone. Start is inclusive 
 
 Set [token rates](gateway.md#reported-usage-and-cost) for paid models before enabling any USD limit. Missing rates exclude those models. Limits apply to gateway job estimates, with UTC day and month boundaries and a per-job total across retries. SQLite reserves prompt bytes plus 128 tokens and 4,096 output tokens at the configured rates before dispatch. Valid reported counts replace that estimate. Missing usage, crashes and failed calls retain the reservation. A daily or monthly shortage can defer work. A permanently unaffordable task fails. Use provider-side billing limits for a hard ceiling. Actual tokenization, fees and concurrent external usage can differ.
 
-The authenticated dashboard shows recent dispatches, fallbacks, token counts, spending and reported capacity. Capacity is scoped by installation, repository, model and credential name. Concurrent requests can observe the same remaining balance. The gateway never stores prompts or keys in these accounting tables. The CLI and hosted Action keep their existing routing.
+The authenticated dashboard shows recent dispatches, fallbacks, token counts, spending and reported capacity. Capacity is scoped by installation, repository, model and credential name. Concurrent requests can observe the same remaining balance. The gateway never stores prompts or keys in these accounting tables. The CLI and GitHub Action keep their existing routing.
 
 ## Enroll Codex on a private gateway
 

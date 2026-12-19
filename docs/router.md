@@ -4,9 +4,9 @@ Try multiple providers on staged changes, GitHub pull requests or a local adviso
 
 ## Private subscriptions and Jev
 
-Set `codexModel` to an installed Codex model ID in a trusted local router file to add the reserved profile `codex`. Use it as planner, direct model or scenario member with your [local login](codex.md). The CLI checks login status before offering it. Hosted profiles do not accept subscription credentials.
+Set `codexModel` to an installed Codex model ID in a trusted local router file to add the reserved profile `codex`. Use it as planner, direct model or scenario member with your [local login](codex.md). The CLI checks login status before offering it. GitHub Actions profiles do not accept subscription credentials.
 
-Set `jev` to `true` in a local router file or an individual hosted router and supply `TYPESAFE_API_KEY` to opt into classification. This reserves one call within the adaptive budget even if classification is skipped. Preview and reported call counts include that reservation. Direct modes skip classification. Jev receives filtered review files without caller history, or the advisory title, body and candidates. The planner gets the original input plus validated choices at confidence 0.7 or higher. Missing keys, rejected input, malformed answers and timeouts after three seconds leave planning unchanged. HexyBot emits a sanitized warning on standard error or a GitHub Actions warning annotation. HTTP 402 and recognized quota codes report exhaustion separately from rate limiting. There is no retry or additional provider. Outside CI the CLI pauses Jev for five minutes on confirmed exhaustion when private state is available. It scopes the pause to the working directory and router path under `~/.hexybot/health`. State contains only the expiry time. Rotating the key during a pause leaves the remaining cooldown in place. A successful probe clears the pause. Ephemeral Actions try again on the next run. Jev cannot select a scenario.
+Set `jev` to `true` in a local router file or an individual GitHub Actions router and supply `TYPESAFE_API_KEY` to opt into classification. This reserves one call within the adaptive budget even if classification is skipped. Preview and reported call counts include that reservation. Direct modes skip classification. Jev receives filtered review files without caller history, or the advisory title, body and candidates. The planner gets the original input plus validated choices at confidence 0.7 or higher. Missing keys, rejected input, malformed answers and timeouts after three seconds leave planning unchanged. HexyBot emits a sanitized warning on standard error or a GitHub Actions warning annotation. HTTP 402 and recognized quota codes report exhaustion separately from rate limiting. There is no retry or additional provider. Outside CI the CLI pauses Jev for five minutes on confirmed exhaustion when private state is available. It scopes the pause to the working directory and router path under `~/.hexybot/health`. State contains only the expiry time. Rotating the key during a pause leaves the remaining cooldown in place. A successful probe clears the pause. Ephemeral Actions try again on the next run. Jev cannot select a scenario.
 
 In this repository, `HEXYBOT_REVIEW_REPOSITORIES` accepts the same owner/repository ID pairs as `HEXYBOT_REPOSITORIES` for reviews only. Set `HEXYBOT_REVIEW_ROUTING` to a JSON object with `provider`, `model`, `profiles` and `orchestration` to override shared settings in the review workflow. For a public organization policy, set `HEXYBOT_PUBLIC_POLICY` to `true` to read it with the job token when no dedicated policy secret exists. Keep the council in `HEXYBOT_COUNCIL`. Supply Jev only to the reason step. Automatic reviews also require `HEXYBOT_AUTO_REVIEW` set to `ready` or `all`.
 
@@ -38,7 +38,7 @@ A solo scenario uses one worker call. A council runs two or three independent ca
 
 Staged reviews use the existing filtered snapshot and finding validation. Other tasks produce local advisory text. Councils return separate opinions in member order. Teams return one synthesis. A draft task produces a proposed plan only. Use the existing [verified draft workflow](drafts.md) for approved changes.
 
-## GitHub-hosted review routing
+## Review routing in GitHub Actions
 
 The [hosted example](../examples/hosted-router.json) keeps ordinary reviews and PR handling on DeepSeek Flash. It adds two optional review commands. Use an Action revision containing the router and pin all review steps and the Pi source checkout to the same revision. A pinned older Action cannot read the new settings. Check other workflows that share the orchestration variable before enabling it.
 
@@ -56,7 +56,7 @@ Each entry under `HEXYBOT_ORCHESTRATION.routers` specifies a mode, planner profi
 
 Preparation selects the planner and the union of eligible worker credentials. Only the reason job needs model keys. It drops choices with missing worker credentials before planning. A missing required planner key, empty menu or failed worker stops the review. Invalid selections stop the review unless recovery is configured. The filtered patch goes to the planner and selected reviewers. No model runs on an empty patch or when the built-in runtime compatibility check supplies the answer.
 
-Publication rechecks authorization, revision, effective routing policy, scenario membership and finding locations. The comment names the selected route. To roll back, remove the router entries and restore fixed routes. The local and hosted configuration formats differ because hosted choices refer to the existing [named teams and profiles](orchestration.md#named-teams-and-task-routing).
+Publication rechecks authorization, revision, effective routing policy, scenario membership and finding locations. The comment names the selected route. To roll back, remove the router entries and restore fixed routes. The CLI and GitHub Actions configuration formats differ because hosted choices refer to the existing [named teams and profiles](orchestration.md#named-teams-and-task-routing).
 
 ## Evaluate structured decisions
 
@@ -100,7 +100,7 @@ Use these gates to evaluate each installation. The implementation and remaining 
 
 | Phase                          | Tasks                                                                                                      | Acceptance gate                                                                                     |
 | ------------------------------ | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| 1. Common policy               | Normalize task signals, filter approved profiles, rank scenarios and report decisions                      | Local and hosted fixtures agree on eligibility, ranking and call ceilings                           |
+| 1. Common policy               | Normalize task signals, filter approved profiles, rank scenarios and report decisions                      | CLI and GitHub Actions fixtures agree on eligibility, ranking and call ceilings                     |
 | 2. Capability and availability | Track model identity, context, prices, latency, cooldowns and subscription reserves                        | Exclude incapable or unhealthy candidates without crossing tenant or credential boundaries          |
 | 3. Local profiling             | Route obvious cases offline, compare PandaOrchestrator with rules and optional Jev                         | Measure errors, time, model provenance and runtime compatibility before enabling a learned profiler |
 | 4. Recovery                    | Separate outages from invalid output and failed verification, reserve each attempt and checkpoint progress | No unapproved fallback, repeated patch or budget overrun                                            |
@@ -112,7 +112,7 @@ Use these gates to evaluate each installation. The implementation and remaining 
 
 ### Configure and verify routing
 
-Use this optional fragment at the root of a local router, in hosted orchestration or inside gateway `routing`. Profile names must exist. Replace task names with the gateway job kinds for gateway use.
+Use this optional fragment at the root of a local router, in GitHub Actions orchestration or inside gateway `routing`. Profile names must exist. Replace task names with the gateway job kinds for gateway use.
 
 ```json
 {
@@ -129,9 +129,9 @@ Use this optional fragment at the root of a local router, in hosted orchestratio
 }
 ```
 
-Task and size limits filter local choices and hosted adaptive menus before inference. Fixed hosted commands remain separate grants. The gateway includes prompt overhead in its byte estimate. Cost is an integer relative weight per call. Quality ranges from 0 to 100. These hints influence ranking and never grant budget. Councils favor distinct model IDs within a scenario kind and retain the highest severity and attribution when evidence, suggestions and replacements match at the same location. Teams use their lead for synthesis. Worker roles are explorer, architect, implementer, debugger, tests, compatibility, security, documentation, critic and verifier.
+Task and size limits filter local choices and GitHub Actions adaptive menus before inference. Fixed GitHub Actions commands remain separate grants. The gateway includes prompt overhead in its byte estimate. Cost is an integer relative weight per call. Quality ranges from 0 to 100. These hints influence ranking and never grant budget. Councils favor distinct model IDs within a scenario kind and retain the highest severity and attribution when evidence, suggestions and replacements match at the same location. Teams use their lead for synthesis. Worker roles are explorer, architect, implementer, debugger, tests, compatibility, security, documentation, critic and verifier.
 
-Set `recovery` in the local router or on a hosted balanced or quality router to an approved solo scenario name. A transient planner failure, timeout or invalid decision can switch once to that eligible scenario. Credential failures and worker errors stop. In an approval gateway with revisions enabled, set `repairProfile` to a different approved profile to handle rejected patches within the revision budget. This option excludes draft reviewers and draft workers.
+Set `recovery` in the local router or on a balanced or quality router in GitHub Actions to an approved solo scenario name. A transient planner failure, timeout or invalid decision can switch once to that eligible scenario. Credential failures and worker errors stop. In an approval gateway with revisions enabled, set `repairProfile` to a different approved profile to handle rejected patches within the revision budget. This option excludes draft reviewers and draft workers.
 
 For independent approval drafts, set `draftWorkers` to one or two other profiles and `draftPartitions` to disjoint path lists in lead then worker order, for example `[["src/a.ts"],["src/b.ts"]]`. Cover all approved paths exactly once. Use existing files only, without extra context, knowledge, exploration, revisions, reviewers or workflows. Each worker receives a separate file snapshot and proposes full replacements. The parent checks original blobs and ownership, combines edits and runs normal validation and publication checks. Valid worker responses up to 16 KiB can resume on identical input. Workers receive no Git checkout.
 
@@ -148,7 +148,7 @@ Use this policy fragment with three already authorized profiles. Put the least e
 }
 ```
 
-Supply one distinct provider/model pair per step including the initial draft. The ladder must contain exactly one or two names matching `revisions`. It excludes backup models and fallback lists for those profiles, `repairProfile`, workers, reviewers and fixed security repairs. Hosted drafts and follow-up repairs reject gateway-only repair settings. For a single reusable repair profile with ordinary capacity routing, keep `repairProfile`. Its approved fallbacks can select the original model.
+Supply one distinct provider/model pair per step including the initial draft. The ladder must contain exactly one or two names matching `revisions`. It excludes backup models and fallback lists for those profiles, `repairProfile`, workers, reviewers and fixed security repairs. Draft and follow-up repair workflows in GitHub Actions reject gateway-only repair settings. For a single reusable repair profile with ordinary capacity routing, keep `repairProfile`. Its approved fallbacks can select the original model.
 
 Only a verifier regression or an explicitly enabled build repair advances the ladder. If a repair reproduces a tree already rejected in this run, the ladder stops before another check or escalation. The repeated proposal consumes a model call but receives no new verifier verdict. Infrastructure failures stop that run. Each call still needs current authorization, capacity, daily call budget and any configured spending allowance. Set `maxCalls` high enough for intake, exploration and repairs. A saved candidate retains its step on retry. An explicit restart discards the checkpoint. Failed requests before a candidate is saved may incur charges again under the normal retry policy.
 

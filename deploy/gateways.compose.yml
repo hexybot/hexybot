@@ -1,0 +1,22 @@
+services:
+  alpha:
+    image: hexybot-gateway
+    command: ["gateway", "/config", "/data"]
+    restart: unless-stopped
+    env_file: ["./alpha/gateway.env"]
+    ports: ["127.0.0.1:8484:8484"]
+    volumes:
+      - ./alpha/policies:/config:ro
+      - alpha-data:/data
+  beta:
+    image: hexybot-gateway
+    command: ["gateway", "/config", "/data"]
+    restart: unless-stopped
+    env_file: ["./beta/gateway.env"]
+    ports: ["127.0.0.1:8485:8484"]
+    volumes:
+      - ./beta/policies:/config:ro
+      - beta-data:/data
+volumes:
+  alpha-data:
+  beta-data:

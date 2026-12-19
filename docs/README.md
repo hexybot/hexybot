@@ -4,6 +4,8 @@
 
 ## Choose a starting point
 
+[Compare GitHub Actions, the self-hosted gateway and HexyBot Cloud](deployment-options.md).
+
 | I want to…                         | Start here                                                        | What happens                                                  |
 | ---------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------- |
 | See what a reviewer would receive  | [Preview a staged patch](review.md#build-once)                    | Prints selected hunks and exclusions locally                  |
@@ -21,6 +23,7 @@ GitHub automation is in preview. Read [pilot evidence and remaining checks](read
 
 ## Review code
 
+- [Design review and browser evidence](design-review.md) runs a private, opt-in comparison with screenshots and an advisory PR summary.
 - [Codex login and recovery](codex.md) covers local accounts, unattended use and a synthetic test. [ACP](acp.md) connects a separately installed review agent.
 - See [model profiles, councils and teams](orchestration.md) for who sees the patch and how many model calls to expect. [Adaptive routing](router.md) lets a planner choose among approved options.
 - [Compliance review](compliance.md) covers framework skills, code and documentation checks, and private evidence history.
@@ -34,16 +37,16 @@ GitHub automation is in preview. Read [pilot evidence and remaining checks](read
 
 [Choose a team setup](scenarios.md) and check [available commands and settings](github-assistant.md). A review workflow can run without the gateway. A GitHub App can also sign review comments [without running a webhook service](review.md#publish-as-a-github-app).
 
-| Task                                        | Guide                                                                           | Starting file                                  |
-| ------------------------------------------- | ------------------------------------------------------------------------------- | ---------------------------------------------- |
-| Authorize PR reviews                        | [Enrollment](review.md#repository-enrollment) and [review grants](authority.md) | [Review workflow](../examples/review.yml)      |
-| Preview an approved change                  | [Manual dispatch](drafts.md#run-a-draft-entirely-on-github-actions)             | [Hosted draft](../examples/hosted-draft.yml)   |
-| Handle reports from contributors            | [Public issue intake](drafts.md#public-issue-intake)                            | [Issue intake](../examples/issue-intake.yml)   |
-| Accept signed spec-bot issues               | [Signed spec-bot bridge](drafts.md#signed-clean-room-spec-bot-bridge)           | [Issue intake](../examples/issue-intake.yml)   |
-| Wait while a contributor works              | [Ownership and follow-up](self-hosting.md)                                      | [Issue watcher](../examples/hexybot-watch.yml) |
-| Track another reviewer's response           | [Follow a PR](scenarios.md#follow-another-reviewer)                             | [PR follow-up](../examples/follow.yml)         |
-| Maintain a specific PR                      | [Owner-requested takeover](authority.md#codeowner-takeover)                     | [Takeover](../examples/takeover.yml)           |
-| Approve documentation or dispatch a release | [Governance and receipts](governance.md)                                        | [Governance](../examples/governance.yml)       |
+| Task                                        | Guide                                                                           | Starting file                                        |
+| ------------------------------------------- | ------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| Authorize PR reviews                        | [Enrollment](review.md#repository-enrollment) and [review grants](authority.md) | [Review workflow](../examples/review.yml)            |
+| Preview an approved change                  | [Manual dispatch](drafts.md#run-a-draft-entirely-on-github-actions)             | [GitHub Actions draft](../examples/hosted-draft.yml) |
+| Handle reports from contributors            | [Public issue intake](drafts.md#public-issue-intake)                            | [Issue intake](../examples/issue-intake.yml)         |
+| Accept signed spec-bot issues               | [Signed spec-bot bridge](drafts.md#signed-clean-room-spec-bot-bridge)           | [Issue intake](../examples/issue-intake.yml)         |
+| Wait while a contributor works              | [Ownership and follow-up](self-hosting.md)                                      | [Issue watcher](../examples/hexybot-watch.yml)       |
+| Track another reviewer's response           | [Follow a PR](scenarios.md#follow-another-reviewer)                             | [PR follow-up](../examples/follow.yml)               |
+| Maintain a specific PR                      | [Owner-requested takeover](authority.md#codeowner-takeover)                     | [Takeover](../examples/takeover.yml)                 |
+| Approve documentation or dispatch a release | [Governance and receipts](governance.md)                                        | [Governance](../examples/governance.yml)             |
 
 ## Operate an installation
 

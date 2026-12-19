@@ -67,7 +67,7 @@ After updating the pinned Action, add a top-level `verify` list to the
 using those names. Keep any existing routes, teams and routers in this object.
 Remove the list to disable the extra call. Unknown or repeated names fail setup.
 
-This applies to fixed hosted review and handle routes only. Drafts, adaptive
+This applies to fixed review and handle routes in GitHub Actions only. Drafts, adaptive
 choices and deterministic runtime reports keep their existing budgets. The
 call counts below exclude this optional pass. Add at most one call and
 90 seconds per nonempty candidate batch. No candidates means no extra call.
@@ -157,9 +157,9 @@ with profiles. Remove the draft route to retain the existing draft policy.
 
 ### Team drafts
 
-For the hosted draft and issue intake workflows, set `routes.draft` to a team
+For the draft and issue intake workflows in GitHub Actions, set `routes.draft` to a team
 name and raise the draft policy's `maxCalls` to at least the team's call count.
-This checks the per-run ceiling. It does not meter spending across hosted runs.
+This checks the per-run ceiling. It does not meter spending across GitHub Actions runs.
 The team takes precedence over the draft model. Changing the team changes the
 approval digest. The examples use `HEXYBOT_DRAFT_MODEL_KEY` for the default draft credential. HexyBot’s own installation maps it to the existing review key.
 For a named profile referencing `HEXYBOT_MODEL_KEY_DEEP`, create a dedicated
@@ -184,8 +184,8 @@ node dist/cli.js models pi/openrouter
 node dist/cli.js review --staged --provider pi/anthropic --model YOUR_MODEL_ID
 ```
 
-Set `HEXYBOT_PI_API_KEY` for local review and default gateway routes. Hosted
-review profiles use their named Actions secrets. Hosted drafts use the separate
+Set `HEXYBOT_PI_API_KEY` for local review and default gateway routes. GitHub Actions
+review profiles use their named Actions secrets. Draft workflows in GitHub Actions use the separate
 `HEXYBOT_DRAFT_MODEL_KEY`. Each call uses the selected key and static chat model.
 This API-key path covers Anthropic, Google, OpenRouter, DeepSeek, Z.AI and the
 other integrations listed in the [installation schema](../schema/installation.json).
@@ -197,7 +197,7 @@ integration. Exact available models come from the pinned SDK catalog.
 
 In a gateway installation policy set `routes.draft` to the lead profile and
 `draftWorkers` to one or two other profile names, for example `["edge"]`.
-These names come from the policy's own `profiles`. GitHub-hosted workflows
+These names come from the policy's own `profiles`. GitHub Actions workflows
 use the separate orchestration variable described above. Set the gateway
 daily call limit high enough for triage, both lead calls and each specialist.
 
@@ -212,7 +212,7 @@ source code. Schema version 4 requires a matching gateway binary. Stop old
 workers and back up the database before upgrading. To downgrade, restore
 the backup with the matching older binary. See [draft verification](router.md#escalate-verified-drafts-in-the-approval-gateway).
 
-## Resume a GitHub-hosted draft
+## Resume a draft in GitHub Actions
 
 Set a dedicated `HEXYBOT_CHECKPOINT_KEY` repository secret to 32 random bytes
 encoded as 64 lowercase hex characters. Store it separately from model and App
