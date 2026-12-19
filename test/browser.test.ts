@@ -82,7 +82,7 @@ test("design capture saves before, after and diff for a mobile regression", {
   await mkdir(base);
   await mkdir(head);
   const html = (broken: boolean) =>
-    `<!DOCTYPE html><html lang="en"><head><title>Preferences</title></head><body><main><button style="width:${broken ? 600 : 200}px">${broken ? "" : "Save preferences"}</button></main></body></html>`;
+    `<!DOCTYPE html><html lang="en"><head><title>Preferences</title><script>Object.defineProperty(window, "axe", { value: {} })</script></head><body><main><button style="width:${broken ? 600 : 200}px">${broken ? "" : "Save preferences"}</button></main></body></html>`;
   await writeFile(join(base, "index.html"), html(false));
   await writeFile(join(head, "index.html"), html(true));
   const report = await capture(
@@ -101,5 +101,10 @@ test("design capture saves before, after and diff for a mobile regression", {
   assert.equal(report.after.overflow, true);
   assert.ok(report.changedPixels > 0);
   assert.ok(report.after.accessibility.includes("button-name"));
-  assert.deepEqual(await readdir(output), ["after.png", "before.png", "diff.png", "report.json"]);
+  assert.deepEqual((await readdir(output)).sort(), [
+    "after.png",
+    "before.png",
+    "diff.png",
+    "report.json",
+  ]);
 });

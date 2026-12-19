@@ -80,6 +80,38 @@ async function compare(browser, png, golden, visualDiff) {
   );
   return { ...report, ...(diff && { diffPng: Buffer.from(diff, "base64") }) };
 }
+async function scanAccessibility(page, axePath) {
+  const source = await readFile(axePath, "utf8");
+  const session = await page.context().newCDPSession(page);
+  try {
+    const { frameTree } = await session.send("Page.getFrameTree");
+    const { executionContextId } = await session.send("Page.createIsolatedWorld", {
+      frameId: frameTree.frame.id,
+      worldName: "hexybot-accessibility",
+    });
+    const { result, exceptionDetails } = await session.send("Runtime.evaluate", {
+      contextId: executionContextId,
+      expression: `${source}\n; (async () => {
+        const { violations } = await globalThis.axe.run({ resultTypes: ["violations"] });
+        return [...new Set(violations.map(({ id }) => id))].sort();
+      })()`,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    const ruleIds = result.value;
+    assert(
+      !exceptionDetails &&
+        Array.isArray(ruleIds) &&
+        ruleIds.length <= 200 &&
+        ruleIds.every((id) => typeof id === "string" && /^[a-z0-9-]{1,80}$/.test(id)),
+      "Accessibility scan failed",
+    );
+    return ruleIds;
+  } finally {
+    await session.detach();
+  }
+}
+
 export async function inspect({
   root,
   entry = "index.html",
@@ -239,19 +271,7 @@ export async function inspect({
         required.some((s) => !actual.includes(normalize(s))) ||
         forbidden.some((s) => actual.includes(normalize(s)));
     }
-    let accessibility;
-    if (axePath) {
-      await page.addScriptTag({ path: axePath });
-      accessibility = await page.evaluate(async () => {
-        const { violations } = await globalThis.axe.run({ resultTypes: ["violations"] });
-        return [...new Set(violations.map(({ id }) => id))].sort();
-      });
-      assert(
-        Array.isArray(accessibility) &&
-          accessibility.length <= 200 &&
-          accessibility.every((id) => typeof id === "string" && /^[a-z0-9-]{1,80}$/.test(id)),
-      );
-    }
+    const accessibility = axePath ? await scanAccessibility(page, axePath) : undefined;
     const diff = golden
       ? await compare(browser, png, golden, visualDiff)
       : { changedPixels: 0, bounds: null };

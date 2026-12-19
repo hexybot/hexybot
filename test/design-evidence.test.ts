@@ -70,6 +70,8 @@ test("publishes once, updates its own summary, and rejects stale or revoked evid
   assert.equal(writes.length, 2);
   await publishEvidence(scope, { ...evidence, changedPixels: 101 }, "synthetic", request);
   assert.deepEqual(writes.slice(2), ["PATCH /issues/comments/7", "PATCH /issues/comments/8"]);
+  assert.match(String(comments.get(7)?.body), /101 pixels changed/);
+  assert.match(String(comments.get(8)?.body), /101 pixels changed/);
   currentHead = "c".repeat(40);
   await assert.rejects(publishEvidence(scope, evidence, "synthetic", request));
   currentHead = head;

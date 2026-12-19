@@ -51,7 +51,7 @@ Disable the repository variable to stop new reports.
 ## Verify locally
 
 Run these commands at the HexyBot repository root after the main setup.
-The first browser test suite also uses Tesseract for its existing OCR fixture.
+Install Tesseract and make sure `tesseract` is on `PATH` for the OCR fixture.
 
 ```sh
 npm ci --prefix runner/design --ignore-scripts
