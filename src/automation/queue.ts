@@ -174,15 +174,32 @@ export class Queue {
         .run(JSON.stringify({ ...report, attempt: job.attempt }), this.p.tenant, job.id);
     });
   }
-  history(number: number, owner: number, base: string, version: string) {
+  history(number: number, owner: number, base: string, version: string, ticketContext?: string) {
     return this.db
       .prepare(`SELECT json_extract(payload,'$.question') AS question,json_extract(payload,'$.message') AS answer
       FROM work WHERE tenant=? AND revision=? AND kind='question' AND status='done'
       AND json_extract(payload,'$.number')=? AND json_extract(payload,'$.actor.id')=?
       AND json_extract(payload,'$.base')=? AND json_extract(payload,'$.version')=?
+      AND (json_extract(payload,'$.ticketOwner') IS NULL OR json_extract(payload,'$.ticketContext')=?)
       ORDER BY created DESC,rowid DESC LIMIT 3`)
-      .all(this.p.tenant, this.p.revision, number, owner, base, version)
+      .all(this.p.tenant, this.p.revision, number, owner, base, version, ticketContext ?? null)
       .reverse();
+  }
+  hasQuestionFollowUp(number: number, owner: number, base: string, version: string) {
+    return Boolean(
+      this.db
+        .prepare(`SELECT 1 FROM work question WHERE tenant=? AND revision=? AND kind='question' AND status='done'
+      AND json_extract(payload,'$.number')=? AND json_extract(payload,'$.actor.id')=?
+      AND json_extract(payload,'$.base')=? AND json_extract(payload,'$.version')=?
+      AND (json_extract(payload,'$.verb')='plan' OR (json_extract(payload,'$.followUp')=1 AND EXISTS (
+        SELECT 1 FROM work comment WHERE comment.tenant=question.tenant AND comment.revision=question.revision
+        AND comment.kind='comment'
+        AND json_extract(comment.payload,'$.number')=json_extract(question.payload,'$.number')
+        AND ((comment.status IN ('queued','running') AND json_extract(comment.payload,'$.planOffer')=question.id)
+          OR (comment.status='done' AND json_extract(comment.payload,'$.offer.plan')=question.id))
+      ))) LIMIT 1`)
+        .get(this.p.tenant, this.p.revision, number, owner, base, version),
+    );
   }
   linkedIssue(id: string) {
     const row = this.db

@@ -346,6 +346,56 @@ the signed proposal before implementation, even in automatic mode.
 Use a single line of up to 600 characters. A question or plan never grants
 edit authority. See [draft controls](drafts.md#context-and-revisions).
 
+### Optional follow-ups for issue questions
+
+With [plan checkboxes enabled](#pilot-a-plan-checkbox), an answer can offer
+**Plan this fix** when the model identifies a concrete failure and cites an
+excerpt from an allowed file. The answer and evidence come from the same
+model call. Routine answers and diagnoses without supporting code should stay
+quiet. The gateway offers at most one follow-up to a requester for the same
+issue version and source commit, and stays quiet when they already have a
+plan at that revision.
+
+The original requester can check the box within 24 hours to use the existing
+read-only planning route. The gateway rechecks permissions, the issue
+version and the source commit before using the model budget. The resulting
+plan can lead to a proposal. Drafting still requires separate approval.
+
+#### Include a linked tracker ticket
+
+For a private repository, a gateway operator can map a GitHub issue to one
+external ticket. First configure the gateway process with the same
+[scoped tracker configuration and read credentials](connectors.md#configure-external-trackers)
+used for manual ticket reads. Then set `HEXYBOT_QUESTION_TICKETS` to a JSON
+object keyed by installation ID, repository ID and issue number. For example,
+the value below links installation 3, repository 7 and GitHub issue 5 to a
+Linear issue.
+
+```json
+{
+  "3/7#5": {
+    "source": "linear",
+    "id": "11111111-1111-4111-8111-111111111111",
+    "sharedSummary": "The duplicate occurs when two records share a timestamp."
+  }
+}
+```
+
+Use `linear`, `trello` or `itsaplan` with the canonical ticket ID. Write
+the `sharedSummary` for the repository's readers and its configured model
+provider. HexyBot verifies the live ticket's scope and eligibility and gives
+the model only the operator-approved summary and source, up to 1,600 UTF-8
+bytes as JSON. The raw title and description stay out of the prompt.
+When the ticket revision or mapping changes, HexyBot excludes previous
+ticket-backed answers from the new context. An old checkbox cannot start a
+plan against the new mapping.
+
+If a configured lookup or summary is invalid or unavailable, HexyBot logs
+the installation, repository and GitHub issue identifiers for the operator.
+It answers using the available issue context and skips the follow-up offer.
+Public repositories and PR discussions skip these lookups. The gateway
+does not follow arbitrary links in issue text.
+
 ## Monitor the queue
 
 The **Owner inbox** lists up to 50 of the oldest waiting triage decisions under the current policy across repositories you can see. Follow the issue link to respond. Existing owner checks still apply. For separate maintenance reports and optional chat summaries, see [engineering recipes](recipes.md).
