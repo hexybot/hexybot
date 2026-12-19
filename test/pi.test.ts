@@ -53,3 +53,17 @@ test("Pi routes an explicit key to the selected provider with tools omitted", as
     globalThis.fetch = original;
   }
 });
+
+test("Pi reports a deadline even when the SDK returns an aborted response", async () => {
+  const model = piCatalog("openrouter").find((id) => id.startsWith("openai/") && /gpt-5/.test(id));
+  assert.ok(model);
+  const controller = new AbortController();
+  const engine = chat(route("pi/openrouter", model), "fixture-pi-key", async () => {
+    controller.abort(new DOMException("private timeout details", "TimeoutError"));
+    throw controller.signal.reason;
+  });
+  await assert.rejects(engine("Review", "{}", controller.signal), {
+    name: "TimeoutError",
+    message: "Pi model request timed out.",
+  });
+});

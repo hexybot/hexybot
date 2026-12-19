@@ -212,11 +212,14 @@ var init_core = __esm({
 
 // src/transient.ts
 function checkTransientStatus(status) {
-  if ([408, 429, 500, 502, 503, 504].includes(status)) {
+  if (status === 408 || status === 504) {
+    throw new TransientTimeoutError("A service request timed out.");
+  }
+  if ([429, 500, 502, 503].includes(status)) {
     throw new TransientRequestError("A service is temporarily unavailable.");
   }
 }
-var TransientRequestError;
+var TransientRequestError, TransientTimeoutError;
 var init_transient = __esm({
   "src/transient.ts"() {
     "use strict";
@@ -226,6 +229,9 @@ var init_transient = __esm({
         super(message);
         this.retryAt = retryAt;
       }
+    };
+    TransientTimeoutError = class extends TransientRequestError {
+      name = "TimeoutError";
     };
   }
 });
@@ -1789,6 +1795,7 @@ function piChat(provider, id2, key, request = fetch, report3) {
   const model = models.getModel(provider, id2);
   if (!model) throw new Error("Model is missing from the installed Pi catalog.");
   return async (systemPrompt, content, signal) => {
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(85e3)]);
     try {
       const response = await models.completeSimple(
         model,
@@ -1796,16 +1803,25 @@ function piChat(provider, id2, key, request = fetch, report3) {
           systemPrompt,
           messages: [{ role: "user", content, timestamp: Date.now() }]
         },
-        { fetch: request, apiKey: key, signal, maxTokens: 4096, maxRetries: 0, timeoutMs: 85e3 }
+        {
+          fetch: request,
+          apiKey: key,
+          signal: deadline,
+          maxTokens: 4096,
+          maxRetries: 0,
+          timeoutMs: 9e4
+        }
       );
-      signal.throwIfAborted();
+      deadline.throwIfAborted();
       if (response.stopReason !== "stop") throw new Error();
       const u = response.usage;
       report3?.(u.input + u.cacheRead + u.cacheWrite, u.output);
       const answer = response.content.filter((part) => part.type === "text").map((part) => part.text).join("");
       if (!answer || Buffer.byteLength(answer) > 48 * 1024) throw new Error();
       return answer;
-    } catch {
+    } catch (error) {
+      if ([deadline.reason, error].some((e) => e instanceof Error && e.name === "TimeoutError"))
+        throw new DOMException("Pi model request timed out.", "TimeoutError");
       throw new Error("Pi model request failed or returned incomplete output.");
     }
   };
@@ -2483,6 +2499,8 @@ function chat(config, key, transport = fetch, record2, env = process.env) {
       return choice2.message.content;
     } catch (error) {
       if (error instanceof TransientRequestError) throw error;
+      if (error instanceof Error && error.name === "TimeoutError")
+        throw new DOMException("Provider request timed out.", "TimeoutError");
       throw new Error(
         "Provider request failed, timed out, was refused or returned incomplete output."
       );

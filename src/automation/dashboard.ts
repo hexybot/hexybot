@@ -217,7 +217,7 @@ export function dashboard(
     .all(q.p.tenant);
   const jobs = q.db
     .prepare(
-      "SELECT id,kind,status,attempt,created,CASE WHEN kind='draft' THEN json_extract(payload,'$.timeline') END AS timeline,CASE WHEN kind='draft' AND status='running' THEN json_extract(payload,'$.stage') END AS stage FROM work WHERE tenant=? ORDER BY created DESC LIMIT 50",
+      "SELECT id,kind,status,attempt,created,CASE WHEN kind='draft' THEN json_extract(payload,'$.timeline') END AS timeline,CASE WHEN kind='draft' THEN json_extract(payload,'$.draftOutcome') END AS draftOutcome,CASE WHEN kind='draft' AND status='running' THEN json_extract(payload,'$.stage') END AS stage FROM work WHERE tenant=? ORDER BY created DESC LIMIT 50",
     )
     .all(q.p.tenant);
   const health = q.health();
@@ -255,7 +255,7 @@ export function dashboard(
       ]
         .map((v) => `<td>${htmlText(v)}</td>`)
         .join("") +
-      `<td><details><summary>Job details</summary>Attempt ${htmlText(j.attempt)} · ${htmlText(j.id)}<br>${htmlText(trace(j.timeline))}</details></td>` +
+      `<td><details><summary>Job details</summary>Attempt ${htmlText(j.attempt)} · ${htmlText(j.id)}<br>${htmlText(trace(j.timeline))}${j.draftOutcome ? `<pre>${htmlText(j.draftOutcome)}</pre>` : ""}</details></td>` +
       (settings.admin ? `<td>${controls(j)}</td>` : ""),
   );
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">${settings.admin ? "" : '<meta http-equiv="refresh" content="30">'}

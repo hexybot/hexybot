@@ -319,6 +319,23 @@ repository and a trusted verifier. Each setting affects the policy revision.
   path separately. Do not enable deletion for public issue intake. Check
   the allowed removals in the proposal or dispatch summary before approval.
 
+## Inspect draft outcomes
+
+The gateway dashboard shows the most recent reported attempt under **Job
+details**. The hosted Action writes the outcome to its run summary. Source
+workers include it in their summary. Reports include a result code, the
+number of candidates sent for checks and elapsed milliseconds per phase.
+Model request counts and input bytes measure calls made by the draft
+workflow. Team engines and provider retries may make additional calls.
+Input bytes cannot establish provider token usage or cost.
+
+A model timeout is reported when the failure returned by the draft engine
+is a timeout. The overall draft deadline and timeouts elsewhere in the
+workflow report `timeout`. A verifier failure outside the build and
+regression results reports `verifier-failure`. Reports omit raw errors,
+prompts and patches. A process interruption can prevent a report
+from being written. Recheck any existing draft before retrying publication.
+
 ## Update a managed draft
 
 For manual [remediation](../examples/remediation.yml), set `update` to

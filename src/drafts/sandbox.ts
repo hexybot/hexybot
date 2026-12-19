@@ -62,7 +62,8 @@ function docker(
       failed = true;
     });
     child.once("close", (code) => {
-      if (!failed && code === 42) reject(new RegressionObserved());
+      if (signal.aborted) reject(signal.reason);
+      else if (!failed && code === 42) reject(new RegressionObserved());
       else if (capture && !failed && (code === 1 || code === 2))
         reject(new BuildFailure(code, output));
       else if (failed || code !== 0) reject(new Error("Docker sandbox command failed."));

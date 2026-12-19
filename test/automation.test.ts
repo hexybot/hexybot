@@ -1055,6 +1055,8 @@ test("operator history retains only stage metadata after a draft finishes", asyn
   assert.ok(job);
   q.progress(job, "baseline");
   q.progress(job, "generating");
+  const outcome = { result: "published" as const, candidatesChecked: 1, phases: {} };
+  q.draftOutcome(job, outcome);
   q.finish(job, "done", { number: 10, message: "private fixture" });
   const { dashboard } = await import("../src/automation/dashboard.ts");
   const secret = "z".repeat(36);
@@ -1065,6 +1067,9 @@ test("operator history retains only stage metadata after a draft finishes", asyn
   );
   assert.ok(html);
   assert.match(html, /baseline.*generating/);
+  assert.deepEqual(q.get(job.id)?.payload.draftOutcome, { ...outcome, attempt: job.attempt });
+  assert.match(html, /candidatesChecked/);
+  assert.throws(() => q.draftOutcome(job, outcome));
   assert.doesNotMatch(html, /private fixture/);
 });
 
