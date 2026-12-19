@@ -85,6 +85,119 @@ export function verifyDelivery(body: Buffer, signature: string, key: string) {
   );
   return object(JSON.parse(body.toString("utf8")));
 }
+const planAction = "- [ ] Prepare a proposal from this plan";
+function checkedPlan(body: string) {
+  return body.replace(planAction, "- [x] Prepare a proposal from this plan");
+}
+
+function requestPlan(
+  q: Queue,
+  planId: string,
+  input: { number: number; version: string; pull?: boolean },
+  actor: Record<string, unknown>,
+  owner: number,
+  step?: string,
+  note?: string,
+  checkbox?: Record<string, unknown>,
+) {
+  const plan = q.get(planId);
+  ok(plan?.kind === "question" && plan.status === "done" && plan.revision === q.p.revision);
+  const item = plan.payload;
+  ok(
+    item.verb === "plan" &&
+      !item.pull &&
+      item.number === input.number &&
+      item.version === input.version &&
+      object(item.actor).id === owner &&
+      typeof item.message === "string" &&
+      typeof item.question === "string" &&
+      typeof item.base === "string",
+  );
+  if (step)
+    ok(
+      note &&
+        item.message.match(/(?:^|\s)[1-6]\. /g)?.some((n) => n.trim() === step + ".") &&
+        !unsafeGuidance(note) &&
+        !unsafeChar.test(note) &&
+        !riskyText.test(note) &&
+        !instructionOverride(note),
+    );
+  return q.enqueuePlanProposal(
+    {
+      ...input,
+      actor,
+      base: item.base,
+      routeTask: "implement",
+      ...(checkbox ? { checkbox } : {}),
+      instruction:
+        `${item.question} — Suggested plan for review: ${item.message}` +
+        (step ? " Owner note for step " + step + " — " + note : ""),
+    },
+    digest([input, plan.id, step, note]),
+    owner,
+  );
+}
+
+function planEdit(
+  q: Queue,
+  data: Record<string, unknown>,
+  input: { number: number; version: string; pull?: boolean },
+) {
+  if (!q.p.planCheckbox || input.pull) return;
+  const c = object(data.comment);
+  const sender = object(data.sender);
+  const from = (data.changes as { body?: { from?: unknown } } | undefined)?.body?.from;
+  if (
+    sender.type !== "User" ||
+    !positiveId(sender.id) ||
+    !q.p.owners.includes(sender.id) ||
+    typeof from !== "string" ||
+    !from.includes(planAction) ||
+    c.body !== checkedPlan(from)
+  )
+    return;
+  const marker = /<!-- hexybot:([a-f0-9]{32}) -->$/.exec(from)?.[1];
+  if (!marker) return;
+  const publication = q.get(marker);
+  if (
+    publication?.kind !== "comment" ||
+    publication.status !== "done" ||
+    publication.revision !== q.p.revision ||
+    publication.payload.number !== input.number
+  )
+    return;
+  const offer = object(publication.payload.offer);
+  if (
+    !positiveId(c.id) ||
+    c.id !== offer.comment ||
+    object(c.user).type !== "Bot" ||
+    !c.performed_via_github_app ||
+    object(c.performed_via_github_app).id !== offer.app ||
+    digest(from) !== offer.original ||
+    sender.id !== offer.owner ||
+    typeof offer.expires !== "number" ||
+    offer.expires <= Date.now() ||
+    typeof offer.plan !== "string"
+  )
+    return;
+  const plan = q.get(offer.plan);
+  if (!plan?.payload.actor || plan.payload.version !== input.version) return;
+  return requestPlan(
+    q,
+    offer.plan,
+    input,
+    object(plan.payload.actor),
+    sender.id,
+    undefined,
+    undefined,
+    {
+      comment: c.id,
+      app: offer.app,
+      hash: digest(c.body),
+    },
+  );
+}
+
 export function receive(q: Queue, event: string, body: Buffer, signature: string, key: string) {
   const data = verifyDelivery(body, signature, key);
   if (event === "ping") return;
@@ -134,6 +247,7 @@ export function receive(q: Queue, event: string, body: Buffer, signature: string
       return;
     return q.enqueue("triage", input, digest(input), reporter.id);
   }
+  if (data.action === "edited") return planEdit(q, data, input);
   if (data.action !== "created") return;
   const c = object(data.comment),
     user = object(c.user);
@@ -179,45 +293,8 @@ export function receive(q: Queue, event: string, body: Buffer, signature: string
     );
   const planRef = annotated?.[1];
   if (planRef && q.p.mode === "approval") {
-    const plan = q.get(q.verify(planRef));
-    ok(plan?.kind === "question" && plan.status === "done" && plan.revision === q.p.revision);
-    const item = plan.payload;
-    ok(
-      item.verb === "plan" &&
-        !item.pull &&
-        item.number === number &&
-        item.version === input.version &&
-        object(item.actor).id === user.id &&
-        typeof item.message === "string" &&
-        typeof item.question === "string" &&
-        typeof item.base === "string",
-    );
-    const step = annotated?.[2],
-      note = annotated?.[3];
-    if (step)
-      ok(
-        note &&
-          item.message.match(/(?:^|\s)[1-6]\. /g)?.some((n) => n.trim() === step + ".") &&
-          !unsafeGuidance(note) &&
-          !unsafeChar.test(note) &&
-          !riskyText.test(note) &&
-          !instructionOverride(note),
-      );
     const actor = { id: user.id, comment: c.id, hash: digest(c.body) };
-    return q.enqueue(
-      "triage",
-      {
-        ...input,
-        actor,
-        base: item.base,
-        routeTask: "implement",
-        instruction:
-          `${item.question} — Suggested plan for review: ${item.message}` +
-          (step ? " Owner note for step " + step + " — " + note : ""),
-      },
-      digest([input, plan.id, step, note]),
-      user.id,
-    );
+    return requestPlan(q, q.verify(planRef), input, actor, user.id, annotated?.[2], annotated?.[3]);
   }
   const assignment = /^@hexybot (implement|fix) (.{1,600})$/.exec(c.body.trim());
   if (assignment) {
@@ -424,6 +501,21 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       verifyCodeOwner(await read(`/contents/.github/CODEOWNERS?ref=${base}`), p.paths, login);
     guard();
   }
+  const checkPlanRequest = async () => {
+    if (!input.checkbox) return;
+    const checkbox = object(input.checkbox);
+    ok(p.planCheckbox && positiveId(checkbox.comment));
+    const c = await read(`/issues/comments/${checkbox.comment}`);
+    ok(
+      c.id === checkbox.comment &&
+        c.issue_url === `https://api.github.com${root}${issuePath}` &&
+        object(c.user).type === "Bot" &&
+        object(c.performed_via_github_app).id === deps.appId &&
+        checkbox.app === deps.appId &&
+        digest(c.body) === checkbox.hash,
+    );
+  };
+  await checkPlanRequest();
   if (input.actor) await authorize(input.actor, issue);
   const ownership =
     job.kind === "draft" || job.kind === "security-update"
@@ -454,6 +546,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
     if (gated) ok((await track(q, deps.env ?? {}, request, number)).gatesPassed);
     const next = await live();
     ok(base === next.base && head === next.head);
+    await checkPlanRequest();
     if (input.actor) await authorize(input.actor, next.issue);
     await checkOwnership(next.issue);
     guard();
@@ -611,14 +704,35 @@ async function execute(q: Queue, job: Job, deps: Deps) {
     const existing = result.data.find(
       (c) => c.performed_via_github_app?.id === deps.appId && c.body?.endsWith(marker),
     );
-    if (!existing) {
+    const body = `${input.message}\n\n${marker}`;
+    let comment = existing;
+    if (!comment) {
       const writer = new Rest(await deps.token("comment"), request);
       await recheck();
       if (input.waiting) ok(q.get(String(input.waiting))?.status === "waiting");
-      const response = await writer.json(path, { body: `${input.message}\n\n${marker}` });
-      ok(positiveId(object(response.data).id));
+      comment = object((await writer.json(path, { body })).data);
+      ok(positiveId(comment.id));
     }
-    q.finish(job, "done", { number });
+    const publishedAt =
+      typeof comment.created_at === "string" ? Date.parse(comment.created_at) : NaN;
+    const offer =
+      input.planOffer &&
+      Number.isFinite(publishedAt) &&
+      positiveId(deps.appId) &&
+      comment.performed_via_github_app &&
+      object(comment.performed_via_github_app).id === deps.appId &&
+      object(comment.user).type === "Bot" &&
+      comment.body === body
+        ? {
+            plan: input.planOffer,
+            owner: object(input.actor).id,
+            original: digest(body),
+            app: deps.appId,
+            comment: comment.id,
+            expires: publishedAt + 86_400_000,
+          }
+        : undefined;
+    q.finish(job, "done", { number, ...(offer ? { offer } : {}) });
     return;
   }
   // A publication checkpoint is written before the ref POST, so confirm the
@@ -848,10 +962,14 @@ async function execute(q: Queue, job: Job, deps: Deps) {
         !/[<>@&[\]`\\]|https?:|www\./i.test(message),
     );
     await recheck();
-    const offer =
-      input.verb === "plan" && !pulls && p.mode === "approval"
-        ? `\n\nThe owner who asked for this plan can request a proposal with \`@hexybot implement-plan ${q.sign(job.id)}\`. To annotate one numbered step, append \` step 2 your note\`. Drafting requires separate approval.`
+    const canOffer = input.verb === "plan" && !pulls && p.mode === "approval";
+    const checkbox =
+      canOffer && p.planCheckbox && positiveId(deps.appId)
+        ? `\n\n**Ask HexyBot to run** · Only the original plan requester\n\n${planAction}\n\nUses the triage budget. Drafting requires separate approval.`
         : "";
+    const offer = canOffer
+      ? `\n\nThe owner who asked for this plan can request a proposal with \`@hexybot implement-plan ${q.sign(job.id)}\`. To annotate one numbered step, append \` step 2 your note\`. Drafting requires separate approval.`
+      : "";
     q.finish(
       job,
       "done",
@@ -861,9 +979,10 @@ async function execute(q: Queue, job: Job, deps: Deps) {
           kind: "comment",
           payload: {
             ...common,
+            ...(checkbox ? { planOffer: job.id } : {}),
             message: [
               input.verb === "plan"
-                ? `**Proposed plan**\n\n${planText(message)}${offer}`
+                ? `**Proposed plan**\n\n${planText(message)}${checkbox}${offer}`
                 : escapeMessage(message),
               ...(usage ? [usage] : []),
               details("Source revision", `Commit \`${head.slice(0, 12)}\``),
@@ -1030,14 +1149,14 @@ async function execute(q: Queue, job: Job, deps: Deps) {
   );
   await recheck();
   const reporter = object(issue.user);
-  const automatic =
+  const canAutoDraft =
     p.mode === "automatic" &&
     !task &&
     !input.instruction &&
-    recommendation === "accept" &&
     p.owners.includes(Number(reporter.id)) &&
     Array.isArray(issue.labels) &&
     issue.labels.some((l) => l.name === p.autoLabel);
+  const automatic = canAutoDraft && recommendation === "accept";
   const proposal = {
     ...common,
     recommendation,
@@ -1057,6 +1176,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
     ref,
     base,
     automatic,
+    canAutoDraft,
     waiting,
     task,
     evidenceHash,

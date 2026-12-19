@@ -474,6 +474,23 @@ export class Queue {
       return this.insert(kind, payload, key, reporter);
     });
   }
+  enqueuePlanProposal(payload: Record<string, unknown>, key: string, reporter: number) {
+    return this.tx(() => {
+      ok(!this.stopped());
+      const id = this.insert("triage", payload, key, reporter);
+      // A fresh typed command can recover a failed checkbox request. A running
+      // or completed job retains its original authorization and receipt.
+      if (!payload.checkbox) {
+        this.db
+          .prepare(
+            `UPDATE work SET payload=?,status='queued',attempt=0,until=0,lease=''
+             WHERE tenant=? AND id=? AND status='failed' AND json_type(payload,'$.checkbox')='object'`,
+          )
+          .run(JSON.stringify(payload), this.p.tenant, id);
+      }
+      return id;
+    });
+  }
   claim() {
     return this.tx(() => {
       if (this.stopped()) return;

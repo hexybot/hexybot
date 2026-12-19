@@ -70,6 +70,7 @@ export function policy(input: unknown) {
     "image",
     "githubIssues",
     "publicIntake",
+    "planCheckbox",
     "autoLabel",
     "notify",
     "linked",
@@ -111,6 +112,8 @@ export function policy(input: unknown) {
   );
   ok(Array.isArray(owners) && owners.length && owners.length <= 100 && owners.every(positiveId));
   ok(mode === "triage" || mode === "approval" || mode === "automatic");
+  ok(c.planCheckbox === undefined || typeof c.planCheckbox === "boolean");
+  if (c.planCheckbox) ok(mode === "approval" && githubIssues);
   ok(
     positiveId(maxCalls) &&
       maxCalls <= 1000 &&
@@ -138,6 +141,8 @@ export function policy(input: unknown) {
   );
   ok(typeof image === "string" && typeof autoLabel === "string");
   const contextPaths = texts(c.contextPaths ?? []);
+  if (c.planCheckbox && !contextPaths.length)
+    throw new Error("planCheckbox requires at least one contextPaths entry.");
   ok(
     contextPaths.length <= 8 &&
       new Set(contextPaths).size === contextPaths.length &&
@@ -288,6 +293,7 @@ export function policy(input: unknown) {
     image,
     ...(githubIssues ? {} : { githubIssues: false }),
     publicIntake,
+    ...(c.planCheckbox ? { planCheckbox: true } : {}),
     autoLabel,
     notify,
     maxAttempts,
