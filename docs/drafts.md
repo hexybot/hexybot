@@ -335,14 +335,14 @@ estimated subtotal and how many responses it covers. Subscription calls
 report tokens without a dollar estimate. Use the estimate for comparisons,
 and use the provider's billing records for actual spend.
 
-`repeatedExplorations` counts occasions when a draft stopped asking for
-context and moved to a patch after seeing the same evidence again. The
-candidate still needs to pass verification. The counter is separate from
+`repeatedExplorations` counts valid patch proposals returned after the draft
+stopped exploring because it saw the same evidence again. The candidate
+still needs to pass verification. The counter is separate from
 the final result, such as `repeated-candidate` or `model-timeout`.
 
 The hosted GitHub Actions summary records the HexyBot checkout revision,
 run ID and attempt, then appends draft phases as they start. Before publication
-it records the verified Git tree. After GitHub confirms a new or reconciled
+it records the verified Git tree. After GitHub confirms a new, updated or reconciled
 draft, the outcome also reports its URL and the exact head that matched
 that tree. Use the draft's Checks tab and confirm its current head matches
 the recorded head before relying on those results. If the run stops during publication, use the run summary to decide

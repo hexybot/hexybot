@@ -625,6 +625,10 @@ test("a managed update sends only verified changes and requires the original hea
   const original = f.options.request;
   assert.ok(original);
   let updated = false;
+  const reports: import("../src/drafts/workflow.ts").DraftOutcome[] = [];
+  f.options.outcome = (report) => {
+    reports.push(report);
+  };
   f.options.request = async (url, init) => {
     if (String(url).endsWith(`/git/ref/heads/${branch}`))
       return Response.json({
@@ -646,12 +650,17 @@ test("a managed update sends only verified changes and requires the original hea
       );
       updated = true;
       return Response.json({
-        data: { createCommitOnBranch: { commit: { tree: { oid: f.changed.tree } } } },
+        data: { createCommitOnBranch: { commit: { oid: head, tree: { oid: f.changed.tree } } } },
       });
     }
     return original(url, init);
   };
   assert.equal((await runDraft(f.options, f.verify)).url, "https://github.com/owner/repo/pull/2");
+  assert.deepEqual(reports[0]?.publication, {
+    url: "https://github.com/owner/repo/pull/2",
+    tree: f.changed.tree,
+    head,
+  });
   assert.ok(updated);
   assert.deepEqual(f.writes, []);
 });
@@ -972,6 +981,25 @@ test("repeated exploration evidence advances directly to an independently verifi
   assert.equal(calls, 3);
   assert.equal(reports[0]?.repeatedExplorations, 1);
   assert.equal(reports[0]?.candidatesChecked, 1);
+});
+
+test("repeated exploration only counts when the final response yields a valid patch", async () => {
+  for (const response of [{ search: "missing" }, { edits: [] }]) {
+    const f = fixture();
+    f.options.explore = 4;
+    f.options.contextPaths = ["src/"];
+    const reports: import("../src/drafts/workflow.ts").DraftOutcome[] = [];
+    f.options.outcome = (report) => {
+      reports.push(report);
+    };
+    let calls = 0;
+    f.options.engine = async () => JSON.stringify(++calls <= 2 ? { search: "missing" } : response);
+    await assert.rejects(runDraft(f.options, f.verify));
+    assert.equal(calls, 3);
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0]?.repeatedExplorations, undefined);
+    assert.deepEqual(f.writes, []);
+  }
 });
 
 test("draft outcomes associate reported Pi usage with the model phase", async () => {

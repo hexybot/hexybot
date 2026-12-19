@@ -407,7 +407,6 @@ async function generate(
     const key = "paths" in result && !result.paths?.length ? JSON.stringify(action) : evidence;
     if (observed.has(key)) {
       repeated = true;
-      options.onRepeatedExploration?.();
     } else {
       observed.add(key);
       observations.push(result);
@@ -453,6 +452,7 @@ async function generate(
     seen.add(path);
   }
   changes(base, candidate, allowed, options.token, options.createPaths, options.deletePaths);
+  if (repeated) options.onRepeatedExploration?.();
   if (cached === undefined)
     options.checkpoint?.save(options.repairLadder ? `${rung}:${answer}` : answer, key);
   return { candidate, answer, data, rung };
@@ -1118,14 +1118,22 @@ export async function prepareDraft(
         },
         body: JSON.stringify({
           query:
-            "mutation Update($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { tree { oid } } } }",
+            "mutation Update($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid tree { oid } } } }",
           variables: { input },
         }),
       });
       requireValue(response.ok);
       const result = await response.json();
-      requireValue(!result.errors && result.data?.createCommitOnBranch?.commit?.tree?.oid === tree);
-      return { url: `https://github.com/${repo}/pull/${options.parent.pr}`, tree };
+      const commit = result.data?.createCommitOnBranch?.commit;
+      requireValue(
+        !result.errors &&
+          commit?.tree?.oid === tree &&
+          typeof commit.oid === "string" &&
+          shaPattern.test(commit.oid),
+      );
+      const url = `https://github.com/${repo}/pull/${options.parent.pr}`;
+      if (report) report.publication = { url, tree, head: commit.oid };
+      return { url, tree };
     }
     let commit = existing;
     if (!commit) {
