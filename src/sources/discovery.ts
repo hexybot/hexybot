@@ -3,7 +3,7 @@ import { secretPath } from "../drafts/tree.ts";
 import { object, requireValue as ok, positiveId } from "../github/rest.ts";
 
 const documents =
-  /(?:^|\/)(?:agents\.md|claude\.md|gemini\.md|qwen\.md|readme(?:\.[a-z-]+)?\.md|contributing\.md|architecture\.md|runbook\.md|copilot-instructions\.md|codeowners)$|(?:^|\/)docs\/.*\.md$/i;
+  /(?:^|\/)(?:agents\.md|claude\.md|gemini\.md|qwen\.md|readme(?:\.[a-z-]+)?\.md|contributing\.md|architecture\.md|runbook\.md|copilot-instructions\.md|codeowners)$|(?:^|\/)docs\/.*\.md$|^\.github\/instructions\/.+\.instructions\.md$/i;
 const automation =
   /(?:^|\/)(?:\.github\/workflows\/[^/]+\.ya?ml|\.gitlab-ci\.ya?ml|\.circleci\/config\.ya?ml|azure-pipelines\.ya?ml|bitbucket-pipelines\.ya?ml|jenkinsfile)$/i;
 const stackSignals = {
@@ -11,7 +11,7 @@ const stackSignals = {
     /(?:\.tf(?:\.json)?|\.bicep)$|(?:^|\/)(?:terragrunt\.hcl|cdk\.json|pulumi\.ya?ml|kustomization\.ya?ml|chart\.ya?ml|ansible\.cfg)$/i,
   containers:
     /(?:^|\/)(?:dockerfile(?:\.[^/]+)?|containerfile(?:\.[^/]+)?|(?:docker-)?compose\.ya?ml)$/i,
-  web: /\.html$|(?:^|\/)(?:vite|next|nuxt|astro|svelte|playwright|cypress)\.config\.[cm]?[jt]s$/i,
+  web: /(?:^|\/)(?:index\.html|(?:vite|next|nuxt|astro|svelte|playwright|cypress)\.config\.[cm]?[jt]s)$/i,
   application:
     /(?:^|\/)(?:package\.json|pyproject\.toml|requirements\.txt|go\.mod|cargo\.toml|pom\.xml|build\.gradle(?:\.kts)?|gemfile|composer\.json|mix\.exs|package\.swift|[^/]+\.(?:[cf]sproj|sln))$/i,
 };

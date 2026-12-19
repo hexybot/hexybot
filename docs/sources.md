@@ -33,8 +33,11 @@ must match the repository. Only paths whose committed workflow file matches
 the default branch blob receive an ID. Other project files may differ.
 
 The `context` section lists paths to committed repository guidance, CI
-definitions and common stack markers. Each group reports its total match
-count and displays up to 24 paths. A repository can match several stacks.
+definitions and common stack markers. Guidance includes scoped Copilot
+instructions under `.github/instructions/`. Web markers include
+`index.html` and common build and browser test configurations. Each group
+reports its total match count and displays up to 24 paths. A repository can
+match several stacks.
 These are filename signals for review. The inventory does not read the
 contents of listed docs or manifests. The detailed `workflows` section
 inspects GitHub Actions YAML. Use the other CI paths to locate the

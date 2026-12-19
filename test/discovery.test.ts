@@ -77,12 +77,16 @@ test("discovery finds committed repository guidance and stacks without reading t
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" });
   git("init", "-q");
   const paths = [
+    ".github/instructions/backend.instructions.md",
+    ".github/instructions/services/api.instructions.md",
     "AGENTS.md",
     "README.md",
     "docs/deploy.md",
+    "docs/reference.html",
     "infra/AGENTS.md",
     "infra/main.tf",
     "infra/private.tfstate",
+    "web/index.html",
     "web/vite.config.ts",
     "web/package.json",
     "api/go.mod",
@@ -116,12 +120,22 @@ test("discovery finds committed repository guidance and stacks without reading t
   );
   const report = JSON.parse(output);
   assert.deepEqual(report.context, {
-    documents: { paths: ["AGENTS.md", "README.md", "docs/deploy.md", "infra/AGENTS.md"], count: 4 },
+    documents: {
+      paths: [
+        ".github/instructions/backend.instructions.md",
+        ".github/instructions/services/api.instructions.md",
+        "AGENTS.md",
+        "README.md",
+        "docs/deploy.md",
+        "infra/AGENTS.md",
+      ],
+      count: 6,
+    },
     automation: { paths: [".github/workflows/build.yml", ".gitlab-ci.yml"], count: 2 },
     stacks: {
       infrastructure: { paths: ["infra/main.tf"], count: 1 },
       containers: { paths: ["api/Dockerfile"], count: 1 },
-      web: { paths: ["web/vite.config.ts"], count: 1 },
+      web: { paths: ["web/index.html", "web/vite.config.ts"], count: 2 },
       application: { paths: ["api/go.mod", "web/package.json"], count: 2 },
     },
   });
