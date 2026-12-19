@@ -1,6 +1,6 @@
 # From an approved issue to a human decision
 
-Use GitHub Actions for the first pilot. The issue records what a maintainer approved. The draft PR records the verified change. The PR head, configured checks and reviews determine the next action. Keep a link to the Actions summary with the draft so another maintainer can find the decision.
+Use GitHub Actions for the first pilot. The issue describes the requested change. The second Actions dispatch records the maintainer’s approval of the preview digest. The draft PR records the verified change. The PR head, configured checks and reviews determine the next action. Keep a link to the Actions summary with the draft so another maintainer can find the decision.
 
 ## Install and verify
 
@@ -11,7 +11,8 @@ Use GitHub Actions for the first pilot. The issue records what a maintainer appr
 
 ## Exercise failure and recovery
 
-- Deliver the same eligible event twice and deliver an older review after a head change. Confirm that neither causes a new draft and that the old head cannot produce a ready recommendation.
+- With the issue, policy and base unchanged, dispatch the draft workflow again with the same approval digest. Confirm that the run returns the original draft and creates no second PR.
+- Replay a duplicate follow-up delivery and an older review after a head change. Confirm that the duplicate recomputes the advisory decision and the older event cannot report readiness for the new head.
 - Observe a draft with failing CI, an unresolved review and a resolved inline-only review. Confirm that complete evidence can clear the last reminder and that partial evidence preserves it. Keep optional advisory reviewers outside the required approval list.
 - Interrupt an approved run during publication in the disposable repository. Compare the branch, verified tree and draft against the receipt. Follow the [same-run recovery procedure](orchestration.md#resume-a-github-hosted-draft) when its prerequisites apply. If publication cannot be established safely, inspect GitHub before authorizing further writes.
 - Change the issue or revoke the grant before publication. Confirm that the worker stops. A revised request needs a fresh preview and approval.
