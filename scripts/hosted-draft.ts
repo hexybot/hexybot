@@ -123,6 +123,7 @@ async function main() {
         kind === "workflow_dispatch" ? process.env : {},
       ),
       approval: process.env.HEXYBOT_APPROVAL || undefined,
+      qaEvidence: kind === "workflow_dispatch" ? event.inputs?.qa_evidence || undefined : undefined,
       policy: settings,
       decision: comment
         ? {
@@ -179,6 +180,9 @@ async function main() {
           : []),
         ...(result.deletePaths?.length
           ? [`**Allowed removals** · ${list(result.deletePaths)}`]
+          : []),
+        ...(result.qaEvidenceIncluded
+          ? ["The approval digest includes the reviewed QA evidence."]
           : []),
         next,
         details(
