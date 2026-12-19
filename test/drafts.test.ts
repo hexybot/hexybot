@@ -683,41 +683,83 @@ test("a verified rename needs separate removal and creation grants", async () =>
   }
 });
 
-test("draft outcome reports phase timings and counts without retaining input or error text", async () => {
-  for (const scenario of ["published", "repeated-candidate", "model-timeout", "timeout"]) {
+test("draft outcomes reflect elapsed phases, input bytes and the failing operation", async (t) => {
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  for (const scenario of [
+    "published",
+    "repeated-candidate",
+    "model-timeout",
+    "timeout",
+    "outer-timeout",
+    "verifier-failure",
+    "interrupted",
+  ]) {
     const f = fixture();
     f.options.revisions = 1;
-    const reports: unknown[] = [];
-    Object.assign(f.options, { outcome: (report: unknown) => reports.push(report) });
-    if (scenario === "model-timeout") {
-      f.options.engine = async () => {
-        throw new DOMException("private model response", "TimeoutError");
+    const reports: import("../src/drafts/workflow.ts").DraftOutcome[] = [];
+    f.options.outcome = async (report) => {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      reports.push(report);
+    };
+    const controller = new AbortController();
+    f.options.signal = controller.signal;
+    if (scenario === "interrupted") {
+      f.options.progress = (stage) => {
+        if (stage === "verifying") controller.abort();
       };
     }
+    const request = f.options.request;
+    assert.ok(request);
+    f.options.request = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/commits") && url.searchParams.get("per_page") === "12") now += 19;
+      return request(input, init);
+    };
+    let bytes = 0;
+    const engine = f.options.engine;
+    f.options.engine = async (system, data, ...args) => {
+      if (!bytes) bytes = Buffer.byteLength(system) + Buffer.byteLength(data);
+      if (scenario === "outer-timeout")
+        controller.abort(new DOMException("draft deadline", "TimeoutError"));
+      if (scenario === "outer-timeout" || scenario === "model-timeout")
+        throw new DOMException("private model response", "TimeoutError");
+      return engine(system, data, ...args);
+    };
     const run = runDraft(f.options, async (...args) => {
       await f.verify(...args);
-      if (scenario === "timeout" && f.checked.length > 1)
-        throw new DOMException("private check output", "TimeoutError");
-      if (scenario === "repeated-candidate" && f.checked.length > 1) throw new RegressionObserved();
+      now += 13;
+      if (f.checked.length === 1) return;
+      if (scenario === "timeout") throw new DOMException("private check output", "TimeoutError");
+      if (scenario === "verifier-failure") throw new Error("private verifier failure");
+      if (scenario === "repeated-candidate") throw new RegressionObserved();
     });
     if (scenario === "published") await run;
     else await assert.rejects(run);
     assert.equal(reports.length, 1);
-    const report = reports[0] as {
-      result: string;
-      candidatesChecked: number;
-      phases: Record<string, { elapsedMs: number; modelCalls: number; contextBytes: number }>;
-    };
-    assert.equal(report.result, scenario);
-    assert.equal(report.candidatesChecked, scenario === "model-timeout" ? 0 : 1);
+    const report = reports[0];
+    assert.ok(report);
+    assert.equal(report.result, scenario === "outer-timeout" ? "timeout" : scenario);
+    assert.equal(report.candidatesChecked, f.checked.length - 1);
     assert.equal(report.phases.generating?.modelCalls, 1);
-    assert.ok((report.phases.generating?.contextBytes ?? 0) > 0);
-    assert.ok((report.phases.baseline?.elapsedMs ?? -1) >= 0);
-    assert.doesNotMatch(
-      JSON.stringify(report),
-      /private model response|private check output|source.txt|Update the source/,
-    );
+    assert.equal(report.phases.generating?.contextBytes, bytes);
+    assert.equal(report.phases.baseline?.elapsedMs, 13);
+    if (scenario === "published") assert.equal(report.phases.publishing?.elapsedMs, 19);
+    assert.doesNotMatch(JSON.stringify(report), /private |source.txt|Update the source/);
   }
+});
+
+test("a rejected async outcome sink preserves publication and reports a fixed warning", async (t) => {
+  const f = fixture();
+  const warn = t.mock.method(console, "warn", () => {});
+  f.options.outcome = async () => {
+    throw new Error("private sink details");
+  };
+  assert.equal((await runDraft(f.options, f.verify)).tree, f.changed.tree);
+  assert.deepEqual(
+    warn.mock.calls.map((call) => call.arguments),
+    [["Draft outcome report could not be recorded."]],
+  );
 });
 
 test("rejected trees stop revisions even across edit formats and intervening attempts", async () => {

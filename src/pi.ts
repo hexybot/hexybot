@@ -21,6 +21,7 @@ export function piChat(
   const model = models.getModel(provider, id);
   if (!model) throw new Error("Model is missing from the installed Pi catalog.");
   return async (systemPrompt, content, signal) => {
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(85_000)]);
     try {
       const response = await models.completeSimple(
         model,
@@ -28,9 +29,16 @@ export function piChat(
           systemPrompt,
           messages: [{ role: "user", content, timestamp: Date.now() }],
         },
-        { fetch: request, apiKey: key, signal, maxTokens: 4096, maxRetries: 0, timeoutMs: 85000 },
+        {
+          fetch: request,
+          apiKey: key,
+          signal: deadline,
+          maxTokens: 4096,
+          maxRetries: 0,
+          timeoutMs: 90000,
+        },
       );
-      signal.throwIfAborted();
+      deadline.throwIfAborted();
       if (response.stopReason !== "stop") throw new Error();
       const u = response.usage;
       report?.(u.input + u.cacheRead + u.cacheWrite, u.output);
@@ -40,7 +48,9 @@ export function piChat(
         .join("");
       if (!answer || Buffer.byteLength(answer) > 48 * 1024) throw new Error();
       return answer;
-    } catch {
+    } catch (error) {
+      if ([deadline.reason, error].some((e) => e instanceof Error && e.name === "TimeoutError"))
+        throw new DOMException("Pi model request timed out.", "TimeoutError");
       throw new Error("Pi model request failed or returned incomplete output.");
     }
   };

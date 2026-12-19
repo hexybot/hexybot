@@ -45,6 +45,7 @@ export type DraftOutcome = {
     | "build-failed"
     | "model-timeout"
     | "timeout"
+    | "verifier-failure"
     | "interrupted"
     | "blocked";
   candidatesChecked: number;
@@ -60,7 +61,7 @@ export type Options = {
   ) => void;
   recordCommit?: (sha: string) => void;
   reviewers?: Engine[];
-  outcome?: (report: DraftOutcome) => void;
+  outcome?: (report: DraftOutcome) => void | Promise<void>;
   progress?: (stage: Stage) => void;
   repo: string;
   base: string;
@@ -578,7 +579,9 @@ export async function runDraft(
   const report: DraftOutcome = { result: "blocked", candidatesChecked: 0, phases: {} };
   let phase: "preparing" | Stage = "preparing";
   let started = performance.now();
-  let modelTimedOut = false;
+  let modelTimeout: unknown;
+  let verifierFailure: unknown;
+  let countedCandidate = false;
   const current = () => (report.phases[phase] ??= { elapsedMs: 0, modelCalls: 0, contextBytes: 0 });
   const timedOut = (error: unknown) => error instanceof Error && error.name === "TimeoutError";
   const measure =
@@ -589,7 +592,7 @@ export async function runDraft(
       try {
         return await engine(system, data, ...args);
       } catch (error) {
-        modelTimedOut = timedOut(error);
+        if (timedOut(error)) modelTimeout = error;
         throw error;
       }
     };
@@ -606,11 +609,22 @@ export async function runDraft(
           current().elapsedMs += now - started;
           phase = next;
           started = now;
-          if (next === "verifying") report.candidatesChecked++;
+          if (next === "verifying") countedCandidate = false;
           input.progress?.(next);
         },
       },
-      verify,
+      async (...args) => {
+        if (phase === "verifying" && !countedCandidate) {
+          report.candidatesChecked++;
+          countedCandidate = true;
+        }
+        try {
+          await verify(...args);
+        } catch (error) {
+          verifierFailure = error;
+          throw error;
+        }
+      },
     );
     const result = await prepared.publish();
     report.result = "published";
@@ -619,16 +633,19 @@ export async function runDraft(
     if (error instanceof RepeatedCandidate) report.result = "repeated-candidate";
     else if (error instanceof BuildFailure) report.result = "build-failed";
     else if (error instanceof RegressionObserved) report.result = "regression";
-    else if (timedOut(error)) report.result = modelTimedOut ? "model-timeout" : "timeout";
-    else if (input.signal.aborted) report.result = "interrupted";
+    else if (input.signal.aborted)
+      report.result = timedOut(input.signal.reason) ? "timeout" : "interrupted";
+    else if (timedOut(error)) report.result = modelTimeout === error ? "model-timeout" : "timeout";
+    else if (verifierFailure !== undefined && verifierFailure === error)
+      report.result = "verifier-failure";
     throw error;
   } finally {
     current().elapsedMs += performance.now() - started;
     for (const entry of Object.values(report.phases)) entry.elapsedMs = Math.round(entry.elapsedMs);
     try {
-      input.outcome(report);
+      await input.outcome(report);
     } catch {
-      // Reporting cannot change a publication result or mask the original error.
+      console.warn("Draft outcome report could not be recorded.");
     }
   }
 }
@@ -953,6 +970,7 @@ export async function prepareDraft(input: Options, verify: Verify) {
   );
   const tree = treeHash(candidate.values());
   const publish = async () => {
+    options.progress?.("publishing");
     requireValue(treeHash(candidate.values()) === tree);
     for (const f of candidate.values())
       if (!f.excluded) requireValue(gitHash("blob", f.bytes) === f.sha);
@@ -1010,7 +1028,6 @@ export async function prepareDraft(input: Options, verify: Verify) {
     const message = `${copy.headline}\n\n${marker}`;
     if (resumed) requireValue(resumed.message === marker || resumed.message === message);
     await requireFresh(api, target, base, primary);
-    options.progress?.("publishing");
     if (options.parent?.update) {
       requireValue(
         !existing &&

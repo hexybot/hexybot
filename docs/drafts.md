@@ -329,9 +329,11 @@ Model request counts and input bytes measure calls made by the draft
 workflow. Team engines and provider retries may make additional calls.
 Input bytes cannot establish provider token usage or cost.
 
-A model timeout is reported when a model request returns a timeout error.
-Timeouts elsewhere in the draft have their own result. Reports omit raw
-errors, prompts and patches. A process interruption can prevent a report
+A model timeout is reported when the failure returned by the draft engine
+is a timeout. The overall draft deadline and timeouts elsewhere in the
+workflow report `timeout`. A verifier failure outside the build and
+regression results reports `verifier-failure`. Reports omit raw errors,
+prompts and patches. A process interruption can prevent a report
 from being written. Recheck any existing draft before retrying publication.
 
 ## Update a managed draft
