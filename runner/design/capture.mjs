@@ -23,7 +23,8 @@ export function selectScenario(config, name) {
   assert(typeof story === "string" && /^[a-z0-9][a-z0-9-]{0,159}$/.test(story));
   assert(scenario.entry === undefined, "Set either a story ID or a preview entry");
   assert(
-    Array.isArray(steps) && steps.some((step) => step?.visible || step?.expect),
+    Array.isArray(steps) &&
+      steps.some((step) => step && !step.click && !step.fill && (step.visible || step.expect)),
     "Storybook requires a visible story assertion",
   );
   return { ...scenario, entry: `iframe.html?id=${story}&viewMode=story` };

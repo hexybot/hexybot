@@ -23,7 +23,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: hexybot-design-${{ inputs.pull }}
+  group: hexybot-design-${{ inputs.pull }}-${{ inputs.scenario }}
   cancel-in-progress: false
 
 jobs:

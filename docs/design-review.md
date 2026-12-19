@@ -94,9 +94,9 @@ For an app preview, set `root` to the self-contained static output and
 `entry` to the page to test. For Storybook, provide the static build from
 both revisions at the configured root and set `story` to the story ID.
 HexyBot opens that story's canvas and requires a visibility or text assertion
-to confirm the expected UI loaded. Build the assets in your project's
-existing isolated pipeline before using this workflow. The review workflow
-serves the supplied files locally and never runs their build scripts.
+to confirm the expected UI loaded. Commit the static fixture or prebuilt output at the configured root on both
+reviewed revisions. The example reads directly from the two checkouts.
+It serves the supplied files locally and never runs their build scripts.
 
 If the repository already has a Chromatic integration that publishes commit
 statuses, set `HEXYBOT_DESIGN_CHROMATIC` to JSON with the project ID and

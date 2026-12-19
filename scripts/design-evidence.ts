@@ -39,7 +39,7 @@ try {
         ...repo,
         pull,
         scenario: requestedScenario || undefined,
-        chromatic: env.DESIGN_CHROMATIC ? JSON.parse(env.DESIGN_CHROMATIC) : undefined,
+        chromatic: env.DESIGN_CHROMATIC || undefined,
         issue: env.DESIGN_ISSUE ? Number(env.DESIGN_ISSUE) : undefined,
         base: env.DESIGN_BASE,
         head: env.DESIGN_EXPECTED_HEAD,

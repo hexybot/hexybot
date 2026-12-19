@@ -58,7 +58,7 @@ export async function chromaticEvidence(
   head: string,
   config: unknown,
 ) {
-  const { project, producer } = object(config);
+  const { project, producer } = object(typeof config === "string" ? JSON.parse(config) : config);
   ok(
     sha(head) &&
       positiveId(producer) &&
@@ -165,7 +165,7 @@ export async function publishEvidence(
   const chromatic =
     scope.chromatic === undefined
       ? undefined
-      : await chromaticEvidence(api.get, scope.head, scope.chromatic);
+      : await chromaticEvidence(api.get, scope.head, scope.chromatic).catch(() => null);
   const yesNo = (value: boolean) => (value ? "Yes" : "No");
   const result = [
     `### HexyBot design review${scope.scenario ? ` · ${scope.scenario}` : ""}`,
@@ -184,6 +184,7 @@ export async function publishEvidence(
     ...(files.length
       ? [`Also includes ${files.map((name) => mediaNames.get(name)).join(", ")}.`]
       : []),
+    ...(chromatic === null ? ["", "Chromatic status unavailable."] : []),
     ...(chromatic
       ? [
           "",

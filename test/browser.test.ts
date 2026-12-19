@@ -146,6 +146,16 @@ test("selects approved Storybook stories and retains the legacy preview configur
     "iframe.html?id=controls-button--primary&viewMode=story",
   );
   assert.throws(() => selectScenario(config, "constructor"));
+  assert.throws(() =>
+    selectScenario(
+      {
+        scenarios: {
+          button: { ...config.scenarios.button, steps: [{ click: "button", visible: "button" }] },
+        },
+      },
+      "button",
+    ),
+  );
   assert.throws(() => selectScenario(config, ""));
   assert.throws(() =>
     selectScenario({ scenarios: { button: { ...config.scenarios.button, steps: [] } } }, "button"),

@@ -24,7 +24,8 @@ test("publishes once, updates its own summary, and rejects stale or revoked evid
   const comments = new Map<number, Record<string, unknown>>();
   const writes: string[] = [];
   const request: typeof fetch = async (url, init) => {
-    const path = new URL(String(url)).pathname.replace(`/repos/${repo}`, "");
+    const location = new URL(String(url));
+    const path = location.pathname.replace(`/repos/${repo}`, "");
     if (path === "")
       return Response.json({
         id: 1,
@@ -60,11 +61,33 @@ test("publishes once, updates its own summary, and rejects stale or revoked evid
       }
       return Response.json({}, { status: init.method === "POST" ? 201 : 200 });
     }
-    if (path === "/issues/2/comments" || path === "/issues/6/comments") {
+    if (path === `/commits/${head}/statuses`) {
+      if (!location.searchParams.has("page")) {
+        return Response.json([], {
+          headers: { link: `<${location.href}&page=2>; rel="next"` },
+        });
+      }
       return Response.json([
-        { id: 1, body: "<!-- hexybot-design-v1 pr-2 -->", user: { login: "someone" } },
-        ...[comments.get(path === "/issues/2/comments" ? 7 : 8)].filter(Boolean),
+        {
+          context: "UI Review",
+          state: "success",
+          creator: { id: 19 },
+          target_url: "https://www.chromatic.com/build?appId=project-a&number=2",
+        },
       ]);
+    }
+    if (path === "/issues/2/comments" || path === "/issues/6/comments") {
+      const previous = comments.get(path === "/issues/2/comments" ? 7 : 8);
+      if (previous && !location.searchParams.has("page")) {
+        return Response.json([], {
+          headers: { link: `<${location.href}&page=2>; rel="next"` },
+        });
+      }
+      return Response.json(
+        previous
+          ? [previous]
+          : [{ id: 1, body: "<!-- hexybot-design-v1 pr-2 -->", user: { login: "someone" } }],
+      );
     }
     throw Error(`Unexpected GitHub request ${path}`);
   };
@@ -79,12 +102,21 @@ test("publishes once, updates its own summary, and rejects stale or revoked evid
   assert.deepEqual(writes.slice(2), ["PATCH /issues/comments/7", "PATCH /issues/comments/8"]);
   assert.match(String(comments.get(7)?.body), /101 pixels changed/);
   assert.match(String(comments.get(8)?.body), /101 pixels changed/);
+  await publishEvidence({ ...scope, chromatic: "not-json" }, evidence, "synthetic", request);
+  assert.match(String(comments.get(7)?.body), /Chromatic status unavailable/);
+  await publishEvidence(
+    { ...scope, chromatic: { project: "project-a", producer: 19 } },
+    evidence,
+    "synthetic",
+    request,
+  );
+  assert.match(String(comments.get(7)?.body), /Chromatic UI Review/);
   currentHead = "c".repeat(40);
   await assert.rejects(publishEvidence(scope, evidence, "synthetic", request));
   currentHead = head;
   privateRepo = false;
   await assert.rejects(publishEvidence(scope, evidence, "synthetic", request));
-  assert.equal(writes.length, 4);
+  assert.equal(writes.length, 8);
 });
 
 test("loads only the newest Chromatic status from the approved producer and project", async () => {
