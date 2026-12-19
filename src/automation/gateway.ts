@@ -7,6 +7,7 @@ import type { Recovery } from "../connectors/session.ts";
 import { metered, ordered, withQuota } from "../credentials.ts";
 import { mintAppToken } from "../github/app.ts";
 import { requireValue as ok, positiveId } from "../github/rest.ts";
+import { SearchCache } from "../knowledge/search.ts";
 import { chat, type Usage } from "../review.ts";
 import { actionsSecrets } from "./actions-secrets.ts";
 import { adminNav, adminStyle } from "./admin-ui.ts";
@@ -133,6 +134,7 @@ export function repositoryGateway(
     repo: p.repo,
   });
   const record = accounting(q, env.HEXYBOT_TOKEN_RATES);
+  const searchCache = new SearchCache();
   const dependencies = (job?: Job) => {
     const makeEngine = (profile: GatewayProfile) =>
       job
@@ -150,6 +152,7 @@ export function repositoryGateway(
       appId,
       current,
       env,
+      searchCache,
       notification: env.HEXYBOT_NOTIFY_URL,
       engine,
       taskEngines,

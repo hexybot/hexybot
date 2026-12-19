@@ -73,7 +73,7 @@ Render from structured receipts. Default to a brief status and safe link. Strip 
 
 ## Task context selection
 
-The [gateway supports fixed private profiles](gateway.md#select-private-mcp-context). The broader selection rules below are planned. The [manual MCP client](connectors.md#mcp-diagnostics)
+Use [scoped context](knowledge.md) for approved MCP calls, documentation, web search and skills. The [gateway supports fixed private profiles](gateway.md#select-private-mcp-context). The broader selection rules below are planned. The [manual MCP client](connectors.md#mcp-diagnostics)
 calls one fixed tool. For [linked work](orchestration.md#linked-work-across-repositories),
 select profiles per step. Show the match, resource, intended reads and
 missing access in the plan preview. Start with no tools.

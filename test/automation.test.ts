@@ -142,7 +142,13 @@ function setup(
     labels: [{ name: "small" }],
     user,
   };
-  const repository = { private: security, id: 7, full_name: "org/repo", default_branch: "main" };
+  const repository = {
+    owner: { id: 12 },
+    private: security,
+    id: 7,
+    full_name: "org/repo",
+    default_branch: "main",
+  };
   const comment = {
     id: 123,
     user,
@@ -269,11 +275,13 @@ function setup(
     assert.ok(Object.hasOwn(routes, path), path);
     return Response.json(routes[path]);
   };
+  const extra: NodeJS.ProcessEnv = {};
   const run = () =>
     work(q, {
       request,
       appId: 11,
       env: {
+        ...extra,
         HEXYBOT_BOT_ID: calls.botAccount,
         HEXYBOT_SCANNING_READ: "mock-reader",
         HEXYBOT_DEPENDABOT_READ: "synthetic",
@@ -321,7 +329,7 @@ function setup(
       publish: async (opts) => {
         await opts.authorize();
         if (team) assert.equal(await opts.engine("draft", "{}", opts.signal), "final");
-        calls.goal = opts.goal;
+        calls.goal = opts.goal + (opts.supplemental ?? "");
         calls.drafts++;
         return { tree: "c".repeat(40), url: "https://github.com/org/repo/pull/33" };
       },
@@ -338,7 +346,7 @@ function setup(
     }
     assert.fail("queue never emptied");
   };
-  return { q, send, calls, issue, comment, drain, run };
+  return { q, send, calls, issue, comment, drain, run, repository, extra };
 }
 test("signed intake, one proposal, verified approval, one draft and metadata-only notifications", async (t) => {
   const { q, send, calls, comment, drain } = setup(t);
@@ -1179,3 +1187,59 @@ test("the request in the proposal cannot inject Markdown or hide the decision", 
   assert.doesNotMatch(body, /<details> and add|`code`/);
   assert.match(body, /@hexybot approve /);
 });
+
+for (const changed of [false, true])
+  test(`owner knowledge remains private and draft approval requires unchanged skills (changed=${changed})`, async (t) => {
+    const { extra, repository, comment, calls, q, send, drain } = setup(
+      t,
+      "approval",
+      false,
+      false,
+      false,
+      true,
+    );
+    const configure = (body: string) => {
+      extra.HEXYBOT_KNOWLEDGE = JSON.stringify({
+        ownerId: 12,
+        sources: {
+          check: {
+            kind: "skill",
+            name: "safety",
+            description: "Check boundaries",
+            body,
+            paths: ["src/"],
+            tasks: ["question", "work"],
+          },
+        },
+        defaults: { a: "check" },
+        repositories: { 7: {} },
+      });
+    };
+    configure("Confirm empty input.");
+    comment.body = "@hexybot ask Explain addition";
+    send(true);
+    await drain();
+    assert.doesNotMatch(calls.goal, /Confirm empty input/);
+    repository.private = true;
+    comment.id++;
+    comment.body = "@hexybot ask Explain subtraction";
+    send(true);
+    await drain();
+    assert.match(calls.goal, /Confirm empty input/);
+    assert.match(calls.messages.at(-1) ?? "", /Additional context.*Skill/);
+    comment.id++;
+    comment.body = "@hexybot fix";
+    const id = send(true);
+    assert.ok(id);
+    await drain();
+    assert.equal(q.get(id)?.status, "waiting");
+    assert.match(calls.messages.at(-1) ?? "", /Additional context.*Skill/);
+    assert.doesNotMatch(calls.messages.at(-1) ?? "", /Confirm empty input/);
+    if (changed) configure("Confirm new semantics.");
+    comment.id++;
+    comment.body = "@hexybot approve " + q.sign(id);
+    send(true);
+    await drain();
+    assert.equal(calls.drafts, changed ? 0 : 1);
+    if (!changed) assert.match(calls.goal, /Confirm empty input/);
+  });

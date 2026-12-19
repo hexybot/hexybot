@@ -1,5 +1,6 @@
 import { concepts } from "./concepts.ts";
 import { digest, riskyText, type Snapshot, unsafeChar, unsafeGuidance } from "./core.ts";
+import { usageText } from "./knowledge/index.ts";
 import type { Personality } from "./personality.ts";
 import { count, noFindings, safeText } from "./presentation.ts";
 
@@ -217,5 +218,6 @@ export function renderComment(
     }
     out.push([heading, `${safeText(f.path)}:${f.line}`, ...details].join("\n\n"), "");
   }
+  if (snapshot.knowledge?.usage.length) out.push(usageText(snapshot.knowledge.usage), "");
   return out.join("\n").trimEnd();
 }

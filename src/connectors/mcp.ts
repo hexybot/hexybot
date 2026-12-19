@@ -80,9 +80,27 @@ export async function mcp(
   const args = record(tool.arguments);
   const endpoint = https(config.endpoint);
   const token = secret(env, config.tokenEnv);
-  const credentials = [token];
+  return callTool(request, endpoint, name, args, token);
+}
+
+// Anonymous access is confined to a fixed public service and operation.
+export function deepWiki(request: typeof fetch, repoName: string, question: string) {
+  return callTool(request, new URL("https://mcp.deepwiki.com/mcp"), "ask_wiki_question", {
+    repoName,
+    question,
+  });
+}
+
+async function callTool(
+  request: typeof fetch,
+  endpoint: URL,
+  name: string,
+  args: Record<string, unknown>,
+  token?: string,
+) {
+  const credentials = token ? [token] : [];
   const headers = new Headers({
-    authorization: `Bearer ${token}`,
+    ...(token ? { authorization: "Bearer " + token } : {}),
     accept: "application/json, text/event-stream",
     "content-type": "application/json",
   });

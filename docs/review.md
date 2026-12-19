@@ -6,6 +6,8 @@ Start with an offline preview to see which files, hunks and added lines HexyBot 
 
 Choose a [voice for reviews and triage](communication.md) with `HEXYBOT_PERSONALITY`. Friendly is the default. A skipped review names the omission, and a runtime-only check leaves the rest of the diff explicitly unreviewed.
 
+Add [optional review context](knowledge.md) to check library documentation, search approved providers or include a team skill. Preview selected sources offline before enabling live calls.
+
 ## Build once
 
 Use Node.js 24 and Git. Clone [HexyBot](https://github.com/hexybot/hexybot) and choose one package manager. All three commands build the same CLI and standalone Action. No global package or cloud account is required.

@@ -73,7 +73,12 @@ export function acpEngine(config: unknown, env: NodeJS.ProcessEnv, recover?: Rec
   const argv = strings(args);
   const childEnv: NodeJS.ProcessEnv = Object.create(null);
   for (const key of strings(envAllowlist)) {
-    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key))
+    if (
+      !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key) ||
+      /(?:^|__)(?:CONTEXT7_API_KEY|BRAVE_SEARCH_API_KEY|TAVILY_API_KEY|EXA_API_KEY|HEXYBOT_(?:REPOSITORY_)?(?:KNOWLEDGE|MCP_CONNECTIONS))$/i.test(
+        key,
+      )
+    )
       throw new Error("Invalid ACP environment variable name.");
     if (Object.hasOwn(env, key)) childEnv[key] = env[key];
   }

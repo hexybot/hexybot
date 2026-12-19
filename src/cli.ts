@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { riskyText, snapshot } from "./core.ts";
 import { renderComment } from "./findings.ts";
+import { localKnowledge, research, selectKnowledge } from "./knowledge/index.ts";
 import { stagedFiles } from "./local/staged.ts";
 import { readPersonality } from "./personality.ts";
 import { count } from "./presentation.ts";
@@ -13,6 +14,7 @@ const help = `HexyBot · advisory review
   hexybot route MODE CONFIG.json --staged [--dry-run]
   hexybot route MODE CONFIG.json TASK INPUT.json [--dry-run]
   hexybot shadow TASK INPUT.json [--provider jev|flash|luna]
+  hexybot skill SKILL.md
   hexybot review --staged --dry-run [--graph PROFILE.json] [--json]
   hexybot review --staged --provider codex|command-code|openai [--model ID] [--credentials NAME,NAME] [--json]
   hexybot login|logout|status codex [NAME [POLICY.json]]
@@ -71,6 +73,13 @@ async function main() {
     return 0;
   }
   const only = (...keys: string[]) => Object.keys(v).every((k) => keys.includes(k));
+  if (command === "skill" && only() && args.length === 2 && args[1]) {
+    const file = lstatSync(args[1]);
+    if (!file.isFile() || file.size > 16384) return invalid();
+    const { importSkill } = await import("./knowledge/skill.ts");
+    console.log(JSON.stringify(importSkill(readFileSync(args[1], "utf8")), null, 2));
+    return 0;
+  }
   if (command === "shadow" || command === "route") {
     const { load } = await import("./commands.ts");
     if (command === "shadow") {
@@ -110,6 +119,10 @@ async function main() {
       if ("task" in input) (await import("./shadow.ts")).plan(input.task, input.input);
       console.log(JSON.stringify(preview(routes(config, mode))));
       return 0;
+    }
+    if ("files" in input && input.files.length) {
+      const plan = localKnowledge(process.env, process.cwd());
+      if (plan) input.knowledge = await research(selectKnowledge(plan, input.files), process.env);
     }
     const { codex, account } = await import("./codex.ts");
     const menu = routes(config, mode);
@@ -352,11 +365,15 @@ async function main() {
       console.error("Caller map unavailable. Reviewing the staged diff alone.");
     }
   }
+  const plan = localKnowledge(process.env, process.cwd());
+  const selected = plan && selectKnowledge(plan, input.files);
   if (dry) {
+    const knowledge = selected?.entries.map(({ id, kind }) => ({ id, kind }));
     if (v.json)
       console.log(
         JSON.stringify({
           dryRun: true,
+          knowledge,
           provider: provider ?? null,
           model: model ?? null,
           snapshot: input,
@@ -370,6 +387,8 @@ async function main() {
         console.log(
           `\n${f.path} · ${count(f.lines.length, "added line")}\n${f.patch.replaceAll("\r", "")}`,
         );
+      if (knowledge?.length)
+        console.log("Planned context · " + knowledge.map((s) => s.id).join(", "));
       if (input.callers) console.log(JSON.stringify(input.callers));
       for (const s of input.skipped) console.log(`Skipped ${s.path} (${s.reason})`);
       if (!input.files.length) console.log("No eligible staged changes.");
@@ -381,6 +400,7 @@ async function main() {
     return 1;
   }
   const style = readPersonality(process.env.HEXYBOT_PERSONALITY || undefined);
+  if (selected?.entries.length) input.knowledge = await research(selected, process.env);
   const findings = await runReview();
   async function runReview() {
     if (v.acp) {
@@ -428,6 +448,7 @@ async function main() {
           findings,
           digest: input.digest,
           skipped: input.skipped,
+          knowledge: input.knowledge?.usage,
         })
       : renderComment(input, findings, undefined, undefined, undefined, { style }),
   );

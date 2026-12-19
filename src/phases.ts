@@ -2,6 +2,13 @@ import { type CallerHint, digest, type RawFile, type Snapshot, snapshot } from "
 import { collect, summarize } from "./council.ts";
 import { type Finding, type InlineComment, renderComment, validateFindings } from "./findings.ts";
 import type { Authorization, Context, GitHub } from "./github.ts";
+import {
+  type Plan as KnowledgePlan,
+  lookupKeys,
+  research,
+  selectKnowledge,
+  validateUsage,
+} from "./knowledge/index.ts";
 import type { Personality } from "./personality.ts";
 import { type Adaptive, choose } from "./planner.ts";
 import { details } from "./presentation.ts";
@@ -41,6 +48,7 @@ function compatibility(input: Snapshot, node: unknown): Finding | undefined {
   };
 }
 type Action = {
+  knowledge?: KnowledgePlan;
   style?: Personality;
   id: string;
   ctx: Context;
@@ -51,6 +59,7 @@ type Action = {
 } & (
   | {
       step: "prepare";
+      lookupKeys?: (keys: string[]) => void;
       api: Client;
       context?: (
         auth: Authorization,
@@ -61,6 +70,8 @@ type Action = {
   | {
       step: "reason";
       packet: string;
+      credentials?: NodeJS.ProcessEnv;
+      request?: typeof fetch;
       engine: Engine;
       available?: (member: Profile) => boolean;
       worker?: (member: Profile) => Engine;
@@ -90,6 +101,7 @@ export async function phase(task: Action): Promise<string> {
     members: task.members,
     team: task.team,
     router: task.router,
+    knowledge: task.knowledge,
     inlineBotId: ctx.inlineBotId,
   });
   if (task.step === "reason") {
@@ -111,9 +123,17 @@ export async function phase(task: Action): Promise<string> {
     const incompatible = ctx.handle ? compatibility(input, node) : undefined;
     if (incompatible) return encode({ hash, findings: [incompatible] });
     if (task.router && !input.files.length) return encode({ hash, findings: [] });
+    if (input.files.length && task.knowledge)
+      input.knowledge = await research(
+        selectKnowledge(task.knowledge, input.files),
+        task.credentials ?? {},
+        task.request,
+      );
+    const usage = input.knowledge?.usage;
     if (!task.members && !task.router)
       return encode({
         hash,
+        usage,
         findings: input.files.length ? await review(input, task.engine, style) : [],
       });
     const { worker, available } = task;
@@ -136,9 +156,10 @@ export async function phase(task: Action): Promise<string> {
     const scenario = selected?.name;
     const kind = selected?.mode ?? (task.team ? "team" : "council");
     if (kind === "council")
-      return encode({ hash, scenario, votes: await collect(input, members, worker, style) });
+      return encode({ hash, usage, scenario, votes: await collect(input, members, worker, style) });
     return encode({
       hash,
+      usage,
       scenario,
       findings: input.files.length
         ? await review(input, kind === "team" ? teamEngine(members, worker) : worker(first), style)
@@ -152,6 +173,8 @@ export async function phase(task: Action): Promise<string> {
     ctx.handle && newerNodeTypes(input) ? await task.api.nodeMajor?.(ctx, auth) : undefined;
   const hash = digest({ run, auth, files: input.files, node });
   if (task.step === "prepare") {
+    if (task.knowledge && !(ctx.handle && compatibility(input, node)))
+      task.lookupKeys?.(lookupKeys(selectKnowledge(task.knowledge, input.files)));
     const packet = { job: run, auth, files: input.files, hash, node };
     if (task.context && input.files.length) {
       try {
@@ -171,6 +194,12 @@ export async function phase(task: Action): Promise<string> {
   const inline: InlineComment[] | undefined = ctx.inlineBotId ? [] : undefined;
   const history = inline && ctx.automatic ? await task.api.threadHistory?.(ctx, auth) : undefined;
   const expected = ctx.handle ? compatibility(input, node) : undefined;
+  const plan =
+    task.knowledge && !expected && input.files.length
+      ? selectKnowledge(task.knowledge, input.files)
+      : undefined;
+  const usage = validateUsage(report.usage, plan);
+  if (usage.length) input.knowledge = { usage, evidence: [] };
   const routed = task.router && !expected && input.files.length;
   const selected = routed ? task.router?.plans.find((p) => p.name === report.scenario) : undefined;
   if (routed ? !selected : report.scenario !== undefined) throw new Error("Invalid review route.");

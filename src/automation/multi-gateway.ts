@@ -113,7 +113,7 @@ export function multiGateway(
         throw new Error(
           "Self-hosting supports one GitHub organization and installation per gateway.",
         );
-      resolve(p.installation, local);
+      resolve(p.installation, local, p.repoId);
       const current = () => {
         try {
           return (
