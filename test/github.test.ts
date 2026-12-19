@@ -717,7 +717,10 @@ test("review feedback is scoped to the authorized revision and selected lines", 
     },
     comments: {
       nodes: [
-        { body: "Check empty input. <!-- hidden metadata -->", isMinimized: false },
+        {
+          body: "Check empty input. <!-- hidden metadata --> <!-- unfinished note",
+          isMinimized: false,
+        },
         { body: "/hexybot review", isMinimized: false },
         { body: "Previous review. <!-- hexybot-review:synthetic -->", isMinimized: false },
         { body: "password = synthetic-value", isMinimized: false },

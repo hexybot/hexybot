@@ -2857,7 +2857,13 @@ var GitHub = class {
     function add(value, anchor = void 0) {
       if (typeof value !== "string" || /<!-- hexybot-(?:review|finding|topic):/i.test(value) || riskyText.test(value) || /^\s*[/@]hexybot review(?:\s|$)/i.test(value))
         return false;
-      const body = value.replace(/<!--[\s\S]*?-->/g, "").replace(/\s+/g, " ").trim().slice(0, 450);
+      const [visible, ...segments] = value.split("<!--");
+      const text = [visible];
+      for (const segment of segments) {
+        const end = segment.indexOf("-->");
+        if (end >= 0) text.push(segment.slice(end + 3));
+      }
+      const body = text.join(" ").replace(/\s+/g, " ").trim().slice(0, 450);
       if (!body || seen.has(body)) return false;
       seen.add(body);
       feedback.push({ body, ...anchor });
