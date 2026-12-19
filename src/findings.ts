@@ -1,6 +1,7 @@
 import { concepts } from "./concepts.ts";
 import { addedRows, digest, riskyText, type Snapshot, unsafeChar, unsafeGuidance } from "./core.ts";
 import { shaPattern } from "./drafts/tree.ts";
+import { reviewByteLimit } from "./github/review-body.ts";
 import { usageText } from "./knowledge/index.ts";
 import type { Personality } from "./personality.ts";
 import { count, details, noFindings, safeText } from "./presentation.ts";
@@ -133,6 +134,7 @@ export type InlineComment = { path: string; line: number; side: "RIGHT"; body: s
 export type ReviewDisplay = {
   style?: Personality;
   runtimeOnly?: boolean;
+  footer?: string;
   insufficient?: number;
   gaps?: ContextGap[];
   github?: { repo: string; head: string; maxBytes?: number };
@@ -195,24 +197,22 @@ export function renderComment(
   display: ReviewDisplay = {},
 ): string {
   // Reformat locally before publishing. Never retry a write or split a finding.
-  // The standalone renderer reserves space for the publisher's receipt and metadata.
+  const maxBytes = display.github?.maxBytes ?? reviewByteLimit;
   let compact = false;
   let limit = 10;
   for (;;) {
     const comments: InlineComment[] | undefined = inline ? [] : undefined;
-    const body = formatReview(snapshot, findings, attribution, comments, history, {
+    const review = formatReview(snapshot, findings, attribution, comments, history, {
       ...display,
       compact,
       limit,
     });
-    if (
-      !display.github ||
-      Buffer.byteLength(body) <= (display.github.maxBytes ?? 64_000) ||
-      limit === 1
-    ) {
+    const body = display.footer ? `${review}\n\n${display.footer}` : review;
+    if (!display.github || Buffer.byteLength(body) <= maxBytes) {
       if (comments) inline?.push(...comments);
       return body;
     }
+    if (compact && limit === 1) throw new Error("Review exceeds the publication limit.");
     if (compact) limit--;
     compact = true;
   }
@@ -270,15 +270,7 @@ function formatReview(
     for (const { f, resolved } of shown)
       if (resolved === undefined && f.severity !== "low" && anchors.size < 3) anchors.add(key(f));
   }
-  const out = [heading];
-  if (shown.length) {
-    const breakdown = levels.flatMap((level) => {
-      const n = visible.filter((row) => row.f.severity === level).length;
-      return n ? [`${n} ${level}`] : [];
-    });
-    if (anchors.size) breakdown.push(count(anchors.size, "inline thread"));
-    out.push(`**${count(visible.length, "finding")}** · ${breakdown.join(" · ")}`);
-  }
+  const out: string[] = [];
   if (visible.length > shown.length)
     out.push(`Showing ${shown.length} of ${visible.length} findings, highest severity first.`);
   if (repeated) {
@@ -292,6 +284,7 @@ function formatReview(
     out.push(
       "I checked the proposed Node typings against the pinned runtime. I didn’t review the rest of the diff or run tests. Use `@hexybot review` to review eligible changes.",
       commit,
+      notice,
     );
   } else {
     const clean = !findings.length && !incomplete;
@@ -329,23 +322,24 @@ function formatReview(
         "This issue may have returned. A related thread was previously resolved.",
       );
     if (inline && resolved === undefined && f.severity !== "low" && anchors.has(key(f))) {
-      out.push(`${entry} · Inline`);
       const current = inline.find((c) => c.path === f.path && c.line === f.line);
-      if (history) explanation.push(`<!-- hexybot-finding:${fingerprint(f)} -->`);
-      if (subject) explanation.push(`<!-- hexybot-topic:${subject} -->`);
-      if (current) current.body += "\n\n" + details(title, ...explanation);
-      else
-        inline.push({
-          path: f.path,
-          line: f.line,
-          side: "RIGHT",
-          body: [
+      const thread = [...explanation];
+      if (history) thread.push(`<!-- hexybot-finding:${fingerprint(f)} -->`);
+      if (subject) thread.push(`<!-- hexybot-topic:${subject} -->`);
+      const body = current
+        ? current.body + "\n\n" + details(title, ...thread)
+        : [
             heading,
-            ...explanation,
+            ...thread,
             ...(f.replacement ? [`\`\`\`suggestion\n${f.replacement}\n\`\`\``] : []),
-          ].join("\n\n"),
-        });
-      continue;
+          ].join("\n\n");
+      // Keep a whole finding together. Only published inline findings get markers.
+      if (Buffer.byteLength(body) <= (github?.maxBytes ?? reviewByteLimit)) {
+        out.push(`${entry} · Inline`);
+        if (current) current.body = body;
+        else inline.push({ path: f.path, line: f.line, side: "RIGHT", body });
+        continue;
+      }
     }
     out.push(entry);
     if (!compact && revision && expanded && f.severity !== "high" && !resolved)
@@ -353,6 +347,15 @@ function formatReview(
     else out.push(...explanation);
     expanded = true;
   }
+  if (shown.length) {
+    const breakdown = levels.flatMap((level) => {
+      const n = visible.filter((row) => row.f.severity === level).length;
+      return n ? [`${n} ${level}`] : [];
+    });
+    if (inline?.length) breakdown.push(count(inline.length, "inline thread"));
+    out.unshift(`**${count(visible.length, "finding")}** · ${breakdown.join(" · ")}`);
+  }
+  out.unshift(heading);
   if (snapshot.knowledge?.usage.length) out.push(usageText(snapshot.knowledge.usage));
   return out.filter(Boolean).join("\n\n");
 }

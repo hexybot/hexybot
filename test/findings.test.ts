@@ -352,3 +352,24 @@ test("expanded escaping cannot silently drop a large review or leave stale inlin
   assert.match(plain, /Showing \d of 10 findings/);
   assert.equal(plain.match(/Suggested fix/g)?.length, Number(plain.match(/Showing (\d+)/)?.[1]));
 });
+
+test("a grouped inline thread spills whole explanations into the summary at the byte limit", () => {
+  const comments: import("../src/findings.ts").InlineComment[] = [];
+  const maxBytes = 1950;
+  const many = [
+    finding,
+    { ...finding, title: "Second concern", evidence: "&".repeat(300), suggestion: "Second fix" },
+  ];
+  const body = renderComment(complete, many, undefined, comments, new Map(), {
+    github: { ...github, maxBytes },
+  });
+  assert.equal(comments.length, 1);
+  const first = comments[0]?.body ?? "";
+  assert.ok(Buffer.byteLength(first) <= maxBytes);
+  assert.ok(Buffer.byteLength(body) <= maxBytes);
+  assert.equal(first.match(/hexybot-finding:/g)?.length, 1);
+  assert.doesNotMatch(first, /Second concern|Second fix/);
+  assert.match(body, /Null dereference.*Inline/);
+  assert.match(body, /Second concern[\s\S]*Second fix/);
+  assert.doesNotMatch(body, /Second concern.*Inline|hexybot-finding:|Showing 1 of 2/);
+});

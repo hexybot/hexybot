@@ -11,6 +11,7 @@ import {
   validateFindings,
 } from "./findings.ts";
 import { object } from "./github/rest.ts";
+import { reviewBudget } from "./github/review-body.ts";
 import type { Authorization, Context, GitHub } from "./github.ts";
 import {
   type Plan as KnowledgePlan,
@@ -331,8 +332,7 @@ export async function phase(task: Action): Promise<string> {
   // Reconstruct the line map from GitHub. Only the findings cross the model boundary.
   const report = decode(task.report);
   if (hash !== report.hash) throw new Error("Stale review.");
-  const checks = policy ? "\n\n" + feedback(inspectPatch(policy, input)) : "";
-  const appendChecks = (body: string) => body + checks;
+  const checks = policy ? feedback(inspectPatch(policy, input)) : "";
   const inline: InlineComment[] | undefined = ctx.inlineBotId ? [] : undefined;
   const history = inline && ctx.automatic ? await task.api.threadHistory?.(ctx, auth) : undefined;
   const expected = ctx.handle ? compatibility(input, node) : undefined;
@@ -361,8 +361,7 @@ export async function phase(task: Action): Promise<string> {
   if (expected && gaps.length) throw new Error("Unexpected review context gaps.");
   const complete = (insufficient: number) =>
     !expected && !insufficient && !gaps.length && input.files.length > 0 && !input.skipped.length;
-  // Reserve space for scope, attribution, receipt and optional compliance feedback.
-  const github = { repo: ctx.repo, head: auth.head, maxBytes: 64_000 - Buffer.byteLength(checks) };
+  const github = { repo: ctx.repo, head: auth.head, maxBytes: reviewBudget(ctx, auth) };
   const attribution = selected ? `${task.router?.mode} → ${selected.name}` : "";
   if (members && !expected && (selected ? selected.mode === "council" : !task.team)) {
     if (!Array.isArray(report.votes) || report.votes.length !== members.length)
@@ -385,23 +384,17 @@ export async function phase(task: Action): Promise<string> {
         insufficient,
         gaps,
         github,
+        footer: checks,
         trace: [attribution, summary].filter(Boolean).join("\n\n"),
       },
     );
-    await task.api.publish(ctx, auth, appendChecks(body), inline, complete(insufficient));
+    await task.api.publish(ctx, auth, body, inline, complete(insufficient));
     return "published";
   }
   const findings = validateFindings({ findings: report.findings }, input);
   if (expected && digest(findings) !== digest([expected]))
     throw new Error("Invalid runtime compatibility report.");
   const { kept, summary, insufficient } = verified([findings]);
-  const body = renderComment(input, kept[0] ?? [], undefined, inline, history, {
-    style,
-    github,
-    runtimeOnly: !!expected,
-    insufficient,
-    gaps,
-  });
   const team = selected?.mode === "team" ? selected.name : task.team;
   const lead = selected?.members[0] ?? config;
   const by = expected
@@ -409,23 +402,21 @@ export async function phase(task: Action): Promise<string> {
     : team
       ? `Team ${team} · ${members?.map((m) => `${m.profile} (${m.provider}/${m.model})`).join(" · ")}`
       : `${lead.provider} · \`${lead.model}\``;
-  await task.api.publish(
-    ctx,
-    auth,
-    [
-      appendChecks(body),
-      input.files.length
-        ? details(
-            "Review details",
-            [by, attribution].filter(Boolean).join(" · "),
-            ...(summary ? [summary] : []),
-          )
-        : "",
-    ]
-      .filter(Boolean)
-      .join("\n\n"),
-    inline,
-    complete(insufficient),
-  );
+  const reviewDetails = input.files.length
+    ? details(
+        "Review details",
+        [by, attribution].filter(Boolean).join(" · "),
+        ...(summary ? [summary] : []),
+      )
+    : "";
+  const body = renderComment(input, kept[0] ?? [], undefined, inline, history, {
+    style,
+    github,
+    runtimeOnly: !!expected,
+    insufficient,
+    gaps,
+    footer: [checks, reviewDetails].filter(Boolean).join("\n\n"),
+  });
+  await task.api.publish(ctx, auth, body, inline, complete(insufficient));
   return "published";
 }

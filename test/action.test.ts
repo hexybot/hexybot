@@ -70,6 +70,7 @@ test("handle explains an incompatible Node typings update without claiming a ful
     nodeMajor: async () => 24,
     files: async () => [
       ...raw,
+      { path: "private.bin" },
       {
         path: "package.json",
         patch: '@@ -3 +3 @@\n-  "@types/node": "24.19.5",\n+  "@types/node": "26.6.12",',
@@ -91,6 +92,9 @@ test("handle explains an incompatible Node typings update without claiming a ful
   assert.match(posted, /@hexybot review/);
   assert.doesNotMatch(posted, /types-only|reviewed 2/i);
   assert.match(posted, /didn’t review the rest/);
+  assert.match(posted, /1 file skipped.*no text patch/);
+  assert.match(posted, /Check the skipped files separately/);
+  assert.doesNotMatch(posted, /private\.bin|Reviewed \d+ added/);
   assert.match(posted, /package\\\.json:3/);
 });
 
@@ -620,7 +624,7 @@ test("hosted solo and council reviews foreground the authorized revision and kee
       },
     });
     const [visible, detail] = posted.split("<details>");
-    assert.ok(visible?.includes(auth.head.slice(0, 12)));
+    assert.match(visible ?? "", /^Commit `aaaaaaaaaaaa` · Reviewed /m);
     assert.ok(visible?.includes("https://github.com/test/project/blob/" + auth.head + "/file#L1"));
     assert.doesNotMatch(visible ?? "", /command-code/);
     assert.match(detail ?? "", /command-code/);
@@ -663,5 +667,40 @@ test("oversized links fall back to plain locations before publication without lo
   assert.match(body, /10 findings/);
   assert.equal(body.match(/Suggested fix/g)?.length, 10);
   assert.doesNotMatch(body, /github\.com/);
-  assert.ok(body.includes(auth.head.slice(0, 12)));
+  assert.match(body, /^Commit `aaaaaaaaaaaa` · Reviewed /m);
+  const label = path.replace(".ts", "\\.ts");
+  assert.deepEqual(
+    body
+      .split("\n")
+      .filter((line) => line.startsWith("**Low · "))
+      .map((line) => line.split("** · ")[1]),
+    findings.map((f) => `${label}:${f.line}`),
+  );
+});
+
+test("the council roster and trace fit the review budget with the findings", async () => {
+  const { summarize } = await import("../src/council.ts");
+  const { snapshot } = await import("../src/core.ts");
+  const members = council(
+    catalog(config, { edge: { ...config, model: "second", secret: "HEXYBOT_MODEL_KEY_EDGE" } }),
+    ["default", "edge"],
+  );
+  const findings = Array.from({ length: 3 }, (_, i) => ({
+    path: "file",
+    line: 1,
+    severity: "high",
+    title: `Title ${i}`,
+    evidence: "x".repeat(400) + i,
+    suggestion: "Check it",
+  }));
+  const trace = "trace " + "字".repeat(200);
+  const body = summarize(snapshot(raw), members, [findings, []], undefined, undefined, {
+    trace,
+    github: { repo: ctx.repo, head: auth.head, maxBytes: 2000 },
+  });
+  assert.ok(Buffer.byteLength(body) <= 2000);
+  assert.ok(body.includes(trace));
+  assert.match(body, /Council and review details/);
+  assert.match(body, /Showing 1 of 3/);
+  assert.match(body, /Title 0/);
 });

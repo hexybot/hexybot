@@ -186,7 +186,8 @@ Start with the severity counts and the reviewed commit. Each displayed
 finding has a title and a location. On GitHub, supported paths link to the
 line on that commit, even if the branch moves later. Other paths appear as
 escaped text. An **Inline** label means the explanation and fix are in the
-thread on that line. Several findings can share a thread.
+thread on that line. Several findings can share a thread. If the next
+explanation would make a thread too large, it stays in the review body.
 
 In the review body, the first explanation, high severity findings and possible
 recurrences stay open. Expand **Evidence and suggested fix** for other
@@ -194,7 +195,9 @@ explanations. Local staged reviews print the explanations directly. See the
 [example PR review](communication.md#example-pr-review).
 
 The summary counts findings after suppressing open repeats. It shows up to ten
-in severity order. If the GitHub message is too large, HexyBot removes links
+in severity order. The size check includes reviewer details, compliance
+feedback and space for the publication receipt. If the GitHub message is too
+large, HexyBot removes links
 and expandable formatting from the findings first, then reduces the number
 shown if necessary. The summary reports the displayed and total counts when
 they differ. No additional comments or model calls are needed.

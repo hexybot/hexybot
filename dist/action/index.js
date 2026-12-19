@@ -700,6 +700,32 @@ var init_catalog = __esm({
   }
 });
 
+// src/github/review-body.ts
+function reviewFrame(ctx, auth, requestId, fullCoverage) {
+  const marker = `<!-- hexybot-review:${requestId}:${auth.head}:${auth.base} -->`;
+  const prefix = ctx.since ? `Limited to PR files changed since ${ctx.since.slice(0, 12)}.
+
+` : "";
+  const coverage2 = ctx.automatic && !ctx.since && fullCoverage ? `${completeCoverage}
+
+` : "";
+  return { marker, prefix, suffix: `
+
+${coverage2}${marker}` };
+}
+function reviewBudget(ctx, auth) {
+  const { prefix, suffix } = reviewFrame(ctx, auth, `peer-${Number.MAX_SAFE_INTEGER}`, true);
+  return reviewByteLimit - Buffer.byteLength(prefix + suffix);
+}
+var reviewByteLimit, completeCoverage;
+var init_review_body = __esm({
+  "src/github/review-body.ts"() {
+    "use strict";
+    reviewByteLimit = 65536;
+    completeCoverage = "<!-- hexybot-coverage:complete -->";
+  }
+});
+
 // src/concepts.ts
 function concepts(text) {
   const tokens = text.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().match(/[a-z][a-z0-9]+/g) ?? [];
@@ -1974,19 +2000,24 @@ function coverage(snapshot2, display) {
   };
 }
 function renderComment(snapshot2, findings, attribution, inline, history, display = {}) {
+  const maxBytes3 = display.github?.maxBytes ?? reviewByteLimit;
   let compact = false;
   let limit4 = 10;
   for (; ; ) {
     const comments = inline ? [] : void 0;
-    const body = formatReview(snapshot2, findings, attribution, comments, history, {
+    const review2 = formatReview(snapshot2, findings, attribution, comments, history, {
       ...display,
       compact,
       limit: limit4
     });
-    if (!display.github || Buffer.byteLength(body) <= (display.github.maxBytes ?? 64e3) || limit4 === 1) {
+    const body = display.footer ? `${review2}
+
+${display.footer}` : review2;
+    if (!display.github || Buffer.byteLength(body) <= maxBytes3) {
       if (comments) inline?.push(...comments);
       return body;
     }
+    if (compact && limit4 === 1) throw new Error("Review exceeds the publication limit.");
     if (compact) limit4--;
     compact = true;
   }
@@ -2020,15 +2051,7 @@ function formatReview(snapshot2, findings, attribution, inline, history, display
     for (const { f, resolved } of shown)
       if (resolved === void 0 && f.severity !== "low" && anchors.size < 3) anchors.add(key(f));
   }
-  const out = [heading];
-  if (shown.length) {
-    const breakdown = levels.flatMap((level) => {
-      const n = visible.filter((row) => row.f.severity === level).length;
-      return n ? [`${n} ${level}`] : [];
-    });
-    if (anchors.size) breakdown.push(count(anchors.size, "inline thread"));
-    out.push(`**${count(visible.length, "finding")}** · ${breakdown.join(" · ")}`);
-  }
+  const out = [];
   if (visible.length > shown.length)
     out.push(`Showing ${shown.length} of ${visible.length} findings, highest severity first.`);
   if (repeated) {
@@ -2040,7 +2063,8 @@ function formatReview(snapshot2, findings, attribution, inline, history, display
   if (display.runtimeOnly) {
     out.push(
       "I checked the proposed Node typings against the pinned runtime. I didn’t review the rest of the diff or run tests. Use `@hexybot review` to review eligible changes.",
-      commit
+      commit,
+      notice
     );
   } else {
     const clean2 = !findings.length && !incomplete;
@@ -2075,25 +2099,23 @@ function formatReview(snapshot2, findings, attribution, inline, history, display
         "This issue may have returned. A related thread was previously resolved."
       );
     if (inline && resolved === void 0 && f.severity !== "low" && anchors.has(key(f))) {
-      out.push(`${entry} · Inline`);
       const current = inline.find((c) => c.path === f.path && c.line === f.line);
-      if (history) explanation.push(`<!-- hexybot-finding:${fingerprint(f)} -->`);
-      if (subject) explanation.push(`<!-- hexybot-topic:${subject} -->`);
-      if (current) current.body += "\n\n" + details(title, ...explanation);
-      else
-        inline.push({
-          path: f.path,
-          line: f.line,
-          side: "RIGHT",
-          body: [
-            heading2,
-            ...explanation,
-            ...f.replacement ? [`\`\`\`suggestion
+      const thread = [...explanation];
+      if (history) thread.push(`<!-- hexybot-finding:${fingerprint(f)} -->`);
+      if (subject) thread.push(`<!-- hexybot-topic:${subject} -->`);
+      const body = current ? current.body + "\n\n" + details(title, ...thread) : [
+        heading2,
+        ...thread,
+        ...f.replacement ? [`\`\`\`suggestion
 ${f.replacement}
 \`\`\``] : []
-          ].join("\n\n")
-        });
-      continue;
+      ].join("\n\n");
+      if (Buffer.byteLength(body) <= (github?.maxBytes ?? reviewByteLimit)) {
+        out.push(`${entry} · Inline`);
+        if (current) current.body = body;
+        else inline.push({ path: f.path, line: f.line, side: "RIGHT", body });
+        continue;
+      }
     }
     out.push(entry);
     if (!compact && revision3 && expanded && f.severity !== "high" && !resolved)
@@ -2101,6 +2123,15 @@ ${f.replacement}
     else out.push(...explanation);
     expanded = true;
   }
+  if (shown.length) {
+    const breakdown = levels.flatMap((level) => {
+      const n = visible.filter((row) => row.f.severity === level).length;
+      return n ? [`${n} ${level}`] : [];
+    });
+    if (inline?.length) breakdown.push(count(inline.length, "inline thread"));
+    out.unshift(`**${count(visible.length, "finding")}** · ${breakdown.join(" · ")}`);
+  }
+  out.unshift(heading);
   if (snapshot2.knowledge?.usage.length) out.push(usageText(snapshot2.knowledge.usage));
   return out.filter(Boolean).join("\n\n");
 }
@@ -2111,6 +2142,7 @@ var init_findings = __esm({
     init_concepts();
     init_core();
     init_tree();
+    init_review_body();
     init_knowledge();
     init_presentation();
     fail = () => {
@@ -3172,6 +3204,7 @@ function permittedPeer(user, actor, grant) {
 
 // src/github.ts
 init_rest();
+init_review_body();
 
 // src/profiles.ts
 init_rest();
@@ -3610,7 +3643,6 @@ async function selectHints(input, raw, profile, map, base) {
 }
 
 // src/github.ts
-var completeCoverage = "<!-- hexybot-coverage:complete -->";
 var maxFiles = 100;
 var pageSize = 100;
 var maxCommentPages = 10;
@@ -4024,7 +4056,7 @@ ${marker}`)) {
     if (comments?.length) {
       requireValue(
         this.app && positiveId(ctx.inlineBotId) && comments.length <= 3 && comments.every(
-          (c) => c.side === "RIGHT" && positiveId(c.line) && c.body.length > 0 && Buffer.byteLength(c.body) <= 65536
+          (c) => c.side === "RIGHT" && positiveId(c.line) && c.body.length > 0 && Buffer.byteLength(c.body) <= reviewByteLimit
         )
       );
       target = { bot: ctx.inlineBotId, head: auth.head };
@@ -4033,7 +4065,7 @@ ${marker}`)) {
     const sender = object(object(ctx.event).sender);
     const peer = permittedPeer(sender, ctx.actor, ctx.peer);
     const requestId = peer ? `peer-${sender.id}` : auth.commentId;
-    const marker = `<!-- hexybot-review:${requestId}:${auth.head}:${auth.base} -->`;
+    const { marker, prefix, suffix } = reviewFrame(ctx, auth, requestId, fullCoverage);
     if (await this.alreadyPublished(path, marker, target)) return;
     if ((ctx.automatic || peer) && ctx.inlineBotId) {
       const root = repositoryPath(ctx.repo);
@@ -4044,15 +4076,8 @@ ${marker}`)) {
         return;
     }
     requireValue(sameAuthorization(await this.authorize(ctx), auth));
-    const coverage2 = ctx.automatic && !ctx.since && fullCoverage ? `${completeCoverage}
-
-` : "";
-    const markedBody = `${ctx.since ? `Limited to PR files changed since ${ctx.since.slice(0, 12)}.
-
-` : ""}${body}
-
-${coverage2}${marker}`;
-    requireValue(Buffer.byteLength(markedBody, "utf8") <= 65536);
+    const markedBody = prefix + body + suffix;
+    requireValue(Buffer.byteLength(markedBody, "utf8") <= reviewByteLimit);
     const writer = this.app ? new Rest(await this.app.token(), this.request) : this.rest;
     try {
       const { data } = await writer.json(
@@ -4451,24 +4476,20 @@ function summarize(input, members, votes, inline, history, display) {
     return `\`${member.profile}\` · ${member.provider} · \`${member.model}\` · ${input.files.length ? `${findings.length} finding${findings.length === 1 ? "" : "s"}` : "skipped"}`;
   });
   const all = [...groups2.values()];
-  const body = renderComment(
+  const rosterDetails = input.files.length ? details(
+    "Council and review details",
+    `${active.length} perspectives · ${new Set(active.map((m) => m.model)).size} distinct model IDs`,
+    ...roster,
+    ...display?.trace ? [display.trace] : []
+  ) : "";
+  return renderComment(
     input,
     all.map((g) => g.finding),
     all.map((g) => g.attribution.join(", ")),
     inline,
     history,
-    display
+    { ...display, footer: [rosterDetails, display?.footer].filter(Boolean).join("\n\n") }
   );
-  if (!input.files.length) return body;
-  return [
-    body,
-    details(
-      "Council and review details",
-      `${active.length} perspectives · ${new Set(active.map((m) => m.model)).size} distinct model IDs`,
-      ...roster,
-      ...display?.trace ? [display.trace] : []
-    )
-  ].join("\n\n");
 }
 
 // src/decision.ts
@@ -4574,6 +4595,7 @@ function specialize(card, run) {
 // src/phases.ts
 init_findings();
 init_rest();
+init_review_body();
 init_knowledge();
 
 // src/planner.ts
@@ -5420,8 +5442,7 @@ async function phase(task) {
   }
   const report3 = decode(task.report);
   if (hash !== report3.hash) throw new Error("Stale review.");
-  const checks = policy ? "\n\n" + feedback(inspectPatch(policy, input)) : "";
-  const appendChecks = (body2) => body2 + checks;
+  const checks = policy ? feedback(inspectPatch(policy, input)) : "";
   const inline = ctx.inlineBotId ? [] : void 0;
   const history = inline && ctx.automatic ? await task.api.threadHistory?.(ctx, auth) : void 0;
   const expected = ctx.handle ? compatibility2(input, node) : void 0;
@@ -5444,7 +5465,7 @@ async function phase(task) {
   const gaps = contextGaps(report3.gaps);
   if (expected && gaps.length) throw new Error("Unexpected review context gaps.");
   const complete = (insufficient2) => !expected && !insufficient2 && !gaps.length && input.files.length > 0 && !input.skipped.length;
-  const github = { repo: ctx.repo, head: auth.head, maxBytes: 64e3 - Buffer.byteLength(checks) };
+  const github = { repo: ctx.repo, head: auth.head, maxBytes: reviewBudget(ctx, auth) };
   const attribution = selected ? `${task.router?.mode} → ${selected.name}` : "";
   if (members && !expected && (selected ? selected.mode === "council" : !task.team)) {
     if (!Array.isArray(report3.votes) || report3.votes.length !== members.length)
@@ -5467,40 +5488,34 @@ async function phase(task) {
         insufficient: insufficient2,
         gaps,
         github,
+        footer: checks,
         trace: [attribution, summary2].filter(Boolean).join("\n\n")
       }
     );
-    await task.api.publish(ctx, auth, appendChecks(body2), inline, complete(insufficient2));
+    await task.api.publish(ctx, auth, body2, inline, complete(insufficient2));
     return "published";
   }
   const findings = validateFindings({ findings: report3.findings }, input);
   if (expected && digest(findings) !== digest([expected]))
     throw new Error("Invalid runtime compatibility report.");
   const { kept, summary, insufficient } = verified([findings]);
+  const team = selected?.mode === "team" ? selected.name : task.team;
+  const lead = selected?.members[0] ?? config;
+  const by = expected ? "Runtime compatibility check" : team ? `Team ${team} · ${members?.map((m) => `${m.profile} (${m.provider}/${m.model})`).join(" · ")}` : `${lead.provider} · \`${lead.model}\``;
+  const reviewDetails = input.files.length ? details(
+    "Review details",
+    [by, attribution].filter(Boolean).join(" · "),
+    ...summary ? [summary] : []
+  ) : "";
   const body = renderComment(input, kept[0] ?? [], void 0, inline, history, {
     style,
     github,
     runtimeOnly: !!expected,
     insufficient,
-    gaps
+    gaps,
+    footer: [checks, reviewDetails].filter(Boolean).join("\n\n")
   });
-  const team = selected?.mode === "team" ? selected.name : task.team;
-  const lead = selected?.members[0] ?? config;
-  const by = expected ? "Runtime compatibility check" : team ? `Team ${team} · ${members?.map((m) => `${m.profile} (${m.provider}/${m.model})`).join(" · ")}` : `${lead.provider} · \`${lead.model}\``;
-  await task.api.publish(
-    ctx,
-    auth,
-    [
-      appendChecks(body),
-      input.files.length ? details(
-        "Review details",
-        [by, attribution].filter(Boolean).join(" · "),
-        ...summary ? [summary] : []
-      ) : ""
-    ].filter(Boolean).join("\n\n"),
-    inline,
-    complete(insufficient)
-  );
+  await task.api.publish(ctx, auth, body, inline, complete(insufficient));
   return "published";
 }
 
