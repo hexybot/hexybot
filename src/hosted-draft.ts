@@ -23,6 +23,7 @@ type Request = {
   triggeringActor: string;
   issue: ReturnType<typeof draftSource>;
   approval?: string;
+  qaEvidence?: string;
   quorum?: number;
   started?: () => Promise<void>;
   decision?: { base: string; title: string; body: string | null; comment: number };
@@ -39,6 +40,14 @@ type Request = {
   publish?: typeof draft;
   outcome?: Parameters<typeof draft>[0]["outcome"];
 };
+
+export class QaEvidenceGoalLimit extends Error {
+  constructor() {
+    super(
+      "Ticket and QA evidence exceed the hosted draft goal limit of 3,900 characters. Shorten the notes or ticket.",
+    );
+  }
+}
 
 export async function hostedDraft(input: Request) {
   const external = typeof input.issue === "object" ? input.issue : undefined;
@@ -76,6 +85,16 @@ export async function hostedDraft(input: Request) {
   ok(positiveId(quorum) && quorum <= Math.min(5, new Set(config.owners).size));
   if (external) ok(!input.repair && !input.decision && quorum === 1);
   if (quorum > 1) ok(!input.repair && !input.approval);
+  const evidence = input.qaEvidence;
+  if (evidence !== undefined)
+    ok(
+      typeof evidence === "string" &&
+        evidence.trim().length > 0 &&
+        Buffer.byteLength(evidence, "utf8") <= 1200 &&
+        !input.repair &&
+        !input.decision &&
+        quorum === 1,
+    );
   const rest = new Rest(input.readToken, request);
   const get = async (path: string) => object((await rest.json(`/repos/${repo}${path}`)).data);
   const verifyActor = async (login = actor, expected?: number) => {
@@ -107,7 +126,8 @@ export async function hostedDraft(input: Request) {
   const live = async () => {
     if (!input.repair) await verifyActor();
     const repository = await get("");
-    if (external) ok(repository.private === true && repository.visibility === "private");
+    if (external || evidence)
+      ok(repository.private === true && repository.visibility === "private");
     const branch = repository.default_branch;
     ok(
       repository.id === repoId &&
@@ -147,10 +167,18 @@ export async function hostedDraft(input: Request) {
       );
     }
     const spec = "raw" in issue ? signedSpec(issue.raw, config.trustedSpecBots) : undefined;
-    let goal = [issue.title, spec?.visibleBody ?? issue.body].filter(Boolean).join("\n");
+    let goal = [
+      issue.title,
+      spec?.visibleBody ?? issue.body,
+      evidence ? `Reviewed QA evidence\n${evidence}` : undefined,
+    ]
+      .filter(Boolean)
+      .join("\n");
+    const goalTooLong = goal.length > 3900;
+    if (evidence && goalTooLong) throw new QaEvidenceGoalLimit();
     ok(
       goal.trim() &&
-        goal.length <= 3900 &&
+        !goalTooLong &&
         !riskyText.test(goal) &&
         !instructionOverride(goal) &&
         !unsafeChar.test(goal.replace(/[\r\n\t]/g, "")) &&
@@ -188,6 +216,7 @@ export async function hostedDraft(input: Request) {
       base,
       goal,
       ...(spec ? [spec.authorId, digest(issue.body)] : []),
+      ...(evidence ? [["qa-evidence-v1", digest(evidence)]] : []),
     ]);
     if (quorum > 1 && input.decision) {
       ok(command === `@hexybot approve ${approval}`);
@@ -240,6 +269,7 @@ export async function hostedDraft(input: Request) {
     approval: approved.approval,
     base: approved.base,
     issue: label,
+    ...(evidence ? { qaEvidenceIncluded: true } : {}),
     paths: config.paths,
     ...(config.deletePaths ? { deletePaths: config.deletePaths } : {}),
     ...(config.createPaths?.length ? { createPaths: config.createPaths } : {}),

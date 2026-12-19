@@ -12,6 +12,10 @@ on:
         description: GitHub issue number or full external ticket ID
         type: string
         required: true
+      qa_evidence:
+        description: Reviewed reproduction notes for private repositories only. Keep sensitive data out.
+        type: string
+        required: false
       approval:
         description: Leave blank for a read-only preview. Enter its digest to approve.
         type: string
@@ -31,6 +35,7 @@ jobs:
       startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
       endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
       contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
+      (inputs.qa_evidence == '' || github.event.repository.private) &&
       inputs.approval == '' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.triggering_actor && fromJSON(github.run_attempt) <= 3 && vars.HEXYBOT_DRAFT_POLICY != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -38,7 +43,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: 249f8d8d05d3d1182c46a4ca4c87f77b6256e02d
+          ref: dae404f95feef50415abf8af5b862159a5dd98cc
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -74,6 +79,7 @@ jobs:
       startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
       endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
       contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
+      (inputs.qa_evidence == '' || github.event.repository.private) &&
       inputs.approval != '' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.triggering_actor && fromJSON(github.run_attempt) <= 3 && vars.HEXYBOT_DRAFT_POLICY != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -81,7 +87,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: 249f8d8d05d3d1182c46a4ca4c87f77b6256e02d
+          ref: dae404f95feef50415abf8af5b862159a5dd98cc
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
