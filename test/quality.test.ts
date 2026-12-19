@@ -74,3 +74,48 @@ test("restores only an externally pinned map for the exact scope", () => {
   );
   assert.equal(restoreRepositoryMap(scope, checksum, `${contents} `), undefined);
 });
+
+test("local scanner reports retain rule identity and distinguish off-diff and failed runs", async () => {
+  const result = (startLine: number) => ({
+    ruleId: "org.assignment",
+    message: { text: "Review the assignment" },
+    locations: [
+      {
+        physicalLocation: {
+          artifactLocation: { uri: file.path, uriBaseId: "%SRCROOT%" },
+          region: { startLine },
+        },
+      },
+    ],
+  });
+  const run = {
+    tool: { driver: { name: "Semgrep" } },
+    results: [result(2), result(1)],
+    invocations: [{ executionSuccessful: true }],
+  };
+  const report = await analyze([file], { version: "2.1.0", runs: [run] }, process.cwd());
+  assert.equal(report.findings.find((item) => item.source === "sarif")?.rule, "org.assignment");
+  assert.deepEqual(report.scanners, [
+    { tool: "Semgrep", status: "complete", offDiff: 1, omitted: 0 },
+  ]);
+  const failed = await analyze(
+    [file],
+    {
+      version: "2.1.0",
+      runs: [{ ...run, invocations: [{ executionSuccessful: false }], results: [] }],
+    },
+    process.cwd(),
+  );
+  assert.equal(failed.scanners?.[0]?.status, "failed");
+  assert.equal(failed.coverage.complete, false);
+});
+
+test("explicit scanner failure cannot produce empty successful diagnostics in the strict path", async () => {
+  await assert.rejects(
+    analyze([file], {
+      version: "2.1.0",
+      runs: [{ invocations: [{ executionSuccessful: false }], results: [] }],
+    }),
+    /scanner did not complete/i,
+  );
+});
