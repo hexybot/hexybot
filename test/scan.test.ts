@@ -211,3 +211,40 @@ test("workflow templates isolate peer command grants and keep approval human-onl
     }
   }
 });
+
+test("review workflow confines approved lookup credentials to the reasoning step", async () => {
+  const { parse } = await import("yaml");
+  for (const file of [".github/workflows/hexybot.yml", "examples/review.yml"]) {
+    const text = readFileSync(file, "utf8");
+    const workflow = parse(text);
+    const { prepare, reason, publish, triage } = workflow.jobs;
+    for (const name of ["HEXYBOT_KNOWLEDGE", "HEXYBOT_REPOSITORY_KNOWLEDGE"]) {
+      for (const job of [prepare, reason, publish])
+        assert.equal(job.env[name], `\${{ vars.${name} }}`);
+      assert.equal(triage.env?.[name], undefined);
+      assert.equal(workflow.env?.[name], undefined);
+    }
+    assert.match(prepare.outputs.lookup_keys, /^\$\{\{ steps\.prepare\.outputs\.lookup_keys \}\}$/);
+    for (const name of [
+      "CONTEXT7_API_KEY",
+      "BRAVE_SEARCH_API_KEY",
+      "TAVILY_API_KEY",
+      "EXA_API_KEY",
+      "HEXYBOT_MCP_CONNECTIONS",
+      "HEXYBOT_REPOSITORY_MCP_CONNECTIONS",
+    ]) {
+      assert.equal(text.split(`secrets.${name}`).length - 1, 2);
+      for (const id of ["reason", "pi"]) {
+        const step = reason.steps.find((s: { id?: string }) => s.id === id);
+        assert.equal(
+          step.env[name],
+          "${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), '" +
+            name +
+            "') && secrets." +
+            name +
+            " || '' }}",
+        );
+      }
+    }
+  }
+});
