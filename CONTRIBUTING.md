@@ -44,6 +44,8 @@ Open a pull request against `main` using the [PR template](.github/pull_request_
 
 In review, point to the code or a reproducible example. Explain the impact, distinguish blockers from suggestions and give the author room to respond. Rerun affected checks after revisions.
 
+When you review or update a PR, read the feedback already posted in review summaries, inline threads, PR comments and completed checks. Consider feedback from human and automated reviewers, verify it against the current diff, and address relevant findings. Recheck for new feedback during normal review and CI and before merging. Continue without waiting for optional feedback, and honor all required approvals and checks.
+
 ## Finish a task
 
 A repository change is done when it has merged into the target repository’s `main` and any unused task branches are cleaned up.
