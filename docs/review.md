@@ -271,6 +271,23 @@ local vocabulary of common programming synonyms. A match on the same line
 or in an outdated thread in the same file adds a discussion hint. Similarity
 alone never suppresses a finding or changes a thread.
 
+## Find a hosted review
+
+Open the PR conversation and look for the current commit ID. With inline
+reviews enabled, check the submitted review and its threads in **Files
+changed** too. If you see an older commit, open **Actions → HexyBot review**
+and check the run for the latest push.
+
+A green `publish` job can mean that HexyBot posted a failure notice or a
+partial result. Read the heading and coverage line before relying on it.
+
+- **Review failed** links to the run. Open `reason` to distinguish a timeout
+  from an output limit. Check for an existing review before requesting another.
+- **Review incomplete** lists coverage gaps. **Selected** includes lines from
+  batches that failed or were skipped. Those lines may have no result.
+  **Reviewed** can still appear when a protected file was excluded.
+- **Review skipped** means no eligible lines reached the reviewer.
+
 ## Scope and failure behavior
 
 Offline CI review accepts up to 1,000 changed files, analyzes each JavaScript and TypeScript file with its own 48 KiB budget, and reports up to 50 findings in total. Repeated diagnostics share one suggested fix and list each affected location. The count includes every reported occurrence.

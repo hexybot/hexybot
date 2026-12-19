@@ -1046,3 +1046,74 @@ test("hosted DeepSeek batches share a bounded deadline across retries", async (t
   assert.deepEqual(deadlines, [130000, 130000, 130000, 15000]);
   assert.ok(result.gaps.includes("missing-batch"));
 });
+
+test("hosted routing applies the selected reviewer deadline to initial solo calls and batches", async (t) => {
+  const deadlines = new WeakMap<AbortSignal, number>();
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    const signal = new AbortController().signal;
+    deadlines.set(signal, ms);
+    return signal;
+  });
+  for (const [model, initial] of [
+    ["deepseek/deepseek-v4.1-flash", 130_000],
+    ["other-model", 90_000],
+  ] as const) {
+    const plan = setup({
+      ...adaptiveEnv,
+      HEXYBOT_PROVIDER: "command-code",
+      HEXYBOT_MODEL: model,
+      HEXYBOT_ORCHESTRATION: JSON.stringify({
+        routers: {
+          smart: {
+            mode: "balanced",
+            planner: "default",
+            maxCalls: 3,
+            choices: ["default", "deep"],
+            recovery: "default",
+          },
+        },
+        routes: { review: "smart" },
+      }),
+    }).resolve("review");
+    assert.equal(plan.mode, "adaptive");
+    const work = { ...run, router: plan.router, hostedRecovery: true };
+    const packet = await phase({ ...work, step: "prepare", api });
+    const attempts: (number | undefined)[] = [];
+    const report = await phase({
+      ...work,
+      step: "reason",
+      packet,
+      engine: async () => assert.fail(),
+      worker: (member) => async (system, _, signal) => {
+        if (system.includes("Select exactly one listed scenario")) return '{"scenario":"default"}';
+        assert.equal(member.model, model);
+        attempts.push(deadlines.get(signal));
+        if (attempts.length === 1) throw new DOMException("Mock timeout", "TimeoutError");
+        return '{"findings":[]}';
+      },
+    });
+    assert.deepEqual(attempts, [initial, 90_000]);
+    await phase({ ...work, step: "publish", api, report });
+
+    const large = {
+      ...api,
+      files: async () =>
+        ["a", "b"].map((path) => ({ path, patch: `@@ -0,0 +1 @@\n+${"a".repeat(7000)}` })),
+    };
+    const batches: (number | undefined)[] = [];
+    const batched = await phase({
+      ...work,
+      step: "reason",
+      packet: await phase({ ...work, step: "prepare", api: large }),
+      engine: async () => assert.fail(),
+      worker: (member) => async (system, _, signal) => {
+        assert.doesNotMatch(system, /Select exactly one listed scenario/);
+        assert.equal(member.model, model);
+        batches.push(deadlines.get(signal));
+        return '{"findings":[]}';
+      },
+    });
+    assert.deepEqual(batches, [initial, initial]);
+    await phase({ ...work, step: "publish", api: large, report: batched });
+  }
+});
