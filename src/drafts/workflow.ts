@@ -639,6 +639,7 @@ function pullUrl(
   commit: string,
   marker: string,
   copy: ReturnType<typeof draftText>,
+  replay: boolean,
 ) {
   const pull = object(raw);
   const head = object(pull.head);
@@ -650,6 +651,11 @@ function pullUrl(
     base.ref === target &&
       sameName(object(base.repo).full_name, repo) &&
       (pull.body === copy.body ||
+        // Only the full generated body identifies a replay with an external footer.
+        // The footer is untrusted, never parsed or used as verification evidence.
+        (replay &&
+          typeof pull.body === "string" &&
+          pull.body.startsWith(copy.body + "\n\n## Summary by Sourcery\n\n")) ||
         pull.body === copy.previous ||
         pull.body === copy.legacy ||
         pull.body === marker),
@@ -681,6 +687,7 @@ async function publishPull(
     return pulls[0];
   };
   let pull: unknown = await find();
+  const replay = pull !== undefined;
   if (pull === undefined) {
     await requireFresh(api, target, base, primary);
     requireValue((await readRef(api, branch)) === commit);
@@ -692,7 +699,7 @@ async function publishPull(
     if (pull !== undefined) requireValue(object(pull).draft === true);
     else pull = await find();
   }
-  return pullUrl(pull, repo, branch, target, commit, marker, copy);
+  return pullUrl(pull, repo, branch, target, commit, marker, copy, replay);
 }
 
 export async function runDraft(
