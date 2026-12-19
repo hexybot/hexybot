@@ -921,7 +921,7 @@ test("large hosted reviews batch exact hunks on the approved solo route and pres
     },
   };
   const report = await phase(reason);
-  assert.deepEqual(calls, [1, 20, 40]);
+  assert.deepEqual(calls, [1, 20, 40, 40]);
   assert.equal(JSON.parse(Buffer.from(report, "base64").toString()).findings.length, 1);
   await phase({ ...work, step: "publish", report });
   assert.match(body, /Review incomplete/);
@@ -951,4 +951,31 @@ test("large single hunks keep both sides and original added line numbers when sp
   assert.deepEqual(lines, input.files[0]?.lines);
   assert.equal(sawDeletion, true);
   assert.deepEqual(report.gaps, ["batched-review"]);
+});
+
+test("only a truncated batch gets a compact retry, after reserving all original calls", async () => {
+  const { snapshot } = await import("../src/core.ts");
+  const { reviewBatches } = await import("../src/review-batches.ts");
+  const { OutputLimitError } = await import("../src/review.ts");
+  const input = snapshot(
+    ["a", "b"].map((path) => ({ path, patch: `@@ -0,0 +1 @@\n+${"a".repeat(7000)}` })),
+  );
+  for (const budget of [2, 3, 4]) {
+    const seen: string[] = [];
+    const result = await reviewBatches(
+      input,
+      async (system, data) => {
+        const path = JSON.parse(data)[0].path;
+        seen.push(path);
+        if (path === "b") {
+          if (seen.length === 2 || budget === 4) throw new OutputLimitError("truncated");
+          assert.match(system, /at most 1 entry/);
+        }
+        return '{"findings":[]}';
+      },
+      budget,
+    );
+    assert.deepEqual(seen, budget === 2 ? ["a", "b"] : ["a", "b", "b"]);
+    assert.equal(result.gaps.includes("missing-batch"), budget !== 3);
+  }
 });

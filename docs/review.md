@@ -291,7 +291,10 @@ at most two requests running at a time. Very large hunks can be split at
 line boundaries. Each batch asks for up to two findings and carries matching
 caller hints. It omits prior PR discussion to keep the input focused.
 
-Batching respects the router's call budget. A batch that cannot fit or finish
+The Action reserves one call per batch first. Within the router's budget
+and four-call cap, a timed-out or truncated batch can retry once with the
+same input and a one-finding limit. Successful batches are kept.
+A batch that cannot fit or finish
 leaves a coverage gap, and completed batches can still produce findings.
 Batched reviews ask you to check interactions across batches because each
 reviewer sees limited cross-file context. These reviews do not qualify for
