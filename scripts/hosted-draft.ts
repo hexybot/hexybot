@@ -70,6 +70,11 @@ async function main() {
   const quorum = Number(process.env.HEXYBOT_APPROVALS || 1);
   try {
     const result = await hostedDraft({
+      outcome: (report) =>
+        appendFileSync(
+          required("GITHUB_STEP_SUMMARY"),
+          `### Draft outcome\n\n\`\`\`json\n${JSON.stringify(report, null, 2)}\n\`\`\`\n\n`,
+        ),
       quorum,
       recovery:
         restoreKey && !repair

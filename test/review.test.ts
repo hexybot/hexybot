@@ -76,3 +76,13 @@ test("OpenAI sends bounded JSON requests and does not leak provider errors", asy
     (err: Error) => !err.message.includes("private provider error"),
   );
 });
+
+test("chat preserves provider timeouts without forwarding transport details", async () => {
+  const engine = chat({ provider: "openai", model: "sample" }, "synthetic", async () => {
+    throw new DOMException("private transport details", "TimeoutError");
+  });
+  await assert.rejects(engine("Review", "{}", new AbortController().signal), {
+    name: "TimeoutError",
+    message: "Provider request timed out.",
+  });
+});

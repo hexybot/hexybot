@@ -927,6 +927,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       verdict: p.routing?.learn && !p.draftWorkers && !p.draftReviewers ? deps.verdict : undefined,
       repairEngine: p.repairProfile && deps.repairEngine ? metered(deps.repairEngine) : undefined,
       progress: (stage) => q.progress(job, stage),
+      outcome: (report) => q.draftOutcome(job, report),
       signal: AbortSignal.timeout(600000),
       checkpoint: {
         restore: (key) => q.restore(job, key),

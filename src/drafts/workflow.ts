@@ -35,6 +35,23 @@ export class RepeatedCandidate extends RegressionObserved {
 
 export type Stage =
   "reviewing" | "baseline" | "generating" | "verifying" | "revising" | "publishing";
+type Phase = { elapsedMs: number; modelCalls: number; contextBytes: number };
+
+export type DraftOutcome = {
+  result:
+    | "published"
+    | "repeated-candidate"
+    | "regression"
+    | "build-failed"
+    | "model-timeout"
+    | "timeout"
+    | "verifier-failure"
+    | "interrupted"
+    | "blocked";
+  candidatesChecked: number;
+  phases: Partial<Record<"preparing" | Stage, Phase>>;
+};
+
 export type Options = {
   batches?: string[][];
   solver?: Solver;
@@ -44,6 +61,7 @@ export type Options = {
   ) => void;
   recordCommit?: (sha: string) => void;
   reviewers?: Engine[];
+  outcome?: (report: DraftOutcome) => void | Promise<void>;
   progress?: (stage: Stage) => void;
   repo: string;
   base: string;
@@ -557,7 +575,79 @@ export async function runDraft(
   input: Options,
   verify: Verify,
 ): Promise<{ url: string; tree: string }> {
-  return (await prepareDraft(input, verify)).publish();
+  if (!input.outcome) return (await prepareDraft(input, verify)).publish();
+  const report: DraftOutcome = { result: "blocked", candidatesChecked: 0, phases: {} };
+  let phase: "preparing" | Stage = "preparing";
+  let started = performance.now();
+  let modelTimeout: unknown;
+  let verifierFailure: unknown;
+  let countedCandidate = false;
+  const current = () => (report.phases[phase] ??= { elapsedMs: 0, modelCalls: 0, contextBytes: 0 });
+  const timedOut = (error: unknown) => error instanceof Error && error.name === "TimeoutError";
+  const measure =
+    (engine: Engine): Engine =>
+    async (system, data, ...args) => {
+      current().modelCalls++;
+      current().contextBytes += Buffer.byteLength(system) + Buffer.byteLength(data);
+      try {
+        return await engine(system, data, ...args);
+      } catch (error) {
+        if (timedOut(error)) modelTimeout = error;
+        throw error;
+      }
+    };
+  try {
+    const prepared = await prepareDraft(
+      {
+        ...input,
+        engine: measure(input.engine),
+        repairEngine: input.repairEngine && measure(input.repairEngine),
+        repairLadder: input.repairLadder?.map(measure),
+        reviewers: input.reviewers?.map(measure),
+        progress: (next) => {
+          const now = performance.now();
+          current().elapsedMs += now - started;
+          phase = next;
+          started = now;
+          if (next === "verifying") countedCandidate = false;
+          input.progress?.(next);
+        },
+      },
+      async (...args) => {
+        if (phase === "verifying" && !countedCandidate) {
+          report.candidatesChecked++;
+          countedCandidate = true;
+        }
+        try {
+          await verify(...args);
+        } catch (error) {
+          verifierFailure = error;
+          throw error;
+        }
+      },
+    );
+    const result = await prepared.publish();
+    report.result = "published";
+    return result;
+  } catch (error) {
+    if (error instanceof RepeatedCandidate) report.result = "repeated-candidate";
+    else if (error instanceof BuildFailure) report.result = "build-failed";
+    else if (error instanceof RegressionObserved) report.result = "regression";
+    else if (input.signal.aborted)
+      report.result = timedOut(input.signal.reason) ? "timeout" : "interrupted";
+    else if (timedOut(error)) report.result = modelTimeout === error ? "model-timeout" : "timeout";
+    else if (verifierFailure !== undefined && verifierFailure === error)
+      report.result = "verifier-failure";
+    throw error;
+  } finally {
+    current().elapsedMs += performance.now() - started;
+    for (const entry of Object.values(report.phases)) entry.elapsedMs = Math.round(entry.elapsedMs);
+    try {
+      await input.outcome(report);
+    } catch {
+      console.warn("Draft outcome report could not be recorded.");
+    }
+  }
 }
 export async function prepareDraft(input: Options, verify: Verify) {
   const options = {
@@ -880,6 +970,7 @@ export async function prepareDraft(input: Options, verify: Verify) {
   );
   const tree = treeHash(candidate.values());
   const publish = async () => {
+    options.progress?.("publishing");
     requireValue(treeHash(candidate.values()) === tree);
     for (const f of candidate.values())
       if (!f.excluded) requireValue(gitHash("blob", f.bytes) === f.sha);
@@ -937,7 +1028,6 @@ export async function prepareDraft(input: Options, verify: Verify) {
     const message = `${copy.headline}\n\n${marker}`;
     if (resumed) requireValue(resumed.message === marker || resumed.message === message);
     await requireFresh(api, target, base, primary);
-    options.progress?.("publishing");
     if (options.parent?.update) {
       requireValue(
         !existing &&

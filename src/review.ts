@@ -195,6 +195,8 @@ export function chat(
       return choice.message.content;
     } catch (error) {
       if (error instanceof TransientRequestError) throw error;
+      if (error instanceof Error && error.name === "TimeoutError")
+        throw new DOMException("Provider request timed out.", "TimeoutError");
       throw new Error(
         "Provider request failed, timed out, was refused or returned incomplete output.",
       );

@@ -153,6 +153,17 @@ export class Queue {
         .run(stage, JSON.stringify(timeline), this.p.tenant, job.id);
     });
   }
+  draftOutcome(job: Job, report: import("../drafts/workflow.ts").DraftOutcome) {
+    this.tx(() => {
+      this.guard(job);
+      ok(job.kind === "draft");
+      this.db
+        .prepare(
+          "UPDATE work SET payload=json_set(payload,'$.draftOutcome',json(?)) WHERE tenant=? AND id=?",
+        )
+        .run(JSON.stringify({ ...report, attempt: job.attempt }), this.p.tenant, job.id);
+    });
+  }
   history(number: number, owner: number, base: string, version: string) {
     return this.db
       .prepare(`SELECT json_extract(payload,'$.question') AS question,json_extract(payload,'$.message') AS answer
@@ -509,8 +520,9 @@ export class Queue {
     this.tx(() => {
       this.guard(job);
       if (job.kind === "draft") {
-        const timeline = this.get(job.id)?.payload.timeline;
-        if (Array.isArray(timeline)) payload = { ...payload, timeline };
+        const prior = this.get(job.id)?.payload;
+        if (Array.isArray(prior?.timeline)) payload = { ...payload, timeline: prior.timeline };
+        if (prior?.draftOutcome) payload = { ...payload, draftOutcome: prior.draftOutcome };
       }
       ok(Buffer.byteLength(JSON.stringify(payload)) <= 65536);
       this.db

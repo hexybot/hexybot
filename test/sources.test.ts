@@ -154,13 +154,17 @@ test("worker identifies repeated candidates without exposing arbitrary errors", 
       request: fake({ ...item }),
       env,
       current: () => true,
-      publish: async () => {
-        if (repeated) throw new RepeatedCandidate();
+      publish: async (options) => {
+        if (repeated) {
+          options.outcome?.({ result: "repeated-candidate", candidatesChecked: 1, phases: {} });
+          throw new RepeatedCandidate();
+        }
         throw new Error("Draft revision repeated a rejected candidate: private details");
       },
     });
     assert.equal(summary[0]?.action, "blocked");
     assert.equal(summary[0]?.reason, repeated ? "repeated-candidate" : undefined);
+    assert.equal(summary[0]?.draftOutcome?.result, repeated ? "repeated-candidate" : undefined);
     assert.doesNotMatch(JSON.stringify(summary), /private details/);
     db.close();
   }
