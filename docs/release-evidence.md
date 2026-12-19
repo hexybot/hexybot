@@ -12,7 +12,11 @@ Start with the [repository example](../examples/release-evidence.json). Merge th
 
 For example, put `[api/REQ-1] Reject anonymous access.` in `req.md` and `[api/REQ-1] Check identity before reading records.` in `decision.md`. Add a comment with `[api/REQ-1]` beside the implementation and test. Have the trusted test runner report `api/REQ-1` in its passing tests. A passing `admin/REQ-1` or `api/REQ-10` gives no credit here.
 
-A document needs text beside the marker. In implementation and test files the marker must be in a comment and the file needs separate code. Use the language's usual comment form, such as `//`, `#`, SQL `--`, markup comments or multiline `/* ... */`. Quoted examples do not count. JSON cannot serve as a code link because it has no comment syntax. HexyBot treats a standalone TODO, TBD, FIXME, placeholder or pending label as unfinished. A complete requirement such as `[api/REQ-1] Deny access while approval is pending.` counts. These are text heuristics and can miss language-specific syntax. Markers identify links for a reviewer. A human still needs to check whether the implementation satisfies the requirement and whether the test exercises it.
+A document needs text beside the marker. Lines longer than 4,096 UTF-16 code units cannot supply a marker or count as implementation or test code. In implementation and test files the marker must be in a comment and the file needs separate code. Use the language's usual comment form, such as `//`, `#`, SQL `--`, markup comments or multiline `/* ... */`. Quoted examples do not count. JSON cannot serve as a code link because it has no comment syntax.
+
+In SQL, place markers outside [PostgreSQL dollar-quoted strings](https://www.postgresql.org/docs/current/sql-syntax-lexical.html#SQL-SYNTAX-DOLLAR-QUOTING), including function bodies delimited by `$$` or `$tag$`. A comment above the function definition can link it to the requirement.
+
+HexyBot treats a standalone TODO, TBD, FIXME, placeholder or pending label as unfinished. A complete requirement such as `[api/REQ-1] Deny access while approval is pending.` counts. These are text heuristics and can miss language-specific syntax. Markers identify links for a reviewer. A human still needs to check whether the implementation satisfies the requirement and whether the test exercises it.
 
 ## Pin verification policy outside the repository
 
