@@ -1,6 +1,7 @@
 import { digest, riskyText, unsafeChar, unsafeGuidance } from "./core.ts";
 import { council } from "./council.ts";
 import { object, requireValue as ok } from "./github/rest.ts";
+import { specialist } from "./perspectives.ts";
 import type { Adaptive } from "./planner.ts";
 import { catalog, type Profile, select } from "./profiles.ts";
 import { type Engine, route } from "./review.ts";
@@ -184,7 +185,18 @@ export function teamEngine<T>(
           : "Review the supplied diff for concrete regressions.";
     const planPrompt = `${guard} ${task} Plan exactly ${workers.length} distinct specialist assignments.${job === "review" ? " Separate the changed behavior from its strongest counterexample in the supplied hunks." : ""} Return only JSON {"assignments":["one assignment per worker"]}.`;
     const workerPrompt = `${guard} ${task} Evaluate the assigned aspect${job === "review" ? ". State the visible location, trigger, effect and strongest contrary evidence or missing premise. Historical callers alone prove nothing. Then" : " and"} return only JSON {"note":"evidence and recommendation"}.`;
-    const key = digest(["team-v1", members, job, system, data, planPrompt, workerPrompt]);
+    const prompts = workers.map((_, i) =>
+      job === "review" ? workerPrompt + " " + specialist(i, workers.length) : workerPrompt,
+    );
+    const key = digest([
+      "team-v1",
+      members,
+      job,
+      system,
+      data,
+      planPrompt,
+      job === "review" ? prompts : workerPrompt,
+    ]);
     const prior = steps?.read(0, key);
     const assignments = field(prior ?? (await lead(planPrompt, data, signal)), "assignments");
     ok(
@@ -203,7 +215,7 @@ export function teamEngine<T>(
         const answer = note(
           field(
             await worker(
-              workerPrompt,
+              prompts[i] ?? workerPrompt,
               JSON.stringify({ input: JSON.parse(data), assignment: assignments[i] }),
               signal,
             ),

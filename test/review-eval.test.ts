@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cases, score } from "../scripts/review-cases.ts";
+import { cases, improves, score } from "../scripts/review-cases.ts";
 
 test("evaluation counts known causes once, separates noise, rejects incomplete grading", () => {
   const rows = cases.map((c) => ({
@@ -62,4 +62,25 @@ test("the same field mismatch survives only when the adapter passes it through",
     assert.equal(result.kept.flat().length, c.causes.length);
     if (c.unknown) assert.match(result.summary, /1 insufficient/);
   }
+});
+
+test("only recommend a graded improvement with no lost causes, extra noise or higher costs", () => {
+  const rows = cases.map((c) => ({
+    id: c.id,
+    grades: c.causes.map((_, i) => i),
+    findings: [...c.causes],
+    ms: 2,
+    costMicros: 2,
+  }));
+  const baseline = structuredClone(rows);
+  baseline[0]?.grades.pop();
+  baseline[0]?.findings.pop();
+  assert.equal(improves(baseline, rows), true);
+  assert.equal(improves(rows, rows), false);
+  const tradeoff = structuredClone(rows);
+  tradeoff[2]?.grades.pop();
+  tradeoff[2]?.findings.pop();
+  assert.equal(improves(baseline, tradeoff), false);
+  if (rows[1]) rows[1].costMicros++;
+  assert.equal(improves(baseline, rows), false);
 });
