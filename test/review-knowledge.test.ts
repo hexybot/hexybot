@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { activeTools, approvedTools } from "../src/agent-tools.ts";
 import { snapshot } from "../src/core.ts";
 import { planKnowledge, research, usageText, validateUsage } from "../src/knowledge/index.ts";
 import { SearchCache } from "../src/knowledge/search.ts";
@@ -202,6 +203,22 @@ test("fixed MCP grants bind the entire call to one tenant and never pass private
   assert.match(JSON.stringify(seen[0]), /ask_wiki_question.*example\/sample/);
   assert.deepEqual(seen[1], { name: "get_issue", arguments: grant.arguments });
   assert.doesNotMatch(JSON.stringify(seen), /privateName|confidential/);
+  assert.equal(approvedTools.get(result), undefined);
+  const delegated = await research(
+    p,
+    { HEXYBOT_MCP_CONNECTIONS: JSON.stringify({ issues: { ...grant, delegate: true } }) },
+    request,
+  );
+  await review({ ...diff, knowledge: delegated }, async (_system, data) => {
+    const gateway = activeTools.getStore();
+    assert.ok(gateway);
+    assert.equal(gateway.call("search_tools", { query: "" }), '["issues"]');
+    assert.equal(gateway.call("call_tool", { name: "issues" }), "Check duplicate calls");
+    assert.match(gateway.prompt(data), /Use call_tool/);
+    return '{"findings":[]}';
+  });
+  assert.equal(activeTools.getStore(), undefined);
+  assert.equal(approvedTools.get(structuredClone(delegated)), undefined);
   for (const override of [
     { ownerId: 1 },
     { repoIds: [35] },
@@ -217,7 +234,7 @@ test("fixed MCP grants bind the entire call to one tenant and never pass private
     );
     assert.equal(result.usage[0]?.status, "unavailable");
   }
-  assert.equal(seen.length, 2);
+  assert.equal(seen.length, 4);
 });
 test("missing keys, injection, over-budget and oversized responses degrade independently", async () => {
   const p = plan({ ...config, maxLookups: 1, defaults: { a: "docs", b: "web", c: "guide" } });

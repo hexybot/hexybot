@@ -457,3 +457,37 @@ test("v3 checkpoints upgrade without guessing an originating response", async (t
     next.close();
   }
 });
+
+test("each tool continuation reserves a separate inference and rechecks the daily limit", async (t) => {
+  const { dispatchEngine } = await import("../src/automation/model-routing.ts");
+  const { nextTurn } = await import("../src/agent-tools.ts");
+  const { q, job } = setup(t, {}, 2);
+  let checks = 0;
+  const run = dispatchEngine(q, job, q.p.routes.triage, env, (_p, _observe, report) => async () => {
+    const reserve = nextTurn.getStore();
+    assert.ok(reserve);
+    report(q.p.routes.triage, 20, 3);
+    await reserve(200);
+    report(q.p.routes.triage, 100, 6);
+    await assert.rejects(reserve(300), Deferred);
+    return "ok";
+  });
+  assert.equal(
+    await run("", "", AbortSignal.timeout(3000), async () => {
+      checks++;
+    }),
+    "ok",
+  );
+  assert.equal(checks, 3);
+  assert.equal(q.cost(), 2);
+  assert.deepEqual(
+    q.db
+      .prepare("SELECT input,output,result FROM inference ORDER BY rowid")
+      .all()
+      .map((r) => [r.input, r.output, r.result]),
+    [
+      [20, 3, "ok"],
+      [100, 6, "ok"],
+    ],
+  );
+});

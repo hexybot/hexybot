@@ -4,6 +4,7 @@ import { constants } from "node:fs";
 import { mkdtemp, open, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { activeTools, serveTools } from "../agent-tools.ts";
 import { digest } from "../core.ts";
 import { proxySettings } from "../proxy.ts";
 import type { Engine } from "../review.ts";
@@ -97,7 +98,17 @@ export function acpEngine(config: unknown, env: NodeJS.ProcessEnv, recover?: Rec
       signal.throwIfAborted();
       if (recover)
         return await recover(
-          digest([1, ...(model ? [model] : []), path, sha256, argv, childEnv, system, data]),
+          digest([
+            1,
+            ...(model ? [model] : []),
+            path,
+            sha256,
+            argv,
+            childEnv,
+            system,
+            data,
+            ...(activeTools.getStore()?.names() ?? []),
+          ]),
           (session) =>
             prompt(path, argv, childEnv, session.cwd, system, data, signal, model, session),
         );
@@ -128,6 +139,38 @@ async function prompt(
   session?: Session,
 ) {
   signal.throwIfAborted();
+  const gateway = activeTools.getStore();
+  const server = gateway ? await serveTools(gateway) : undefined;
+  try {
+    return await runPrompt(
+      executable,
+      args,
+      env,
+      cwd,
+      system,
+      gateway?.prompt(data) ?? data,
+      signal,
+      server,
+      model,
+      session,
+    );
+  } finally {
+    await server?.close();
+  }
+}
+async function runPrompt(
+  executable: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+  system: string,
+  data: string,
+  signal: AbortSignal,
+  server: Awaited<ReturnType<typeof serveTools>> | undefined,
+  model?: string,
+  session?: Session,
+) {
+  signal.throwIfAborted();
   const group = process.platform !== "win32";
   const child = spawn(executable, args, {
     cwd,
@@ -143,6 +186,7 @@ async function prompt(
   let cancel = () => {};
   let cancellationTimer: NodeJS.Timeout | undefined;
   try {
+    signal.throwIfAborted();
     return await new Promise<string>((resolve, reject) => {
       let requestId = 1;
       const promptId = model && model !== "default" ? 4 : 3;
@@ -192,11 +236,14 @@ async function prompt(
         if ("error" in message) return fail("ACP agent rejected a request.");
         const result = record(message.result);
         switch (requestId) {
-          case 1:
+          case 1: {
             if (result.protocolVersion !== 1) return fail("Unsupported ACP protocol version.");
             requestId++;
+            const caps = record(result.agentCapabilities ?? {});
+            const mcpServers = server
+              ? [record(caps.mcpCapabilities ?? {}).http === true ? server.http : server.stdio]
+              : [];
             if (session) {
-              const caps = record(result.agentCapabilities ?? {});
               const resume = record(caps.sessionCapabilities ?? {}).resume;
               const method =
                 resume && typeof resume === "object" && !Array.isArray(resume)
@@ -206,12 +253,13 @@ async function prompt(
                     : undefined;
               if (!method) return fail("Agent does not support recovery.");
               if (session.id) {
-                request(method, { cwd, mcpServers: [], sessionId: session.id });
+                request(method, { cwd, mcpServers, sessionId: session.id });
                 break;
               }
             }
-            request("session/new", { cwd, mcpServers: [] });
+            request("session/new", { cwd, mcpServers });
             break;
+          }
           case 2:
             if (session?.id) {
               if (result.sessionId !== undefined && result.sessionId !== session.id)

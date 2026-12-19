@@ -1,3 +1,4 @@
+import { approvedTools, ToolGateway } from "../agent-tools.ts";
 import { chunks, https, id, json, record, secret, send } from "../connectors/http.ts";
 import { deepWiki, mcp } from "../connectors/mcp.ts";
 import type { Snapshot } from "../core.ts";
@@ -145,9 +146,12 @@ export async function research(
   request: typeof fetch = fetch,
   cache = new SearchCache(),
   input?: Snapshot,
+  allowTools = true,
 ): Promise<Knowledge> {
   const evidence: Knowledge["evidence"] = [],
     usage: Usage[] = [];
+  const delegated = new Map<string, string>();
+  const profiles = new Map<string, string[]>();
   let calls = 0;
   const deadline = AbortSignal.timeout(10000);
   const bounded: typeof fetch = (url, init) => {
@@ -202,6 +206,18 @@ export async function research(
       if (Buffer.byteLength(JSON.stringify([...evidence, item])) > 8192)
         usage.push({ kind, status: "limit" });
       else {
+        if (allowTools && !("pkg" in entry) && kind !== "skill" && kind !== "diagnostics") {
+          const { delegate } = connection(entry, plan.scope, env);
+          if (delegate === true) delegated.set(entry.id, item.text);
+          else if (
+            Array.isArray(delegate) &&
+            delegate.length > 0 &&
+            delegate.every((p) => typeof p === "string" && /^[a-z][a-z0-9-]{0,30}$/.test(p))
+          ) {
+            delegated.set(entry.id, item.text);
+            profiles.set(entry.id, delegate);
+          }
+        }
         evidence.push(item);
         usage.push({
           kind,
@@ -222,7 +238,26 @@ export async function research(
       );
     }
   }
-  return { evidence, usage };
+  const knowledge = { evidence, usage };
+  if (delegated.size)
+    approvedTools.set(
+      knowledge,
+      new ToolGateway(delegated, {
+        profiles,
+        remaining: 12,
+        audit: (name, status) => {
+          void recordSearch(
+            cache.monitor,
+            AbortSignal.timeout(250),
+            "mcp." + name,
+            status,
+            Date.now(),
+            0,
+          );
+        },
+      }),
+    );
+  return knowledge;
 }
 
 export function usageText(usage: Usage[]) {

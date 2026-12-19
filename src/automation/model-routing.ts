@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { activeTools, nextTurn } from "../agent-tools.ts";
 import { digest } from "../core.ts";
 import { scoreCard, specialize, supports } from "../decision.ts";
 import { requireValue as ok } from "../github/rest.ts";
@@ -281,7 +282,7 @@ export function dispatchEngine(
     while (true) {
       const chosen = await choose();
       const { v, model, slot, h, rate, micros, index, included } = chosen;
-      const row = randomUUID();
+      let row = randomUUID();
       let costMicros: number | null = null;
       const start = Date.now();
       let hints: ReturnType<typeof capacity> | undefined;
@@ -308,41 +309,70 @@ export function dispatchEngine(
           account(route, input, output);
         },
       );
-      await authorize();
-      signal.throwIfAborted();
-      q.reserve(job, () => {
-        const at = Date.now();
-        if (q.cost() >= q.p.maxCalls) throw new Deferred(at - (at % 86400000) + 86400000);
-        const current = read(q, slot);
-        const wait = Math.max(
-          nextOpen(r?.windows[v.profile], at),
-          budget(q, job, micros, at),
-          current.exhausted,
-          current.blocked,
-          !priority && current.requests <= (r?.reserve ?? 0) ? current.requestsUntil : 0,
-        );
-        if (wait > at) {
-          if (Number.isFinite(wait)) throw new Deferred(wait);
-          throw Error("Task spending limit reached.");
-        }
-        q.db
-          .prepare("INSERT INTO inference VALUES(?,?,?,?,?,?,?,NULL,NULL,?,'pending',?)")
-          .run(
-            tenant,
-            job.id,
-            job.kind,
-            model,
-            v.profile,
-            at,
-            micros,
-            Number(index > 0 || v.profile !== primary.profile || v.model !== primary.model),
-            row,
+      const reserve = async (id: string, amount: number | null) => {
+        await authorize();
+        signal.throwIfAborted();
+        q.reserve(job, () => {
+          const at = Date.now();
+          if (q.cost() >= q.p.maxCalls) throw new Deferred(at - (at % 86400000) + 86400000);
+          const current = read(q, slot);
+          const wait = Math.max(
+            nextOpen(r?.windows[v.profile], at),
+            budget(q, job, amount, at),
+            current.exhausted,
+            current.blocked,
+            !priority && current.requests <= (r?.reserve ?? 0) ? current.requestsUntil : 0,
           );
-      });
+          if (wait > at) {
+            if (Number.isFinite(wait)) throw new Deferred(wait);
+            throw Error("Task spending limit reached.");
+          }
+          q.db
+            .prepare("INSERT INTO inference VALUES(?,?,?,?,?,?,?,NULL,NULL,?,'pending',?)")
+            .run(
+              tenant,
+              job.id,
+              job.kind,
+              model,
+              v.profile,
+              at,
+              amount,
+              Number(index > 0 || v.profile !== primary.profile || v.model !== primary.model),
+              id,
+            );
+        });
+      };
+      await reserve(row, micros);
+      const continuation = async (bytes: number) => {
+        if (
+          !supports(
+            r?.cards?.[v.profile],
+            job.kind === "conversation" ? "question" : job.kind,
+            bytes,
+          )
+        )
+          throw Error("Tool context exceeds route limit.");
+        const id = randomUUID();
+        await reserve(
+          id,
+          included ? 0 : rate ? Math.ceil(bytes * rate.input + 4096 * rate.output) : null,
+        );
+        q.db
+          .prepare("UPDATE inference SET result='ok' WHERE tenant=? AND response=?")
+          .run(tenant, row);
+        monitor?.("ok", start, costMicros);
+        row = id;
+        costMicros = null;
+      };
       const started = performance.now();
       let result = "failed";
       try {
-        const answer = await specialize(r?.cards?.[v.profile], engine)(system, data, signal);
+        const scope = activeTools.getStore()?.restrict(data, v.profile);
+        const answer = await activeTools.run(scope?.allowed, () =>
+          nextTurn.run(continuation, () =>
+            specialize(r?.cards?.[v.profile], engine)(system, scope?.data ?? data, signal),
+          ),
+        );
         signal.throwIfAborted();
         result = "ok";
         onResponse?.(row);

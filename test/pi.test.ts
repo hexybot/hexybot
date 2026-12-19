@@ -80,3 +80,58 @@ test("Pi reports a deadline even when the SDK returns an aborted response", asyn
     message: "Pi model request timed out.",
   });
 });
+
+test("Pi reads a scoped tool and reserves a second turn", async () => {
+  const { activeTools, ToolGateway } = await import("../src/agent-tools.ts");
+  const model = piCatalog("openrouter").find((id) => id.startsWith("openai/") && /gpt-5/.test(id));
+  assert.ok(model);
+  let count = 0,
+    reserved = 0;
+  const engine = chat(route("pi/openrouter", model), "fixture", async (input, init) => {
+    const body = await new Request(input, init).json();
+    assert.equal(body.tools.length, 3);
+    if (count++) assert.equal(body.messages.at(-1).content, "approved");
+    const chunk = (delta: object, finish_reason: string | null) =>
+      "data: " +
+      JSON.stringify({
+        id: "fixture",
+        object: "chat.completion.chunk",
+        created: 1,
+        model,
+        choices: [{ index: 0, delta, finish_reason }],
+      }) +
+      "\n\n";
+    const first = count === 1;
+    return new Response(
+      chunk(
+        first
+          ? {
+              role: "assistant",
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "call_1",
+                  type: "function",
+                  function: { name: "call_tool", arguments: JSON.stringify({ name: "docs" }) },
+                },
+              ],
+            }
+          : { role: "assistant", content: "done" },
+        null,
+      ) +
+        chunk({}, first ? "tool_calls" : "stop") +
+        "data: [DONE]\n\n",
+      { headers: { "Content-Type": "text/event-stream" } },
+    );
+  });
+  assert.equal(
+    await activeTools.run(new ToolGateway(new Map([["docs", "approved"]])), () =>
+      engine("check", "{}", AbortSignal.timeout(5000), async () => {
+        reserved++;
+      }),
+    ),
+    "done",
+  );
+  assert.equal(reserved, 1);
+  assert.equal(count, 2);
+});

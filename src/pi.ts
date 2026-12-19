@@ -1,3 +1,6 @@
+import type { Message } from "@earendil-works/pi-ai";
+import { activeTools, nextTurn, tools } from "./agent-tools.ts";
+
 const { builtinModels } = await import("@earendil-works/pi-ai/providers/all");
 
 import { recordModelUsage } from "./model-usage.ts";
@@ -21,36 +24,73 @@ export function piChat(
 ): Engine {
   const model = models.getModel(provider, id);
   if (!model) throw new Error("Model is missing from the installed Pi catalog.");
-  return async (systemPrompt, content, signal) => {
+  return async (systemPrompt, content, signal, reserve) => {
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(85_000)]);
+    let reserving = false;
     try {
-      const response = await models.completeSimple(
-        model,
-        {
-          systemPrompt,
-          messages: [{ role: "user", content, timestamp: Date.now() }],
-        },
-        {
-          fetch: request,
-          apiKey: key,
-          signal: deadline,
-          maxTokens: 4096,
-          maxRetries: 0,
-          timeoutMs: 90000,
-        },
-      );
-      recordModelUsage(response.usage, response.usage.cost.total);
-      deadline.throwIfAborted();
-      if (response.stopReason !== "stop") throw new Error();
-      const u = response.usage;
-      report?.(u.input + u.cacheRead + u.cacheWrite, u.output);
-      const answer = response.content
-        .filter((part) => part.type === "text")
-        .map((part) => part.text)
-        .join("");
-      if (!answer || Buffer.byteLength(answer) > 48 * 1024) throw new Error();
-      return answer;
+      const gateway = activeTools.getStore();
+      const messages: Message[] = [
+        { role: "user", content: gateway?.prompt(content) ?? content, timestamp: Date.now() },
+      ];
+      for (let turn = 0; ; turn++) {
+        deadline.throwIfAborted();
+        const response = await models.completeSimple(
+          model,
+          {
+            systemPrompt,
+            messages,
+            ...(gateway ? { tools } : {}),
+          },
+          {
+            fetch: request,
+            apiKey: key,
+            signal: deadline,
+            maxTokens: 4096,
+            maxRetries: 0,
+            timeoutMs: 90000,
+          },
+        );
+        recordModelUsage(response.usage, response.usage.cost.total);
+        deadline.throwIfAborted();
+
+        const u = response.usage;
+        report?.(u.input + u.cacheRead + u.cacheWrite, u.output);
+        if (gateway && response.stopReason === "toolUse" && turn < 4) {
+          const calls = response.content.filter((c) => c.type === "toolCall");
+          if (
+            !calls.length ||
+            calls.length > 4 ||
+            Buffer.byteLength(JSON.stringify(response)) > 65536
+          )
+            throw Error();
+          messages.push(response);
+          for (const call of calls) {
+            const text = gateway.call(call.name, call.arguments);
+            messages.push({
+              role: "toolResult",
+              toolCallId: call.id,
+              toolName: call.name,
+              content: [{ type: "text", text }],
+              isError: false,
+              timestamp: Date.now(),
+            });
+          }
+          const budget = nextTurn.getStore() ?? reserve;
+          reserving = true;
+          await budget?.(Buffer.byteLength(JSON.stringify({ systemPrompt, messages, tools })));
+          reserving = false;
+          continue;
+        }
+        if (response.stopReason !== "stop") throw Error();
+        const answer = response.content
+          .filter((part) => part.type === "text")
+          .map((part) => part.text)
+          .join("");
+        if (!answer || Buffer.byteLength(answer) > 48 * 1024) throw new Error();
+        return answer;
+      }
     } catch (error) {
+      if (reserving) throw error;
       if ([deadline.reason, error].some((e) => e instanceof Error && e.name === "TimeoutError"))
         throw new DOMException("Pi model request timed out.", "TimeoutError");
       throw new Error("Pi model request failed or returned incomplete output.");
