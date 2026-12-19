@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 
 const suites = {
+  batches: ["scripts/bench-batches.ts"],
   context: ["scripts/bench-context.ts"],
   routing: ["scripts/bench-router.ts"],
   scanner: ["scripts/eval.ts"],

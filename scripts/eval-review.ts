@@ -36,13 +36,25 @@ if (mode === "compare" && variant && provider) {
       ? ""
       : Object.entries(perspectives).find(([name]) => name === variant)?.[1];
   const fake: Engine = async () => '{"findings":[]}';
-  const engine = live
-    ? chat(route(provider ?? "", model), process.env.HEXYBOT_EVAL_KEY ?? "")
-    : fake;
+  const usage: { input: number; output: number }[] = [];
+  function record(input: number, output: number) {
+    usage.push({ input, output });
+  }
+  const engine = !live
+    ? fake
+    : provider === "codex" && model
+      ? (await import("../src/codex.ts")).codex(model, undefined, undefined, record)
+      : chat(
+          route(provider ?? "", model),
+          process.env.HEXYBOT_EVAL_KEY ?? "",
+          fetch,
+          (_, input, output) => record(input, output),
+        );
   const rows = [];
   let inputBytes = 0;
   let fixtureCalls = 0;
   for (const { id, input, causes, distractor, ordered } of cases) {
+    usage.length = 0;
     const start = performance.now();
     let gaps: ContextGap[] = [];
     const findings = await review(
@@ -66,6 +78,7 @@ if (mode === "compare" && variant && provider) {
     assert(visible);
     rows.push({
       id,
+      ...(live ? { provider, model, variant, usage: [...usage] } : {}),
       ms: Math.round(performance.now() - start),
       files: input.files,
       feedback: input.feedback,

@@ -54,6 +54,14 @@ an interrupted publication.
 
 ## Repeat the synthetic Actions pilot before release
 
+From a trusted full clone with Node 24, run `node scripts/check-pins.ts`.
+It checks the installed and example follow-up and preview steps against
+reviewed pins. It checks out each distinct revision in a clean temporary
+repository, installs the preview's frozen dependencies from npm and requires
+a change request and an approval digest using synthetic GitHub responses.
+It never runs commands taken from workflow YAML. Update the pin list in
+[the check](../scripts/pin-plan.ts) after reviewing a new revision.
+
 Run `npm run test:actions` offline. These tests also run in the normal PR
 checks. They cover approval changes, denied writes, lost publication responses,
 duplicate deliveries, repairs and reviewer decisions. After workflow changes,
@@ -76,10 +84,15 @@ trigger PR workflows. Substitute the owner and numeric repository ID below.
 
 ```sh
 docker pull node@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
+node scripts/sandbox-preflight.ts
 npm run test:actions:live -- OWNER/hexybot-actions-sandbox 12345 --create-and-close
 ```
 
-The command authorizes one synthetic issue and its fixed repair. It checks
+The preflight checks Docker socket access, the pinned image and a read-only
+fixture mount under the verifier's offline restrictions. It never pulls an
+image or changes Docker settings.
+
+The live command authorizes one synthetic issue and its fixed repair. It checks
 repository identity and the fixture tree, runs the draft engine with canned
 edits and real Docker verification, drops the branch creation response and
 retries. It expects one draft, a failing GitHub Actions job, an in-place

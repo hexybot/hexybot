@@ -87,11 +87,11 @@ function admin(q: Queue, op?: string, id?: string) {
   }
   return { operation: op, paused: q.stopped() };
 }
-export async function command(args: string[], staged: boolean) {
+export async function command(args: string[], staged: boolean, paged = false) {
   const [name, a, b, c, d] = args;
   if (name === "analyze") {
     ok(staged && args.length <= 2);
-    return analyze(stagedFiles(process.cwd()), a ? load(a) : undefined, process.cwd());
+    return analyze(stagedFiles(process.cwd()), a ? load(a) : undefined, process.cwd(), paged);
   }
   ok(!staged);
   if (name === "propose-skills") {

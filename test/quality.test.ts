@@ -156,3 +156,43 @@ test("strict SARIF still accepts missing invocation status", async () => {
   });
   assert.equal(report.findings[0]?.source, "deterministic");
 });
+
+test("paged analysis retains each eligible line once across bounded pages", async () => {
+  const files = Array.from({ length: 30 }, (_, i) => ({
+    path: `src/feature-${i}.ts`,
+    patch:
+      "@@ -0,0 +1,25 @@\n" +
+      Array.from({ length: 25 }, (_, n) => `+export const flag${n} = ${i};`).join("\n"),
+  }));
+  const normal = await analyze(files);
+  const result = await analyze(files, undefined, undefined, true);
+  assert.ok(normal.coverage.contextOmittedLines > 0);
+  const pages = [result.context, ...(result.continuations ?? [])];
+  assert.ok(pages.length > 1);
+  const keys = new Set<string>();
+  for (const page of pages) {
+    assert.equal(page.bytes, Buffer.byteLength(JSON.stringify(page.chunks)));
+    assert.ok(page.bytes <= 8192);
+    for (const chunk of page.chunks) {
+      assert.ok(Buffer.byteLength(JSON.stringify(chunk)) <= 2048);
+      for (const [line] of chunk.rows) keys.add(`${chunk.path}:${line}`);
+    }
+  }
+  assert.equal(keys.size, 750);
+  assert.equal(
+    pages.reduce((n, page) => n + page.selected, 0),
+    750,
+  );
+  assert.equal(result.coverage.contextOmittedLines, 0);
+  assert.equal(result.coverage.complete, true);
+  assert.equal(result.fingerprint, normal.fingerprint);
+  const oversized = await analyze(
+    [{ path: "a.ts", patch: "@@ -0,0 +1,2 @@\n+" + "x".repeat(2100) + "\n+ok" }],
+    undefined,
+    undefined,
+    true,
+  );
+  assert.equal(oversized.coverage.complete, false);
+  assert.equal(oversized.coverage.contextOmittedLines, 1);
+  assert.equal(oversized.context.selected, 1);
+});

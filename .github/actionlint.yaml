@@ -1,0 +1,9 @@
+# actionlint 1.7.12 predates GitHub's queue option. test/workflows.test.ts
+# checks the complete concurrency block in both copies.
+paths:
+  .github/workflows/hosted-draft.yml:
+    ignore:
+      - '^unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"$'
+  examples/hosted-draft.yml:
+    ignore:
+      - '^unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"$'
