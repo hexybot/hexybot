@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,7 +45,15 @@ test("one listener isolates repo dashboards, queues, removals and installation s
       HEXYBOT_REPO_TWO__HEXYBOT_DASHBOARD_ORIGIN: "https://one.example",
     }),
   );
-  const group = multiGateway(dir, dir, env);
+  assert.throws(() => multiGateway(dir, dir, env), /one GitHub organization/);
+  const group = multiGateway(
+    dir,
+    dir,
+    env,
+    fetch,
+    (installation, repoId) => installation === 8 && repoId <= 2,
+  );
+
   t.after(() => group.close());
   await new Promise<void>((resolve) => group.server.listen(0, "127.0.0.1", resolve));
   const address = group.server.address();
@@ -83,6 +91,7 @@ test("one listener isolates repo dashboards, queues, removals and installation s
   }
   const stopped = () =>
     group.queues.toSorted((a, b) => a.p.repoId - b.p.repoId).map((q) => q.stopped());
+  assert.equal(await send("issues", { installation: { id: 9 }, repository: { id: 3 } }), 400);
   const removal = { installation: { id: 8 }, repositories_removed: [{ id: 1 }] };
   assert.equal(await send("installation_repositories", removal, "invalid"), 400);
   assert.deepEqual(stopped(), [false, false, false]);
@@ -287,4 +296,18 @@ test("cold queues see CLI changes and wake for deferred jobs without reopening o
   assert.equal(due("plans"), true);
   q.stop();
   assert.equal(due(), false);
+});
+
+test("self-hosted gateway rejects a second owner even with the same installation", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "hexy-owner-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env: NodeJS.ProcessEnv = {
+    HEXYBOT_APP_ID: "22",
+    HEXYBOT_PRIVATE_KEY: "fake",
+    HEXYBOT_WEBHOOK_SECRET: "h".repeat(36),
+  };
+  policies(dir, env, 2);
+  const path = join(dir, "r2.json");
+  writeFileSync(path, readFileSync(path, "utf8").replace("org/r2", "another/r2"));
+  assert.throws(() => multiGateway(dir, dir, env), /one GitHub organization/);
 });

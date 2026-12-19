@@ -86,8 +86,8 @@ and a persistent volume. Put one complete [policy](../examples/installation.json
 per repository in a read-only directory. For example, use `alpha.json` and
 `beta.json`. Names start with a lowercase letter and contain up to 31 lowercase
 letters or digits. There is no fixed repository count limit. Duplicate repository
-IDs, names and dedicated dashboard hosts fail startup. Different installations of the
-same App can share this gateway.
+IDs, names and dedicated dashboard hosts fail startup. Self-hosted gateways accept one GitHub owner and installation per process.
+Split existing multi-owner configurations into separate processes and data directories before upgrading.
 
 Pass the App ID, private key, webhook secret, GitHub client ID and client secret
 as in the single-repository example. For each policy, prefix its other environment
@@ -157,6 +157,42 @@ closed database and any WAL and SHM sidecars to the new names before starting
 the new gateway. Restart after adding or changing policies. Budgets apply
 per repository. All share a process and App key, so use separate
 deployments for mutually untrusted operators.
+
+### Self-hosted and hosted gateway settings
+
+The multi-repository Node gateway defaults to `HEXYBOT_HOSTING=self-hosted`.
+It needs no subscription, billing connection or HexyBot account. Use your own
+App, callback origin, secrets and persistent storage. GitHub-only workflows
+and the separate tracker worker do not consume these gateway settings.
+
+The shared gateway accepts a trusted admission function from an embedding
+service. This function checks each installation and repository ID before
+ordinary work. Returning false or throwing blocks work. Suspension and
+removal events still apply. No environment switch enables multi-tenant
+hosting. Billing and customer signup belong in the hosting service.
+
+For each of `CMD_API_KEY`, `OPENAI_API_KEY` and `HEXYBOT_PI_API_KEY`, the
+gateway selects the first defined value in this order for alpha.json:
+
+1. `HEXYBOT_REPO_ALPHA__CMD_API_KEY` for the repository.
+2. `HEXYBOT_INSTALLATION_123__CMD_API_KEY` for repositories in this installation.
+3. `HEXYBOT_BACKEND_123__CMD_API_KEY` supplied by the operator for this installation.
+
+Blank overrides fail startup. Authentication failures never trigger a lookup
+in a lower scope. Existing explicit model rotation still applies. No unprefixed
+model key is inherited. Keep state, subscription encryption and admin settings
+separate per repository. The gateway cannot read GitHub Actions secrets.
+To roll back, restore the previous repository keys and gateway version and restart.
+
+**Proposal for paid hosting**. Bind a customer to verified installations.
+Use a separate gateway process and storage per customer behind Cloudflare,
+with GitHub login and repository authorization on every dashboard request.
+Use separate Linear workspace credentials and signed webhook routes per
+customer. Reconcile verified billing events against the billing provider
+before renewing grants. Deduplicate deliveries and persist usage per customer.
+Keep standalone deployments independent of these services. Before migration,
+stop the previous consumer and transfer its deduplication state. The existing
+Cloudflare relay alone does not serve this dashboard or store queue state.
 
 ## GitHub sign-in for repository administrators
 
