@@ -1,0 +1,113 @@
+name: HexyBot design review
+
+on:
+  workflow_dispatch:
+    inputs:
+      pull:
+        description: Open PR number in this repository
+        required: true
+        type: number
+      head:
+        description: Exact PR head commit SHA
+        required: true
+        type: string
+      issue:
+        description: Optional open issue to receive a backlink and evidence
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: hexybot-design-${{ inputs.pull }}
+  cancel-in-progress: false
+
+jobs:
+  capture:
+    if: >-
+      github.event.repository.visibility == 'private' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      vars.HEXYBOT_DESIGN_REVIEW == 'true' &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      base: ${{ steps.target.outputs.base }}
+      attempt: ${{ steps.target.outputs.attempt }}
+      report: ${{ steps.capture.outputs.report }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "24"
+      - name: Resolve approved revisions
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESIGN_PULL: ${{ inputs.pull }}
+          DESIGN_EXPECTED_HEAD: ${{ inputs.head }}
+        run: node scripts/design-evidence.ts resolve
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ steps.target.outputs.base }}
+          path: design-base
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ steps.target.outputs.head }}
+          path: design-head
+          persist-credentials: false
+      - name: Install pinned browser and accessibility tooling
+        working-directory: runner/design
+        run: |
+          npm ci --ignore-scripts
+          ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Capture before and after
+        id: capture
+        env:
+          DESIGN_BASE: ${{ steps.target.outputs.base }}
+          DESIGN_EXPECTED_HEAD: ${{ steps.target.outputs.head }}
+        run: node runner/design/capture.mjs .github/hexybot-design.json design-base design-head "$RUNNER_TEMP/design-evidence"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        id: upload
+        with:
+          name: hexybot-design-${{ inputs.pull }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/design-evidence/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    if: >-
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id))
+    needs: capture
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "24"
+      - name: Publish current evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESIGN_PULL: ${{ inputs.pull }}
+          DESIGN_ISSUE: ${{ inputs.issue }}
+          DESIGN_EXPECTED_HEAD: ${{ inputs.head }}
+          DESIGN_BASE: ${{ needs.capture.outputs.base }}
+          DESIGN_ARTIFACT: ${{ needs.capture.outputs.artifact }}
+          DESIGN_ATTEMPT: ${{ needs.capture.outputs.attempt }}
+          DESIGN_REPORT: ${{ needs.capture.outputs.report }}
+        run: node scripts/design-evidence.ts publish

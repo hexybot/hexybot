@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -27,13 +27,14 @@ test("Chromium explores controls, checks transitions and identifies visual regre
   assert.equal(first.explored, 2);
   assert.equal(first.changedControls, 2);
   assert.equal(first.ok, true);
-  const compare = { ...config, golden: first.png };
+  const compare = { ...config, golden: first.png, visualDiff: true };
   assert.equal((await inspect(compare)).changedPixels, 0);
   await writeFile(join(dir, "index.html"), html("blue"));
   const bad = await inspect(compare);
   assert.equal(bad.ok, false);
   assert.ok(bad.changedPixels > 120000);
   assert.equal(bad.bounds.width, 480);
+  assert.ok(Buffer.isBuffer(bad.diffPng));
   await writeFile(
     join(dir, "index.html"),
     '<script>throw Error("private text")</script><div style="width:900px">Overflow</div>',
@@ -66,4 +67,39 @@ test("browser reaches nested controls and reads rendered canvas text without log
   assert.equal(report.explored, 2);
   assert.ok(report.errors);
   assert.doesNotMatch(JSON.stringify(report), /ORDER READY/);
+});
+
+test("design capture saves before, after and diff for a mobile regression", {
+  skip: !process.env.HEXYBOT_DESIGN_TEST,
+}, async (t) => {
+  const modulePath = "../runner/design/capture.mjs";
+  const { capture } = await import(modulePath);
+  const dir = await mkdtemp(join(tmpdir(), "hexy-design-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const base = join(dir, "base"),
+    head = join(dir, "head"),
+    output = join(dir, "evidence");
+  await mkdir(base);
+  await mkdir(head);
+  const html = (broken: boolean) =>
+    `<!DOCTYPE html><html lang="en"><head><title>Preferences</title></head><body><main><button style="width:${broken ? 600 : 200}px">${broken ? "" : "Save preferences"}</button></main></body></html>`;
+  await writeFile(join(base, "index.html"), html(false));
+  await writeFile(join(head, "index.html"), html(true));
+  const report = await capture(
+    {
+      root: ".",
+      entry: "index.html",
+      width: 375,
+      height: 800,
+      steps: [],
+    },
+    base,
+    head,
+    output,
+  );
+  assert.equal(report.before.overflow, false);
+  assert.equal(report.after.overflow, true);
+  assert.ok(report.changedPixels > 0);
+  assert.ok(report.after.accessibility.includes("button-name"));
+  assert.deepEqual(await readdir(output), ["after.png", "before.png", "diff.png", "report.json"]);
 });

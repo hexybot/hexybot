@@ -23,11 +23,11 @@ const types = {
 };
 const origin = "https://fixture.invalid";
 
-async function compare(browser, png, golden) {
+async function compare(browser, png, golden, visualDiff) {
   // Decode the two PNGs in a clean context, independent of application scripts.
   const page = await browser.newPage();
-  return page.evaluate(
-    async ([actual, expected]) => {
+  const { diff, ...report } = await page.evaluate(
+    async ([actual, expected, renderDiff]) => {
       const read = async (data) => {
         const img = new Image();
         img.src = `data:image/png;base64,${data}`;
@@ -47,26 +47,38 @@ async function compare(browser, png, golden) {
         top = a.height,
         right = -1,
         bottom = -1;
+      const pixels = renderDiff ? new ImageData(a.width, a.height) : undefined;
       for (let i = 0; i < a.data.length; i += 4) {
         if (Math.max(...[0, 1, 2, 3].map((c) => Math.abs(a.data[i + c] - b.data[i + c]))) <= 8)
           continue;
         const x = (i / 4) % a.width,
           y = Math.floor(i / 4 / a.width);
+        pixels?.data.set([208, 0, 96, 255], i);
         changedPixels++;
         left = Math.min(x, left);
         right = Math.max(x, right);
         top = Math.min(y, top);
         bottom = Math.max(y, bottom);
       }
+      let diff;
+      if (pixels) {
+        const canvas = document.createElement("canvas");
+        canvas.width = a.width;
+        canvas.height = a.height;
+        canvas.getContext("2d").putImageData(pixels, 0, 0);
+        diff = canvas.toDataURL("image/png").split(",")[1];
+      }
       return {
+        diff,
         changedPixels,
         bounds: changedPixels
           ? { left, top, width: right - left + 1, height: bottom - top + 1 }
           : null,
       };
     },
-    [png, golden].map((b) => b.toString("base64")),
+    [png.toString("base64"), golden.toString("base64"), visualDiff],
   );
+  return { ...report, ...(diff && { diffPng: Buffer.from(diff, "base64") }) };
 }
 export async function inspect({
   root,
@@ -76,6 +88,8 @@ export async function inspect({
   height = 800,
   explore = 8,
   golden,
+  visualDiff = false,
+  axePath,
   ocr,
   maxPixels = 0,
 }) {
@@ -225,9 +239,25 @@ export async function inspect({
         required.some((s) => !actual.includes(normalize(s))) ||
         forbidden.some((s) => actual.includes(normalize(s)));
     }
-    const diff = golden ? await compare(browser, png, golden) : { changedPixels: 0, bounds: null };
+    let accessibility;
+    if (axePath) {
+      await page.addScriptTag({ path: axePath });
+      accessibility = await page.evaluate(async () => {
+        const { violations } = await globalThis.axe.run({ resultTypes: ["violations"] });
+        return [...new Set(violations.map(({ id }) => id))].sort();
+      });
+      assert(
+        Array.isArray(accessibility) &&
+          accessibility.length <= 200 &&
+          accessibility.every((id) => typeof id === "string" && /^[a-z0-9-]{1,80}$/.test(id)),
+      );
+    }
+    const diff = golden
+      ? await compare(browser, png, golden, visualDiff)
+      : { changedPixels: 0, bounds: null };
     return {
       png,
+      ...(accessibility && { accessibility }),
       explored,
       changedControls,
       errors,
@@ -247,7 +277,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     for (const scenario of config.cases) {
       const root = await realpath(resolve("/workspace", scenario.root ?? "."));
       assert(root === "/workspace" || root.startsWith("/workspace/"));
-      const { png, ...report } = await inspect({
+      const { png, diffPng, ...report } = await inspect({
         ...scenario,
         root,
         golden: scenario.golden ? await readFile(scenario.golden) : undefined,

@@ -69,7 +69,8 @@ GitHub-hosted drafts apply and verify a bounded patch from an explicitly approve
 repositories and run combined checks before releasing drafts. Browser
 exploration, screenshot comparison, OCR, scanner reproduction and offline
 lockfile resolution have local fixtures. Live campaign publication remains
-unverified.
+unverified. The opt-in [design review pilot](docs/design-review.md) adds
+revision-bound browser evidence to private GitHub pull requests.
 
 The App can [track linked issues and stacked PRs](docs/gateway.md#track-linked-issues-and-stacked-prs),
 gate a root draft, create an operator-approved prerequisite, select
