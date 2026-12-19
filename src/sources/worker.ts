@@ -12,7 +12,7 @@ import { type Coordination, type Decision, guard, revokeMissing, setup } from ".
 import type { CiRule, Task } from "./select.ts";
 import { updateStatus } from "./status.ts";
 import { type Tracker, tracker } from "./trackers.ts";
-import { type Suite, verifyPull } from "./verification.ts";
+import { type Suite, suiteExecution, verifyPull } from "./verification.ts";
 
 type Scope = {
   requireTarget?: boolean;
@@ -183,7 +183,14 @@ export async function reconcile(
   // A repair can remove its own discovery signal. Continue watching the
   // published tree independently, without storing a ticket body or model input.
   const watchPolicy = (name: string) =>
-    digest([c.repo, c.repoId, repo.branch, repo.private, c.verification, c.drafts?.[name]]);
+    digest([
+      c.repo,
+      c.repoId,
+      repo.branch,
+      repo.private,
+      c.verification?.map(suiteExecution),
+      c.drafts?.[name],
+    ]);
   const observed = new Set(tasks.map(taskKey));
   const watches = new Set<string>();
   if (c.verification)

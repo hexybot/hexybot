@@ -7,8 +7,8 @@ Both builds use synthetic data and have no backend.
 
 ## Run the fixture
 
-Use Node 24, Maestro 2.14, and a booted, dedicated test target. The pilot
-installs and replaces its fixture app and changes the device's text size.
+Use Node 24 and a booted, dedicated test target. Install Maestro 2.14 for
+iOS replays or when using the Maestro driver on Android. The pilot installs and replaces its fixture app and changes the device's text size.
 Use an iOS simulator with an iOS 17 or newer runtime, or an Android emulator with
 API 36, a JDK, SDK Platform 36 and Build Tools 36.0.0. Set `ANDROID_HOME`
 on Android hosts. Pass a new output directory on each run.
@@ -29,8 +29,11 @@ replays yield `reproduced` or `not reproduced`. Opposite outcomes yield
 yield `blocked`. The pilot exits successfully when iOS reproduces the bug
 only on the seeded build and Android completes checkout on both builds.
 
-The output contains `result.json`, a Markdown report and the before/after
-PNG files. The report records the fixture commit, device profile, runtime,
+The output contains `result.json`, a Markdown report and any PNGs captured
+before a failure or after a successful checkout. A per-device reservation
+under `~/.hexybot/simulator-locks` prevents overlapping runs under the same
+user account. After an interrupted process, confirm all its device commands
+have stopped before removing its stale reservation directory. The report records the fixture commit, device profile, runtime,
 text size, driver and Actions attempt when available. The seeded and fixed builds
 come from the same fixture commit. A modified checkout is recorded in the
 report. Dispose of the pilot device when finished.

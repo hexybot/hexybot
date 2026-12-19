@@ -14,6 +14,13 @@ export function androidReplays(device, dir) {
     const xml = adb("exec-out", "cat", dump).toString("utf8");
     return (xml.match(/<node\b[^>]*>/g) ?? []).filter((node) => node.includes(`package="${app}"`));
   };
+  const screenshot = (name) => {
+    const png = adb("exec-out", "screencap", "-p");
+    if (png.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") {
+      throw Error("Android screencap did not return PNG evidence");
+    }
+    writeFileSync(join(dir, name), png);
+  };
   const text = (nodes, label) => nodes.find((node) => node.includes(`text="${label}"`));
 
   try {
@@ -21,11 +28,7 @@ export function androidReplays(device, dir) {
       adb("shell", "am", "start", "-S", "-W", "-n", `${app}/.Checkout`);
       const nodes = appNodes();
       if (!text(nodes, "Checkout")) return { captured: false, passed: false, missing: false };
-      const png = adb("exec-out", "screencap", "-p");
-      if (png.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") {
-        throw Error("Android screencap did not return PNG evidence");
-      }
-      writeFileSync(join(dir, `checkout-${repeat}.png`), png);
+      screenshot(`checkout-${repeat}.png`);
       const button = text(nodes, "Place order");
       if (!button) return { captured: true, passed: false, missing: true };
       const bounds = button.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
@@ -38,11 +41,9 @@ export function androidReplays(device, dir) {
         String(Math.floor((left + right) / 2)),
         String(Math.floor((top + bottom) / 2)),
       );
-      return {
-        captured: true,
-        passed: Boolean(text(appNodes(), "Order confirmed")),
-        missing: false,
-      };
+      const passed = Boolean(text(appNodes(), "Order confirmed"));
+      if (passed) screenshot(`confirmed-${repeat}.png`);
+      return { captured: true, passed, missing: false };
     });
   } finally {
     adb("shell", "rm", "-f", dump);
