@@ -115,14 +115,13 @@ test("the local setup service requires auth, downloads a validated policy and re
 });
 
 test("recipe setup suggests local matches, shows a sample and downloads only a validated selection", () => {
-  const select = new URLSearchParams({
-    target: "recipes",
-    goal: "review CI for <script> confidential-demo",
-  });
-  const page = setupPage(select);
-  assert.match(page, /Engineering recipes/);
-  assert.match(page, /value="ci" checked/);
-  assert.doesNotMatch(page, /<script>|confidential-demo/);
+  for (const marker of ["<script>", "<SCRIPT>", "<ScRiPt src=x>", "confidential-demo"]) {
+    const select = new URLSearchParams({ target: "recipes", goal: `review CI for ${marker}` });
+    const page = setupPage(select);
+    assert.match(page, /Engineering recipes/);
+    assert.match(page, /value="ci" checked/);
+    assert.ok(!page.toLowerCase().includes(marker.toLowerCase()));
+  }
   const query = new URLSearchParams({
     target: "recipes",
     recipe: "ci",
