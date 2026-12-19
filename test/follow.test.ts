@@ -67,6 +67,29 @@ test("follow-up distinguishes reviewer, manager and approval decisions", () => {
   for (const [expected, pr, p] of cases) assert.equal(nextStep(pr, p), expected);
 });
 
+test("pending reviews cannot replace submitted votes or clear a change request", () => {
+  const pending = { ...review, state: "PENDING" };
+  const requested = { ...review, state: "CHANGES_REQUESTED" };
+  assert.equal(
+    nextStep(
+      { ...approved, reviews: [...approved.reviews, requested, pending] },
+      { ...external, approvals: 0 },
+    ),
+    "changes-requested",
+  );
+  assert.equal(
+    nextStep(
+      { ...approved, reviews: [...approved.reviews, pending, { ...pending, user: bot }] },
+      external,
+    ),
+    "ready-for-human",
+  );
+  assert.equal(
+    nextStep({ ...normal, reviews: [review, { ...pending, user: bot }] }, external),
+    "wait-review",
+  );
+});
+
 test("unknown mergeability and current owner feedback prevent premature readiness", () => {
   assert.equal(nextStep({ ...approved, conflict: null }, external), "wait-mergeability");
   assert.equal(
@@ -227,6 +250,7 @@ test("optional bot notes surface conversation-only reports without accepting vot
         ...(ownerApproved ? [review] : []),
         { user: bot, commit_id: sha, state: "COMMENTED", id: 71, body: "private" },
         { ...review, user: bot, id: 72, body: "" },
+        { ...review, user: bot, state: "PENDING", id: 73, body: "draft" },
       ]);
     if (path.endsWith("/comments"))
       return Response.json([{ user: bot, commit_id: "b".repeat(40) }]);
@@ -243,7 +267,10 @@ test("optional bot notes surface conversation-only reports without accepting vot
   assert.match(result.coverage ?? "", /Quota.*#issuecomment-8/);
   assert.match(result.coverage ?? "", /Requirements.*#issuecomment-9/);
   assert.match(result.coverage ?? "", /Bot 22.*0 review/);
-  assert.doesNotMatch(result.coverage ?? "", /everyone|private|approved|issuecomment-1/);
+  assert.doesNotMatch(
+    result.coverage ?? "",
+    /everyone|private|approved|issuecomment-1|pullrequestreview-73/,
+  );
   ownerApproved = true;
   assert.equal((await run([20, 21, 22])).step, "ready-for-human");
   await assert.rejects(run([20, 20]));
@@ -259,7 +286,7 @@ test("both follow-up workflows use the published revision with resolved thread a
     const step = workflow.jobs.follow.steps.find(
       (entry: { with?: { repository?: string } }) => entry.with?.repository === "hexybot/hexybot",
     );
-    assert.equal(step?.with?.ref, "48e3b6ab73eb33ad16ef5e757f655f4597df64f4", file);
+    assert.equal(step?.with?.ref, "472319851585511b19e9d3728b57648c83d41730", file);
   }
 });
 
