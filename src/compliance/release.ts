@@ -158,6 +158,12 @@ export function releaseEvidence(
   };
 }
 
+export function validateJournalPath(path: string, directory: string) {
+  ok(isAbsolute(path) && path === resolve(path));
+  const parent = realpathSync(dirname(path));
+  ok(outside(realpathSync(checkoutRoot()), parent) && outside(realpathSync(directory), parent));
+}
+
 export async function checkpointRelease(
   path: string,
   repo: string,
@@ -166,9 +172,8 @@ export async function checkpointRelease(
   report: Scan,
   accepted: boolean,
 ) {
-  ok(isAbsolute(path) && path === resolve(path) && evidence.source && evidence.trustDigest);
-  const parent = realpathSync(dirname(path));
-  ok(outside(realpathSync(checkoutRoot()), parent) && outside(realpathSync(directory), parent));
+  ok(evidence.source && evidence.trustDigest);
+  validateJournalPath(path, directory);
   const { journal } = await import("./history.ts");
   const log = journal(path, [repo], true);
   try {

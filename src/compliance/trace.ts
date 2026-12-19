@@ -2,7 +2,68 @@ import type { Policy } from "./index.ts";
 import type { ObserveBlob } from "./local.ts";
 
 export type Release = NonNullable<Policy["release"]>;
-const placeholder = /\b(?:todo|tbd|fixme|placeholder|pending)\b/i;
+const marker = /\[([a-zA-Z][\w.-]{0,47}\/[a-zA-Z][\w.-]{0,47})\]/g;
+const placeholder = /^(?:todo|tbd|fixme|placeholder|pending)[\s.:!?…/*_>|-]*$/i;
+function unfinished(body: string) {
+  return placeholder.test(body.replace(/^[\s#/;>*_!<|=-]+/, ""));
+}
+
+// Skip leading comments until we find substantive content. This is a link
+// heuristic, not a parser or proof that the linked code was exercised.
+function hasCode(path: string, lines: string[]) {
+  const doubleDash = /\.(?:sql|lua)$/i.test(path);
+  let end: string | undefined;
+  for (const raw of lines) {
+    let line = raw.trimStart();
+    while (line) {
+      if (end) {
+        const close = line.indexOf(end);
+        if (close < 0) break;
+        line = line.slice(close + end.length).trimStart();
+        end = undefined;
+        continue;
+      }
+      if (/\.php$/i.test(path) && /^<\?php\b/i.test(line)) {
+        line = line.slice(5).trimStart();
+        continue;
+      }
+      if (/\.xml$/i.test(path) && /^<\?xml\b/i.test(line)) {
+        end = "?>";
+        line = line.slice(5);
+        continue;
+      }
+      const lua = /\.lua$/i.test(path) && /^--\[(=*)\[/.exec(line);
+      if (lua) {
+        end = `]${lua[1]}]`;
+        line = line.slice(lua[0].length);
+      } else if (line.startsWith("/*")) {
+        end = "*/";
+        line = line.slice(2);
+      } else if (line.startsWith("<!--")) {
+        end = "-->";
+        line = line.slice(4);
+      } else if (line.startsWith("<#") && /\.ps1$/i.test(path)) {
+        end = "#>";
+        line = line.slice(2);
+      } else if (/^=begin\b/.test(line) && /\.rb$/i.test(path)) {
+        end = "=end";
+        break;
+      } else {
+        if (
+          /^(?:\/\/|#|;)/.test(line) ||
+          (doubleDash && line.startsWith("--")) ||
+          (/\.properties$/i.test(path) && line.startsWith("!"))
+        )
+          break;
+        const body = line.replace(marker, "");
+        if (raw.length <= 4096 && !placeholder.test(body) && /[\p{L}\p{N}]/u.test(body))
+          return true;
+        break;
+      }
+    }
+  }
+  return false;
+}
 
 // Collect only locations and object IDs from the same eligible blobs as the scan.
 // A file can serve several projects. Each one needs its own exact marker.
@@ -20,23 +81,21 @@ export function trace(release: Release) {
     if (!paths.has(path)) return;
     const markers = new Map<string, number>();
     const lines = text.split("\n");
-    let hasCode = false;
     const documentation = release.requirements.some(
       (r) => r.document === path || r.design === path,
     );
     for (const [i, line] of lines.entries()) {
-      if (line.length > 4096 || placeholder.test(line)) continue;
-      if (!documentation && !/^\s*(?:\/\/|#|\/\*|\*)/.test(line) && /[\p{L}\p{N}]/u.test(line))
-        hasCode = true;
-      if (documentation && !/\p{L}/u.test(line.replace(/\[[\w.-]+\/[\w.-]+\]/g, ""))) continue;
-      for (const match of line.matchAll(/\[([a-zA-Z][\w.-]{0,47}\/[a-zA-Z][\w.-]{0,47})\]/g)) {
+      if (line.length > 4096 || !line.includes("[")) continue;
+      const body = line.replace(marker, "");
+      if (unfinished(body) || (documentation && !/\p{L}/u.test(body))) continue;
+      for (const match of line.matchAll(marker)) {
         const id = match[1];
         if (!id || !ids.has(id) || markers.has(id)) continue;
 
         markers.set(id, i + 1);
       }
     }
-    if (!documentation && !hasCode) markers.clear();
+    if (!documentation && !hasCode(path, lines)) markers.clear();
     after.set(path, { oid, markers });
   };
 

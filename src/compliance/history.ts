@@ -72,10 +72,13 @@ export function delta(current: Evidence, prior?: Evidence) {
         })),
   };
 }
+export function validRepositoryId(id: string) {
+  return /^[1-9]\d{0,18}\/[1-9]\d{0,18}$/.test(id);
+}
 export function journal(file: string, ids: string[], write: boolean) {
   ok(isAbsolute(file) && ids.length > 0 && ids.length <= 100 && new Set(ids).size === ids.length);
   const owner = ids[0]?.split("/")[0];
-  ok(ids.every((id) => /^[1-9]\d{0,18}\/[1-9]\d{0,18}$/.test(id) && id.split("/")[0] === owner));
+  ok(ids.every((id) => validRepositoryId(id) && id.split("/")[0] === owner));
   if (write) {
     try {
       closeSync(openSync(file, "wx", 0o600));
@@ -106,28 +109,48 @@ export function journal(file: string, ids: string[], write: boolean) {
     return {
       history,
       version,
-      // Keep the previous verified release separate from ordinary tree scans.
+      releaseHistory(id: string) {
+        ok(ids.includes(id));
+        if (
+          !db
+            .prepare(
+              "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='compliance_release_history'",
+            )
+            .get()
+        )
+          return [];
+        return db
+          .prepare(
+            "SELECT scope,data FROM compliance_release_history WHERE repo=? ORDER BY seq DESC LIMIT 100",
+          )
+          .all(id)
+          .map((row) => ({
+            ...(JSON.parse(String(row.data)) as VerifiedRelease),
+            scope: String(row.scope),
+          }));
+      },
+      // Append accepted summaries separately from ordinary tree scans.
       // No lock is held while hashing the artifact or checking signatures.
       checkpoint(id: string, scope: string, current?: VerifiedRelease) {
         ok(write && ids.includes(id));
         db.exec(
-          "CREATE TABLE IF NOT EXISTS compliance_releases(repo TEXT NOT NULL, scope TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(repo,scope))",
+          "CREATE TABLE IF NOT EXISTS compliance_release_history(seq INTEGER PRIMARY KEY, repo TEXT NOT NULL, scope TEXT NOT NULL, data TEXT NOT NULL); CREATE INDEX IF NOT EXISTS release_scope ON compliance_release_history(repo,scope,seq); CREATE INDEX IF NOT EXISTS release_repo ON compliance_release_history(repo,seq)",
         );
         db.exec("BEGIN IMMEDIATE");
         try {
           const row = db
-            .prepare("SELECT data FROM compliance_releases WHERE repo=? AND scope=?")
+            .prepare(
+              "SELECT data FROM compliance_release_history WHERE repo=? AND scope=? ORDER BY seq DESC LIMIT 1",
+            )
             .get(id, scope);
           const previous = row ? (JSON.parse(String(row.data)) as VerifiedRelease) : undefined;
           const recorded = !!current && (!previous || previous.checkedAt <= current.checkedAt);
           if (recorded)
-            db.prepare("INSERT OR REPLACE INTO compliance_releases VALUES (?,?,?)").run(
-              id,
-              scope,
-              JSON.stringify(current),
-            );
+            db.prepare(
+              "INSERT INTO compliance_release_history(repo,scope,data) VALUES (?,?,?)",
+            ).run(id, scope, JSON.stringify(current));
           db.exec("COMMIT");
-          return { recorded, previous: previous && { ...previous, stale: true } };
+          return { scope, recorded, previous: previous && { ...previous, stale: true } };
         } catch (error) {
           db.exec("ROLLBACK");
           throw error;

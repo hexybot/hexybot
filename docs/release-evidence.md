@@ -12,7 +12,7 @@ Start with the [repository example](../examples/release-evidence.json). Merge th
 
 For example, put `[api/REQ-1] Reject anonymous access.` in `req.md` and `[api/REQ-1] Check identity before reading records.` in `decision.md`. Add a comment with `[api/REQ-1]` beside the implementation and test. Have the trusted test runner report `api/REQ-1` in its passing tests. A passing `admin/REQ-1` or `api/REQ-10` gives no credit here.
 
-A document needs text beside the marker. Code and test files need a non-comment line. The scanner skips obvious placeholder lines such as TODO and TBD. Markers identify links for a reviewer. A human still needs to check whether the implementation satisfies the requirement and whether the test exercises it.
+A document needs text beside the marker. Code and test files need content beyond markers and comments. The scanner skips common leading line and block comments, including SQL `--` and multiline `/* ... */`. It treats a standalone TODO, TBD, FIXME, placeholder or pending label as unfinished. A complete requirement such as `[api/REQ-1] Deny access while approval is pending.` counts. These are text heuristics and can miss language-specific syntax. Markers identify links for a reviewer. A human still needs to check whether the implementation satisfies the requirement and whether the test exercises it.
 
 ## Pin verification policy outside the repository
 
@@ -68,7 +68,11 @@ Keep each report private. It contains paths, control mappings, source and builde
 
 - A stale commit calls for evidence from the current build. A digest mismatch calls for checking which bytes the producer used. An untrusted signature calls for checking the producer and pinned key independently.
 - A broken link needs a review of the named file, marker and scan omissions. A missing test needs a signed passing result for that exact project and requirement. A clean suite summary alone earns no credit.
-- The optional checkpoint holds one verified summary per repository, source and artifact. A held or incomplete check leaves it intact. The previous summary is marked stale and never contributes to current coverage. Save the full JSON separately for each run.
+- The optional journal appends a verified summary for each accepted check. A held or incomplete check leaves earlier summaries intact. The previous result for this repository, source and artifact is marked stale and never contributes to current coverage. Save the full JSON separately for each run.
+
+Run `hexybot compliance release-history /private/hexybot/history.sqlite 12/34` to read the latest 100 accepted summaries for that repository, newest first. Match `scope` to `releaseEvidence.checkpoint.scope` in the private report. Older entries remain in SQLite until you rotate or retire the journal. Each summary contains the commit, verification time and digests. It omits raw evidence and signing keys.
+
+The CLI checks the journal location and repository ID before scanning. If the journal fails during recording, the command still emits the private report, marks `checkpoint.status` as `failed`, sets `hold` and exits 1. Fix the journal and rerun the check.
 
 Use `release-gate` for enforcement. It returns 0 when accepted, 1 for invalid inputs or absent release policy, 2 for blocking fixed findings under `review.mode` of `gate`, and 3 for incomplete scans or release evidence. The private `release` report retains its advisory exit behavior for fixed findings and returns 3 for incomplete evidence. Check `hold` before relying on the report. Release checks also require full evidence in advisory mode. The ordinary [PR gate](compliance.md#release-evidence-and-gates) stays independent.
 

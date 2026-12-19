@@ -2,7 +2,7 @@ import { digest } from "../core.ts";
 import { requireValue as ok } from "../github/rest.ts";
 import { catalog, guidance, revision, today } from "./index.ts";
 import { commit, localPolicy, scan } from "./local.ts";
-import { checkpointRelease, releaseEvidence } from "./release.ts";
+import { checkpointRelease, releaseEvidence, validateJournalPath } from "./release.ts";
 import { rules } from "./rules.ts";
 import { trace } from "./trace.ts";
 
@@ -31,12 +31,16 @@ export async function compliance(args: string[]) {
     if ((releaseGate || rest.length) && !policy?.release)
       return output({ enabled: false, hold: true }, 1);
     if (!policy) return output({ enabled: false }, mode === "gate" ? 1 : 0);
+    const { delta, evidence, validRepositoryId } = await import("./history.ts");
+    if (rest[1] && rest[2] && rest[3]) {
+      ok(validRepositoryId(rest[3]));
+      validateJournalPath(rest[2], rest[1]);
+    }
     const release = mode === "gate" ? undefined : policy.release;
     const links = release && trace(release);
     const date = today();
     const prior = scan(policy, base, date, links?.base);
     const report = scan(policy, head, date, links?.head);
-    const { delta, evidence } = await import("./history.ts");
     const changes = delta(evidence(report), evidence(prior));
     const evidenceReport =
       release &&
@@ -71,18 +75,25 @@ export async function compliance(args: string[]) {
     }
     const checkpoint =
       evidenceReport && rest[2] && rest[3] && rest[1]
-        ? await checkpointRelease(rest[2], rest[3], rest[1], evidenceReport, report, !hold)
+        ? await checkpointRelease(rest[2], rest[3], rest[1], evidenceReport, report, !hold).catch(
+            () => ({
+              status: "failed",
+              recorded: false,
+              fix: "Check the private journal, its permissions and available disk space. Retry to record this release.",
+            }),
+          )
         : undefined;
+    const journalFailed = !!checkpoint && "status" in checkpoint && checkpoint.status === "failed";
     return output(
       {
         ...report,
         base,
         delta: changes,
         baseCoverage: prior.coverage,
-        hold,
+        hold: hold || journalFailed,
         releaseEvidence: evidenceReport && { ...evidenceReport, checkpoint },
       },
-      partial ? 3 : 0,
+      journalFailed ? 1 : partial ? 3 : 0,
     );
   }
   if (mode === "scan" || mode === "plan") {
@@ -102,10 +113,11 @@ export async function compliance(args: string[]) {
   }
   ok(file && id);
   const { journal, delta, evidence } = await import("./history.ts");
-  if (mode === "portfolio" || mode === "history") {
+  if (mode === "portfolio" || mode === "history" || mode === "release-history") {
     ok(mode === "portfolio" || !rest.length);
     const log = journal(file, [id, ...rest], false);
     try {
+      if (mode === "release-history") return output(log.releaseHistory(id));
       return output(mode === "portfolio" ? log.portfolio() : log.history(id));
     } finally {
       log.close();

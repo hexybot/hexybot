@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { configure, feedback, inspector } from "../src/compliance/index.ts";
+import { trace } from "../src/compliance/trace.ts";
 
 const requirement = {
   id: "api/REQ-1",
@@ -158,7 +159,13 @@ function fixture(t: TestContext) {
     const cli = resolve(process.env.TEST_DIST ? "dist/cli.js" : "src/cli.ts");
     const r = spawnSync(
       process.execPath,
-      [cli, "compliance", mode, protectedBase, candidate, ...args],
+      [
+        cli,
+        "compliance",
+        mode,
+        ...(mode === "release-history" ? [] : [protectedBase, candidate]),
+        ...args,
+      ],
       {
         cwd,
         encoding: "utf8",
@@ -312,7 +319,16 @@ test("an incomplete recheck keeps the last verified checkpoint private, stale an
   assert.equal(next.coverage.verified, 0);
   assert.equal(record("12/35", 3).releaseEvidence.checkpoint.previous, undefined);
   f.build();
-  assert.equal(record("12/34", 0).releaseEvidence.checkpoint.previous.checkedAt, first.checkedAt);
+  const second = record("12/34", 0).releaseEvidence;
+  assert.equal(second.checkpoint.previous.checkedAt, first.checkedAt);
+  const summaries = f.run(0, "release-history", [db, "12/34"]);
+  assert.deepEqual(
+    summaries.map((s: { checkedAt: string }) => s.checkedAt),
+    [second.checkedAt, first.checkedAt],
+  );
+  assert.equal(summaries[0].scope, second.checkpoint.scope);
+  assert.equal(summaries[1].sha256, sha256);
+  assert.deepEqual(f.run(0, "release-history", [db, "12/35"]), []);
   f.run(1, "release", [f.trust, f.bundle, join(f.cwd, "history.sqlite"), "12/34"]);
 });
 
@@ -391,4 +407,82 @@ test("PR feedback separates release guidance from artifact verification", () => 
   const message = feedback(scan.report());
   assert.match(message, /release-gate/);
   assert.doesNotMatch(message, /No matches/);
+});
+
+function traceFile(path: string, body: string, doc = "[api/REQ-1] Check access.") {
+  const parsed = configure({
+    compliance: {
+      ...policy,
+      release: { artifact, requirements: [{ ...requirement, implementation: path }] },
+    },
+  });
+  assert.ok(parsed?.release);
+  const links = trace(parsed.release);
+  links.head(requirement.document, "1", doc);
+  links.head(requirement.design, "2", "[api/REQ-1] Check before reading.");
+  links.head(requirement.test, "3", "// [api/REQ-1]\nassert(allowed);");
+  links.head(path, "4", body);
+  return links.report(new Set([requirement.id]), false, true)[0];
+}
+test("complete requirements and code may contain pending or placeholder vocabulary", () => {
+  const linked = traceFile(
+    "api.ts",
+    "// [api/REQ-1]\nconst pending = check();",
+    "[api/REQ-1] Deny access while approval is pending.",
+  );
+  assert.equal(linked?.status, "verified");
+  assert.equal(
+    traceFile(
+      "api.ts",
+      "const pending = check(); // [api/REQ-1]",
+      "[api/REQ-1] Render a placeholder for pending results.",
+    )?.status,
+    "verified",
+  );
+  for (const word of ["TODO", "TBD.", "FIXME", "Pending", "placeholder"]) {
+    assert.equal(
+      traceFile("api.ts", "// [api/REQ-1]\ncheck();", `- [api/REQ-1] ${word}`)?.status,
+      "broken-link",
+    );
+    assert.equal(traceFile("api.ts", `// [api/REQ-1] ${word}\ncheck();`)?.status, "broken-link");
+  }
+});
+test("comments alone cannot earn implementation credit", () => {
+  for (const [path, comment, code] of [
+    ["api.sql", "-- [api/REQ-1] Reject anonymous access", "SELECT 1;"],
+    ["api.ts", "/* [api/REQ-1]\nReject anonymous access.\n*/", "const ok = true;"],
+    ["api.js", "/* comment */ /* [api/REQ-1] */ // comment", "check();"],
+    ["api.py", "# [api/REQ-1] Check", "check()"],
+    ["api.php", "<?php // [api/REQ-1] Reject anonymous access", "check();"],
+    ["api.xml", '<?xml version="1.0"?>\n<!-- [api/REQ-1] Empty -->', "<rules/>"],
+    ["api.html", "<!-- [api/REQ-1]\nReject access -->", "<main/>"],
+    ["api.ps1", "<# [api/REQ-1]\nReject access #>", "Get-Date"],
+    ["api.lua", "--[=[ [api/REQ-1]\nReject access ]=]", "check()"],
+    ["api.rb", "=begin\n[api/REQ-1] Check\n=end", "check()"],
+  ] as const) {
+    assert.equal(traceFile(path, comment)?.status, "broken-link", path);
+    assert.equal(traceFile(path, `${comment}\n${code}`)?.status, "verified", path);
+  }
+  assert.equal(traceFile("api.ts", "/* [api/REQ-1] */ check();")?.status, "verified");
+  assert.equal(traceFile("api.ts", "// [api/REQ-1]\n--pending;")?.status, "verified");
+});
+test("invalid checkpoint arguments fail early and journal I/O errors retain the finished report", (t) => {
+  const f = fixture(t);
+  const run = (db: string, id = "12/34") => f.run(1, "release", [f.trust, f.bundle, db, id]);
+  for (const db of [
+    "history.sqlite",
+    join(f.bundle, "history.sqlite"),
+    join(f.cwd, "history.sqlite"),
+  ])
+    assert.equal(run(db), undefined);
+  assert.equal(run(join(f.dir, "unused.sqlite"), "bad"), undefined);
+  const broken = join(f.dir, "corrupt.sqlite");
+  writeFileSync(broken, "PRIVATE-CONTENT", { mode: 0o600 });
+  const report = run(broken);
+  assert.equal(report.hold, true);
+  assert.equal(report.releaseEvidence.complete, true);
+  assert.equal(report.releaseEvidence.checkpoint.recorded, false);
+  assert.equal(report.releaseEvidence.checkpoint.status, "failed");
+  assert.ok(report.releaseEvidence.checkpoint.fix);
+  assert.doesNotMatch(JSON.stringify(report), /corrupt\.sqlite/);
 });
