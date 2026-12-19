@@ -12,6 +12,8 @@ execFileSync(
     "test/cli.test.ts",
     "test/graph.test.ts",
     "test/github.test.ts",
+    "test/recipe-action.test.ts",
+    "test/recipe-chat.test.ts",
     "test/offline.test.ts",
   ],
   {

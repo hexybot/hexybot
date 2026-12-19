@@ -1,0 +1,10 @@
+{
+  "repo": "octo/demo",
+  "repoId": 7,
+  "recipes": ["ci", "updates", "stale", "branches", "release", "wip", "weekly"],
+  "days": 7,
+  "staleDays": 14,
+  "exclude": ["pinned", "keep", "security", "blocked"],
+  "maxReads": 20,
+  "notify": "off"
+}

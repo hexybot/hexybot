@@ -224,7 +224,18 @@ test("shared dashboard scopes links and forms to a repository and filters non-ad
   assert.ok(start.location);
   const state = new URL(start.location).searchParams.get("state");
   assert.equal((await visit(`/operator/callback?state=${state}&code=mock`)).location, "/operator");
+  for (const q of group.queues) {
+    const number = 900 + q.p.repoId;
+    q.enqueue("triage", { number }, "pending");
+    const job = q.claim();
+    assert.ok(job);
+    q.finish(job, "waiting", { number, recommendation: "clarify", message: "private details" });
+  }
   const index = await visit("/operator");
+  assert.match(index.html, /Owner inbox/);
+  assert.match(index.html, /org\/r1\/issues\/901/);
+  assert.match(index.html, /org\/r2\/issues\/902/);
+  assert.doesNotMatch(index.html, /issues\/903|private details|[a-f0-9]{32}\.[a-f0-9]{32}/);
   assert.match(index.html, /org\/r1/);
   assert.match(index.html, /org\/r2/);
   assert.doesNotMatch(index.html, /org\/r3/);
@@ -240,6 +251,9 @@ test("shared dashboard scopes links and forms to a repository and filters non-ad
   const one = "/operator/r/1",
     two = "/operator/r/2";
   const first = await visit(one);
+  assert.match(first.html, /Answer a question/);
+  assert.match(first.html, /issues\/901/);
+  assert.doesNotMatch(first.html, /issues\/902|private details/);
   assert.ok(first.html.includes(`href="${one}/codex"`));
   assert.ok(first.html.includes(`action="${one}"`));
   const token = first.html.match(/name="token" value="([a-f0-9]+)"/)?.[1];
