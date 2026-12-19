@@ -762,10 +762,13 @@ Trigger.dev project, environment and task server-side. A Figma mention
 requires a matching HTTPS file, design or prototype link for a read.
 Cloudflare and Trigger.dev match configured editable paths.
 Optional failures yield an unavailable marker. Required failures stop the
-job. Use stable summaries under 1,600 JSON characters per tool and keep the
-combined goal under 3,900 characters. A changed evidence digest blocks an
-approved draft. Only enable for content safe for the model and repository
-readers. Use an owner command for a fresh preview after evidence changes.
+job. Use stable summaries under 1,600 JSON characters per tool. If the task
+would exceed 3,900 characters, HexyBot replaces optional summaries with
+omission markers and preserves required summaries. If those still exceed
+the budget, shorten the task or required summaries and preview again. A
+changed evidence digest blocks an approved draft. Only enable for content
+safe for the model and repository readers. Use an owner command for a fresh
+preview after evidence changes.
 
 ### Pull request questions
 

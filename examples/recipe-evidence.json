@@ -23,6 +23,7 @@
       "paths": ["src/cart.ts"]
     },
     {
+      "format": "incident-v1",
       "source": "testflight",
       "platform": "ios",
       "kind": "crash",
@@ -30,6 +31,7 @@
       "build": "310"
     },
     {
+      "format": "incident-v1",
       "source": "cloudflare",
       "platform": "workers",
       "kind": "log",
@@ -37,6 +39,7 @@
       "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     },
     {
+      "format": "incident-v1",
       "source": "trigger-dev",
       "platform": "backend",
       "kind": "failed-run",

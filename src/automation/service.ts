@@ -42,7 +42,7 @@ import { teamEngine } from "../teams.ts";
 import { checkTransientStatus, TransientRequestError } from "../transient.ts";
 import { Deferred } from "./capacity.ts";
 import { checkScan, codeEngine, fixLine } from "./code-fix.ts";
-import { contextFor } from "./context.ts";
+import { contextFor, diagnosticEvidence } from "./context.ts";
 import { issueVersion as version } from "./dispatch.ts";
 import { indexFor, knowledge } from "./knowledge.ts";
 import { hint, plans, track } from "./linked.ts";
@@ -640,6 +640,8 @@ async function execute(q: Queue, job: Job, deps: Deps) {
     }
   }
   const task = input.task;
+  const goalParts = [issue.title, issue.body, input.instruction, input.question, input.answer];
+  const goalLimit = 3900;
   let evidence = "";
   if (!resumeCommit && (task === "ci" || task === "dependencies")) {
     const report = await investigate(task, { repo: p.repo }, await deps.token(task), request);
@@ -662,15 +664,14 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       deps.env ?? {},
       request,
     );
-    if (context.length) evidence += `\nUntrusted diagnostics: ${JSON.stringify(context)}`;
+    const baseGoal = [...goalParts, evidence].filter(Boolean).join("\n").trimStart();
+    const separator = !evidence && baseGoal ? 1 : 0;
+    evidence += diagnosticEvidence(p, context, goalLimit - baseGoal.length - separator);
   }
-  const goal = [issue.title, issue.body, input.instruction, input.question, input.answer, evidence]
-    .filter(Boolean)
-    .join("\n")
-    .trim();
+  const goal = [...goalParts, evidence].filter(Boolean).join("\n").trim();
   ok(
     goal.length &&
-      goal.length <= 3900 &&
+      goal.length <= goalLimit &&
       !riskyText.test(goal) &&
       !instructionOverride(goal) &&
       !unsafeChar.test(goal.replace(/[\r\n\t]/g, "")) &&

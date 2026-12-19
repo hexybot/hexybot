@@ -97,3 +97,29 @@ export async function contextFor(
   }
   return results;
 }
+
+export function diagnosticEvidence(
+  p: Policy,
+  context: Awaited<ReturnType<typeof contextFor>>,
+  budget: number,
+) {
+  if (!context.length) return "";
+  const results: Array<(typeof context)[number] | { service: string; omitted: true }> = [
+    ...context,
+  ];
+  const render = () => `\nUntrusted diagnostics: ${JSON.stringify(results)}`;
+  let evidence = render();
+  for (let i = context.length - 1; i >= 0 && evidence.length > budget; i--) {
+    const service = context[i]?.service;
+    if (
+      !service ||
+      p.diagnostics?.some((profile) => profile.service === service && profile.required)
+    )
+      continue;
+    results[i] = { service, omitted: true };
+    evidence = render();
+  }
+  if (evidence.length > budget)
+    throw new Error("Required diagnostics or omission markers exceed the task goal budget.");
+  return evidence;
+}

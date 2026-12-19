@@ -180,12 +180,9 @@ function incidentReference(value: unknown) {
   ok(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(reference));
   return reference;
 }
-function correlateIncident(commits: Data[], release: string, paths: string[]) {
-  const matched = commits.some(
-    (commit) =>
-      revision(commit.sha) === release && list(commit.paths).some((path) => paths.includes(path)),
-  );
-  return matched
+function correlateIncident(commits: Map<string, Set<string>>, release: string, paths: string[]) {
+  const changed = commits.get(release);
+  return paths.some((path) => changed?.has(path))
     ? `inspect overlapping paths at ${release.slice(0, 12)}`
     : "no matching commit evidence";
 }
@@ -436,9 +433,15 @@ function analyze(id: Recipe, c: Config, data: Data, now: number) {
       break;
     }
     case "errors": {
-      const commits = rows("commits");
+      const commits = new Map<string, Set<string>>();
+      for (const commit of rows("commits")) {
+        const sha = revision(commit.sha);
+        const changed = commits.get(sha) ?? new Set<string>();
+        for (const path of list(commit.paths)) changed.add(path);
+        commits.set(sha, changed);
+      }
       for (const error of rows("errors")) {
-        if (error.source === undefined) {
+        if (error.format !== "incident-v1") {
           ok(positiveId(error.id));
           const release = revision(error.release);
           const paths = list(error.paths);

@@ -162,7 +162,16 @@ test("doc hits, test gaps, production error correlation and support intake use b
       .length,
     0,
   );
-  const errors = [{ id: 42, release: sha, paths: ["src/parse.ts"], body: "private" }];
+  const errors = [
+    {
+      id: 42,
+      source: "sentry",
+      platform: "ios",
+      release: sha,
+      paths: ["src/parse.ts"],
+      body: "private",
+    },
+  ];
   const commits = [{ sha, paths: ["src/parse.ts"] }];
   assert.match(run("errors", { errors, commits }).items[0] ?? "", /42.*aaaaaaaa/);
   assert.doesNotMatch(JSON.stringify(run("errors", { errors, commits: [] })), /private|aaaaaaaa/);
@@ -178,6 +187,7 @@ test("incident triage distinguishes runtime failures and correlates only exact r
   assert.deepEqual(propose("Trigger.dev run failures and Cloudflare Workers logs"), ["errors"]);
   const events = [
     {
+      format: "incident-v1",
       source: "rustrak",
       platform: "ios",
       kind: "crash",
@@ -186,8 +196,16 @@ test("incident triage distinguishes runtime failures and correlates only exact r
       paths: ["src/app.ts"],
       log: "raw log",
     },
-    { source: "google-play", platform: "android", kind: "anr", id: "group-3", build: "310" },
     {
+      format: "incident-v1",
+      source: "google-play",
+      platform: "android",
+      kind: "anr",
+      id: "group-3",
+      build: "310",
+    },
+    {
+      format: "incident-v1",
       source: "cloudflare",
       platform: "workers",
       kind: "configuration-change",
@@ -195,6 +213,7 @@ test("incident triage distinguishes runtime failures and correlates only exact r
       release: sha,
     },
     {
+      format: "incident-v1",
       source: "trigger-dev",
       platform: "backend",
       kind: "failed-run",
@@ -203,6 +222,7 @@ test("incident triage distinguishes runtime failures and correlates only exact r
       paths: ["src/app.ts"],
     },
     {
+      format: "incident-v1",
       source: "another-provider",
       platform: "web",
       kind: "error",
@@ -211,7 +231,10 @@ test("incident triage distinguishes runtime failures and correlates only exact r
       paths: ["src/other.ts"],
     },
   ];
-  const commits = [{ sha, paths: ["src/app.ts"] }];
+  const commits = [
+    { sha, paths: ["src/other-commit.ts"] },
+    { sha, paths: ["src/app.ts"] },
+  ];
   const section = run("errors", { errors: events, commits });
   assert.equal(section.incomplete, false);
   assert.deepEqual(section.items, [

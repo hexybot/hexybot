@@ -66,6 +66,7 @@ For example, save this as a private evidence file:
   "repoId": 7,
   "errors": [
     {
+      "format": "incident-v1",
       "source": "testflight",
       "platform": "ios",
       "kind": "crash",
@@ -73,6 +74,7 @@ For example, save this as a private evidence file:
       "build": "310"
     },
     {
+      "format": "incident-v1",
       "source": "trigger-dev",
       "platform": "backend",
       "kind": "failed-run",
@@ -95,8 +97,8 @@ using a policy with `errors` selected. The example import policy selects
 other reports as well. Supply their arrays or remove those recipes from the
 policy.
 
-- Use lowercase source and platform labels with letters, digits, dots and
-  hyphens. Set `kind` to `crash`, `anr`, `error`, `log`, `failed-run`,
+- Set `format` to `incident-v1` for cross-platform records. Use lowercase
+  source and platform labels with letters, digits, dots and hyphens. Set `kind` to `crash`, `anr`, `error`, `log`, `failed-run`,
   `deployment` or `configuration-change`. Use a stable, non-sensitive
   incident ID and an optional build ID.
 - Set `release` only after mapping the affected build, execution or

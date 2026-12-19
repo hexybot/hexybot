@@ -5236,10 +5236,8 @@ function incidentReference(value) {
   return reference;
 }
 function correlateIncident(commits, release, paths2) {
-  const matched = commits.some(
-    (commit) => revision2(commit.sha) === release && list2(commit.paths).some((path) => paths2.includes(path))
-  );
-  return matched ? `inspect overlapping paths at ${release.slice(0, 12)}` : "no matching commit evidence";
+  const changed = commits.get(release);
+  return paths2.some((path) => changed?.has(path)) ? `inspect overlapping paths at ${release.slice(0, 12)}` : "no matching commit evidence";
 }
 function timestamp(x) {
   requireValue(typeof x === "string" && Number.isFinite(Date.parse(x)));
@@ -5428,9 +5426,15 @@ function analyze2(id2, c, data, now) {
       break;
     }
     case "errors": {
-      const commits = rows("commits");
+      const commits = /* @__PURE__ */ new Map();
+      for (const commit of rows("commits")) {
+        const sha3 = revision2(commit.sha);
+        const changed = commits.get(sha3) ?? /* @__PURE__ */ new Set();
+        for (const path of list2(commit.paths)) changed.add(path);
+        commits.set(sha3, changed);
+      }
       for (const error of rows("errors")) {
-        if (error.source === void 0) {
+        if (error.format !== "incident-v1") {
           requireValue(positiveId(error.id));
           const release2 = revision2(error.release);
           const paths3 = list2(error.paths);
