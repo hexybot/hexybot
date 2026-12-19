@@ -51,12 +51,13 @@ export class Rest {
           commit_id?: string;
           comments?: import("../findings.ts").InlineComment[];
         },
+    signal = AbortSignal.timeout(15_000),
   ): Promise<{ data: unknown; next: boolean; cursor?: string }> {
     try {
       const response = await this.request(origin + path, {
         method: body ? "POST" : "GET",
         redirect: "error",
-        signal: AbortSignal.timeout(15_000),
+        signal,
         headers: {
           Accept: "application/vnd.github+json",
           Authorization: `Bearer ${this.token}`,
