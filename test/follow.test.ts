@@ -195,3 +195,54 @@ test("follow-up copy gives a safe next step and separates CI, feedback and human
   assert.match(followText("ready-for-human"), /human/i);
   assert.match(followText("draft-ready"), /draft/i);
 });
+
+test("optional bot notes surface conversation-only reports without accepting votes or copying text", async () => {
+  const { follow } = await import("../src/follow.ts");
+  const pull = {
+    number: 5,
+    head: { sha },
+    base: { sha },
+    user: { id: 1 },
+    state: "open",
+    draft: false,
+    mergeable: true,
+  };
+  let partial = false;
+  const request: typeof fetch = async (url) => {
+    const path = new URL(String(url)).pathname;
+    if (path.endsWith("/issues/5/comments"))
+      return Response.json(
+        [
+          { id: 7, user: bot, body: "## Code Review by Qodo\nBugs (2) @everyone" },
+          { id: 8, user: bot, body: "> ## Review limit reached" },
+          { id: 9, user: { ...bot, id: 21 }, body: "### Linked issues\n7 of 7 met" },
+          { id: 10, user: { type: "User", id: 20 }, body: "approved" },
+          { id: 11, user: { ...bot, id: 99 }, body: "approved" },
+        ],
+        { headers: partial ? { link: '<https://example.org>; rel="next"' } : {} },
+      );
+    if (path.endsWith("/reviews"))
+      return Response.json([
+        review,
+        { user: bot, commit_id: sha, state: "COMMENTED", id: 71, body: "private" },
+      ]);
+    if (path.endsWith("/comments"))
+      return Response.json([{ user: bot, commit_id: "b".repeat(40) }]);
+    if (path.endsWith("/check-runs")) return Response.json({ total_count: 1, check_runs: [check] });
+    return Response.json(pull);
+  };
+  const run = (advisory: number[]) =>
+    follow("org/example", 5, "fake", { ...external, reviewers: [], advisory }, request);
+  const result = await run([20, 21, 22]);
+  assert.equal(result.step, "ready-for-human");
+  assert.match(result.coverage ?? "", /Bot 20.*1 review.*0 inline/);
+  assert.match(result.coverage ?? "", /Review body.*#pullrequestreview-71/);
+  assert.match(result.coverage ?? "", /Review report.*#issuecomment-7/);
+  assert.match(result.coverage ?? "", /Quota.*#issuecomment-8/);
+  assert.match(result.coverage ?? "", /Requirements.*#issuecomment-9/);
+  assert.match(result.coverage ?? "", /Bot 22.*0 review/);
+  assert.doesNotMatch(result.coverage ?? "", /everyone|private|approved|issuecomment-1/);
+  await assert.rejects(run([20, 20]));
+  partial = true;
+  assert.match((await run([20])).coverage ?? "", /incomplete/i);
+});

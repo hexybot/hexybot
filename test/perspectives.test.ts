@@ -65,3 +65,20 @@ test("review workers get separate scopes and lead checks gaps within four calls"
   assert.notEqual(prompts[1], prompts[2]);
   assert.match(prompts[3] ?? "", /uncovered/i);
 });
+
+test("look for earlier constraints and recovery gaps before reporting invalid combinations", async () => {
+  await review(
+    snapshot([
+      {
+        path: "policy.ts",
+        patch:
+          "@@ -0,0 +1,2 @@\n+if (revisions && workers) throw Error();\n+if (ladder && !revisions) throw Error();",
+      },
+    ]),
+    async (system) => {
+      assert.match(system, /earlier constraints/);
+      assert.match(system, /checkpoint/);
+      return '{"findings":[]}';
+    },
+  );
+});

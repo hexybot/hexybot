@@ -12,6 +12,7 @@ type Pull = {
   checks: Signal[];
 };
 type Rules = {
+  advisory?: number[];
   owners: number[];
   reviewers: number[];
   approvals: number;
@@ -124,6 +125,78 @@ export function isTracked(pr: Signal, scope: Scope) {
   );
 }
 
+function noteLabel(body: unknown) {
+  const text = typeof body === "string" ? body.slice(0, 1024) : "";
+  if (/review limit reached|used all free OSS reviews/i.test(text)) return "Quota notice";
+  if (/review (skipped|failed)/i.test(text)) return "Skipped or failed";
+  if (/linked issues|requirement gaps/i.test(text) && !/code review by/i.test(text))
+    return "Requirements";
+  if (/code review by/i.test(text)) return "Review report";
+  if (/reviewer's guide|PR summary by/i.test(text)) return "Guide";
+  return "Comment";
+}
+
+async function reviewerCoverage(
+  ids: number[],
+  repo: string,
+  number: number,
+  sha: string,
+  reviews: Signal[],
+  comments: Signal[],
+  api: Rest,
+) {
+  ok(
+    Array.isArray(ids) &&
+      ids.length <= 20 &&
+      ids.every(positiveId) &&
+      new Set(ids).size === ids.length,
+  );
+  if (!ids.length) return undefined;
+  let notes: Signal[] = [];
+  let incomplete = false;
+  try {
+    const page = await api.json(`/repos/${repo}/issues/${number}/comments?per_page=100`);
+    ok(Array.isArray(page.data));
+    notes = page.data.map(object);
+    incomplete = page.next;
+  } catch {
+    incomplete = true;
+  }
+  const lines = [
+    "#### Advisory reviewers",
+    "",
+    "Counts cover this revision. Conversation links may refer to older changes. Labels are hints only.",
+    "",
+  ];
+  for (const id of ids) {
+    const matches = (row: Signal) => {
+      const user = row.user as Signal | null;
+      return user?.type === "Bot" && user.id === id;
+    };
+    const current = (row: Signal) => matches(row) && row.commit_id === sha;
+    const links = notes.filter(matches).map((note) => {
+      if (!positiveId(note.id)) {
+        incomplete = true;
+        return "Missing link";
+      }
+      return `[${noteLabel(note.body)}](https://github.com/${repo}/pull/${number}#issuecomment-${note.id})`;
+    });
+    const reports = reviews.filter(current);
+    for (const report of reports) {
+      if (positiveId(report.id) && typeof report.body === "string" && report.body.trim())
+        links.push(
+          `[Review body](https://github.com/${repo}/pull/${number}#pullrequestreview-${report.id})`,
+        );
+    }
+    lines.push(
+      `- Bot ${id} · ${reports.length} review submissions · ${comments.filter(current).length} inline comments` +
+        (links.length ? " · " + links.join(" · ") : ""),
+    );
+  }
+  if (incomplete) lines.push("", "Conversation coverage incomplete. Inspect the PR directly.");
+  return lines.join("\n");
+}
+
 export async function follow(
   repo: string,
   number: number,
@@ -194,6 +267,18 @@ export async function follow(
       // Preserve every REST reminder when thread state cannot be proved.
     }
   }
+  const coverage =
+    rules.advisory === undefined
+      ? undefined
+      : await reviewerCoverage(
+          rules.advisory,
+          repo,
+          number,
+          sha,
+          reviews.map(object),
+          comments.map(object),
+          api,
+        );
   const current = object(await get(path));
   ok(
     object(current.head).sha === sha &&
@@ -204,6 +289,7 @@ export async function follow(
   if (scope) ok(current.number === number && isTracked(current, scope));
   return {
     sha,
+    ...(coverage ? { coverage } : {}),
     step: nextStep(
       {
         sha,
