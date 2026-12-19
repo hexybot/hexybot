@@ -281,7 +281,8 @@ Hosted reviews show **Review skipped** when no files are eligible. When some
 files are eligible, they show **Review incomplete** if any files were skipped,
 the model reports missing source or caller context, or the optional second
 pass cannot verify a candidate. The review reports these gaps alongside any
-verified findings. Context gap labels use fixed text.
+verified findings. Context gap labels use fixed text. The patch parser checks
+hunk completeness before sending eligible patches to the model.
 
 A zero finding count applies only to the reviewed lines. No repository-wide reasoning, automatic merge or build verification is implied. For local reviews the exit codes are `0` for an advisory result or successful preview, `1` for operational failure and `2` for invalid arguments.
 

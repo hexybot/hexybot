@@ -3496,7 +3496,7 @@ function checkSupport(value, knowledge) {
 }
 async function review(input, engine, style, focus = priorities(input), reportGaps) {
   const criteria = input.compliance ? " Apply these additional review criteria only to zero-based file indices " + input.compliance.indices.join(", ") + ". " + guidance(input.compliance.ids) : "";
-  const gapInstructions = reportGaps ? ' If a missing source definition, missing caller or truncated diff prevents a concrete review judgment, add "contextGaps" to the JSON object using unique values from ["missing-source","missing-caller","truncated-diff"]. Omit the field if no such gap affects the review.' : "";
+  const gapInstructions = reportGaps ? ' The supplied hunks have been validated. Normal hunk boundaries and omitted unchanged lines do not imply a truncated diff. If a missing source definition or caller prevents a concrete review judgment, add "contextGaps" to the JSON object using unique values from ["missing-source","missing-caller"]. Omit the field if no such gap affects the review.' : "";
   const system = `${personality(style).review}${criteria} ${instructions}${gapInstructions}${focus ? ` ${focus} ${sweep}` : ""}`;
   if (!input.files.length) throw new Error("Nothing to review.");
   const signal = AbortSignal.timeout(9e4);
@@ -3515,7 +3515,7 @@ async function review(input, engine, style, focus = priorities(input), reportGap
   if (Buffer.byteLength(content) > 48 * 1024) throw new Error("Review response exceeds limit.");
   try {
     const result2 = object(JSON.parse(content));
-    const gaps = reportGaps ? contextGaps(result2.contextGaps) : [];
+    const gaps = reportGaps ? contextGaps(result2.contextGaps).filter((gap) => gap !== "truncated-diff") : [];
     if (reportGaps) Reflect.deleteProperty(result2, "contextGaps");
     const findings = validateFindings(
       knowledge?.length ? checkSupport(result2, knowledge) : result2,
