@@ -363,9 +363,11 @@ workflow IDs and exact job names. These example IDs are synthetic.
 ```
 
 Enable `evidence` to include links to completed, matched Actions attempts
-in the verification summary and tracker status or handoff. Keep captures
-and reports in the workflow's artifacts with suitable audience and retention.
-See the [simulator QA pilot](simulator-qa.md) for the replay and capture example.
+in the verification summary and in any configured tracker status comment
+or feed report. If you use `qaState`, enable `statusComment` to include the
+links on the ticket. A state-only handoff leaves the links in the verification
+summary. Keep workflow artifacts scoped to their intended audience and
+retention period. See the [simulator QA pilot](simulator-qa.md) for an example.
 
 All matching workflows must pass, including matches on old filenames.
 Use `**` for a universal check. With no match the draft waits for mapping.

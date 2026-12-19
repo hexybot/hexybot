@@ -60,8 +60,10 @@ hardware-dependent reports to a physical device or manual QA.
 An approved [verification workflow](sources.md#route-verification-to-different-machines)
 can publish capture bundles as Actions artifacts. Add `"evidence": true`
 to its suite to include the matched Actions attempt URL in the HexyBot
-verification summary and existing tracker handoff. Reviewers can also
-reach that run through the PR check. For an inline report, a maintainer
+verification summary and any configured tracker status comment or feed
+report. Enable `statusComment` if a `qaState` handoff should include
+the link on the ticket. Reviewers can also reach that run through the PR
+check. For an inline report, a maintainer
 can use [GitHub PR artifacts](https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/adding-artifacts-to-a-pull-request)
 and attach the screenshots to a report for the tested commit. On a private
 Linear issue, an approved integration can use [Linear file uploads](https://linear.app/developers/how-to-upload-a-file-to-linear).

@@ -131,12 +131,15 @@ try {
       },
     );
     const dir = join(scratch, variant);
-    const replays = androidNative ? androidReplays(device, dir) : maestroReplays(dir);
-    for (const repeat of [1, 2]) {
-      const png = join(dir, `checkout-${repeat}.png`);
-      if (existsSync(png)) copyFileSync(png, join(out, `${variant}-${repeat}.png`));
+    try {
+      const replays = androidNative ? androidReplays(device, dir) : maestroReplays(dir);
+      result[variant] = classifyReplay(replays);
+    } finally {
+      for (const repeat of [1, 2]) {
+        const png = join(dir, `checkout-${repeat}.png`);
+        if (existsSync(png)) copyFileSync(png, join(out, `${variant}-${repeat}.png`));
+      }
     }
-    result[variant] = classifyReplay(replays);
   }
 } finally {
   const screenshots = ["base-1.png", "candidate-1.png"].map((name, index) =>
@@ -149,7 +152,14 @@ try {
     [
       `# Checkout replay on ${platform}`,
       "",
-      `Fixture revision: ${report.revision}${report.sourceModified ? " (modified working tree)" : ""}`,
+      `Fixture revision: ${report.revision || "Unavailable"}${report.sourceModified ? " (modified working tree)" : ""}`,
+      `Device profile: ${report.target || "Unavailable"}`,
+      `OS image: ${report.os || "Unavailable"}`,
+      `Driver: ${report.driver}`,
+      `Text size: ${report.textSize}`,
+      ...(report.run
+        ? [`Actions run: ${report.run} (attempt ${report.attempt ?? "unavailable"})`]
+        : []),
       "",
       "Open Checkout at the configured large text size. Confirm Place order is visible,",
       "tap it, and expect Order confirmed.",
