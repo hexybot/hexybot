@@ -2,16 +2,11 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export function breaker(
-  root: string,
-  scope: string,
-  key: string,
-  notify: (message: string) => void,
-) {
+export function breaker(root: string, scope: string, notify: (message: string) => void) {
   const path = join(
     root,
     createHash("sha256")
-      .update(JSON.stringify(["jev", scope, key]))
+      .update(JSON.stringify(["jev", scope]))
       .digest("hex"),
   );
   function ready() {

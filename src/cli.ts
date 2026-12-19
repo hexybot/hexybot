@@ -132,7 +132,6 @@ async function main() {
         ? (await import("./health.ts")).breaker(
             resolve((await import("node:os")).homedir(), ".hexybot", "health"),
             JSON.stringify([process.cwd(), resolve(file)]),
-            jevKey,
             (message) => console.warn(message),
           )
         : undefined;

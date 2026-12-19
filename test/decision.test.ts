@@ -111,18 +111,19 @@ test("only transient planner failures can recover, never credentials", async () 
     assert.equal(n, temporary ? 2 : 1);
   }
 });
-test("Jev pauses on exhaustion per scoped key and reports recovery", async () => {
+test("Jev pauses on exhaustion per router without reading a credential and reports recovery", async () => {
   const { breaker } = await import("../src/health.ts");
   const events: string[] = [];
   const dir = await import("node:fs");
   const root = dir.mkdtempSync((await import("node:os")).tmpdir() + "/hexy-health-");
   try {
-    const state = (key: string, scope = "tenant") =>
-      breaker(root, scope, key, (m) => events.push(m));
+    const state = (scope: string) => breaker(root, scope, (m) => events.push(m));
     state("one").fail(1000);
     assert.equal(state("one").blocked(1500), true);
     assert.equal(state("two").blocked(1500), false);
-    assert.equal(state("one", "different").blocked(1500), false);
+    assert.equal(state("one").blocked(300999), true);
+    assert.equal(state("one").blocked(301000), false);
+    assert.equal(dir.readdirSync(root).length, 1);
     assert.equal(state("one").blocked(1000000), false);
     state("one").success();
     state("one").success();
