@@ -74,12 +74,12 @@ test("receipt deduplication survives closing and reopening SQLite", async (t) =>
     const db = new DatabaseSync(file);
     try {
       const sql = {
-        exec(query: string, ...args: (string | number)[]) {
+        exec(query: string, ...args: (string | number | null)[]) {
           if (!args.length) {
             db.exec(query);
-            return { rowsWritten: 0 };
+            return { rowsWritten: 0, toArray: () => [] };
           }
-          return { rowsWritten: Number(db.prepare(query).run(...args).changes) };
+          return { rowsWritten: Number(db.prepare(query).run(...args).changes), toArray: () => [] };
         },
       };
       const store = new ReceiptStore({ storage: { sql } });
@@ -163,7 +163,7 @@ test("native intake forwards only fresh, explicitly approved comment identifiers
   const send = (input: unknown = approval) =>
     nativeIntake(signedBody(JSON.stringify(input), secret, "issue_comment"), env);
   assert.equal((await send()).status, 204);
-  env.HEXYBOT_ROUTES = JSON.stringify([{ ...config, draft: { ref: "main", owners: [5] } }]);
+  env.HEXYBOT_ROUTES = JSON.stringify([{ ...config, draft: { owners: [5] } }]);
   assert.equal(
     (await send({ ...approval, comment: { ...approval.comment, user: { id: 9, type: "User" } } }))
       .status,
@@ -189,20 +189,25 @@ test("Actions dispatch fences a comment across restarts and ambiguous responses"
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const env = {
     HEXYBOT_APP_ID: "77",
+    HEXYBOT_GATEWAY_ACTOR: "test-intake[bot]",
     HEXYBOT_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
     HEXYBOT_ROUTES: JSON.stringify([
-      { installation: 123, repoId: 456, repo: "test/example", draft: { ref: "main", owners: [5] } },
+      { installation: 123, repoId: 456, repo: "test/example", draft: { owners: [5] } },
     ]),
     RECEIPTS: { getByName: () => assert.fail("unexpected nested binding") },
   };
   const sent: unknown[] = [];
-  let ambiguous = false;
+  let mode = "normal";
+  let recovered = false;
+  let failWrite = false;
+  let refuseToken = false;
   const request: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
     assert.equal(url.origin, "https://api.github.com");
     assert.equal(init?.redirect, "error");
     const auth = new Headers(init?.headers).get("authorization");
     if (url.pathname === "/app/installations/123/access_tokens") {
+      if (refuseToken) return new Response(null, { status: 403 });
       assert.match(auth ?? "", /^Bearer [^.]+\.[^.]+\.[^.]+$/);
       assert.deepEqual(JSON.parse(String(init?.body)), {
         repository_ids: [456],
@@ -212,9 +217,30 @@ test("Actions dispatch fences a comment across restarts and ambiguous responses"
     }
     assert.equal(auth, "Bearer synthetic");
     if (url.pathname === "/installation/token") return new Response(null, { status: 204 });
+    if (url.pathname === "/repos/test/example")
+      return Response.json({
+        id: mode === "different-repo" ? 100 : 456,
+        full_name: "test/example",
+        default_branch: "main",
+      });
+    if (url.pathname === "/repos/test/example/actions/workflows/hosted-draft.yml/runs")
+      return Response.json({
+        workflow_runs: recovered
+          ? [
+              {
+                id: 450,
+                event: "workflow_dispatch",
+                display_title: "HexyBot gateway approval 84",
+                actor: { login: "test-intake[bot]", type: "Bot" },
+                created_at: new Date().toISOString(),
+              },
+            ]
+          : [],
+      });
     assert.equal(url.pathname, "/repos/test/example/actions/workflows/hosted-draft.yml/dispatches");
     sent.push(JSON.parse(String(init?.body)));
-    if (ambiguous) throw new TypeError("fixture: response lost");
+    if (mode === "ambiguous") throw new TypeError("fixture: response lost");
+    if (mode === "no-id") return new Response(null, { status: 204 });
     return Response.json({ workflow_run_id: 450 });
   };
   async function dispatch(comment: number) {
@@ -228,9 +254,18 @@ test("Actions dispatch fences a comment across restarts and ambiguous responses"
               exec(query, ...bindings) {
                 if (!bindings.length) {
                   db.exec(query);
-                  return { rowsWritten: 0 };
+                  return { rowsWritten: 0, toArray: () => [] };
                 }
-                return { rowsWritten: Number(db.prepare(query).run(...bindings).changes) };
+                if (query.startsWith("SELECT"))
+                  return { rowsWritten: 0, toArray: () => db.prepare(query).all(...bindings) };
+                if (failWrite && query.startsWith("UPDATE draft_dispatches")) {
+                  failWrite = false;
+                  throw new Error("fixture: local write failure");
+                }
+                return {
+                  rowsWritten: Number(db.prepare(query).run(...bindings).changes),
+                  toArray: () => [],
+                };
               },
             },
           },
@@ -252,11 +287,30 @@ test("Actions dispatch fences a comment across restarts and ambiguous responses"
   }
   assert.equal(await dispatch(81), 201);
   assert.equal(await dispatch(81), 204);
-  ambiguous = true;
+  mode = "ambiguous";
   assert.equal(await dispatch(82), 503);
-  assert.equal(await dispatch(82), 204);
-  assert.deepEqual(sent, [
-    { ref: "main", inputs: { issue: "7", gateway_comment: "81" } },
-    { ref: "main", inputs: { issue: "7", gateway_comment: "82" } },
-  ]);
+  assert.equal(await dispatch(82), 503);
+  mode = "no-id";
+  assert.equal(await dispatch(83), 201);
+  assert.equal(await dispatch(83), 204);
+  mode = "normal";
+  failWrite = true;
+  assert.equal(await dispatch(84), 503);
+  recovered = true;
+  assert.equal(await dispatch(84), 204);
+  assert.equal(await dispatch(84), 204);
+  mode = "different-repo";
+  assert.equal(await dispatch(85), 503);
+  mode = "normal";
+  refuseToken = true;
+  assert.equal(await dispatch(85), 503);
+  refuseToken = false;
+  assert.equal(await dispatch(85), 201);
+  assert.deepEqual(
+    sent,
+    [81, 82, 83, 84, 85].map((id) => ({
+      ref: "refs/heads/main",
+      inputs: { issue: "7", gateway_comment: String(id) },
+    })),
+  );
 });

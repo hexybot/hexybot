@@ -12,6 +12,7 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
     assigned: false,
     vote: "@hexybot approve",
     commentEdited: false,
+    commentCreated: new Date().toISOString(),
     second: false,
     goal: "",
     style: undefined as string | undefined,
@@ -73,8 +74,8 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
         body: state.vote,
         user: owner,
         issue_url: "https://api.github.com/repos/example/repo/issues/5",
-        created_at: "now",
-        updated_at: state.commentEdited ? "later" : "now",
+        created_at: state.commentCreated,
+        updated_at: state.commentEdited ? "later" : state.commentCreated,
       });
     if (path.includes("/contents/src/math.js"))
       return Response.json({ type: "file", sha: "c".repeat(40) });
@@ -108,14 +109,14 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
     repair?: { base: string; rule: Repair },
     source: ReturnType<typeof draftSource> = 5,
     qaEvidence?: string,
-    gateway?: { base: string; comment: number; actor: string },
+    gateway?: { base: string; comment: number; actor: string; rerun?: string },
   ) =>
     hostedDraft({
       repo: "example/repo",
       repoId: 7,
       ref: "refs/heads/main",
       actor: gateway ? "test-intake[bot]" : "maintainer",
-      triggeringActor: gateway ? "test-intake[bot]" : "maintainer",
+      triggeringActor: gateway ? (gateway.rerun ?? "test-intake[bot]") : "maintainer",
       gateway,
       issue: source,
       qaEvidence,
@@ -546,8 +547,8 @@ test("hosted previews reject gateway-only repair profiles", async () => {
 test("gateway dispatch checks the live approval digest, comment and human owner", async () => {
   const f = fixture();
   const preview = await f.run();
-  const run = (actor = "test-intake[bot]") =>
-    f.run(undefined, undefined, undefined, 5, undefined, { base, comment: 22, actor });
+  const run = (actor = "test-intake[bot]", rerun?: string) =>
+    f.run(undefined, undefined, undefined, 5, undefined, { base, comment: 22, actor, rerun });
   await assert.rejects(run());
   f.state.vote = `@hexybot approve ${preview.approval}`;
   await assert.rejects(run("different-app[bot]"));
@@ -567,5 +568,13 @@ test("gateway dispatch checks the live approval digest, comment and human owner"
   await assert.rejects(run());
   f.state.beforeWrite = () => {};
   f.state.commentEdited = false;
-  assert.equal((await run()).url, "https://github.com/example/repo/pull/9");
+  const active = f.state.commentCreated;
+  f.state.commentCreated = "2020-01-01T00:00:00Z";
+  await assert.rejects(run());
+  f.state.commentCreated = active;
+  await assert.rejects(run("test-intake[bot]", "outside-owner"));
+  assert.equal(
+    (await run("test-intake[bot]", "another")).url,
+    "https://github.com/example/repo/pull/9",
+  );
 });

@@ -6,6 +6,7 @@ import type { draftSource } from "./connectors/source.ts";
 import { digest, instructionOverride, riskyText, unsafeChar } from "./core.ts";
 import { draft } from "./drafts/index.ts";
 import type { Recovery } from "./drafts/recovery.ts";
+import { freshApprovalComment } from "./github/approval-comment.ts";
 import { verifyCodeOwner } from "./github/codeowners.ts";
 import { issueGuard, markWatch } from "./github/ownership.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "./github/rest.ts";
@@ -80,7 +81,7 @@ export async function hostedDraft(input: Request) {
       config.repo === repo &&
       config.repoId === repoId &&
       (external || positiveId(input.issue)) &&
-      actor.toLowerCase() === triggeringActor.toLowerCase() &&
+      (gateway || actor.toLowerCase() === triggeringActor.toLowerCase()) &&
       (gateway ? /^[a-z\d-]+\[bot\]$/i.test(actor) : /^[a-z\d-]+$/i.test(actor)),
   );
   const quorum = input.quorum ?? 1;
@@ -144,7 +145,7 @@ export async function hostedDraft(input: Request) {
       ok(
         comment.id === gateway.comment &&
           comment.issue_url === `https://api.github.com/repos/${repo}/issues/${input.issue}` &&
-          typeof comment.created_at === "string" &&
+          freshApprovalComment(comment.created_at) &&
           comment.created_at === comment.updated_at &&
           user.type === "User" &&
           typeof user.login === "string" &&
@@ -153,6 +154,7 @@ export async function hostedDraft(input: Request) {
       approver = user.login;
       gatewayCommand = comment.body;
       await verifyActor(approver, user.id);
+      if (triggeringActor !== actor) await verifyActor(triggeringActor);
     } else if (!input.repair) await verifyActor();
     const repository = await get("");
     if (external || evidence)
@@ -260,7 +262,12 @@ export async function hostedDraft(input: Request) {
       const votes = new Map<number, string>();
       for (const item of page.data) {
         const c = object(item);
-        if (c.body !== command || typeof c.created_at !== "string" || c.created_at !== c.updated_at)
+        if (
+          c.body !== command ||
+          typeof c.created_at !== "string" ||
+          c.created_at !== c.updated_at ||
+          (gateway && !freshApprovalComment(c.created_at))
+        )
           continue;
         const u = object(c.user);
         if (
