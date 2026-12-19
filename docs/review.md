@@ -10,6 +10,10 @@ Add [optional review context](knowledge.md) to check library documentation, sear
 
 Use [compliance review](compliance.md) to opt a repository into framework-specific code and documentation feedback.
 
+Use `hexybot doctor --json` to read local provider configuration status in a
+script. It reports the Node version, Codex login file presence and whether
+API keys are configured. The check stays offline and prints no credentials.
+
 ## Build once
 
 Use Node.js 24 and Git. Clone [HexyBot](https://github.com/hexybot/hexybot) and choose one package manager. All three commands build the same CLI and standalone Action. No global package or cloud account is required.

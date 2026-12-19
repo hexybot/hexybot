@@ -72,6 +72,15 @@ test("account diagnostics stay offline and logout removes only HexyBot's stored 
     assert.equal(info.status, 0, info.stderr);
     assert.match(info.stdout, /file present/);
     assert.doesNotMatch(info.stdout, /synthetic/);
+    const json = cmd("doctor", "--json");
+    assert.equal(json.status, 0, json.stderr);
+    assert.deepEqual(JSON.parse(json.stdout), {
+      node: process.versions.node,
+      codexLoginFile: "present",
+      commandCode: "configured",
+      openAI: "unconfigured",
+    });
+    assert.doesNotMatch(json.stdout, /synthetic/);
     assert.equal(cmd("logout", "codex").status, 0);
     assert.equal(existsSync(file), false);
     assert.ok(existsSync(directory));
