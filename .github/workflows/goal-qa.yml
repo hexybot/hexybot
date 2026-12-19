@@ -9,6 +9,7 @@ on:
       - runner/goal-qa.mjs
       - runner/browser.mjs
       - runner/mobile/evidence.ts
+      - runner/design/package.json
       - runner/design/package-lock.json
       - test/goal-qa.test.ts
 

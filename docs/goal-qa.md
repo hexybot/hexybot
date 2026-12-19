@@ -35,6 +35,7 @@ The generated Playwright test is data. Replay accepts only approved labels
 and uses the runner's own total assertion. Two fresh runs must agree on
 each fixture. The seed charges $10 and the corrected control charges $8.
 Unknown totals, inconsistent results and browser failures block success.
+CLI failures identify the operation without printing raw exceptions or paths.
 Only synthetic action names and outcomes leave the browser in the report.
 Treat artifacts from PRs as untrusted. They grant no approval to publish.
 

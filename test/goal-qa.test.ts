@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 
 const modulePath = "../runner/goal-qa.mjs";
@@ -57,4 +58,19 @@ test("a changed replay cannot select another fixture or extend the click budget"
   await assert.rejects(replay("https://example.org", ["Help"]));
   await assert.rejects(replay("index.html", ["Send money"]));
   await assert.rejects(replay("index.html", Array(4).fill("Help")));
+});
+
+test("CLI identifies failed operations without exposing untrusted error details", () => {
+  for (const [args, stage] of [
+    [["--replay", "private-missing-file"], "replay input"],
+    [["--gemini"], "provider setup"],
+    [[], "browser exploration"],
+  ] as const) {
+    const result = spawnSync(process.execPath, ["runner/goal-qa.mjs", ...args], {
+      encoding: "utf8",
+      env: { HEXYBOT_PLAYWRIGHT: "private-missing-module" },
+    });
+    assert.equal(result.status, 1);
+    assert.equal(result.stderr.trim(), `Checkout pilot failed during ${stage}`);
+  }
 });

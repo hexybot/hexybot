@@ -141,7 +141,8 @@ async function measure(probe) {
   };
 }
 
-export async function pilot(provider = choose) {
+export async function pilot(provider = choose, stage = () => {}) {
+  stage("browser exploration");
   const explorer = await measure(async (entry) => {
     let result = "pending";
     const actions = await run(entry, budget, {
@@ -152,12 +153,18 @@ export async function pilot(provider = choose) {
     });
     return { actions, result };
   });
+  stage("guided discovery");
   const discoveries = [];
   const guided = await measure(async (entry) => {
     let sample;
     await run(entry, 0, {
       async run(page) {
-        sample = await discover(browserDriver(page), provider);
+        sample = await discover(browserDriver(page), async (input) => {
+          stage("provider inference");
+          const label = await provider(input);
+          stage("guided discovery");
+          return label;
+        });
       },
     });
     discoveries.push(sample);
@@ -168,8 +175,10 @@ export async function pilot(provider = choose) {
     if (provider.model) guided.model = provider.model;
   }
   const { steps, trace } = discoveries[0];
+  stage("independent replay");
   const results = [];
   for (const entry of fixtures) results.push(await replay(entry, steps));
+  stage("outcome verification");
   assert.deepEqual(guided.outcomes, ["failed", "passed"]);
   assert.deepEqual(results, ["reproduced", "not reproduced"]);
   return {
@@ -184,6 +193,7 @@ export async function pilot(provider = choose) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  let operation = "provider setup";
   try {
     const provider = process.argv.includes("--gemini")
       ? gemini(process.env.GEMINI_API_KEY)
@@ -191,18 +201,28 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     delete process.env.GEMINI_API_KEY;
     delete process.env.GOOGLE_API_KEY;
     if (process.argv[2] === "--replay") {
+      operation = "replay input";
       const report = JSON.parse(await readFile(process.argv[3], "utf8"));
       assert(report.schema === 1 && report.replay.expected === "Total $8");
+      operation = "independent replay";
       const results = [];
       for (const entry of fixtures) results.push(await replay(entry, report.replay.steps));
       assert.deepEqual(results, ["reproduced", "not reproduced"]);
       console.log(JSON.stringify(results));
     } else {
       if (provider !== choose) provider.model = model;
-      console.log(JSON.stringify(await pilot(provider), null, 2));
+      console.log(
+        JSON.stringify(
+          await pilot(provider, (stage) => {
+            operation = stage;
+          }),
+          null,
+          2,
+        ),
+      );
     }
   } catch {
-    console.error("Checkout pilot blocked or inconsistent");
+    console.error(`Checkout pilot failed during ${operation}`);
     process.exitCode = 1;
   }
 }
