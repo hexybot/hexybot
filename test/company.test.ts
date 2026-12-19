@@ -1,28 +1,62 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { companyConfig } from "../scripts/company.ts";
 import { policy } from "../src/automation/policy.ts";
 
-const example = JSON.parse(
-  readFileSync(new URL("../examples/company.json", import.meta.url), "utf8"),
-);
+const examplePath = new URL("../examples/company.json", import.meta.url);
+const example = JSON.parse(readFileSync(examplePath, "utf8"));
 
-test("company setup writes gateway policies and receipt-only Worker routes for one installation", () => {
-  const { policies, routes } = companyConfig(example);
-  assert.equal(policies.length, 2);
-  assert.equal(new Set(policies.map(({ alias }) => alias)).size, 2);
-  for (const [index, { value }] of policies.entries()) {
-    const parsed = policy(value);
-    assert.equal(parsed.enabled, false);
-    assert.equal(parsed.mode, "triage");
-    assert.equal(parsed.publicIntake, false);
-    assert.deepEqual(routes[index], {
-      installation: parsed.installation,
-      repoId: parsed.repoId,
-      repo: parsed.repo,
+test("company setup writes private policies and receipt routes and refuses to replace them", (t) => {
+  const temp = mkdtempSync(join(tmpdir(), "hexy-company-"));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const destination = join(temp, "config");
+  const run = () =>
+    spawnSync(process.execPath, ["scripts/company.ts", "examples/company.json", destination], {
+      cwd: new URL("../", import.meta.url),
+      encoding: "utf8",
     });
+
+  const result = run();
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const policies = join(destination, "policies");
+  const routesPath = join(destination, "worker-routes.json");
+  assert.deepEqual(readdirSync(destination).sort(), ["policies", "worker-routes.json"]);
+  assert.deepEqual(readdirSync(policies).sort(), ["api.json", "web.json"]);
+  const expectedRoutes = [];
+  for (const { alias, repo, repoId } of example.repositories) {
+    const path = join(policies, `${alias}.json`);
+    const value = policy(JSON.parse(readFileSync(path, "utf8")));
+    assert.equal(value.repo, repo);
+    assert.equal(value.repoId, repoId);
+    assert.equal(value.installation, example.installation);
+    assert.deepEqual(value.owners, example.owners);
+    assert.equal(value.enabled, false);
+    assert.equal(value.mode, "triage");
+    assert.equal(value.publicIntake, false);
+    if (process.platform !== "win32") assert.equal(statSync(path).mode & 0o777, 0o600);
+    expectedRoutes.push({ repo, repoId, installation: example.installation });
   }
+  assert.deepEqual(JSON.parse(readFileSync(routesPath, "utf8")), expectedRoutes);
+  if (process.platform !== "win32") {
+    assert.equal(statSync(routesPath).mode & 0o777, 0o600);
+    for (const directory of [destination, policies])
+      assert.equal(statSync(directory).mode & 0o777, 0o700);
+  }
+
+  const webPolicy = join(policies, "web.json");
+  writeFileSync(webPolicy, "operator policy");
+  writeFileSync(routesPath, "operator routes");
+  const retry = run();
+  assert.ifError(retry.error);
+  assert.equal(retry.status, 1);
+  assert.match(retry.stderr, /EEXIST/);
+  assert.equal(readFileSync(webPolicy, "utf8"), "operator policy");
+  assert.equal(readFileSync(routesPath, "utf8"), "operator routes");
 });
 
 test("company setup rejects mixed organizations, duplicates and unexpected settings", () => {
