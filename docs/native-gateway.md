@@ -110,12 +110,53 @@ Before switching traffic, test invalid grants, duplicate deliveries, lost
 responses, restart recovery and two installations with different policies.
 A receipt alone never starts a job or authorizes publication.
 
-Workers can orchestrate draft verification. The current verifier runs
-operator-approved shell commands in an isolated Docker sandbox with outbound
-network disabled. A container-free gateway needs a separate supported
-execution boundary before verified drafts can go live. The intake pilot
-does not run commands, infer, or publish.
-
 Keep the preview Worker and its D1 data available until the replacement has
 verified GitHub sign-in, repository access and signed webhook delivery.
 Keep execution disabled during storage migration and make cutover reversible.
+
+## Run an approved draft through GitHub Actions
+
+The gateway can dispatch the existing verified draft workflow on a
+disposable repository. GitHub Actions checks the approved baseline and
+candidate using the repository's pinned verifier. Cloudflare stores intake
+and dispatch receipts. The Worker needs no model key or GitHub write token
+for source files.
+
+1. Install the [updated workflow template](../examples/hosted-draft.yml)
+   as `.github/workflows/hosted-draft.yml` on the test repository's default
+   branch. Follow the [verified draft setup](drafts.md#run-a-draft-entirely-on-github-actions)
+   for enrollment, draft policy, model and publication. Restrict default
+   branch changes to trusted maintainers. Set `HEXYBOT_GATEWAY_ACTOR` in
+   GitHub Actions and on the Worker to the dispatch App's exact bot login,
+   such as `hexybot-native-intake-pilot[bot]`.
+2. Subscribe the dedicated test App to **Issues** and **Issue comment**, with
+   read access to Issues and write access to Actions. Install it only on the
+   test repository. Set `HEXYBOT_APP_ID` and `HEXYBOT_PRIVATE_KEY` on the
+   Worker from that App's settings and keep its webhook secret separate.
+3. Add the following `draft` field to the test repository's entry in
+   `HEXYBOT_ROUTES`. Use the GitHub numeric IDs of the owners allowed to
+   request drafts. The Worker resolves the live default branch through
+   GitHub. The workflow also checks its own owner list and live access.
+
+   ```json
+   { "draft": { "owners": [42] } }
+   ```
+
+4. Run the Actions preview for the test issue with Approval and Gateway
+   comment blank. Post `@hexybot approve <preview digest>` as an enrolled
+   owner. The gateway forwards the issue and comment IDs. The workflow
+   independently reads the unedited comment and verifies its author,
+   digest and default branch revision before work and again before
+   publication. If the policy requires multiple owners, use distinct
+   owners posting the same digest.
+
+An accepted dispatch returns 202. A repeat delivery of a confirmed comment
+returns 204. If the gateway cannot confirm the dispatch, it returns 503.
+Redelivery checks for the matching GitHub Actions run without starting a
+second one. If GitHub never accepted the dispatch, verify that in Actions
+before posting a fresh approval. GitHub queues up to 100 runs per issue.
+A configured owner can rerun a failed run while its approval is still
+fresh. For canceled runs or approvals older than 24 hours, get a fresh
+preview before approving again. Remove `draft` from the route to stop new
+gateway dispatches. Disable the workflow or revoke its publication App
+access to stop GitHub publication.

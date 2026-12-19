@@ -1,15 +1,30 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { json } from "./connectors/http.ts";
+import { mintAppToken, revokeAppToken } from "./github/app.ts";
+import { freshApprovalComment } from "./github/approval-comment.ts";
 import { object, requireValue as ok, positiveId, sameName } from "./github/rest.ts";
 
 type Env = {
   HEXYBOT_WEBHOOK_SECRET?: string;
   HEXYBOT_ROUTES?: string;
+  HEXYBOT_APP_ID?: string;
+  HEXYBOT_GATEWAY_ACTOR?: string;
+  HEXYBOT_PRIVATE_KEY?: string;
   RECEIPTS: { getByName(name: string): { fetch(request: Request): Promise<Response> } };
 };
 type Sql = {
-  exec(query: string, ...bindings: (string | number)[]): { rowsWritten: number };
+  exec(
+    query: string,
+    ...bindings: (string | number | null)[]
+  ): {
+    rowsWritten: number;
+    toArray(): Record<string, unknown>[];
+  };
 };
 
+type DraftRoute = { owners: number[] };
+type Route = { installation: number; repoId: number; repo: string; draft?: DraftRoute };
+const approval = /^@hexybot approve [a-f0-9]{64}$/;
 const issues = new Set(["opened", "edited", "reopened"]);
 const retentionMs = 7 * 24 * 60 * 60 * 1000;
 const maxBody = 1024 * 1024;
@@ -34,9 +49,9 @@ async function readBody(body: ReadableStream<Uint8Array>) {
 function targets(raw: string | undefined) {
   const entries: unknown = JSON.parse(raw ?? "[]");
   ok(Array.isArray(entries) && entries.length > 0 && entries.length <= 200);
-  const allowed = new Map<string, string>();
+  const allowed = new Map<string, Route>();
   for (const entry of entries) {
-    const { installation, repoId, repo } = object(entry);
+    const { installation, repoId, repo, draft } = object(entry);
     ok(
       positiveId(installation) &&
         positiveId(repoId) &&
@@ -46,7 +61,19 @@ function targets(raw: string | undefined) {
     );
     const tenant = `${installation}/${repoId}`;
     ok(!allowed.has(tenant));
-    allowed.set(tenant, repo);
+    let rule: DraftRoute | undefined;
+    if (draft !== undefined) {
+      const { owners } = object(draft);
+      ok(
+        Array.isArray(owners) &&
+          owners.length > 0 &&
+          owners.length <= 50 &&
+          owners.every(positiveId) &&
+          new Set(owners).size === owners.length,
+      );
+      rule = { owners };
+    }
+    allowed.set(tenant, { installation, repoId, repo, draft: rule });
   }
   return allowed;
 }
@@ -70,47 +97,69 @@ export async function nativeIntake(req: Request, env: Env) {
   const expected = createHmac("sha256", secret).update(raw).digest();
   if (!timingSafeEqual(expected, Buffer.from(signature.slice(7), "hex"))) return reply(401);
   const event = req.headers.get("x-github-event");
-  if (event !== "issues") return reply(204);
-  let tenant: string;
-  let issue: number;
-  let action: string;
-  let repo: string;
+  if (event !== "issues" && event !== "issue_comment") return reply(204);
+  let receipt: { tenant: string; repo: string; issue: number; action: string };
+  let comment: { id: number; owner: number } | undefined;
   try {
     const data = object(JSON.parse(raw.toString("utf8")));
-    if (typeof data.action !== "string" || !issues.has(data.action)) return reply(204);
+    if (typeof data.action !== "string") return reply(204);
+    if (event === "issues" ? !issues.has(data.action) : data.action !== "created")
+      return reply(204);
     const repository = object(data.repository);
     const installation = object(data.installation).id;
-    const number = object(data.issue).number;
+    const issue = object(data.issue);
     ok(
       positiveId(installation) &&
         positiveId(repository.id) &&
-        positiveId(number) &&
+        positiveId(issue.number) &&
         typeof repository.full_name === "string",
     );
-    tenant = `${installation}/${repository.id}`;
-    issue = number;
-    action = data.action;
-    repo = repository.full_name;
+    receipt = {
+      tenant: `${installation}/${repository.id}`,
+      issue: issue.number,
+      action: data.action,
+      repo: repository.full_name,
+    };
+    if (event === "issue_comment") {
+      const value = object(data.comment);
+      const user = object(value.user);
+      if (
+        issue.state !== "open" ||
+        issue.pull_request ||
+        !positiveId(value.id) ||
+        !positiveId(user.id) ||
+        user.type !== "User" ||
+        typeof value.body !== "string" ||
+        !approval.test(value.body) ||
+        !freshApprovalComment(value.created_at)
+      )
+        return reply(204);
+      comment = { id: value.id, owner: user.id };
+    }
   } catch {
     return reply(400);
   }
-  let configured: string | undefined;
+  let configured: Route | undefined;
   try {
-    configured = targets(env.HEXYBOT_ROUTES).get(tenant);
+    configured = targets(env.HEXYBOT_ROUTES).get(receipt.tenant);
   } catch {
     console.warn("Native intake route configuration is invalid.");
     return reply(503);
   }
-  if (!configured || !sameName(configured, repo)) return reply(204);
+  if (!configured || !sameName(configured.repo, receipt.repo)) return reply(204);
+  if (comment && !configured.draft?.owners.includes(comment.owner)) return reply(204);
   try {
-    const result = await env.RECEIPTS.getByName(tenant).fetch(
-      new Request("https://receipt.internal/", {
-        method: "POST",
-        body: JSON.stringify({
-          issue,
-          action,
+    const body = comment
+      ? { issue: receipt.issue, comment: comment.id }
+      : {
+          issue: receipt.issue,
+          action: receipt.action,
           hash: createHash("sha256").update(raw).digest("hex"),
-        }),
+        };
+    const result = await env.RECEIPTS.getByName(receipt.tenant).fetch(
+      new Request(comment ? "https://receipt.internal/draft" : "https://receipt.internal/", {
+        method: "POST",
+        body: JSON.stringify(body),
       }),
     );
     if (result.status === 201) return reply(202);
@@ -124,18 +173,38 @@ export async function nativeIntake(req: Request, env: Env) {
 
 export class ReceiptStore {
   private readonly sql: Sql;
-  constructor(ctx: { storage: { sql: Sql } }) {
+  private readonly tenant?: string;
+  private readonly env?: Env;
+  private readonly transport: typeof fetch;
+  constructor(
+    ctx: { storage: { sql: Sql }; id?: { name?: string } },
+    env?: Env,
+    transport: typeof fetch = fetch,
+  ) {
     this.sql = ctx.storage.sql;
+    this.tenant = ctx.id?.name;
+    this.env = env;
+    this.transport = transport;
     this.sql.exec(`CREATE TABLE IF NOT EXISTS receipts (
       hash TEXT PRIMARY KEY,
       issue INTEGER NOT NULL,
       action TEXT NOT NULL,
       received INTEGER NOT NULL
-    ); CREATE INDEX IF NOT EXISTS receipts_received ON receipts(received);`);
+    ); CREATE INDEX IF NOT EXISTS receipts_received ON receipts(received);
+    CREATE TABLE IF NOT EXISTS draft_dispatches (
+      comment INTEGER PRIMARY KEY,
+      issue INTEGER NOT NULL,
+      started INTEGER NOT NULL,
+      accepted INTEGER NOT NULL DEFAULT 0,
+      run INTEGER
+    ); CREATE INDEX IF NOT EXISTS draft_dispatches_started ON draft_dispatches(started);`);
   }
 
   async fetch(req: Request) {
-    if (req.method !== "POST" || new URL(req.url).pathname !== "/") return reply(404);
+    const path = new URL(req.url).pathname;
+    if (req.method !== "POST") return reply(404);
+    if (path === "/draft") return this.dispatchDraft(req);
+    if (path !== "/") return reply(404);
     const { hash, issue, action } = object(await req.json());
     if (
       typeof hash !== "string" ||
@@ -155,6 +224,121 @@ export class ReceiptStore {
       now,
     );
     return reply(insert.rowsWritten > 0 ? 201 : 204);
+  }
+
+  private async dispatchDraft(req: Request) {
+    const { issue, comment } = object(await req.json());
+    if (!positiveId(issue) || !positiveId(comment)) return reply(400);
+    const route = this.env && targets(this.env.HEXYBOT_ROUTES).get(this.tenant ?? "");
+    const app = Number(this.env?.HEXYBOT_APP_ID);
+    const key = this.env?.HEXYBOT_PRIVATE_KEY;
+    const actor = this.env?.HEXYBOT_GATEWAY_ACTOR;
+    if (!route?.draft || !positiveId(app) || !key || !actor || !/^[a-z\d-]+\[bot\]$/i.test(actor))
+      return reply(503);
+
+    const now = Date.now();
+    this.sql.exec("DELETE FROM draft_dispatches WHERE started < ?", now - retentionMs);
+    const [existing] = this.sql
+      .exec("SELECT issue, started, accepted FROM draft_dispatches WHERE comment=?", comment)
+      .toArray();
+    if (existing && existing.issue !== issue) return reply(400);
+    if (existing?.accepted === 1) return reply(204);
+
+    const transport = this.transport;
+    const request: typeof fetch = (url, init) => {
+      const headers = new Headers(init?.headers);
+      headers.set("user-agent", "HexyBot-Native-Gateway");
+      return transport(url, { ...init, headers });
+    };
+    let token: string | undefined;
+    try {
+      token = await mintAppToken(
+        app,
+        route.installation,
+        route.repoId,
+        key,
+        {
+          actions: "write",
+        },
+        request,
+      );
+      const api = (path: string, body?: object) =>
+        request(`https://api.github.com/repos/${route.repo}${path}`, {
+          method: body ? "POST" : "GET",
+          redirect: "error",
+          signal: AbortSignal.timeout(10000),
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: "application/vnd.github+json",
+            "Content-Type": "application/json",
+            "X-GitHub-Api-Version": "2026-03-10",
+          },
+          body: body && JSON.stringify(body),
+        });
+      const workflow = "/actions/workflows/hosted-draft.yml";
+      if (existing) {
+        ok(positiveId(existing.started));
+        const query = new URLSearchParams({
+          event: "workflow_dispatch",
+          created: `>=${new Date(existing.started - 1000).toISOString()}`,
+          per_page: "100",
+        });
+        const response = await api(`${workflow}/runs?${query}`);
+        const { workflow_runs: runs } = object(await json(response));
+        ok(!response.headers.get("link")?.includes('rel="next"') && Array.isArray(runs));
+        const candidates = runs
+          .map(object)
+          .filter(
+            (run) =>
+              run.event === "workflow_dispatch" &&
+              run.display_title === `HexyBot gateway approval ${comment}` &&
+              sameName(object(run.actor).login, actor),
+          );
+        ok(candidates.length === 1 && positiveId(candidates[0]?.id));
+        this.confirmDispatch(comment, candidates[0].id);
+        return reply(204);
+      }
+
+      const repository = object(await json(await api("")));
+      const branch = repository.default_branch;
+      ok(
+        repository.id === route.repoId &&
+          sameName(repository.full_name, route.repo) &&
+          typeof branch === "string" &&
+          branch.length <= 240 &&
+          /^[\w-]+(?:[./][\w-]+)*$/.test(branch),
+      );
+      // Claim immediately before the only outbound write. Preflight failures
+      // can retry. A lost dispatch response is reconciled before any acknowledgement.
+      const claim = this.sql.exec(
+        "INSERT OR IGNORE INTO draft_dispatches (comment,issue,started) VALUES (?,?,?)",
+        comment,
+        issue,
+        Date.now(),
+      );
+      if (!claim.rowsWritten) return reply(503);
+      const response = await api(`${workflow}/dispatches`, {
+        ref: `refs/heads/${branch}`,
+        inputs: { issue: String(issue), gateway_comment: String(comment) },
+      });
+      if (response.status === 204) {
+        this.confirmDispatch(comment, null);
+      } else {
+        const run = object(await json(response)).workflow_run_id;
+        ok(response.status === 200 && positiveId(run));
+        this.confirmDispatch(comment, run);
+      }
+      return reply(201);
+    } catch {
+      console.warn("Native gateway could not confirm the Actions dispatch.");
+      return reply(503);
+    } finally {
+      if (token) await revokeAppToken(token, request).catch(() => {});
+    }
+  }
+
+  private confirmDispatch(comment: number, run: number | null) {
+    this.sql.exec("UPDATE draft_dispatches SET accepted=1, run=? WHERE comment=?", run, comment);
   }
 }
 

@@ -1,4 +1,6 @@
 name: HexyBot verified draft
+run-name: >-
+  ${{ inputs.gateway_comment != '' && format('HexyBot gateway approval {0}', inputs.gateway_comment) || format('HexyBot draft for {0}', inputs.issue) }}
 
 on:
   workflow_dispatch:
@@ -20,6 +22,10 @@ on:
         description: Leave blank for a read-only preview. Enter its digest to approve.
         type: string
         required: false
+      gateway_comment:
+        description: Approval comment ID from the configured HexyBot gateway App.
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -27,7 +33,7 @@ permissions:
 
 concurrency:
   group: hexybot-draft-${{ github.repository_id }}-${{ inputs.source != 'github' && inputs.source && format('{0}-', inputs.source) || '' }}${{ inputs.issue }}
-  cancel-in-progress: false
+  queue: max
 
 jobs:
   preview:
@@ -36,14 +42,14 @@ jobs:
       endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
       contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
       (inputs.qa_evidence == '' || github.event.repository.private) &&
-      inputs.approval == '' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.triggering_actor && fromJSON(github.run_attempt) <= 3 && vars.HEXYBOT_DRAFT_POLICY != ''
+      inputs.approval == '' && inputs.gateway_comment == '' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.triggering_actor && fromJSON(github.run_attempt) <= 3 && vars.HEXYBOT_DRAFT_POLICY != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: dae404f95feef50415abf8af5b862159a5dd98cc
+          ref: 4e5280913939df33bb534fbda6be09f1ae363436
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -80,28 +86,33 @@ jobs:
       endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
       contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
       (inputs.qa_evidence == '' || github.event.repository.private) &&
-      inputs.approval != '' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.triggering_actor && fromJSON(github.run_attempt) <= 3 && vars.HEXYBOT_DRAFT_POLICY != ''
+      ((inputs.approval != '' && inputs.gateway_comment == '') ||
+       (inputs.source == 'github' && inputs.approval == '' && inputs.qa_evidence == '' &&
+        inputs.gateway_comment != '' && vars.HEXYBOT_GATEWAY_ACTOR != '' &&
+        github.actor == vars.HEXYBOT_GATEWAY_ACTOR)) &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (inputs.gateway_comment != '' || github.actor == github.triggering_actor) &&
+      fromJSON(github.run_attempt) <= 3 && vars.HEXYBOT_DRAFT_POLICY != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: dae404f95feef50415abf8af5b862159a5dd98cc
+          ref: 4e5280913939df33bb534fbda6be09f1ae363436
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version-file: .node-version
       - run: npm ci --ignore-scripts --no-audit --no-fund
-        if: inputs.approval != ''
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        if: github.run_attempt != '1' && inputs.approval != ''
+        if: github.run_attempt != '1'
         with:
           key: hexybot-state-v1-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt == '2' && '1' || '2' }}
           path: ${{ runner.temp }}/hexybot-next.bin
           fail-on-cache-miss: true
       - name: Isolate restored ciphertext
-        if: github.run_attempt != '1' && inputs.approval != ''
+        if: github.run_attempt != '1'
         run: |
           mkdir "$RUNNER_TEMP/hexybot-previous"
           mv "$RUNNER_TEMP/hexybot-next.bin" "$RUNNER_TEMP/hexybot-previous/"
@@ -109,7 +120,7 @@ jobs:
         id: execute
         env:
           HEXYBOT_COMPLIANCE: ${{ vars.HEXYBOT_COMPLIANCE }}
-          HEXYBOT_CHECKPOINT_KEY: ${{ inputs.approval != '' && secrets.HEXYBOT_CHECKPOINT_KEY || '' }}
+          HEXYBOT_CHECKPOINT_KEY: ${{ secrets.HEXYBOT_CHECKPOINT_KEY || '' }}
           GH_TOKEN: ${{ github.token }}
           HEXYBOT_SOURCE: ${{ inputs.source }}
           HEXYBOT_TRACKERS: ${{ vars.HEXYBOT_TRACKERS }}
@@ -129,11 +140,12 @@ jobs:
           HEXYBOT_DRAFT_POLICY: ${{ vars.HEXYBOT_DRAFT_POLICY }}
           HEXYBOT_TRUSTED_SPEC_BOTS: ${{ vars.HEXYBOT_TRUSTED_SPEC_BOTS }}
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
-          HEXYBOT_APP_PRIVATE_KEY: ${{ inputs.approval != '' && secrets.HEXYBOT_APP_PRIVATE_KEY || '' }}
-          HEXYBOT_DRAFT_MODEL_KEY_FAST: ${{ inputs.approval != '' && vars.HEXYBOT_ORCHESTRATION != '' && fromJSON(vars.HEXYBOT_ORCHESTRATION).routes.draft && secrets.HEXYBOT_DRAFT_MODEL_KEY_FAST || '' }}
-          HEXYBOT_DRAFT_MODEL_KEY_DEEP: ${{ inputs.approval != '' && vars.HEXYBOT_ORCHESTRATION != '' && fromJSON(vars.HEXYBOT_ORCHESTRATION).routes.draft && secrets.HEXYBOT_DRAFT_MODEL_KEY_DEEP || '' }}
-          HEXYBOT_DRAFT_MODEL_KEY_SECONDARY: ${{ inputs.approval != '' && vars.HEXYBOT_ORCHESTRATION != '' && fromJSON(vars.HEXYBOT_ORCHESTRATION).routes.draft && secrets.HEXYBOT_DRAFT_MODEL_KEY_SECONDARY || '' }}
-          HEXYBOT_DRAFT_MODEL_KEY: ${{ inputs.approval != '' && secrets.HEXYBOT_DRAFT_MODEL_KEY || '' }}
+          HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY || '' }}
+          HEXYBOT_GATEWAY_ACTOR: ${{ vars.HEXYBOT_GATEWAY_ACTOR }}
+          HEXYBOT_DRAFT_MODEL_KEY_FAST: ${{ vars.HEXYBOT_ORCHESTRATION != '' && fromJSON(vars.HEXYBOT_ORCHESTRATION).routes.draft && secrets.HEXYBOT_DRAFT_MODEL_KEY_FAST || '' }}
+          HEXYBOT_DRAFT_MODEL_KEY_DEEP: ${{ vars.HEXYBOT_ORCHESTRATION != '' && fromJSON(vars.HEXYBOT_ORCHESTRATION).routes.draft && secrets.HEXYBOT_DRAFT_MODEL_KEY_DEEP || '' }}
+          HEXYBOT_DRAFT_MODEL_KEY_SECONDARY: ${{ vars.HEXYBOT_ORCHESTRATION != '' && fromJSON(vars.HEXYBOT_ORCHESTRATION).routes.draft && secrets.HEXYBOT_DRAFT_MODEL_KEY_SECONDARY || '' }}
+          HEXYBOT_DRAFT_MODEL_KEY: ${{ secrets.HEXYBOT_DRAFT_MODEL_KEY || '' }}
 
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: failure() && steps.execute.outcome == 'failure' && github.run_attempt != '3'
