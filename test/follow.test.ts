@@ -280,9 +280,11 @@ test("follow-up names blocking checks and links only uniquely matched runs", asy
     head: { sha },
     base: { sha: "c".repeat(40) },
   };
+  let mergeable = true;
   let moved = false;
   let partial = false;
-  const run = (checks: (typeof check & { id?: number })[]) => {
+  type CheckRun = Omit<typeof check, "app"> & { app: { id: number } | null; id?: number };
+  const run = (checks: CheckRun[]) => {
     let pullReads = 0;
     const request: typeof fetch = async (url, init) => {
       assert.equal(init?.method, "GET");
@@ -294,6 +296,7 @@ test("follow-up names blocking checks and links only uniquely matched runs", asy
       assert.ok(path.endsWith("/pulls/5"));
       return Response.json({
         ...pull,
+        mergeable,
         head: { sha: ++pullReads > 1 && moved ? "b".repeat(40) : sha },
       });
     };
@@ -315,7 +318,8 @@ test("follow-up names blocking checks and links only uniquely matched runs", asy
     const result = await run([...checks]);
     assert.equal(result.step, step);
     const summary = result.checkSummary ?? "";
-    assert.match(summary, new RegExp(name));
+    const names = [...summary.matchAll(/^- \*\*(.+?)\*\* ·/gm)].map((line) => line[1]);
+    assert.deepEqual(names, [name]);
     assert.match(summary, reason);
     const destinations = [...summary.matchAll(/\]\(([^)]+)\)/g)].map((link) => link[1]);
     assert.deepEqual(destinations, [id ? `${fallback}?check_run_id=${id}` : fallback]);
@@ -323,6 +327,19 @@ test("follow-up names blocking checks and links only uniquely matched runs", asy
   const ready = await run([ci, api]);
   assert.equal(ready.step, "draft-ready");
   assert.equal(ready.checkSummary, undefined);
+  mergeable = false;
+  const conflicted = await run([
+    { ...ci, conclusion: "failure" },
+    { ...api, status: "queued" },
+  ]);
+  assert.equal(conflicted.step, "resolve-conflict");
+  assert.match(conflicted.checkSummary ?? "", /CI.*Failed.*\n- \*\*API\*\*.*Pending/);
+  assert.equal((await run([ci, api])).checkSummary, undefined);
+  const badApp = await run([{ ...ci, app: null }, api]);
+  assert.equal(badApp.step, "resolve-conflict");
+  assert.equal(badApp.checkSummary, undefined);
+  mergeable = true;
+
   partial = true;
   await assert.rejects(() => run([ci, api]));
   partial = false;

@@ -311,10 +311,19 @@ export async function follow(
     checks: checks.map(object),
   };
   const step = nextStep(snapshot, rules);
-  const checkSummary =
-    step === "fix-ci" || step === "wait-ci"
-      ? checkBlockers(snapshot, rules.checks, `https://github.com/${repo}/pull/${number}/checks`)
-      : "";
+  let checkSummary = "";
+  if (step === "fix-ci" || step === "wait-ci" || step === "resolve-conflict") {
+    try {
+      checkSummary = checkBlockers(
+        snapshot,
+        rules.checks,
+        `https://github.com/${repo}/pull/${number}/checks`,
+      );
+    } catch (error) {
+      // A conflict takes priority even when the optional check details cannot be read.
+      if (step !== "resolve-conflict") throw error;
+    }
+  }
   return {
     sha,
     ...(coverage ? { coverage } : {}),
@@ -355,7 +364,7 @@ function checkBlockers(snapshot: Pull, required: Rules["checks"], checksUrl: str
       : `[Open PR checks](${checksUrl})`;
     return [`- **${safeName}** · ${reason} ${link}`];
   });
-  return ["#### Required checks", "", ...lines].join("\n");
+  return lines.length ? ["#### Required checks", "", ...lines].join("\n") : "";
 }
 
 export function openFeedback(
