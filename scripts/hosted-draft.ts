@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { policy } from "../src/automation/policy.ts";
+import { parseTrustedSpecBotsEnv } from "../src/automation/spec-handoff.ts";
 import { draftSource } from "../src/connectors/source.ts";
 import { type Recovery, resume } from "../src/drafts/recovery.ts";
 import { mintAppToken, revokeAppToken } from "../src/github/app.ts";
@@ -55,7 +56,9 @@ async function main() {
       event.issue.number !== Number(required("HEXYBOT_ISSUE")))
   )
     throw new Error("Unexpected event.");
-  const settings: unknown = JSON.parse(required("HEXYBOT_DRAFT_POLICY"));
+  const settings = JSON.parse(required("HEXYBOT_DRAFT_POLICY"));
+  if (process.env.HEXYBOT_TRUSTED_SPEC_BOTS && settings.trustedSpecBots === undefined)
+    settings.trustedSpecBots = parseTrustedSpecBotsEnv(process.env.HEXYBOT_TRUSTED_SPEC_BOTS);
   const p = policy(settings);
   const team = process.env.HEXYBOT_ORCHESTRATION ? setup(process.env).draft : undefined;
   const gitWriteToken = process.env.HEXYBOT_GIT_WRITE_TOKEN;

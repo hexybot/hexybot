@@ -86,3 +86,57 @@ test("hosted triage rejects read-only requesters and changed issue content befor
   assert.equal(f.calls(), 0);
   assert.equal(f.messages.length, 0);
 });
+
+test("issue triage checks the peer's command, identity, live comment and self ID", async () => {
+  const bot = { id: 72, login: "peer[bot]", type: "Bot" };
+  const current = { ...comment, user: bot };
+  const received = { ...event, sender: bot, comment: current };
+  const messages: unknown[] = [];
+  let calls = 0;
+  let live = current;
+  const input = {
+    actor: bot.login,
+    repo: "example/repo",
+    repoId: 8,
+    eventName: "issue_comment",
+    event: received,
+    readToken: "read",
+    peer: { self: 91, allowed: [72] },
+    write: async () => ({ token: "write" }),
+    engine: async () => {
+      calls++;
+      return JSON.stringify({ recommendation: "accept", message: "Ready for review." });
+    },
+    request: async (url: string | URL | Request, init?: RequestInit) => {
+      const path = new URL(String(url)).pathname;
+      if (path.endsWith(`/comments/${live.id}`)) return Response.json(live);
+      if (path.endsWith("/issues/2")) return Response.json(issue);
+      assert.ok(path.endsWith("/issues/2/comments"));
+      if (init?.method === "POST") {
+        messages.push({
+          user: { type: "Bot", login: "github-actions[bot]" },
+          ...JSON.parse(String(init.body)),
+        });
+        return Response.json({ id: 1 }, { status: 201 });
+      }
+      return Response.json(messages);
+    },
+  };
+  await assert.rejects(hostedTriage({ ...input, peer: undefined }));
+  await assert.rejects(hostedTriage({ ...input, peer: { self: 72, allowed: [72] } }));
+  await assert.rejects(hostedTriage({ ...input, event: { ...received, sender: user } }));
+  for (const body of ["@hexybot handle", "@hexybot approve", "quoted @hexybot triage"]) {
+    live = { ...current, body };
+    await assert.rejects(hostedTriage({ ...input, event: { ...received, comment: live } }));
+  }
+  live = { ...current, user: { ...bot, type: "User" } };
+  await assert.rejects(hostedTriage(input));
+  assert.equal(calls, 0);
+  live = current;
+  await hostedTriage(input);
+  await hostedTriage(input);
+  live = { ...current, id: 23 };
+  await hostedTriage({ ...input, event: { ...received, comment: live } });
+  assert.equal(calls, 1);
+  assert.equal(messages.length, 1);
+});

@@ -1,5 +1,5 @@
 import { appendFileSync, readFileSync } from "node:fs";
-import { parseTrustedSpecBotsEnv, verifySignedSpecIssue } from "../src/automation/spec-handoff.ts";
+import { parseTrustedSpecBotsEnv, signedSpec } from "../src/automation/spec-handoff.ts";
 import { object, requireValue as ok, positiveId, Rest } from "../src/github/rest.ts";
 import { confirmedBug, intake, intakeQuestion } from "../src/intake.ts";
 
@@ -7,27 +7,15 @@ const env = process.env;
 const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH ?? "", "utf8"));
 const repo = env.GITHUB_REPOSITORY;
 const n = event.issue.number;
-let issueForIntake = event.issue;
-let authorizedAuthor = event.issue.user.type === "User";
-if (!authorizedAuthor && event.issue.user.type === "Bot" && env.HEXYBOT_TRUSTED_SPEC_BOTS) {
-  const verified = verifySignedSpecIssue({
-    authorLogin: event.issue.user.login,
-    authorType: event.issue.user.type,
-    issueBody: event.issue.body ?? "",
-    trustedBots: parseTrustedSpecBotsEnv(env.HEXYBOT_TRUSTED_SPEC_BOTS),
-  });
-  if (verified.ok) {
-    authorizedAuthor = true;
-    issueForIntake = { ...event.issue, body: verified.visibleBody };
-  }
-}
+const author = event.issue.user;
 ok(
   env.GITHUB_EVENT_NAME === "issues" &&
     ["opened", "edited"].includes(event.action) &&
     event.repository.full_name === repo &&
     positiveId(n) &&
     !event.issue.pull_request &&
-    authorizedAuthor &&
+    positiveId(author.id) &&
+    (author.type === "User" || (author.type === "Bot" && env.HEXYBOT_TRUSTED_SPEC_BOTS)) &&
     env.GH_TOKEN,
 );
 const path = `/repos/${repo}/issues/${n}`;
@@ -35,10 +23,20 @@ const api = new Rest(env.GH_TOKEN, fetch);
 const issue = object((await api.json(path)).data);
 ok(
   issue.id === event.issue.id &&
+    issue.number === n &&
+    !issue.pull_request &&
+    object(issue.user).id === author.id &&
+    object(issue.user).type === author.type &&
     issue.state === "open" &&
     issue.title === event.issue.title &&
     issue.body === event.issue.body,
 );
+let issueForIntake = event.issue;
+if (author.type === "Bot") {
+  const spec = signedSpec(issue, parseTrustedSpecBotsEnv(env.HEXYBOT_TRUSTED_SPEC_BOTS ?? ""));
+  ok(spec && object(issue.user).login === author.login);
+  issueForIntake = { ...event.issue, body: spec.visibleBody };
+}
 const result = intake(issueForIntake);
 async function write(method: string, suffix: string, data?: object) {
   const response = await fetch(`https://api.github.com${path}${suffix}`, {
@@ -75,6 +73,7 @@ if (result.clarify && event.action === "opened") {
   }
 }
 if (
+  author.type === "User" &&
   result.label === "bug" &&
   !result.clarify &&
   env.HEXYBOT_REPAIR &&

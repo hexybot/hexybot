@@ -1,5 +1,5 @@
 import { policy } from "./automation/policy.ts";
-import { stripSignedSpecFooter } from "./automation/spec-handoff.ts";
+import { signedSpec } from "./automation/spec-handoff.ts";
 import type { draftSource } from "./connectors/source.ts";
 import { digest, instructionOverride, riskyText, unsafeChar } from "./core.ts";
 import { draft } from "./drafts/index.ts";
@@ -140,9 +140,8 @@ export async function hostedDraft(input: Request) {
           config.owners.includes(user.id),
       );
     }
-    let goal = [issue.title, issue.body ? stripSignedSpecFooter(issue.body) : ""]
-      .filter(Boolean)
-      .join("\n");
+    const spec = "raw" in issue ? signedSpec(issue.raw, config.trustedSpecBots) : undefined;
+    let goal = [issue.title, spec?.visibleBody ?? issue.body].filter(Boolean).join("\n");
     ok(
       goal.trim() &&
         goal.length <= 3900 &&
@@ -154,6 +153,7 @@ export async function hostedDraft(input: Request) {
         ),
     );
     if (input.repair) {
+      ok(!spec);
       const { rule } = input.repair;
       ok(
         !config.codeOwners &&
@@ -181,6 +181,7 @@ export async function hostedDraft(input: Request) {
       input.repair ? [input.repair.rule.blob, input.repair.rule.probe] : label,
       base,
       goal,
+      ...(spec ? [spec.authorId, digest(issue.body)] : []),
     ]);
     if (quorum > 1 && input.decision) {
       ok(command === `@hexybot approve ${approval}`);

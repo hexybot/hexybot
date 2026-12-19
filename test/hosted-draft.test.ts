@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { draftSource } from "../src/connectors/source.ts";
 import { hostedDraft } from "../src/hosted-draft.ts";
 import type { Repair } from "../src/intake.ts";
+import { makeSignedIssue } from "./spec-fixture.ts";
 
 const owner = { id: 9, login: "maintainer", type: "User" };
 const base = "a".repeat(40);
@@ -17,6 +18,7 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
     suites: undefined as string[][] | undefined,
     permission: "write",
     body: "Fix minimum",
+    author: owner,
     base,
     writes: 0,
     private: true,
@@ -85,6 +87,7 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
         number: 5,
         state: "open",
         title: "Update minimum",
+        user: state.author,
         body: state.body,
       });
     if (path.endsWith("/commits/main")) return Response.json({ sha: state.base });
@@ -449,4 +452,36 @@ test("a draft uses the approved policy voice and only a GitHub issue can supply 
   await run(preview.approval);
   assert.equal(state.style, "mentor");
   assert.equal(state.subject, "Update minimum");
+});
+
+test("unverified spec footers cannot disappear from the approved draft goal", async () => {
+  const f = fixture();
+  f.state.body += "\n\n<!-- signed-spec-v1:ZmFrZQ -->";
+  await assert.rejects(f.run());
+  assert.equal(f.state.writes, 0);
+});
+
+test("peer drafts recheck the publisher and bind the signed envelope to owner approval", async () => {
+  const f = fixture();
+  const { body, bot, visible } = makeSignedIssue({
+    issuedAt: new Date(Date.now() - 60000).toISOString(),
+    expiresAt: new Date(Date.now() + 60000).toISOString(),
+  });
+  f.state.body = body;
+  f.state.author = { type: "Bot", id: 45, login: bot.login };
+  await assert.rejects(f.run());
+  Object.assign(f.policy, { trustedSpecBots: [bot] });
+  const preview = await f.run();
+  assert.equal(preview.url, undefined);
+  f.state.body = body.replace("signed-spec-v1:", "another-spec-v1:");
+  await assert.rejects(f.run(preview.approval));
+  f.state.body = body;
+  f.state.beforeWrite = () => {
+    f.state.author = { ...f.state.author, id: 46 };
+  };
+  await assert.rejects(f.run(preview.approval));
+  assert.equal(f.state.goal, `Update minimum\n${visible}`);
+  f.state.author.id = 45;
+  f.state.beforeWrite = () => {};
+  assert.ok((await f.run(preview.approval)).url);
 });
