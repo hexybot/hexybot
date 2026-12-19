@@ -317,8 +317,8 @@ test("follow-up names blocking checks and links only uniquely matched runs", asy
     const summary = result.checkSummary ?? "";
     assert.match(summary, new RegExp(name));
     assert.match(summary, reason);
-    assert.ok(summary.includes(`(${id ? `${fallback}?check_run_id=${id}` : fallback})`));
-    assert.ok(!summary.includes("example.org"));
+    const destinations = [...summary.matchAll(/\]\(([^)]+)\)/g)].map((link) => link[1]);
+    assert.deepEqual(destinations, [id ? `${fallback}?check_run_id=${id}` : fallback]);
   }
   const ready = await run([ci, api]);
   assert.equal(ready.step, "draft-ready");
