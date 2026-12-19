@@ -436,3 +436,20 @@ export function followText(step: ReturnType<typeof nextStep>) {
   };
   return messages[step];
 }
+
+export function followActor(step: ReturnType<typeof nextStep>) {
+  const actors = {
+    closed: undefined,
+    "resolve-conflict": "PR author",
+    "fix-ci": "PR author",
+    "wait-ci": "Required CI",
+    "changes-requested": "PR author",
+    "inspect-feedback": "Maintainer",
+    "wait-review": "Configured reviewer",
+    "wait-owners": "Independent owner",
+    "wait-mergeability": "GitHub",
+    "draft-ready": "Owner",
+    "ready-for-human": "Maintainer",
+  };
+  return actors[step];
+}

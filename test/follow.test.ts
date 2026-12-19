@@ -346,3 +346,12 @@ test("follow-up names blocking checks and links only uniquely matched runs", asy
   moved = true;
   await assert.rejects(() => run([ci, api]));
 });
+
+test("follow-up identifies who can move the current revision forward", async () => {
+  const { followActor } = await import("../src/follow.ts");
+  assert.equal(followActor("closed"), undefined);
+  assert.equal(followActor("wait-ci"), "Required CI");
+  assert.equal(followActor("changes-requested"), "PR author");
+  assert.equal(followActor("wait-review"), "Configured reviewer");
+  assert.equal(followActor("wait-owners"), "Independent owner");
+});
