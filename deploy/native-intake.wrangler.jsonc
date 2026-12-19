@@ -1,0 +1,13 @@
+{
+  "name": "hexybot-native-intake",
+  "main": "../src/native-intake.ts",
+  "compatibility_date": "2026-12-19",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "durable_objects": {
+    "bindings": [{ "name": "RECEIPTS", "class_name": "ReceiptStore" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ReceiptStore"] }]
+}
