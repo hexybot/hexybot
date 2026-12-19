@@ -53,6 +53,7 @@ GitHub automation is in preview. Read [pilot evidence and remaining checks](read
 ## Operate an installation
 
 - [Gateway setup](gateway.md#connect-a-repository) starts with a [disabled policy](../examples/installation.json). Configure [providers and budgets](providers.md), then [monitor the queue](gateway.md#monitor-the-queue) and [recover failed tasks](gateway.md#operate-and-recover).
+- [MCP server](gateway.md#read-repository-status-over-mcp) lets a client read one repository’s status and recent jobs.
 - [Cloudflare-native gateway pilot](native-gateway.md) verifies issue delivery and stores a scoped receipt in a Durable Object.
 - [Maintenance reports](maintenance.md) inspect CI, dependencies, alerts and upstream changes. [Connectors](connectors.md) read tickets or run scoped MCP diagnostics. [Linear QA](linear-qa.md) covers private submission. [Automatic work sources](sources.md) are experimental.
 - [Pipeline bootstrap](pipeline-bootstrap.md) prepares simulator verification and optional release handoff.

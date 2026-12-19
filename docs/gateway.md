@@ -992,3 +992,38 @@ or dismisses the alert.
 - **Protected environments** remain the recommended home for sensitive review credentials. A repository or organization secret can be used outside the protected job. Private repositories on GitHub Free also [lack environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments). Use gateway-side credentials for a private Free organization if workflow-level isolation is required. Use GitHub’s environment settings for branch restrictions. A same-name environment secret overrides a repository secret, which in turn overrides an organization secret.
 
 Choose a destination and a configured model key or provider proxy. Enter a new value. The panel rechecks access and encrypts it with GitHub’s public key before sending it under your GitHub session. Saving replaces that secret, leaves gateway credentials unchanged and shows the workflow mapping. Check the trusted workflow before use. Never put the App private key or gateway state secret in this form. Basic password and local sessions have no publishing access.
+
+## Read repository status over MCP
+
+Run the [multi-repository gateway](#host-multiple-repositories-in-one-container)
+even for one repository. Its optional `/mcp` endpoint supports
+[Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+with JSON responses. Use a client that supports bearer headers and MCP
+2025-11-25. For the opposite direction, see
+[connect an MCP tool](knowledge.md#connect-an-mcp-tool).
+
+1. Generate a random 32-byte secret per client and repository. Give the
+   client its lowercase hex encoding through a secret manager. Compute
+   the SHA-256 digest of those 64 ASCII characters without a newline.
+2. Set the gateway process variable `HEXYBOT_MCP_GRANTS` to a JSON object
+   keyed by the lowercase hex digest. Each value contains numeric
+   `installation`, `repoId` and `expires` (Unix milliseconds). Use a short
+   lifetime. Restart to load the grants. Possession of a token authorizes
+   reads until expiry or revocation, independent of the client's GitHub login.
+3. Proxy only the exact `/mcp` path over HTTPS. Rate limit requests, preserve
+   the Origin header and disable header and body logging. Set the client's
+   URL to `https://bot.example.org/mcp` and send `Authorization: Bearer`
+   followed by a space and the client secret on every request. Browser
+   origins, batches, writes and bodies over 16 KiB are rejected.
+
+Call `hexybot_repository_status` without arguments to verify the repository
+name, installation ID, repository ID and gateway status. Call
+`hexybot_list_jobs` with `{}` or a filter such as `{"number":42}`. It returns
+up to 50 recent triage, question and draft jobs for the current policy,
+newest first. Check `partial` for additional matches. Only job type, issue
+or PR number, status, attempt, creation time in milliseconds and recognized
+draft stage can appear. No model, GitHub write or external lookup runs.
+
+Stopped queues, disabled or stale policies and denied hosted grants block
+access. To revoke a client, remove its digest and restart. Unset the variable
+and remove the proxy route to disable the endpoint.

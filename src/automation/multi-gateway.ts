@@ -11,6 +11,7 @@ import { DatabasePool, jobSlots, wakeQueue } from "./gateway-resources.ts";
 import { hosting } from "./hosting.ts";
 import { decisions } from "./inbox.ts";
 import { hint } from "./linked.ts";
+import { gatewayMcp } from "./mcp-gateway.ts";
 import { githubLogin } from "./operator-login.ts";
 import { policy } from "./policy.ts";
 import { Queue } from "./queue.ts";
@@ -192,6 +193,10 @@ export function multiGateway(
     { requestTimeout: 15000, headersTimeout: 10000 },
     async (req, res) => {
       try {
+        if (req.url === "/mcp" && source.HEXYBOT_MCP_GRANTS) {
+          await gatewayMcp(req, res, source, records);
+          return;
+        }
         const dashboardHost = !!(origin && login && req.headers.host === new URL(origin).host);
         if (frontDoor(req, res, dashboardHost)) return;
         if (req.method !== "POST" || req.url !== "/github") {
