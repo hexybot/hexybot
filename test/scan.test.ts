@@ -297,3 +297,17 @@ test("draft previews install the locked tools before loading the script", async 
     assert.ok(setup >= 0 && setup < install && install < run, dir);
   }
 });
+
+test("independent review loads locked tools before receiving the reviewer key", async () => {
+  const { parse } = await import("yaml");
+  const { jobs } = parse(readFileSync(".github/workflows/independent-review.yml", "utf8"));
+  const { steps } = jobs.review;
+  const install = steps.findIndex((step: { run?: string }) => step.run?.startsWith("npm ci "));
+  const review = steps.findIndex(
+    (step: { run?: string }) => step.run === "node scripts/independent-review.ts",
+  );
+  assert.ok(install >= 0 && install < review);
+  assert.match(steps[install].run, /--ignore-scripts/);
+  assert.equal(steps[install].env?.HEXYBOT_INDEPENDENT_APP_KEY, undefined);
+  assert.match(steps[review].env.HEXYBOT_INDEPENDENT_APP_KEY, /secrets\./);
+});
