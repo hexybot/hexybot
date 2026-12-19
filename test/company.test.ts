@@ -14,11 +14,35 @@ test("company setup writes private policies and receipt routes and refuses to re
   const temp = mkdtempSync(join(tmpdir(), "hexy-company-"));
   t.after(() => rmSync(temp, { recursive: true, force: true }));
   const destination = join(temp, "config");
-  const run = () =>
-    spawnSync(process.execPath, ["scripts/company.ts", "examples/company.json", destination], {
-      cwd: new URL("../", import.meta.url),
-      encoding: "utf8",
-    });
+  const run = (args: string[] = []) =>
+    spawnSync(
+      process.execPath,
+      [...args, "scripts/company.ts", "examples/company.json", destination],
+      {
+        cwd: new URL("../", import.meta.url),
+        encoding: "utf8",
+      },
+    );
+
+  const failure = join(temp, "fail.mjs");
+  writeFileSync(
+    failure,
+    `
+    import fs from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    const write = fs.writeFileSync;
+    fs.writeFileSync = (path, ...args) => {
+      if (String(path).endsWith("worker-routes.json")) throw Error("Synthetic write failure");
+      return write(path, ...args);
+    };
+    syncBuiltinESMExports();
+  `,
+  );
+  const failedWrite = run(["--import", failure]);
+  assert.ifError(failedWrite.error);
+  assert.equal(failedWrite.status, 1);
+  assert.match(failedWrite.stderr, /Synthetic write failure/);
+  assert.deepEqual(readdirSync(temp), ["fail.mjs"]);
 
   const result = run();
   assert.ifError(result.error);
@@ -41,7 +65,9 @@ test("company setup writes private policies and receipt routes and refuses to re
     if (process.platform !== "win32") assert.equal(statSync(path).mode & 0o777, 0o600);
     expectedRoutes.push({ repo, repoId, installation: example.installation });
   }
-  assert.deepEqual(JSON.parse(readFileSync(routesPath, "utf8")), expectedRoutes);
+  const routeText = readFileSync(routesPath, "utf8");
+  assert.deepEqual(JSON.parse(routeText), expectedRoutes);
+  assert.equal(routeText.trim().split("\n").length, 1);
   if (process.platform !== "win32") {
     assert.equal(statSync(routesPath).mode & 0o777, 0o600);
     for (const directory of [destination, policies])

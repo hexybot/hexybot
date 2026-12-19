@@ -1,5 +1,13 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { policy } from "../src/automation/policy.ts";
 import { object, positiveId } from "../src/github/rest.ts";
 
@@ -81,13 +89,27 @@ if (import.meta.main) {
     if (!input || !destination || extra.length)
       throw new Error("Usage: node scripts/company.ts INPUT.json NEW_DIRECTORY");
     const { policies, routes } = companyConfig(JSON.parse(readFileSync(input, "utf8")));
-    const write = (file: string, value: unknown) =>
-      writeFileSync(file, JSON.stringify(value, null, 2) + "\n", { mode: 0o600, flag: "wx" });
-    mkdirSync(destination, { mode: 0o700 });
-    const directory = join(destination, "policies");
-    mkdirSync(directory, { mode: 0o700 });
-    for (const { alias, value } of policies) write(join(directory, alias + ".json"), value);
-    write(join(destination, "worker-routes.json"), routes);
+    const output = resolve(destination);
+    const staging = mkdtempSync(join(dirname(output), ".hexybot-company-"));
+    try {
+      const write = (file: string, contents: string) =>
+        writeFileSync(file, `${contents}\n`, { mode: 0o600, flag: "wx" });
+      const directory = join(staging, "policies");
+      mkdirSync(directory, { mode: 0o700 });
+      for (const { alias, value } of policies)
+        write(join(directory, `${alias}.json`), JSON.stringify(value, null, 2));
+      write(join(staging, "worker-routes.json"), JSON.stringify(routes));
+      // Reserve the name exclusively before replacing our empty directory.
+      mkdirSync(output, { mode: 0o700 });
+      try {
+        renameSync(staging, output);
+      } catch (error) {
+        rmdirSync(output);
+        throw error;
+      }
+    } finally {
+      rmSync(staging, { recursive: true, force: true });
+    }
     console.log("Wrote disabled gateway policies and receipt-only routes.");
   } catch (error) {
     console.error(
