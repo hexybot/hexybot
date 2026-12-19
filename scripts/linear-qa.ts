@@ -61,13 +61,8 @@ async function run() {
     });
   }
 
-  if (process.argv[2] === "prepare") {
-    if (approved.media) {
-      const { run, artifact } = await validateMedia();
-      await appendFile(env.GITHUB_OUTPUT ?? "", `run=${run}\nartifact=${artifact}\n`);
-    }
-    return;
-  }
+  const prepare = process.argv[2] === "prepare";
+  if (prepare && !approved.media) return;
 
   const token = secret(env, "LINEAR_API_KEY");
   async function query(query: string, variables: object) {
@@ -85,7 +80,7 @@ async function run() {
   }
 
   const issueFields = "id team { id visibility }";
-  const status = await linearQa(event, settings, {
+  const provider: import("../src/linear-qa.ts").QaProvider = {
     repository: repositoryData,
     async evidence() {
       const ref = await validateMedia();
@@ -133,8 +128,16 @@ async function run() {
       if (result.success !== true) throw new Error();
       return result.issue;
     },
-  });
-  console.log(`Linear QA intake ${status}.`);
+  };
+  if (prepare) {
+    await linearQa(event, settings, provider, async ({ run, artifact }) => {
+      await validateMedia();
+      await appendFile(env.GITHUB_OUTPUT ?? "", `run=${run}\nartifact=${artifact}\n`);
+    });
+  } else {
+    const status = await linearQa(event, settings, provider);
+    console.log(`Linear QA intake ${status}.`);
+  }
 }
 
 try {

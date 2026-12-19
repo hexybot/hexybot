@@ -131,8 +131,22 @@ test("attaches only approved private design images and preserves issue idempoten
     linearQa({ ...mediaEvent, sender: { id: 99, type: "User" } }, mediaPolicy, withMedia),
   );
   assert.equal(mediaReads, 0);
+  assert.equal(
+    await linearQa(mediaEvent, mediaPolicy, withMedia, async (reference) => {
+      assert.equal(reference.artifact, 21);
+    }),
+    "ready",
+  );
+  assert.equal(writes(), 0);
+  assert.equal(mediaReads, 0);
   assert.equal(await linearQa(mediaEvent, mediaPolicy, withMedia), "reconciled");
-  assert.equal(await linearQa(mediaEvent, mediaPolicy, withMedia), "existing");
+  let preparations = 0;
+  const prepare = async () => {
+    preparations++;
+    throw new Error("The artifact expired");
+  };
+  assert.equal(await linearQa(mediaEvent, mediaPolicy, withMedia, prepare), "existing");
+  assert.equal(preparations, 0);
   assert.equal(mediaReads, 1);
   assert.equal(writes(), 1);
 });

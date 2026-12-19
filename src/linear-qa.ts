@@ -139,12 +139,21 @@ export function verifyDesignMediaArtifact(
   return ref;
 }
 
-export async function linearQa(eventValue: unknown, policyValue: unknown, provider: QaProvider) {
+export async function linearQa(
+  eventValue: unknown,
+  policyValue: unknown,
+  provider: QaProvider,
+  prepare?: (reference: DesignMedia) => Promise<void>,
+) {
   const { repositoryId, organizationId, teamId, requestId, title, description, media } =
     approvedQaRequest(eventValue, policyValue);
   await validateScope(repositoryId, teamId);
   const id = issueId(repositoryId, organizationId, requestId);
   if (await existing(teamId)) return "existing";
+  if (prepare) {
+    if (media) await prepare(media);
+    return "ready";
+  }
 
   let content = description;
   if (media) {

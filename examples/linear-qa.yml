@@ -31,6 +31,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEXYBOT_LINEAR_QA: ${{ vars.HEXYBOT_LINEAR_QA }}
           HEXYBOT_LINEAR_QA_POLICY: ${{ vars.HEXYBOT_LINEAR_QA_POLICY }}
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: steps.evidence.outputs.artifact != ''
         with:
