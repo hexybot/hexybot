@@ -5,6 +5,7 @@ import { object, requireValue as ok } from "../github/rest.ts";
 import { repositoryList } from "./admin-ui.ts";
 import { repositoryGateway, serve } from "./gateway.ts";
 import { DatabasePool, jobSlots, wakeQueue } from "./gateway-resources.ts";
+import { hosting } from "./hosting.ts";
 import { hint } from "./linked.ts";
 import { githubLogin } from "./operator-login.ts";
 import { policy } from "./policy.ts";
@@ -75,6 +76,7 @@ export function multiGateway(
     : undefined;
   const shared = new Map<number, ReturnType<typeof repositoryGateway>>();
   const settings = repositorySettings(source);
+  const resolve = hosting(source);
   const ids = new Set<number>();
   const names = new Set<string>();
   mkdirSync(data, { recursive: true, mode: 0o700 });
@@ -102,14 +104,16 @@ export function multiGateway(
       ok(!ids.has(p.repoId) && !names.has(p.repo.toLowerCase()));
       ids.add(p.repoId);
       names.add(p.repo.toLowerCase());
+      const local = settings.get(file.slice(0, -5).toUpperCase()) ?? Object.create(null);
+      const admitted = resolve(p.installation, local);
       const current = () => {
         try {
-          return read().revision === p.revision;
+          return admitted() && read().revision === p.revision;
         } catch {
           return false;
         }
       };
-      const env = environment(source, settings.get(file.slice(0, -5).toUpperCase()));
+      const env = environment(source, local);
       const database = join(data, `${p.installation}-${p.repoId}.sqlite`);
       const q = new Queue(database, p, env.HEXYBOT_STATE_SECRET ?? "", pool);
       queues.push(q);

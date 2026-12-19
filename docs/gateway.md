@@ -158,6 +158,44 @@ the new gateway. Restart after adding or changing policies. Budgets apply
 per repository. All share a process and App key, so use separate
 deployments for mutually untrusted operators.
 
+### Self-hosted and hosted gateway settings
+
+The multi-repository Node gateway defaults to `HEXYBOT_HOSTING=self-hosted`.
+It needs no subscription, billing connection or HexyBot account. Use your own
+App, callback origin, secrets and persistent storage. GitHub-only workflows
+and the separate tracker worker do not consume these gateway settings.
+
+For an operator-managed pilot, set `HEXYBOT_HOSTING=hosted` and set
+`HEXYBOT_PAID_UNTIL_123` to an exclusive Unix timestamp **in milliseconds**
+for GitHub App installation 123. Restart after changing the environment.
+Missing, invalid or expired grants block ordinary webhook intake and work
+at policy checks. Installation removals and suspensions still take effect.
+Expiry does not interrupt an in-flight job or hide the repository list.
+This is manual admission control. No payments are collected.
+
+For each of `CMD_API_KEY`, `OPENAI_API_KEY` and `HEXYBOT_PI_API_KEY`, the
+gateway selects the first defined value in this order for alpha.json:
+
+1. `HEXYBOT_REPO_ALPHA__CMD_API_KEY` for the repository.
+2. `HEXYBOT_INSTALLATION_123__CMD_API_KEY` for repositories in this installation.
+3. `HEXYBOT_BACKEND_123__CMD_API_KEY` supplied by the operator for this installation.
+
+Blank overrides fail startup. Authentication failures never trigger a lookup
+in a lower scope. Existing explicit model rotation still applies. No unprefixed
+model key is inherited. Keep state, subscription encryption and admin settings
+separate per repository. The gateway cannot read GitHub Actions secrets.
+To roll back, restore the previous repository keys and mode and restart.
+
+**Proposal for paid hosting**. Bind a customer to verified installations.
+Use a separate gateway process and storage per customer behind Cloudflare,
+with GitHub login and repository authorization on every dashboard request.
+Use separate Linear workspace credentials and signed webhook routes per
+customer. Reconcile verified billing events against the billing provider
+before renewing grants. Deduplicate deliveries and persist usage per customer.
+Keep standalone deployments independent of these services. Before migration,
+stop the previous consumer and transfer its deduplication state. The existing
+Cloudflare relay alone does not serve this dashboard or store queue state.
+
 ## GitHub sign-in for repository administrators
 
 1. In the same GitHub App, register the [user authorization callback](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/about-the-user-authorization-callback-url) at `https://bot.example.org/operator/callback`. Substitute your dedicated hostname. Set `HEXYBOT_DASHBOARD_ORIGIN=https://bot.example.org` with no trailing slash. Inject the App client ID and a separate client secret as `HEXYBOT_GITHUB_CLIENT_ID` and `HEXYBOT_GITHUB_CLIENT_SECRET`. Leave `HEXYBOT_DASHBOARD_PASSWORD` unset.
