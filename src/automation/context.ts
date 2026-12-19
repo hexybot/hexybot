@@ -3,12 +3,12 @@ import { object, requireValue as ok } from "../github/rest.ts";
 import { designNode } from "./figma.ts";
 import type { Policy } from "./policy.ts";
 export function profiles(input: unknown) {
-  ok(Array.isArray(input) && input.length <= 2);
+  ok(Array.isArray(input) && input.length <= 3);
   const seen = new Set();
   return input.map((raw) => {
     const { service, file, prefix, tool, endpoint, required } = object(raw);
     ok(
-      (service === "figma" || service === "cloudflare") &&
+      (service === "figma" || service === "cloudflare" || service === "trigger") &&
         !seen.has(service) &&
         typeof required === "boolean",
     );

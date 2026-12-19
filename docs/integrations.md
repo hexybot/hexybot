@@ -37,6 +37,51 @@ If the underlying server exposes a broad execution method, use a narrow server-s
 
 **Example** — A ticket reports checkout timeouts. Read a bounded aggregate for the affected deployment and a sanitized crash signature. Correlate release IDs, reproduce locally, add a regression test, change the application, verify in a disposable environment and link a draft. Deployment and production data repair are separate operations.
 
+## Incident evidence
+
+Send sanitized, repository-scoped exports to the
+[incident recipe](recipes.md#triage-crashes-and-service-incidents).
+Each exporter owns authentication, pagination and release mapping.
+Use the same report and approval flow for a newly added provider.
+
+- **Rustrak, Sentry, GlitchTip, Bugsink and Datadog.** Start with an issue
+  group, affected release and source-mapped repository paths. Qualify each
+  export adapter against its own API or supported export. SDK ingestion
+  compatibility alone gives no guarantee about the read API.
+- **Android and Google Play.** Keep crashes and app-not-responding reports
+  distinct. Capture app version code, distribution track and relevant OS
+  cohort in the provider. Use the matching obfuscation mapping or native
+  symbols before extracting repository paths.
+  [Android vitals](https://developer.android.com/google/play/vitals/crash)
+- **iOS and TestFlight.** Use the exact build and matching debug symbols.
+  Keep tester comments and personal details in App Store Connect. Reproduce
+  device-specific crashes with an authorized build and device.
+  [TestFlight crash feedback](https://developer.apple.com/help/app-store-connect/test-a-beta-version/view-tester-feedback/)
+- **Web and Firebase Crashlytics.** Map the source-mapped bundle or app
+  build to a commit. Use the platform reported by the affected app, including
+  Android, iOS and web, with Firebase as the source.
+  [Firebase Crashlytics](https://firebase.google.com/docs/crashlytics)
+- **Cloudflare.** Bind the account, Worker, environment, deployed version
+  and time window. Compare errors or failed invocations with deployment
+  and configuration changes. Check relevant compatibility dates, bindings
+  and migrations in a disposable Worker. Export only the evidence needed for
+  triage.
+  [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/)
+- **Trigger.dev.** Bind the project, environment, task and time window.
+  Distinguish failed runs, retry exhaustion and deployment failures. Use
+  the deployment version and a redacted error category from the run trace.
+  Reproduce with the exact SDK and task configuration. Use a disposable
+  project to verify retry, timeout or queue changes with synthetic payloads.
+  [Trigger.dev documentation](https://trigger.dev/docs/introduction)
+
+For Cloudflare and Trigger.dev, use a fixed read-only
+[gateway profile](gateway.md#select-private-mcp-context) for bounded
+summaries. Qualify the facade with fake provider responses first. Keep
+log queries, resource selection and upstream credentials in the facade.
+Deployments, production changes and Trigger.dev reruns require separate
+authorization. Validate provider integrations on disposable resources
+before enabling a live workflow.
+
 ## Asking for guidance
 
 Most routine decisions should consume no human attention. Look for a clear answer in current code, tests, trusted instructions, accepted ticket criteria and earlier validated decisions. Choose a reversible implementation within scope and record the assumption. Continue independent verification while one branch of work is blocked.

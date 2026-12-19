@@ -156,10 +156,32 @@ test("MCP reads use scoped profiles, never ticket arguments", async () => {
       endpoint: "https://cloud.example.test/mcp",
       required: false,
     },
+    {
+      service: "trigger",
+      prefix: "trigger/",
+      tool: "recent_failures",
+      endpoint: "https://tasks.example.test/mcp",
+      required: true,
+    },
   ];
-  const p = policy({ ...config, paths: ["workers/api.ts"], diagnostics: profiles });
+  const p = policy({
+    ...config,
+    paths: ["workers/api.ts", "trigger/task.ts"],
+    diagnostics: profiles,
+  });
+  const workersOnly = policy({ ...config, paths: ["workers/api.ts"], diagnostics: profiles });
   const tools: string[] = [];
-  const request: typeof fetch = async (_, init) => {
+  const tokens = {
+    HEXYBOT_MCP_FIGMA: "a".repeat(32),
+    HEXYBOT_MCP_CLOUDFLARE: "b".repeat(32),
+    HEXYBOT_MCP_TRIGGER: "c".repeat(32),
+  };
+  const request: typeof fetch = async (url, init) => {
+    if (String(url) === "https://tasks.example.test/mcp")
+      assert.equal(
+        new Headers(init?.headers).get("authorization"),
+        `Bearer ${tokens.HEXYBOT_MCP_TRIGGER}`,
+      );
     const m = JSON.parse(String(init?.body));
     if (m.id === 1)
       return Response.json({
@@ -172,9 +194,14 @@ test("MCP reads use scoped profiles, never ticket arguments", async () => {
     assert.deepEqual(m.params.arguments, {});
     return Response.json({ jsonrpc: "2.0", id: 2, result: { content: [] } });
   };
-  const tokens = { HEXYBOT_MCP_FIGMA: "a".repeat(32), HEXYBOT_MCP_CLOUDFLARE: "b".repeat(32) };
   await contextFor(p, "https://www.figma.com/design/ABC/page", tokens, request);
-  assert.deepEqual(tools, ["design", "health"]);
+  assert.deepEqual(tools, ["design", "health", "recent_failures"]);
+  tools.length = 0;
+  await contextFor(workersOnly, "Trigger.dev run from another project", tokens, request);
+  assert.deepEqual(tools, ["health"]);
+  await assert.rejects(
+    contextFor(p, "Task timed out", { ...tokens, HEXYBOT_MCP_TRIGGER: "" }, request),
+  );
   await assert.rejects(contextFor(p, "Figma https://figma.com/design/other/x", tokens, request));
 });
 test("approved prerequisite survives a replay without a duplicate issue", async () => {
