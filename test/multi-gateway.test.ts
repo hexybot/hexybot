@@ -325,7 +325,7 @@ test("shared dashboard scopes links and forms to a repository and filters non-ad
     two = "/operator/r/2";
   const first = await visit(one);
   for (const page of [index, first]) {
-    const code = page.html.match(/<script>(.*?)<\/script>/s)?.[1];
+    const code = page.html.match(/<script\s*>(.*?)<\/script\s*>/is)?.[1];
     assert.ok(code);
     assert.ok(
       page.csp?.includes(
