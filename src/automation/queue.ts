@@ -1,7 +1,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { digest } from "../core.ts";
-import { requireValue as ok } from "../github/rest.ts";
+import { object, requireValue as ok, positiveId } from "../github/rest.ts";
 import type { TeamSteps } from "../teams.ts";
 import type { DatabasePool } from "./gateway-resources.ts";
 import type { plan } from "./linked.ts";
@@ -534,6 +534,13 @@ export class Queue {
     this.tx(() => {
       this.guard(job);
       allocate?.();
+      // A possible follow-up can turn out to be directed at someone else.
+      // Count it only when the live thread warrants a model call.
+      if (job.kind === "conversation") {
+        const id = object(job.payload.conversation).id;
+        ok(positiveId(id));
+        this.charge(`reporter-${id}`, this.p.perReporter);
+      }
       this.reserveModel();
     });
   }

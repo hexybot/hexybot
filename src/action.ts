@@ -1,10 +1,12 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { parseTrustedSpecBotsEnv } from "./automation/spec-handoff.ts";
+import { respond } from "./conversation.ts";
 import { digest } from "./core.ts";
 import { mintAppToken, revokeAppToken } from "./github/app.ts";
 import { authority, canReview } from "./github/authority.ts";
+import { conversationPolicy, conversationRequest } from "./github/conversation.ts";
 import { acknowledge } from "./github/reactions.ts";
-import { GitHubStatusError, object, Rest } from "./github/rest.ts";
+import { GitHubStatusError, object, requireValue as ok, Rest, sameName } from "./github/rest.ts";
 import { GitHub } from "./github.ts";
 import { hostedTriage } from "./hosted.ts";
 import { planKnowledge, repositorySettings } from "./knowledge/index.ts";
@@ -71,13 +73,14 @@ async function main() {
   if (
     (automatic
       ? step === "triage" ||
+        step === "conversation" ||
         !["all", "ready"].includes(process.env.HEXYBOT_AUTO_REVIEW ?? "") ||
         (event.action === "synchronize" && process.env.HEXYBOT_AUTO_REVIEW !== "all")
       : required("GITHUB_EVENT_NAME") !== "issue_comment") ||
     required("GITHUB_RUN_ATTEMPT") !== "1"
   )
     throw new Error();
-  if (step === "triage") {
+  if (step === "triage" || step === "conversation") {
     let appToken: string | undefined;
     const write = async () => {
       if (!appId) return { token: required("INPUT_GITHUB-TOKEN") };
@@ -93,6 +96,47 @@ async function main() {
     let finish: (() => Promise<void>) | undefined;
 
     try {
+      if (step === "conversation") {
+        const repo = required("GITHUB_REPOSITORY"),
+          repoId = Number(required("GITHUB_REPOSITORY_ID"));
+        const conversation = conversationPolicy({
+          bot: Number(required("HEXYBOT_BOT_ID")),
+        });
+        const turn = conversationRequest(required("GITHUB_EVENT_NAME"), event, {
+          repo,
+          repoId,
+          conversation,
+        });
+        if (!turn) return;
+        const ownerId = Number(required("GITHUB_REPOSITORY_OWNER_ID")),
+          base = required("GITHUB_SHA");
+        ok(
+          appId &&
+            event.repository.owner.id === ownerId &&
+            required("GITHUB_WORKFLOW_SHA") === base &&
+            required("GITHUB_REF") === "refs/heads/" + event.repository.default_branch &&
+            sameName(turn.login, required("GITHUB_ACTOR")) &&
+            sameName(turn.login, required("GITHUB_TRIGGERING_ACTOR")),
+        );
+        const api = new Rest(required("INPUT_GITHUB-TOKEN"), fetch);
+        await respond(turn, {
+          repo,
+          repoId,
+          conversation,
+          appId: Number(appId),
+          style,
+          api,
+          pulls: api,
+          workflow: { ownerId, base },
+          write: async () => new Rest((await write()).token, fetch),
+          engine: (system, data, signal) =>
+            chat(
+              route(required("INPUT_PROVIDER"), process.env.INPUT_MODEL),
+              required("INPUT_MODEL-KEY"),
+            )(system, data, signal),
+        });
+        return;
+      }
       await hostedTriage({
         compliance: process.env.HEXYBOT_COMPLIANCE === "true",
         style,
@@ -315,11 +359,13 @@ try {
   console.error(
     ["wip", "recipes"].includes(process.env.INPUT_PHASE ?? "")
       ? "::error::Could not verify the event, repository, configuration or current GitHub evidence."
-      : process.env.INPUT_PHASE === "triage"
-        ? "::error::I couldn’t confirm issue triage. Check the issue and command permissions, then look for an existing reply before retrying."
-        : process.env.INPUT_PHASE === "offline"
-          ? "::error::I couldn’t compare these revisions. Check the checkout and commit history."
-          : "::error::I couldn’t complete this review. Check permissions, the current PR revision and model settings. Look for a posted review before retrying. No approval was issued.",
+      : process.env.INPUT_PHASE === "conversation"
+        ? "::error::I couldn’t confirm the discussion reply. Check the App, actor and current thread before retrying."
+        : process.env.INPUT_PHASE === "triage"
+          ? "::error::I couldn’t confirm issue triage. Check the issue and command permissions, then look for an existing reply before retrying."
+          : process.env.INPUT_PHASE === "offline"
+            ? "::error::I couldn’t compare these revisions. Check the checkout and commit history."
+            : "::error::I couldn’t complete this review. Check permissions, the current PR revision and model settings. Look for a posted review before retrying. No approval was issued.",
   );
   process.exitCode = 1;
 }

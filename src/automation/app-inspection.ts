@@ -49,7 +49,11 @@ export async function inspectApp(p: Policy, env: NodeJS.ProcessEnv, request: typ
     metadata: "read",
     issues: "write",
     contents: p.mode === "triage" ? "read" : "write",
-    ...(p.mode === "triage" ? {} : { pull_requests: "write" }),
+    ...(p.mode !== "triage" || p.conversation?.inline
+      ? { pull_requests: "write" }
+      : p.conversation
+        ? { pull_requests: "read" }
+        : {}),
   };
   return {
     appId,

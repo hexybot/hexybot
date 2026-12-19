@@ -116,6 +116,15 @@
   },
   "required": ["repo", "repoId", "installation", "owners", "mode", "enabled", "maxCalls"],
   "properties": {
+    "conversation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bot"],
+      "properties": {
+        "bot": { "$ref": "#/$defs/id" },
+        "inline": { "type": "boolean" }
+      }
+    },
     "personality": { "enum": ["friendly", "concise", "professional", "mentor"] },
     "repo": {
       "$ref": "#/$defs/repo"

@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { guidance } from "../compliance/catalog.ts";
 import { repositoryPolicy } from "../compliance/github.ts";
 import { draftSource } from "../connectors/source.ts";
+import { respond } from "../conversation.ts";
 import {
   digest,
   escapeMessage,
@@ -16,6 +17,7 @@ import { reviewRequest } from "../drafts/presentation.ts";
 import { checkCredentials } from "../drafts/workflow.ts";
 import { AppInstallationAccessError } from "../github/app.ts";
 import { verifyCodeOwner } from "../github/codeowners.ts";
+import { type ConversationRequest, conversationRequest } from "../github/conversation.ts";
 import { issueGuard, markWatch, OwnershipHold } from "../github/ownership.ts";
 import {
   GitHubStatusError,
@@ -56,7 +58,7 @@ import { CancelledDraftError, type Job, type Queue } from "./queue.ts";
 import { replacement, securityEngine, securityPaths, verifyAlert } from "./security-updates.ts";
 
 type Deps = {
-  token: (scope: "read" | "comment" | "draft" | "ci" | "dependencies") => Promise<string>;
+  token: (scope: "read" | "comment" | "draft" | "ci" | "dependencies" | "reply") => Promise<string>;
   appId: number;
   engine: Engine;
   taskEngines?: Partial<Record<Task, Engine>>;
@@ -275,6 +277,15 @@ export function receiveVerified(q: Queue, delivery: Delivery, signal?: () => voi
     if (event === "issues" && delivery.repoId !== q.p.repoId) return;
   }
   if (q.p.githubIssues === false) return;
+  if (q.p.conversation && delivery.repoId === q.p.repoId) {
+    const turn = conversationRequest(event, data, { ...q.p, conversation: q.p.conversation });
+    if (turn)
+      return q.enqueue(
+        "conversation",
+        { number: turn.number, conversation: turn },
+        digest([event, turn.comment]),
+      );
+  }
   if (event !== "issues" && event !== "issue_comment") return;
   const repo = object(data.repository),
     issue = object(data.issue),
@@ -440,6 +451,33 @@ async function execute(q: Queue, job: Job, deps: Deps) {
     root = `/repos/${p.repo}`;
   const read = async (path: string) => object((await api.json(root + path)).data);
   const issuePath = `/issues/${number}`;
+  if (job.kind === "conversation") {
+    ok(p.conversation);
+    const turn = input.conversation as ConversationRequest;
+    const engine: Engine = async (system, data, signal, authorize) => {
+      if ("managesBudget" in deps.engine) return deps.engine(system, data, signal, authorize);
+      guard();
+      q.reserve(job);
+      return deps.engine(system, data, signal, async () => {
+        await authorize?.();
+        q.reserve(job);
+      });
+    };
+    await respond(turn, {
+      repo: p.repo,
+      repoId: p.repoId,
+      appId: deps.appId,
+      conversation: p.conversation,
+      style: p.personality,
+      codeOwnerPaths: p.codeOwners ? p.paths : undefined,
+      api,
+      pulls: turn.pull ? new Rest(await deps.token("dependencies"), request) : undefined,
+      write: async () => new Rest(await deps.token(turn.thread ? "reply" : "comment"), request),
+      engine,
+    });
+    q.finish(job, "done", { number });
+    return;
+  }
   const pulls = input.pull ? new Rest(await deps.token("dependencies"), request) : undefined;
   let knowledgeOwner = input.knowledgeOwner;
   let ticketOwner = input.ticketOwner;

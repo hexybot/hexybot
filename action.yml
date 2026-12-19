@@ -5,7 +5,7 @@ branding:
   color: yellow
 inputs:
   phase:
-    description: Run offline, app-check, wip, recipes, triage, or prepare, reason and publish for PR reviews
+    description: Run offline, app-check, wip, recipes, triage, conversation, or prepare, reason and publish for PR reviews
     required: true
   provider:
     description: API provider (command-code or openai)
@@ -17,7 +17,7 @@ inputs:
     description: Read token for prepare, wip or recipes, or issue comment token for publish
     required: false
   model-key:
-    description: API key for the reason job only
+    description: API key for reason, triage or conversation
     required: false
   packet:
     description: Output of the trusted prepare job

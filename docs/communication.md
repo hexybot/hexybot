@@ -22,6 +22,127 @@ Choose one lowercase value in the trusted configuration for each surface.
 
 Unknown names are rejected. The gateway reads its own installation policy. Conversation text, source files and model replies cannot select the preset. To tune the presets in a fork, edit [personality.ts](../src/personality.ts), run the checks and rebuild. The prompts guide wording. Trusted templates supply the facts, signed commands, destinations and verification status. A preset cannot change access, severity criteria, spend limits or approval requirements.
 
+## Talking to HexyBot
+
+With conversations enabled, a maintainer can ask a question in a new issue
+or PR comment. For example, select a sentence in HexyBot’s review and use
+GitHub’s **Quote reply**.
+
+> **HexyBot** · A retry can charge the customer twice.
+>
+> **Maintainer** · Why?
+>
+> **HexyBot** · A timeout only tells us the client didn’t get a reply.
+> The server may have saved the charge. Does the retry reuse the payment key?
+>
+> **Maintainer** · But the caller already supplies the original key.
+>
+> **HexyBot** · If that key reaches the server on both attempts, my warning
+> was too broad. I’d test a delayed first response and check for one charge.
+
+This example illustrates the intended exchange. Wording varies by model.
+
+| New comment                                                    | When HexyBot joins in                                                                                                                                                                     |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| “Hey @hexybot, can you explain this?” or “Thoughts, @hexybot?” | An eligible human invites her directly. “HexyBot, what would you change?” works too.                                                                                                      |
+| A quote followed by “Why?”                                     | The excerpt matches HexyBot’s actual comment in the same discussion or a review on this PR revision.                                                                                      |
+| “How so?” or “But the caller already checks that.”             | HexyBot spoke last in this thread within 24 hours. Quote the comment or address her if someone else has spoken since.                                                                     |
+| Two people discussing a failure                                | She waits for an invitation. Ask “HexyBot, can you weigh in?” to bring the recent discussion into the answer.                                                                             |
+| Another bot posts a finding                                    | No conversation starts. A person can quote it and ask “@hexybot do you agree?” An [authorized review](review.md#existing-pr-feedback) can also check existing feedback against the patch. |
+| Thanks, an aside, a code block or a quoted command             | She stays quiet. The model can also decline to answer if there is nothing useful to add.                                                                                                  |
+
+Only new, unedited comments from humans with current write access qualify.
+PRs must be open, in the same repository and target the default branch.
+HexyBot checks the request, permissions, thread and revisions again before
+posting. A newer comment in the same thread stops the answer. The lookup
+requires a complete page of at most 100 comments per list. An excerpt must
+match at least eight characters. Follow-up cues are primarily English.
+
+A conversation can post one advisory comment. It cannot authorize work,
+change a branch, approve a proposal or resolve a thread. Existing commands
+and separately granted [peer commands](github-assistant.md#allow-other-github-apps)
+keep their own rules. Use the gateway’s [ask and plan commands](gateway.md#questions-and-implementation-requests)
+for questions that need configured files or private context.
+
+The provider receives the question, bounded excerpts of the title and
+description, the referenced comment and up to three recent comments.
+These can include other participants’ words and automated reports. No file
+lookup, tracker, private diagnostic or repository tool runs for this path.
+Treat the discussion as provider input. A decision to abstain can still
+cost a model call. Choose one of the two installations below per repository.
+
+### App gateway conversations
+
+Add `"conversation": {"bot": 123456, "inline": true}` to the trusted
+[installation policy](gateway.md). Replace `123456` with the App’s numeric
+**bot user ID**. Restart the gateway. Only configured human owners qualify.
+Normal model, per-reporter and write limits apply. A lookup that finds no
+invitation spends no model or reporter allowance.
+
+Subscribe to **Issue comment** and grant Issues write, Contents read and
+Pull requests read. The optional `inline` setting also needs **Pull request
+review comment** and Pull requests write. It keeps the answer in the
+original inline thread. Omit `inline` for timeline comments only.
+Remove `conversation` and restart to turn replies off.
+
+### GitHub Actions conversations
+
+Use the `conversation` Action phase on `issue_comment.created` from the
+protected default branch. It covers issue and PR timeline comments. Use
+the gateway for inline replies. Configure the App’s numeric user ID in
+`HEXYBOT_BOT_ID` and grant the App Issues write. Use the same App for
+reviews and triage so HexyBot can recognize her posts. The shared
+`github-actions[bot]` identity cannot establish authorship.
+
+Save this example in `.github/workflows/hexybot-conversation.yml`. Replace
+`CONVERSATION_ACTION_SHA` with the full commit SHA of a published revision
+that includes the conversation phase. Set `HEXYBOT_CONVERSATIONS=true` and
+enroll the repository in `HEXYBOT_REPOSITORIES`. Configure the App and a
+budget-limited Command Code or OpenAI model key in the protected
+`hexybot-conversation` environment. Remove the opt-in variable and cancel
+running jobs to disable replies.
+
+```yaml
+name: HexyBot conversations
+on:
+  issue_comment:
+    types: [created]
+permissions: {}
+jobs:
+  conversation:
+    if: >-
+      vars.HEXYBOT_CONVERSATIONS == 'true' &&
+      github.event.comment.user.type == 'User' &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+      github.event.sender.id == github.event.comment.user.id &&
+      github.run_attempt == '1' &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id))
+    runs-on: ubuntu-latest
+    environment: hexybot-conversation
+    timeout-minutes: 5
+    concurrency:
+      group: hexybot-conversation-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: hexybot/hexybot@CONVERSATION_ACTION_SHA
+        env:
+          HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
+          HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
+          HEXYBOT_BOT_ID: ${{ vars.HEXYBOT_BOT_ID }}
+          HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
+          HEXYBOT_PERSONALITY: ${{ vars.HEXYBOT_PERSONALITY }}
+        with:
+          phase: conversation
+          github-token: ${{ github.token }}
+          model-key: ${{ secrets.HEXYBOT_MODEL_KEY }}
+          provider: ${{ vars.HEXYBOT_PROVIDER || 'command-code' }}
+          model: ${{ vars.HEXYBOT_MODEL }}
+```
+
 ## Repository style
 
 HexyBot chooses the commit subject, PR title, issue title and body sections independently. A PR template can set the section order while recent PRs supply the title style. The personality setting controls how she asks for review.

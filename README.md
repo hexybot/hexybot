@@ -98,6 +98,8 @@ You can [allow other GitHub Apps](docs/github-assistant.md#allow-other-github-ap
 > [!IMPORTANT]
 > The GitHub workflows are in preview. Confirm the [pinned revision](docs/review.md#check-the-workflow-version) is published before installation. [Enroll the repository](docs/review.md#repository-enrollment) and [grant review access](docs/authority.md) for human-authored PRs. Start with a [disposable pilot](docs/readiness.md).
 
+With [natural conversations](docs/communication.md#talking-to-hexybot) enabled, quote a finding and ask “Why?” or ask “HexyBot, how would you test this?” in an issue or PR.
+
 One model handles a standard review. With a [council](docs/orchestration.md#council-review) configured, request independent opinions with `@hexybot review council`. With a [team](docs/orchestration.md#named-teams-and-task-routing), use `@hexybot review team` for one review that combines specialist feedback.
 
 ## Go from an issue to a draft

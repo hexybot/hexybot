@@ -335,7 +335,7 @@ export class GitHub {
       if (
         typeof markdown !== "string" ||
         typeof bodyText !== "string" ||
-        /<!-- hexybot-(?:review|finding|topic):/i.test(markdown) ||
+        /<!-- hexybot-(?:review|finding|topic|reply):/i.test(markdown) ||
         riskyText.test(markdown) ||
         riskyText.test(bodyText)
       )
