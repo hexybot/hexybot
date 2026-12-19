@@ -8,6 +8,7 @@ import {
 } from "../github/repository-style.ts";
 import type { Personality } from "../personality.ts";
 import { count, details } from "../presentation.ts";
+import { shaPattern } from "./tree.ts";
 import type { Stage } from "./workflow.ts";
 
 const stageDescription: Record<Stage, string> = {
@@ -21,7 +22,7 @@ const stageDescription: Record<Stage, string> = {
 
 export function draftProgress(stage: Stage, tree?: string) {
   const verification =
-    stage === "publishing" && tree && /^[a-f0-9]{40}$/.test(tree)
+    stage === "publishing" && tree && shaPattern.test(tree)
       ? ` Verified Git tree \`${tree}\`.`
       : "";
   const recovery =

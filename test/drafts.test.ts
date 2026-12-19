@@ -1247,3 +1247,13 @@ test("a lost draft response is reconciled only while approval is current", async
   });
   assert.deepEqual(f.writes, writes);
 });
+
+test("hosted progress includes both Git tree ID formats at publication", async () => {
+  const { draftProgress } = await import("../src/drafts/presentation.ts");
+  for (const size of [40, 64]) {
+    const tree = "a".repeat(size);
+    assert.ok(draftProgress("publishing", tree).includes(`Verified Git tree \`${tree}\`.`));
+    assert.ok(!draftProgress("verifying", tree).includes(tree));
+    assert.ok(!draftProgress("publishing", `${tree}\n`).includes("Verified Git tree"));
+  }
+});
