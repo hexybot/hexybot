@@ -4,11 +4,12 @@ import { adminStyle } from "./admin-ui.ts";
 export function frontDoor(req: IncomingMessage, res: ServerResponse, signIn: boolean) {
   if (req.method !== "GET") return false;
   const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
-  if (req.url === "/healthz") {
+  const path = req.url?.split("?", 1)[0];
+  if (path === "/healthz") {
     res.writeHead(200, { ...headers, "Content-Type": "text/plain; charset=utf-8" }).end("ok\n");
     return true;
   }
-  if (req.url !== "/" || !signIn) return false;
+  if (path !== "/" || !signIn) return false;
   res
     .writeHead(200, {
       ...headers,

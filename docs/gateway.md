@@ -79,6 +79,19 @@ docker run --name hexybot --restart unless-stopped \
   hexybot-gateway
 ```
 
+## Run one gateway service
+
+The gateway image serves browser sign-in, repository administration, GitHub
+webhooks and queue execution on one listener. The root page opens GitHub
+sign-in on the configured dashboard host. Use `GET /healthz` as a process
+liveness check. It exposes no repository or database details and does not
+probe GitHub, model providers or the sandbox.
+
+The hosted edition can package the gateway in the same image as its private
+admission module. The module supplies an operator-controlled installation and
+repository grant to the shared gateway. Self-hosting uses repository policy
+and GitHub authorization without a paid entitlement.
+
 ## Host multiple repositories in one container
 
 Use one trusted GitHub App, one webhook URL ending in `/github`, one port
@@ -131,19 +144,6 @@ With neither a shared nor a dedicated origin the dashboard stays disabled.
 The signed installation and repository IDs select webhook work independently
 of the dashboard. Removing a repository pauses its queue. Suspending an
 installation pauses all its queues.
-
-### Run one gateway service
-
-The gateway image serves browser sign-in, repository administration, GitHub
-webhooks and queue execution on one listener. The root page opens GitHub
-sign-in on the configured dashboard host. Use `GET /healthz` as a process
-liveness check. It exposes no repository or database details and does not
-probe GitHub, model providers or the sandbox.
-
-The hosted edition can package the gateway in the same image as its private
-admission module. The module supplies an operator-controlled installation and
-repository grant to the shared gateway. Self-hosting uses repository policy
-and GitHub authorization without a paid entitlement.
 
 ### Shared resource limits
 

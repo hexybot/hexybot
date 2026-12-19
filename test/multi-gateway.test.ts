@@ -231,7 +231,12 @@ test("shared dashboard scopes links and forms to a repository and filters non-ad
   assert.equal(home.status, 200);
   assert.match(home.html, /Sign in with GitHub/);
   assert.doesNotMatch(home.html, /org\/r1|private details/);
-  assert.equal((await visit("/healthz")).html, "ok\n");
+  for (const path of ["/healthz", "/healthz?check=1"]) {
+    const health = await visit(path);
+    assert.equal(health.status, 200);
+    assert.equal(health.html, "ok\n");
+  }
+  assert.equal((await visit("/?source=guide")).status, 200);
   assert.equal((await visit("/", "ignored")).status, 404);
   const start = await visit("/operator/login");
   assert.ok(start.location);
