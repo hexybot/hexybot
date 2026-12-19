@@ -63,6 +63,7 @@ function fixture(appId?: number) {
       case "/collaborators/maintainer/permission":
         return Response.json({ permission: state.permission, user });
       case "/issues/comments/23":
+      case "/issues/comments/24":
         return Response.json(state.edit);
       case "/pulls/7":
         return Response.json(state.pull);
@@ -379,6 +380,25 @@ if (process.env.TEST_DIST)
       assert.equal(posted.length, 2);
       assert.match(posted[1] ?? "", /default.*edge/);
       assert.equal(posted[1]?.match(/Test regression/g)?.length, 1);
+      const bot = { type: "Bot", login: "reviewer[bot]", id: 34 };
+      activeCommand = { ...command, user: bot, body: "@hexybot review" };
+      writeFileSync(event, JSON.stringify({ ...ctx.event, sender: bot, comment: activeCommand }));
+      const peer = {
+        GITHUB_ACTOR: bot.login,
+        GITHUB_TRIGGERING_ACTOR: bot.login,
+        HEXYBOT_BOT_ID: "87",
+        HEXYBOT_REVIEW_BOTS: "[34]",
+      };
+      const diff = await run("prepare", { ...peer, "INPUT_GITHUB-TOKEN": "prepare" });
+      const findings = await run("reason", {
+        GITHUB_ACTOR: bot.login,
+        "INPUT_MODEL-KEY": "model",
+        INPUT_PACKET: diff,
+      });
+      await run("publish", { ...peer, "INPUT_GITHUB-TOKEN": "publish", INPUT_REPORT: findings });
+      assert.equal(billed, 4);
+      assert.equal(posted.length, 3);
+      assert.match(posted[2] ?? "", /hexybot-review:peer-34:/);
     } finally {
       process.env = originalEnv;
       globalThis.fetch = original;
@@ -546,4 +566,73 @@ test("an automatic replay cannot switch between inline and summary publication",
   ]);
   assert.equal(posts(), 1);
   assert.equal(state.reviewWrites.length, 0);
+});
+
+test("a peer can request only a default review on an eligible live PR", async () => {
+  const bot = { id: 57, login: "helper[bot]", type: "Bot" };
+  const comment = { ...command, user: bot };
+  const request = {
+    ...ctx,
+    actor: bot.login,
+    triggeringActor: bot.login,
+    peer: { self: 90, allowed: [57] },
+    event: { ...ctx.event, sender: bot, comment },
+  };
+  const { client, state, posts } = fixture();
+  state.edit = comment;
+  const first = await client.authorize(request);
+  assert.deepEqual(first, auth);
+  await client.publish(request, first, "Review");
+  assert.equal(posts(), 1);
+  state.edit = { ...comment, id: 24 };
+  const again = { ...request, event: { ...request.event, comment: state.edit } };
+  await client.publish(again, await client.authorize(again), "Review again");
+  assert.equal(posts(), 1);
+  state.edit = comment;
+  for (const peer of [
+    undefined,
+    { self: 90, allowed: [] },
+    { self: 57, allowed: [57] },
+    { self: 0, allowed: [57] },
+    { self: 90, allowed: ["57"] },
+  ]) {
+    await assert.rejects(client.authorize({ ...request, peer }));
+  }
+  await assert.rejects(client.authorize({ ...request, triggeringActor: "another" }));
+  const shared = { ...bot, login: "github-actions[bot]" };
+  state.edit = { ...comment, user: shared };
+  await assert.rejects(
+    client.authorize({
+      ...request,
+      actor: shared.login,
+      triggeringActor: shared.login,
+      event: { ...request.event, sender: shared, comment: state.edit },
+    }),
+  );
+  state.edit = comment;
+  await assert.rejects(client.authorize({ ...request, automatic: true }));
+  await assert.rejects(client.authorize({ ...request, event: { ...request.event, sender: user } }));
+  for (const body of [
+    "@hexybot handle",
+    "@hexybot review team",
+    "@hexybot approve",
+    "> @hexybot review",
+  ]) {
+    state.edit = { ...comment, body };
+    await assert.rejects(
+      client.authorize({
+        ...request,
+        profile: body.endsWith("team") ? "team" : "default",
+        event: { ...request.event, comment: state.edit },
+      }),
+    );
+  }
+  state.edit = { ...comment, user: { ...bot, id: 58 } };
+  await assert.rejects(client.publish(request, first, "Review"));
+  state.edit = { ...comment, updated_at: "changed" };
+  await assert.rejects(client.authorize(request));
+  state.edit = comment;
+  state.pull = { ...pull, head: { ...pull.head, repo: { ...branch.repo, id: 999 } } };
+  await assert.rejects(client.authorize(request));
+  assert.equal(posts(), 1);
 });

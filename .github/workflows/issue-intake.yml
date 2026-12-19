@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: c9a56cdcfd487ca046ad5d84e3f7af72537c4c15
+          ref: 5cae42e94fdb447571170c566e6188af58f361be
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -69,7 +69,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: c9a56cdcfd487ca046ad5d84e3f7af72537c4c15
+          ref: 5cae42e94fdb447571170c566e6188af58f361be
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -103,6 +103,7 @@ jobs:
           HEXYBOT_COUNCIL: ${{ vars.HEXYBOT_COUNCIL }}
           HEXYBOT_ORCHESTRATION: ${{ vars.HEXYBOT_ORCHESTRATION }}
           HEXYBOT_DRAFT_POLICY: ${{ vars.HEXYBOT_DRAFT_POLICY }}
+          HEXYBOT_TRUSTED_SPEC_BOTS: ${{ vars.HEXYBOT_TRUSTED_SPEC_BOTS }}
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
           HEXYBOT_DRAFT_MODEL_KEY_FAST: ${{ vars.HEXYBOT_ORCHESTRATION != '' && fromJSON(vars.HEXYBOT_ORCHESTRATION).routes.draft && secrets.HEXYBOT_DRAFT_MODEL_KEY_FAST || '' }}

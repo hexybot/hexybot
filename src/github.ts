@@ -1,5 +1,6 @@
 import type { RawFile, Snapshot } from "./core.ts";
 import type { InlineComment } from "./findings.ts";
+import { type PeerGrant, permittedPeer } from "./github/peers.ts";
 import {
   GitHubStatusError,
   object,
@@ -12,6 +13,7 @@ import { reviewName } from "./profiles.ts";
 import { selectHints } from "./quality/hints.ts";
 
 export type Context = {
+  peer?: PeerGrant;
   automatic?: boolean;
   since?: string;
   access?: (pull: Record<string, unknown>) => Promise<string>;
@@ -104,19 +106,31 @@ export class GitHub {
       const event = object(ctx.event);
       const repo = object(event.repository);
       const sender = object(event.sender);
+      const peer = permittedPeer(sender, ctx.actor, ctx.peer);
       requireValue(
-        human(sender, ctx.actor) && sameName(repo.full_name, ctx.repo) && positiveId(repo.id),
+        (peer || human(sender, ctx.actor)) &&
+          sameName(repo.full_name, ctx.repo) &&
+          positiveId(repo.id),
       );
-      for (const actor of new Set([ctx.actor.toLowerCase(), ctx.triggeringActor.toLowerCase()])) {
-        requireValue(/^[a-z0-9-]+$/.test(actor));
-        const { data } = await this.rest.json(`${path}/collaborators/${actor}/permission`);
-        const permission = object(data);
-        const user = object(permission.user);
+      if (peer) {
+        const command = object(event.comment).body;
         requireValue(
-          human(user, actor) &&
-            (actor !== ctx.actor.toLowerCase() || user.id === sender.id) &&
-            (permission.permission === "admin" || permission.permission === "write"),
+          !ctx.automatic &&
+            sameName(ctx.triggeringActor, ctx.actor) &&
+            (command === "@hexybot review" || command === "/hexybot review"),
         );
+      } else {
+        for (const actor of new Set([ctx.actor.toLowerCase(), ctx.triggeringActor.toLowerCase()])) {
+          requireValue(/^[a-z0-9-]+$/.test(actor));
+          const { data } = await this.rest.json(`${path}/collaborators/${actor}/permission`);
+          const permission = object(data);
+          const user = object(permission.user);
+          requireValue(
+            human(user, actor) &&
+              (actor !== ctx.actor.toLowerCase() || user.id === sender.id) &&
+              (permission.permission === "admin" || permission.permission === "write"),
+          );
+        }
       }
 
       if (ctx.automatic) {
@@ -143,6 +157,9 @@ export class GitHub {
       const issue = object(event.issue);
       const comment = object(event.comment);
       const author = object(comment.user);
+      const matches = (user: Record<string, unknown>) =>
+        user.id === sender.id &&
+        (peer ? permittedPeer(user, ctx.actor, ctx.peer) : human(user, ctx.actor));
 
       requireValue(
         event.action === "created" &&
@@ -152,9 +169,7 @@ export class GitHub {
           object(issue.pull_request) &&
           positiveId(comment.id) &&
           reviewName(comment.body) === (ctx.profile ?? "default") &&
-          human(author, ctx.actor) &&
-          human(sender, ctx.actor) &&
-          author.id === sender.id &&
+          matches(author) &&
           typeof comment.created_at === "string" &&
           comment.created_at.length > 0 &&
           comment.created_at === comment.updated_at,
@@ -168,8 +183,7 @@ export class GitHub {
           current.body === comment.body &&
           current.created_at === comment.created_at &&
           current.updated_at === comment.created_at &&
-          human(currentAuthor, ctx.actor) &&
-          currentAuthor.id === author.id &&
+          matches(currentAuthor) &&
           sameName(current.issue_url, `https://api.github.com${path}/issues/${issue.number}`),
       );
       const pull = await this.pull(ctx, issue.number);
@@ -471,10 +485,13 @@ export class GitHub {
     const path =
       repositoryPath(ctx.repo) +
       (target ? `/pulls/${auth.number}/reviews` : `/issues/${auth.number}/comments`);
-    const marker = `<!-- hexybot-review:${auth.commentId}:${auth.head}:${auth.base} -->`;
+    const sender = object(object(ctx.event).sender);
+    const peer = permittedPeer(sender, ctx.actor, ctx.peer);
+    const requestId = peer ? `peer-${sender.id}` : auth.commentId;
+    const marker = `<!-- hexybot-review:${requestId}:${auth.head}:${auth.base} -->`;
     if (await this.alreadyPublished(path, marker, target)) return;
     // On replay, changed thread state can move the same review between surfaces.
-    if (ctx.automatic && ctx.inlineBotId) {
+    if ((ctx.automatic || peer) && ctx.inlineBotId) {
       const root = repositoryPath(ctx.repo);
       if (
         target

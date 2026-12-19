@@ -145,6 +145,9 @@ var init_pi = __esm({
 // src/action.ts
 import { appendFileSync, readFileSync } from "node:fs";
 
+// src/automation/spec-handoff.ts
+import { createHash as createHash2, createPublicKey, verify } from "node:crypto";
+
 // src/core.ts
 import { createHash } from "node:crypto";
 var digest = (data) => createHash("sha256").update(JSON.stringify(data)).digest("hex");
@@ -250,46 +253,6 @@ function escapeMessage(text) {
   return text.replace(/[\\!*_~#|]/g, (character) => `\\${character}`);
 }
 
-// src/github/app.ts
-import { sign } from "node:crypto";
-
-// src/connectors/http.ts
-var limit = 262144;
-function parse(value) {
-  try {
-    return JSON.parse(value);
-  } catch {
-    throw new Error("Invalid connector JSON");
-  }
-}
-async function* chunks(response) {
-  const reader2 = response.body?.getReader();
-  if (!reader2) return;
-  const decoder2 = new TextDecoder("utf-8", { fatal: true });
-  let bytes = 0;
-  try {
-    for (; ; ) {
-      const { value, done } = await reader2.read();
-      if (done) break;
-      bytes += value.byteLength;
-      if (bytes > limit) throw new Error();
-      yield decoder2.decode(value, { stream: true });
-    }
-    yield decoder2.decode();
-  } catch {
-    throw new Error("Connector response exceeded limits or could not be read");
-  } finally {
-    void reader2.cancel().catch(() => {
-    });
-    reader2.releaseLock();
-  }
-}
-async function json(response) {
-  let body = "";
-  for await (const chunk of chunks(response)) body += chunk;
-  return parse(body);
-}
-
 // src/transient.ts
 var TransientRequestError = class extends Error {
   retryAt;
@@ -391,6 +354,270 @@ var Rest = class {
     }
   }
 };
+
+// src/automation/spec-handoff.ts
+var footer = /(?:^|\n)<!-- [a-z0-9][a-z0-9-]{0,62}-spec-v1:([A-Za-z0-9_-]+) -->\s*$/;
+var KEY_ID_RE = /^ed25519:[0-9a-f]{16}$/;
+var BOT_LOGIN_RE = /^[a-z0-9][a-z0-9._-]*(?:\[bot\])?$/i;
+var SPEC_ID_RE = /^[a-z0-9][a-z0-9-]{2,63}$/;
+function validMention(value) {
+  return typeof value === "string" && /^@[a-z0-9][a-z0-9-]{0,38}$/i.test(value) && !sameName(value, "@hexybot") && !sameName(value, "@github-actions");
+}
+function canonicalJson(value) {
+  if (value === null) return "null";
+  if (typeof value === "boolean") return value ? "true" : "false";
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw new TypeError("Cannot canonicalize non-finite number.");
+    }
+    return JSON.stringify(Object.is(value, -0) ? 0 : value);
+  }
+  if (typeof value === "string") return JSON.stringify(value);
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalJson(item === void 0 ? null : item)).join(",")}]`;
+  }
+  if (typeof value === "object") {
+    const entries = Object.entries(value).filter(([, v]) => v !== void 0).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
+  }
+  throw new TypeError(`Unsupported value type for canonicalJson: ${typeof value}`);
+}
+function sha256Hex(input) {
+  return createHash2("sha256").update(input).digest("hex");
+}
+function deriveSpecKeyId(publicKeyPem) {
+  const key = createPublicKey(publicKeyPem);
+  requireValue(key.asymmetricKeyType === "ed25519");
+  const der = key.export({ type: "spki", format: "der" });
+  return `ed25519:${sha256Hex(der).slice(0, 16)}`;
+}
+function trustedSpecBots(input) {
+  requireValue(Array.isArray(input) && input.length <= 10);
+  const seen = /* @__PURE__ */ new Set();
+  const bots = [];
+  for (const raw of input) {
+    const item = object(raw);
+    requireValue(
+      typeof item.login === "string" && !item.login.includes("*") && BOT_LOGIN_RE.test(item.login) && !seen.has(item.login.toLowerCase()) && (item.questionMention === void 0 || validMention(item.questionMention)) && typeof item.keyId === "string" && KEY_ID_RE.test(item.keyId) && typeof item.publicKeyPem === "string" && item.publicKeyPem.includes("BEGIN PUBLIC KEY")
+    );
+    const derived = deriveSpecKeyId(item.publicKeyPem);
+    requireValue(derived === item.keyId);
+    let allowedSourceModes;
+    if (item.allowedSourceModes !== void 0) {
+      requireValue(
+        Array.isArray(item.allowedSourceModes) && item.allowedSourceModes.length <= 10 && item.allowedSourceModes.every(
+          (m) => typeof m === "string" && m.length > 0 && m.length <= 64
+        )
+      );
+      allowedSourceModes = [...item.allowedSourceModes];
+    }
+    seen.add(item.login.toLowerCase());
+    bots.push({
+      login: item.login,
+      keyId: item.keyId,
+      publicKeyPem: item.publicKeyPem,
+      ...item.questionMention ? { questionMention: item.questionMention } : {},
+      ...allowedSourceModes ? { allowedSourceModes } : {}
+    });
+  }
+  return bots;
+}
+function parseTrustedSpecBotsEnv(raw) {
+  const trimmed = raw.trim();
+  const jsonText = trimmed.startsWith("[") ? trimmed : Buffer.from(trimmed.replace(/\s+/g, ""), "base64").toString("utf8");
+  return trustedSpecBots(JSON.parse(jsonText));
+}
+function stripSignedSpecFooter(body) {
+  const match = footer.exec(body);
+  return match ? body.slice(0, match.index).trimEnd() : body;
+}
+function signedSpec(issue, bots = []) {
+  if (typeof issue.body !== "string" || !footer.test(issue.body)) return;
+  const author = object(issue.user);
+  requireValue(positiveId(author.id) && author.type === "Bot" && typeof author.login === "string");
+  const result = verifySignedSpecIssue({
+    authorLogin: author.login,
+    authorType: author.type,
+    issueBody: issue.body,
+    trustedBots: bots
+  });
+  requireValue(result.ok);
+  return { ...result, authorId: author.id };
+}
+function verifySignedSpecIssue(input) {
+  if (input.authorType !== "Bot") {
+    return { ok: false, reason: "Author type must be Bot." };
+  }
+  const bot = input.trustedBots.find((entry) => sameName(input.authorLogin, entry.login));
+  if (!bot) {
+    return { ok: false, reason: `Untrusted spec bot "${input.authorLogin}".` };
+  }
+  const encoded = footer.exec(input.issueBody)?.[1];
+  if (!encoded) {
+    return { ok: false, reason: "Missing or invalid signed spec footer." };
+  }
+  let handoff;
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { ok: false, reason: "Envelope must be a JSON object." };
+    }
+    handoff = parsed;
+  } catch {
+    return { ok: false, reason: "Malformed JSON envelope." };
+  }
+  const {
+    schemaVersion,
+    handoffId,
+    issuedAt,
+    expiresAt,
+    policyDigest,
+    specDigest,
+    payloadDigest,
+    keyId,
+    algorithm,
+    signature,
+    approval,
+    spec
+  } = handoff;
+  if (schemaVersion !== "1.0.0" || algorithm !== "ed25519" || typeof handoffId !== "string" || !handoffId || typeof issuedAt !== "string" || typeof expiresAt !== "string" || typeof policyDigest !== "string" || !/^[0-9a-f]{64}$/.test(policyDigest) || typeof specDigest !== "string" || !/^[0-9a-f]{64}$/.test(specDigest) || typeof payloadDigest !== "string" || !/^[0-9a-f]{64}$/.test(payloadDigest) || typeof keyId !== "string" || keyId !== bot.keyId || typeof signature !== "string" || !/^[A-Za-z0-9_-]+$/.test(signature) || !approval || typeof approval !== "object" || Array.isArray(approval) || !spec || typeof spec !== "object" || Array.isArray(spec)) {
+    return { ok: false, reason: "Envelope failed structural or keyId checks." };
+  }
+  let derivedKeyId;
+  try {
+    derivedKeyId = deriveSpecKeyId(bot.publicKeyPem);
+  } catch {
+    return { ok: false, reason: "Invalid bot public key." };
+  }
+  if (derivedKeyId !== bot.keyId) {
+    return { ok: false, reason: "Configured bot keyId does not match public key." };
+  }
+  const nowMs = typeof input.now === "number" ? input.now : typeof input.now === "string" ? Date.parse(input.now) : Date.now();
+  const issuedMs = Date.parse(issuedAt);
+  const expiresMs = Date.parse(expiresAt);
+  if (Number.isNaN(nowMs) || Number.isNaN(issuedMs) || Number.isNaN(expiresMs)) {
+    return { ok: false, reason: "Invalid envelope timestamps." };
+  }
+  if (nowMs < issuedMs || nowMs >= expiresMs) {
+    return { ok: false, reason: "Signed spec envelope outside validity window." };
+  }
+  const specObj = spec;
+  if (typeof specObj.specId !== "string" || !SPEC_ID_RE.test(specObj.specId)) {
+    return { ok: false, reason: "Invalid specId." };
+  }
+  const modes = bot.allowedSourceModes;
+  if (modes) {
+    const refs = specObj.provenanceRefs ?? [];
+    if (!Array.isArray(refs) || ![specObj.provenanceRef, ...refs].every(
+      (ref) => ref && typeof ref.sourceKind === "string" && modes.includes(ref.sourceKind)
+    )) {
+      return { ok: false, reason: "Unapproved source mode." };
+    }
+  }
+  let actualSpecDigest;
+  let actualPayloadDigest;
+  let unsignedCanonical;
+  try {
+    actualSpecDigest = sha256Hex(canonicalJson(spec));
+    const unsignedEnvelope = {
+      schemaVersion,
+      handoffId,
+      issuedAt,
+      expiresAt,
+      policyDigest,
+      specDigest,
+      keyId,
+      algorithm,
+      approval,
+      spec
+    };
+    unsignedCanonical = canonicalJson(unsignedEnvelope);
+    actualPayloadDigest = sha256Hex(unsignedCanonical);
+  } catch {
+    return { ok: false, reason: "Canonicalization failed." };
+  }
+  if (actualSpecDigest !== specDigest) {
+    return { ok: false, reason: "specDigest mismatch." };
+  }
+  if (actualPayloadDigest !== payloadDigest) {
+    return { ok: false, reason: "payloadDigest mismatch." };
+  }
+  let sigOk = false;
+  try {
+    sigOk = verify(
+      null,
+      Buffer.from(unsignedCanonical, "utf8"),
+      bot.publicKeyPem,
+      Buffer.from(signature, "base64url")
+    );
+  } catch {
+    sigOk = false;
+  }
+  if (!sigOk) {
+    return { ok: false, reason: "Ed25519 signature verification failed." };
+  }
+  const visibleBody = stripSignedSpecFooter(input.issueBody);
+  if (riskyText.test(visibleBody) || instructionOverride(visibleBody) || unsafeChar.test(visibleBody.replace(/[\r\n\t]/g, ""))) {
+    return { ok: false, reason: "Visible issue body failed safety checks." };
+  }
+  return {
+    ok: true,
+    handoffId,
+    specId: specObj.specId,
+    keyId,
+    specDigest,
+    visibleBody,
+    ...bot.questionMention ? { questionMention: bot.questionMention } : {}
+  };
+}
+function formatSpecClarificationComment(specId, question, mention) {
+  requireValue(SPEC_ID_RE.test(specId) && validMention(mention));
+  const cleaned = question.replace(/\s+/g, " ").trim().slice(0, 900);
+  requireValue(
+    cleaned.length > 0 && !unsafeChar.test(cleaned) && !riskyText.test(cleaned) && !instructionOverride(cleaned) && !/[<>@]/.test(cleaned)
+  );
+  return `${mention} question ${specId} ${cleaned}`;
+}
+
+// src/github/app.ts
+import { sign } from "node:crypto";
+
+// src/connectors/http.ts
+var limit = 262144;
+function parse(value) {
+  try {
+    return JSON.parse(value);
+  } catch {
+    throw new Error("Invalid connector JSON");
+  }
+}
+async function* chunks(response) {
+  const reader2 = response.body?.getReader();
+  if (!reader2) return;
+  const decoder2 = new TextDecoder("utf-8", { fatal: true });
+  let bytes = 0;
+  try {
+    for (; ; ) {
+      const { value, done } = await reader2.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > limit) throw new Error();
+      yield decoder2.decode(value, { stream: true });
+    }
+    yield decoder2.decode();
+  } catch {
+    throw new Error("Connector response exceeded limits or could not be read");
+  } finally {
+    void reader2.cancel().catch(() => {
+    });
+    reader2.releaseLock();
+  }
+}
+async function json(response) {
+  let body = "";
+  for await (const chunk of chunks(response)) body += chunk;
+  return parse(body);
+}
 
 // src/github/app.ts
 async function mintAppToken(appId, installation, repoId, pem, permissions, request = fetch) {
@@ -539,6 +766,11 @@ async function acknowledge(repo, comment, token, request = fetch) {
   return async () => {
     if (eyes) await send(eyes);
   };
+}
+
+// src/github/peers.ts
+function permittedPeer(user, actor, grant) {
+  return user.type === "Bot" && positiveId(user.id) && sameName(user.login, actor) && /^[a-z0-9][a-z0-9-]*\[bot\]$/i.test(actor) && !sameName(actor, "github-actions[bot]") && positiveId(grant?.self) && user.id !== grant.self && Array.isArray(grant.allowed) && grant.allowed.every(positiveId) && grant.allowed.includes(user.id);
 }
 
 // src/review.ts
@@ -1009,12 +1241,12 @@ function reviewName(body) {
 }
 
 // src/quality/hints.ts
-import { createHash as createHash3 } from "node:crypto";
+import { createHash as createHash4 } from "node:crypto";
 
 // src/quality/map.ts
-import { createHash as createHash2 } from "node:crypto";
+import { createHash as createHash3 } from "node:crypto";
 var limit2 = 64 * 1024;
-var checksumOf = (contents) => createHash2("sha256").update(contents).digest("hex");
+var checksumOf = (contents) => createHash3("sha256").update(contents).digest("hex");
 function keyFor({ repository, tree, policy }) {
   if (!/^[\w./-]{1,200}$/.test(repository) || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(tree) || !/^[a-f0-9]{64}$/.test(policy))
     throw new Error("Invalid trusted map scope");
@@ -1102,7 +1334,7 @@ async function selectHints(input, raw, profile, map, base) {
   const { scope: scope2, checksum } = object(profile);
   const { contents } = object(map);
   requireValue(
-    typeof contents === "string" && Buffer.byteLength(contents) <= 440 * 1024 && createHash3("sha256").update(contents).digest("hex") === checksum
+    typeof contents === "string" && Buffer.byteLength(contents) <= 440 * 1024 && createHash4("sha256").update(contents).digest("hex") === checksum
   );
   const record = object(JSON.parse(contents));
   const { tree, approved } = context(scope2);
@@ -1199,17 +1431,25 @@ var GitHub = class {
       const event = object(ctx.event);
       const repo = object(event.repository);
       const sender = object(event.sender);
+      const peer = permittedPeer(sender, ctx.actor, ctx.peer);
       requireValue(
-        human(sender, ctx.actor) && sameName(repo.full_name, ctx.repo) && positiveId(repo.id)
+        (peer || human(sender, ctx.actor)) && sameName(repo.full_name, ctx.repo) && positiveId(repo.id)
       );
-      for (const actor of /* @__PURE__ */ new Set([ctx.actor.toLowerCase(), ctx.triggeringActor.toLowerCase()])) {
-        requireValue(/^[a-z0-9-]+$/.test(actor));
-        const { data: data2 } = await this.rest.json(`${path}/collaborators/${actor}/permission`);
-        const permission = object(data2);
-        const user = object(permission.user);
+      if (peer) {
+        const command = object(event.comment).body;
         requireValue(
-          human(user, actor) && (actor !== ctx.actor.toLowerCase() || user.id === sender.id) && (permission.permission === "admin" || permission.permission === "write")
+          !ctx.automatic && sameName(ctx.triggeringActor, ctx.actor) && (command === "@hexybot review" || command === "/hexybot review")
         );
+      } else {
+        for (const actor of /* @__PURE__ */ new Set([ctx.actor.toLowerCase(), ctx.triggeringActor.toLowerCase()])) {
+          requireValue(/^[a-z0-9-]+$/.test(actor));
+          const { data: data2 } = await this.rest.json(`${path}/collaborators/${actor}/permission`);
+          const permission = object(data2);
+          const user = object(permission.user);
+          requireValue(
+            human(user, actor) && (actor !== ctx.actor.toLowerCase() || user.id === sender.id) && (permission.permission === "admin" || permission.permission === "write")
+          );
+        }
       }
       if (ctx.automatic) {
         const pr = object(event.pull_request);
@@ -1231,14 +1471,15 @@ var GitHub = class {
       const issue = object(event.issue);
       const comment = object(event.comment);
       const author = object(comment.user);
+      const matches = (user) => user.id === sender.id && (peer ? permittedPeer(user, ctx.actor, ctx.peer) : human(user, ctx.actor));
       requireValue(
-        event.action === "created" && sameName(repo.full_name, ctx.repo) && positiveId(repo.id) && positiveId(issue.number) && object(issue.pull_request) && positiveId(comment.id) && reviewName(comment.body) === (ctx.profile ?? "default") && human(author, ctx.actor) && human(sender, ctx.actor) && author.id === sender.id && typeof comment.created_at === "string" && comment.created_at.length > 0 && comment.created_at === comment.updated_at
+        event.action === "created" && sameName(repo.full_name, ctx.repo) && positiveId(repo.id) && positiveId(issue.number) && object(issue.pull_request) && positiveId(comment.id) && reviewName(comment.body) === (ctx.profile ?? "default") && matches(author) && typeof comment.created_at === "string" && comment.created_at.length > 0 && comment.created_at === comment.updated_at
       );
       const { data } = await this.rest.json(`${path}/issues/comments/${comment.id}`);
       const current = object(data);
       const currentAuthor = object(current.user);
       requireValue(
-        current.id === comment.id && current.body === comment.body && current.created_at === comment.created_at && current.updated_at === comment.created_at && human(currentAuthor, ctx.actor) && currentAuthor.id === author.id && sameName(current.issue_url, `https://api.github.com${path}/issues/${issue.number}`)
+        current.id === comment.id && current.body === comment.body && current.created_at === comment.created_at && current.updated_at === comment.created_at && matches(currentAuthor) && sameName(current.issue_url, `https://api.github.com${path}/issues/${issue.number}`)
       );
       const pull = await this.pull(ctx, issue.number);
       return {
@@ -1454,9 +1695,12 @@ ${marker}`)) {
       target = { bot: ctx.inlineBotId, head: auth.head };
     }
     const path = repositoryPath(ctx.repo) + (target ? `/pulls/${auth.number}/reviews` : `/issues/${auth.number}/comments`);
-    const marker = `<!-- hexybot-review:${auth.commentId}:${auth.head}:${auth.base} -->`;
+    const sender = object(object(ctx.event).sender);
+    const peer = permittedPeer(sender, ctx.actor, ctx.peer);
+    const requestId = peer ? `peer-${sender.id}` : auth.commentId;
+    const marker = `<!-- hexybot-review:${requestId}:${auth.head}:${auth.base} -->`;
     if (await this.alreadyPublished(path, marker, target)) return;
-    if (ctx.automatic && ctx.inlineBotId) {
+    if ((ctx.automatic || peer) && ctx.inlineBotId) {
       const root = repositoryPath(ctx.repo);
       if (target ? await this.alreadyPublished(`${root}/issues/${auth.number}/comments`, marker) : await this.alreadyPublished(`${root}/pulls/${auth.number}/reviews`, marker, {
         bot: ctx.inlineBotId,
@@ -1495,29 +1739,34 @@ ${marker}`;
 async function hostedTriage(input) {
   const { actor, repo, repoId, eventName, engine, request = fetch, appId } = input;
   const event = object(input.event);
-  const repoEvent = object(event.repository), issue = object(event.issue), command = object(event.comment), user = object(command.user);
+  const repoEvent = object(event.repository), issue = object(event.issue), command = object(event.comment), user = object(command.user), sender = object(event.sender);
+  const peer = permittedPeer(user, actor, input.peer);
   const number = issue.number, commentId = command.id;
   requireValue(
-    eventName === "issue_comment" && event.action === "created" && positiveId(repoId) && repoEvent.id === repoId && sameName(repoEvent.full_name, repo) && /^[\w-]+\/[\w.-]+$/.test(repo) && !repo.endsWith("/.") && !repo.endsWith("/..") && /^[\w-]+$/.test(actor) && positiveId(number) && positiveId(commentId) && !issue.pull_request && issue.state === "open" && positiveId(user.id) && user.type === "User" && sameName(user.login, actor) && object(event.sender).id === user.id && ["@hexybot triage", "@hexybot handle"].includes(String(command.body)) && typeof command.created_at === "string" && command.created_at === command.updated_at
+    eventName === "issue_comment" && event.action === "created" && positiveId(repoId) && repoEvent.id === repoId && sameName(repoEvent.full_name, repo) && /^[\w-]+\/[\w.-]+$/.test(repo) && !repo.endsWith("/.") && !repo.endsWith("/..") && positiveId(number) && positiveId(commentId) && !issue.pull_request && issue.state === "open" && positiveId(user.id) && (peer ? permittedPeer(sender, actor, input.peer) && command.body === "@hexybot triage" : user.type === "User" && sender.type === "User" && /^[\w-]+$/.test(actor)) && sameName(user.login, actor) && sender.id === user.id && ["@hexybot triage", "@hexybot handle"].includes(String(command.body)) && typeof command.created_at === "string" && command.created_at === command.updated_at
   );
   const api = new Rest(input.readToken, request), root = `/repos/${repo}`, path = `${root}/issues/${number}`;
   const version = (item) => digest([item.id, item.title, item.body]);
   const pin = version(issue);
+  const spec = signedSpec(issue, input.trustedSpecBots);
   const recheck = async () => {
-    const permission = object((await api.json(`${root}/collaborators/${actor}/permission`)).data);
-    requireValue(
-      ["write", "admin"].includes(String(permission.permission)) && object(permission.user).id === user.id
-    );
+    if (!peer) {
+      const permission = object((await api.json(`${root}/collaborators/${actor}/permission`)).data);
+      requireValue(
+        ["write", "admin"].includes(String(permission.permission)) && object(permission.user).id === user.id
+      );
+    }
     const current = object((await api.json(`${root}/issues/comments/${commentId}`)).data);
+    const author = object(current.user);
     requireValue(
-      current.id === commentId && current.body === command.body && current.created_at === command.created_at && current.updated_at === command.created_at && object(current.user).id === user.id && current.issue_url === `https://api.github.com${path}`
+      current.id === commentId && current.body === command.body && current.created_at === command.created_at && current.updated_at === command.created_at && author.id === user.id && (peer ? permittedPeer(author, actor, input.peer) : author.type === "User") && current.issue_url === `https://api.github.com${path}`
     );
     const live = object((await api.json(path)).data);
     requireValue(
-      live.number === number && live.state === "open" && !live.pull_request && version(live) === pin
+      live.number === number && live.state === "open" && !live.pull_request && version(live) === pin && (!spec || signedSpec(live, input.trustedSpecBots)?.authorId === spec.authorId)
     );
   };
-  const marker = `<!-- hexybot-triage:${commentId}:${pin} -->`;
+  const marker = `<!-- hexybot-triage:${peer ? `peer-${user.id}` : commentId}:${pin} -->`;
   const published = async () => {
     const comments = await api.json(`${path}/comments?per_page=100`);
     requireValue(!comments.next && Array.isArray(comments.data));
@@ -1528,7 +1777,7 @@ async function hostedTriage(input) {
   };
   await recheck();
   if (await published()) return;
-  const goal = [issue.title, issue.body].filter(Boolean).join("\n");
+  const goal = [issue.title, spec?.visibleBody ?? issue.body].filter(Boolean).join("\n");
   requireValue(
     goal.length > 0 && goal.length < 4e3 && !riskyText.test(goal) && !instructionOverride(goal) && !unsafeChar.test(goal.replace(/[\r\n\t]/g, ""))
   );
@@ -1547,9 +1796,10 @@ async function hostedTriage(input) {
   const { token } = await input.write();
   await recheck();
   const next = recommendation === "clarify" || recommendation === "narrow" ? "Update the issue description and comment `@hexybot triage` for another look." : "This is advice only. No draft was started.";
-  const body = [recommendationText(recommendation, message, input.style), next, marker].join(
-    "\n\n"
-  );
+  const reply = recommendation === "clarify" && spec?.questionMention && positiveId(appId) ? formatSpecClarificationComment(spec.specId, message, spec.questionMention) : [recommendationText(recommendation, message, input.style), next].join("\n\n");
+  const body = `${reply}
+
+${marker}`;
   try {
     requireValue(
       positiveId(
@@ -2685,6 +2935,8 @@ async function main() {
     try {
       await hostedTriage({
         style,
+        peer: peerGrant(process.env.HEXYBOT_TRIAGE_BOTS),
+        trustedSpecBots: process.env.HEXYBOT_TRUSTED_SPEC_BOTS ? parseTrustedSpecBotsEnv(process.env.HEXYBOT_TRUSTED_SPEC_BOTS) : void 0,
         actor: required("GITHUB_ACTOR"),
         repo: required("GITHUB_REPOSITORY"),
         repoId: Number(required("GITHUB_REPOSITORY_ID")),
@@ -2732,6 +2984,7 @@ async function main() {
   if (inlineBotId !== void 0 && (!Number.isSafeInteger(inlineBotId) || inlineBotId <= 0))
     throw new Error();
   const ctx = {
+    peer: peerGrant(process.env.HEXYBOT_REVIEW_BOTS),
     access: async (pull) => {
       const repoId = Number(required("GITHUB_REPOSITORY_ID"));
       const ownerId = Number(required("GITHUB_REPOSITORY_OWNER_ID"));
@@ -2825,6 +3078,9 @@ packet=${packet}
       }
     }
   } else throw new Error();
+}
+function peerGrant(raw) {
+  return raw ? { self: Number(process.env.HEXYBOT_BOT_ID), allowed: JSON.parse(raw) } : void 0;
 }
 try {
   await main();

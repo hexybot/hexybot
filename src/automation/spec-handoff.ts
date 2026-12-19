@@ -1,19 +1,32 @@
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { instructionOverride, riskyText, unsafeChar } from "../core.ts";
-import { object, requireValue as ok } from "../github/rest.ts";
+import { object, requireValue as ok, positiveId, sameName } from "../github/rest.ts";
 
-export const SPEC_ISSUE_MARKER_PREFIX = "<!-- featureracer-spec-v1:";
+export const SPEC_ISSUE_MARKER_PREFIX = "<!-- signed-spec-v1:";
+// The publisher namespace is descriptive. Only the configured author and key
+// authenticate a handoff. Accept exactly one footer at the end of the body.
+const footer = /(?:^|\n)<!-- [a-z0-9][a-z0-9-]{0,62}-spec-v1:([A-Za-z0-9_-]+) -->\s*$/;
 
 export type TrustedSpecBot = {
   login: string;
   keyId: string;
   publicKeyPem: string;
   allowedSourceModes?: string[];
+  questionMention?: string;
 };
 
 const KEY_ID_RE = /^ed25519:[0-9a-f]{16}$/;
 const BOT_LOGIN_RE = /^[a-z0-9][a-z0-9._-]*(?:\[bot\])?$/i;
 const SPEC_ID_RE = /^[a-z0-9][a-z0-9-]{2,63}$/;
+
+function validMention(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^@[a-z0-9][a-z0-9-]{0,38}$/i.test(value) &&
+    !sameName(value, "@hexybot") &&
+    !sameName(value, "@github-actions")
+  );
+}
 
 export function canonicalJson(value: unknown): string {
   if (value === null) return "null";
@@ -42,7 +55,9 @@ function sha256Hex(input: string | Uint8Array): string {
 }
 
 export function deriveSpecKeyId(publicKeyPem: string): string {
-  const der = createPublicKey(publicKeyPem).export({ type: "spki", format: "der" });
+  const key = createPublicKey(publicKeyPem);
+  ok(key.asymmetricKeyType === "ed25519");
+  const der = key.export({ type: "spki", format: "der" });
   return `ed25519:${sha256Hex(der).slice(0, 16)}`;
 }
 
@@ -56,7 +71,8 @@ export function trustedSpecBots(input: unknown): TrustedSpecBot[] {
       typeof item.login === "string" &&
         !item.login.includes("*") &&
         BOT_LOGIN_RE.test(item.login) &&
-        !seen.has(item.login) &&
+        !seen.has(item.login.toLowerCase()) &&
+        (item.questionMention === undefined || validMention(item.questionMention)) &&
         typeof item.keyId === "string" &&
         KEY_ID_RE.test(item.keyId) &&
         typeof item.publicKeyPem === "string" &&
@@ -75,11 +91,12 @@ export function trustedSpecBots(input: unknown): TrustedSpecBot[] {
       );
       allowedSourceModes = [...item.allowedSourceModes];
     }
-    seen.add(item.login);
+    seen.add(item.login.toLowerCase());
     bots.push({
       login: item.login,
       keyId: item.keyId,
       publicKeyPem: item.publicKeyPem,
+      ...(item.questionMention ? { questionMention: item.questionMention } : {}),
       ...(allowedSourceModes ? { allowedSourceModes } : {}),
     });
   }
@@ -95,13 +112,22 @@ export function parseTrustedSpecBotsEnv(raw: string): TrustedSpecBot[] {
 }
 
 export function stripSignedSpecFooter(body: string): string {
-  const start = body.indexOf(SPEC_ISSUE_MARKER_PREFIX);
-  if (start === -1) return body;
-  const end = body.indexOf("-->", start + SPEC_ISSUE_MARKER_PREFIX.length);
-  if (end === -1) return body;
-  const before = body.slice(0, start).trimEnd();
-  const after = body.slice(end + 3).trimStart();
-  return after ? `${before}\n\n${after}` : before;
+  const match = footer.exec(body);
+  return match ? body.slice(0, match.index).trimEnd() : body;
+}
+
+export function signedSpec(issue: Record<string, unknown>, bots: readonly TrustedSpecBot[] = []) {
+  if (typeof issue.body !== "string" || !footer.test(issue.body)) return;
+  const author = object(issue.user);
+  ok(positiveId(author.id) && author.type === "Bot" && typeof author.login === "string");
+  const result = verifySignedSpecIssue({
+    authorLogin: author.login,
+    authorType: author.type,
+    issueBody: issue.body,
+    trustedBots: bots,
+  });
+  ok(result.ok);
+  return { ...result, authorId: author.id };
 }
 
 export function verifySignedSpecIssue(input: {
@@ -118,28 +144,20 @@ export function verifySignedSpecIssue(input: {
       keyId: string;
       specDigest: string;
       visibleBody: string;
+      questionMention?: string;
     }
   | { ok: false; reason: string } {
   if (input.authorType !== "Bot") {
     return { ok: false, reason: "Author type must be Bot." };
   }
-  const bot = input.trustedBots.find((entry) => entry.login === input.authorLogin);
+  const bot = input.trustedBots.find((entry) => sameName(input.authorLogin, entry.login));
   if (!bot) {
     return { ok: false, reason: `Untrusted spec bot "${input.authorLogin}".` };
   }
 
-  const start = input.issueBody.indexOf(SPEC_ISSUE_MARKER_PREFIX);
-  if (start === -1) {
-    return { ok: false, reason: "Missing signed spec marker." };
-  }
-  const payloadStart = start + SPEC_ISSUE_MARKER_PREFIX.length;
-  const end = input.issueBody.indexOf("-->", payloadStart);
-  if (end === -1) {
-    return { ok: false, reason: "Unterminated signed spec marker." };
-  }
-  const encoded = input.issueBody.slice(payloadStart, end).trim();
-  if (!encoded || !/^[A-Za-z0-9_-]+$/.test(encoded)) {
-    return { ok: false, reason: "Invalid base64url envelope." };
+  const encoded = footer.exec(input.issueBody)?.[1];
+  if (!encoded) {
+    return { ok: false, reason: "Missing or invalid signed spec footer." };
   }
 
   let handoff: Record<string, unknown>;
@@ -224,6 +242,18 @@ export function verifySignedSpecIssue(input: {
   if (typeof specObj.specId !== "string" || !SPEC_ID_RE.test(specObj.specId)) {
     return { ok: false, reason: "Invalid specId." };
   }
+  const modes = bot.allowedSourceModes;
+  if (modes) {
+    const refs = specObj.provenanceRefs ?? [];
+    if (
+      !Array.isArray(refs) ||
+      ![specObj.provenanceRef, ...refs].every(
+        (ref) => ref && typeof ref.sourceKind === "string" && modes.includes(ref.sourceKind),
+      )
+    ) {
+      return { ok: false, reason: "Unapproved source mode." };
+    }
+  }
 
   let actualSpecDigest: string;
   let actualPayloadDigest: string;
@@ -286,16 +316,23 @@ export function verifySignedSpecIssue(input: {
     keyId,
     specDigest,
     visibleBody,
+    ...(bot.questionMention ? { questionMention: bot.questionMention } : {}),
   };
 }
 
 export function formatSpecClarificationComment(
   specId: string,
   question: string,
-  mention = "@featureracer",
+  mention: string,
 ): string {
-  ok(SPEC_ID_RE.test(specId) && mention.startsWith("@") && !unsafeChar.test(mention));
+  ok(SPEC_ID_RE.test(specId) && validMention(mention));
   const cleaned = question.replace(/\s+/g, " ").trim().slice(0, 900);
-  ok(cleaned.length > 0 && !unsafeChar.test(cleaned) && !riskyText.test(cleaned));
+  ok(
+    cleaned.length > 0 &&
+      !unsafeChar.test(cleaned) &&
+      !riskyText.test(cleaned) &&
+      !instructionOverride(cleaned) &&
+      !/[<>@]/.test(cleaned),
+  );
   return `${mention} question ${specId} ${cleaned}`;
 }

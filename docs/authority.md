@@ -6,8 +6,10 @@ Start with [repository enrollment](review.md#repository-enrollment). The review
 Action defaults to the configured HexyBot bot user ID on its managed draft
 branches. Set `HEXYBOT_BOT_ID` to the numeric App bot user ID. Without a
 matching identity or explicit review permission, the request stops. A
-maintainer with current write access must request the review or trigger an
-[enabled automatic review](review.md#automatic-reviews).
+maintainer with current write access can request a review or trigger an
+[enabled automatic review](review.md#automatic-reviews). A repository can
+also [allow specific bots](github-assistant.md#allow-other-github-apps)
+to request a default review on the same eligible PRs.
 
 For organization grants, create `hexybot.json` at the root of the organization's
 dedicated `.github` repository. Protect its default branch. Give the selected

@@ -177,3 +177,37 @@ test("review-only enrollment and Jev stay isolated from triage and publishing", 
     assert.doesNotMatch(JSON.stringify(jobs[name]), /TYPESAFE_API_KEY/);
   assert.match(JSON.stringify(jobs.reason.steps), /secrets\.TYPESAFE_API_KEY/);
 });
+
+test("workflow templates isolate peer command grants and keep approval human-only", async () => {
+  const { parse } = await import("yaml");
+  for (const file of [".github/workflows/hexybot.yml", "examples/review.yml"]) {
+    const { jobs } = parse(readFileSync(file, "utf8"));
+    for (const phase of ["prepare", "publish"]) {
+      assert.match(jobs[phase].env.HEXYBOT_REVIEW_BOTS, /vars\.HEXYBOT_REVIEW_BOTS/);
+      assert.match(jobs[phase].env.HEXYBOT_BOT_ID, /vars\.HEXYBOT_BOT_ID/);
+      assert.doesNotMatch(JSON.stringify(jobs[phase]), /HEXYBOT_TRIAGE_BOTS/);
+    }
+    assert.match(jobs.prepare.if, /fromJSON\(vars\.HEXYBOT_REVIEW_BOTS/);
+    assert.match(jobs.triage.if, /fromJSON\(vars\.HEXYBOT_TRIAGE_BOTS/);
+    assert.match(jobs.triage.env.HEXYBOT_TRIAGE_BOTS, /vars\.HEXYBOT_TRIAGE_BOTS/);
+    assert.match(jobs.triage.env.HEXYBOT_TRUSTED_SPEC_BOTS, /vars\.HEXYBOT_TRUSTED_SPEC_BOTS/);
+    assert.doesNotMatch(JSON.stringify(jobs.triage), /HEXYBOT_REVIEW_BOTS/);
+    assert.doesNotMatch(
+      JSON.stringify(jobs.reason),
+      /HEXYBOT_(REVIEW_BOTS|TRIAGE_BOTS|TRUSTED_SPEC_BOTS)/,
+    );
+  }
+  for (const dir of [".github/workflows", "examples"]) {
+    for (const workflow of ["issue-intake", "hosted-draft"]) {
+      const { jobs } = parse(readFileSync(`${dir}/${workflow}.yml`, "utf8"));
+      if (workflow === "issue-intake") {
+        assert.match(jobs.draft.if, /comment\.user\.type == 'User'/);
+        assert.doesNotMatch(jobs.draft.if, /HEXYBOT_(TRIAGE_BOTS|REVIEW_BOTS|TRUSTED_SPEC_BOTS)/);
+      }
+      for (const job of [jobs.preview ?? jobs.tidy, jobs.draft]) {
+        const step = job.steps.find((s: { run?: string }) => s.run?.startsWith("node scripts/"));
+        assert.match(step.env.HEXYBOT_TRUSTED_SPEC_BOTS, /vars\.HEXYBOT_TRUSTED_SPEC_BOTS/);
+      }
+    }
+  }
+});

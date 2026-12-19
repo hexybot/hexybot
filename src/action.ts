@@ -1,4 +1,5 @@
 import { appendFileSync, readFileSync } from "node:fs";
+import { parseTrustedSpecBotsEnv } from "./automation/spec-handoff.ts";
 import { digest } from "./core.ts";
 import { mintAppToken, revokeAppToken } from "./github/app.ts";
 import { authority, canReview } from "./github/authority.ts";
@@ -79,6 +80,10 @@ async function main() {
     try {
       await hostedTriage({
         style,
+        peer: peerGrant(process.env.HEXYBOT_TRIAGE_BOTS),
+        trustedSpecBots: process.env.HEXYBOT_TRUSTED_SPEC_BOTS
+          ? parseTrustedSpecBotsEnv(process.env.HEXYBOT_TRUSTED_SPEC_BOTS)
+          : undefined,
         actor: required("GITHUB_ACTOR"),
         repo: required("GITHUB_REPOSITORY"),
         repoId: Number(required("GITHUB_REPOSITORY_ID")),
@@ -128,6 +133,7 @@ async function main() {
   if (inlineBotId !== undefined && (!Number.isSafeInteger(inlineBotId) || inlineBotId <= 0))
     throw new Error();
   const ctx = {
+    peer: peerGrant(process.env.HEXYBOT_REVIEW_BOTS),
     access: async (pull: Record<string, unknown>) => {
       const repoId = Number(required("GITHUB_REPOSITORY_ID"));
       const ownerId = Number(required("GITHUB_REPOSITORY_OWNER_ID"));
@@ -232,6 +238,12 @@ async function main() {
       }
     }
   } else throw new Error();
+}
+
+function peerGrant(raw: string | undefined) {
+  return raw
+    ? { self: Number(process.env.HEXYBOT_BOT_ID), allowed: JSON.parse(raw) as unknown }
+    : undefined;
 }
 
 try {

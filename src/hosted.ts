@@ -1,10 +1,18 @@
+import {
+  formatSpecClarificationComment,
+  signedSpec,
+  type TrustedSpecBot,
+} from "./automation/spec-handoff.ts";
 import { digest, instructionOverride, riskyText, unsafeChar, unsafeGuidance } from "./core.ts";
+import { type PeerGrant, permittedPeer } from "./github/peers.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "./github/rest.ts";
 import { type Personality, personality } from "./personality.ts";
 import { recommendationText } from "./presentation.ts";
 import type { Engine } from "./review.ts";
 
 type Input = {
+  peer?: PeerGrant;
+  trustedSpecBots?: readonly TrustedSpecBot[];
   style?: Personality;
   actor: string;
   repo: string;
@@ -24,7 +32,9 @@ export async function hostedTriage(input: Input) {
   const repoEvent = object(event.repository),
     issue = object(event.issue),
     command = object(event.comment),
-    user = object(command.user);
+    user = object(command.user),
+    sender = object(event.sender);
+  const peer = permittedPeer(user, actor, input.peer);
   const number = issue.number,
     commentId = command.id;
   ok(
@@ -36,15 +46,16 @@ export async function hostedTriage(input: Input) {
       /^[\w-]+\/[\w.-]+$/.test(repo) &&
       !repo.endsWith("/.") &&
       !repo.endsWith("/..") &&
-      /^[\w-]+$/.test(actor) &&
       positiveId(number) &&
       positiveId(commentId) &&
       !issue.pull_request &&
       issue.state === "open" &&
       positiveId(user.id) &&
-      user.type === "User" &&
+      (peer
+        ? permittedPeer(sender, actor, input.peer) && command.body === "@hexybot triage"
+        : user.type === "User" && sender.type === "User" && /^[\w-]+$/.test(actor)) &&
       sameName(user.login, actor) &&
-      object(event.sender).id === user.id &&
+      sender.id === user.id &&
       ["@hexybot triage", "@hexybot handle"].includes(String(command.body)) &&
       typeof command.created_at === "string" &&
       command.created_at === command.updated_at,
@@ -54,19 +65,24 @@ export async function hostedTriage(input: Input) {
     path = `${root}/issues/${number}`;
   const version = (item: Record<string, unknown>) => digest([item.id, item.title, item.body]);
   const pin = version(issue);
+  const spec = signedSpec(issue, input.trustedSpecBots);
   const recheck = async () => {
-    const permission = object((await api.json(`${root}/collaborators/${actor}/permission`)).data);
-    ok(
-      ["write", "admin"].includes(String(permission.permission)) &&
-        object(permission.user).id === user.id,
-    );
+    if (!peer) {
+      const permission = object((await api.json(`${root}/collaborators/${actor}/permission`)).data);
+      ok(
+        ["write", "admin"].includes(String(permission.permission)) &&
+          object(permission.user).id === user.id,
+      );
+    }
     const current = object((await api.json(`${root}/issues/comments/${commentId}`)).data);
+    const author = object(current.user);
     ok(
       current.id === commentId &&
         current.body === command.body &&
         current.created_at === command.created_at &&
         current.updated_at === command.created_at &&
-        object(current.user).id === user.id &&
+        author.id === user.id &&
+        (peer ? permittedPeer(author, actor, input.peer) : author.type === "User") &&
         current.issue_url === `https://api.github.com${path}`,
     );
     const live = object((await api.json(path)).data);
@@ -74,10 +90,11 @@ export async function hostedTriage(input: Input) {
       live.number === number &&
         live.state === "open" &&
         !live.pull_request &&
-        version(live) === pin,
+        version(live) === pin &&
+        (!spec || signedSpec(live, input.trustedSpecBots)?.authorId === spec.authorId),
     );
   };
-  const marker = `<!-- hexybot-triage:${commentId}:${pin} -->`;
+  const marker = `<!-- hexybot-triage:${peer ? `peer-${user.id}` : commentId}:${pin} -->`;
   const published = async () => {
     const comments = await api.json(`${path}/comments?per_page=100`);
     ok(!comments.next && Array.isArray(comments.data));
@@ -95,7 +112,7 @@ export async function hostedTriage(input: Input) {
   };
   await recheck();
   if (await published()) return;
-  const goal = [issue.title, issue.body].filter(Boolean).join("\n");
+  const goal = [issue.title, spec?.visibleBody ?? issue.body].filter(Boolean).join("\n");
   ok(
     goal.length > 0 &&
       goal.length < 4000 &&
@@ -131,9 +148,11 @@ export async function hostedTriage(input: Input) {
     recommendation === "clarify" || recommendation === "narrow"
       ? "Update the issue description and comment `@hexybot triage` for another look."
       : "This is advice only. No draft was started.";
-  const body = [recommendationText(recommendation, message, input.style), next, marker].join(
-    "\n\n",
-  );
+  const reply =
+    recommendation === "clarify" && spec?.questionMention && positiveId(appId)
+      ? formatSpecClarificationComment(spec.specId, message, spec.questionMention)
+      : [recommendationText(recommendation, message, input.style), next].join("\n\n");
+  const body = `${reply}\n\n${marker}`;
   try {
     ok(
       positiveId(
