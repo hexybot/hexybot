@@ -1702,3 +1702,32 @@ test("a near-limit repair only mentions evidence when it fits", async () => {
   });
   assert.equal(calls, 3);
 });
+
+test("Actions pilot stops on denied GitHub writes and revoked publication approval", async () => {
+  for (const revoked of [false, true]) {
+    const f = fixture();
+    let publishing = false;
+    let attempts = 0;
+    const authorize = f.options.authorize;
+    f.options.progress = (stage) => {
+      if (stage === "publishing") publishing = true;
+    };
+    f.options.authorize = async () => {
+      if (revoked && publishing) throw Error("approval revoked");
+      await authorize();
+    };
+    const request = f.options.request;
+    assert.ok(request);
+    f.options.request = async (url, init) => {
+      if (init?.method === "POST") {
+        attempts++;
+        return Response.json({}, { status: 403 });
+      }
+      return request(url, init);
+    };
+    await assert.rejects(runDraft(f.options, f.verify));
+    assert.ok(publishing);
+    assert.equal(attempts, revoked ? 0 : 1);
+    assert.deepEqual(f.writes, []);
+  }
+});
