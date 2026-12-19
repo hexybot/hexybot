@@ -64,6 +64,8 @@ GitHub and Linear access settings can change after validation.
 
 To let the same allowlisted staff submit screenshots into the configured
 private team, set `"designMedia": true` in `HEXYBOT_LINEAR_QA_POLICY`.
+Set `HEXYBOT_DESIGN_ISSUE_PROPOSALS` to `true` to include a suggested issue
+payload in design reviews with observed defects and no linked issue.
 Review the proposed issue text and the individual PNGs first. Dispatch
 the same event with the optional `evidence` field:
 

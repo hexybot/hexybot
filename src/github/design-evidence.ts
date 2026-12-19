@@ -1,3 +1,4 @@
+import { digest } from "../core.ts";
 import { github, type Repository } from "../sources/github.ts";
 import { GitHubStatusError, object, requireValue as ok, positiveId } from "./rest.ts";
 
@@ -6,6 +7,7 @@ type Scope = Repository & {
   issue?: number;
   scenario?: string;
   chromatic?: unknown;
+  proposeIssue?: boolean;
   base: string;
   head: string;
 };
@@ -167,6 +169,41 @@ export async function publishEvidence(
       ? undefined
       : await chromaticEvidence(api.get, scope.head, scope.chromatic).catch(() => null);
   const yesNo = (value: boolean) => (value ? "Yes" : "No");
+  const newRules = after.accessibility.filter((id) => !before.accessibility.includes(id));
+  const findings = [
+    ...(after.overflow
+      ? [
+          before.overflow
+            ? "Horizontal overflow also appears in the baseline."
+            : "The head introduces horizontal overflow.",
+        ]
+      : []),
+    ...(after.errors
+      ? [`Browser errors: ${before.errors} on the baseline, ${after.errors} on the head.`]
+      : []),
+    ...(newRules.length
+      ? [`${newRules.length} automated accessibility rule(s) newly triggered.`]
+      : []),
+  ];
+  const proposal =
+    scope.proposeIssue && !scope.issue && findings.length
+      ? {
+          request_id: `design-${digest([scope.repoId, scope.pull, scope.scenario ?? ""]).slice(0, 24)}`,
+          title: `Investigate ${scope.scenario || "design"} at ${width} × ${height}`,
+          description: [
+            `Evidence from https://github.com/${scope.repo}/pull/${scope.pull} at head ${scope.head} and baseline ${scope.base}.`,
+            ...findings,
+            "Review the captured UI and fill in the expected behavior before submitting.",
+          ].join("\n\n"),
+          evidence: {
+            run_id: run,
+            artifact_id: artifact,
+            pull: scope.pull,
+            attempt,
+            files: ["after.png"],
+          },
+        }
+      : undefined;
   const result = [
     `### HexyBot design review${scope.scenario ? ` · ${scope.scenario}` : ""}`,
     "",
@@ -191,6 +228,21 @@ export async function publishEvidence(
           ...(chromatic.length
             ? chromatic.map(({ name, state, url }) => `- [Chromatic ${name}](${url}) · ${state}`)
             : ["No matching Chromatic status for this revision."]),
+        ]
+      : []),
+    ...(proposal
+      ? [
+          "",
+          "<details>",
+          "<summary>Proposed Linear issue</summary>",
+          "",
+          "An approved maintainer can review and dispatch this payload to the private Linear QA workflow.",
+          "",
+          "```json",
+          JSON.stringify(proposal, null, 2),
+          "```",
+          "",
+          "</details>",
         ]
       : []),
   ].join("\n");

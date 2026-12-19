@@ -117,6 +117,7 @@ jobs:
           DESIGN_PULL: ${{ inputs.pull }}
           DESIGN_ISSUE: ${{ inputs.issue }}
           DESIGN_SCENARIO: ${{ inputs.scenario }}
+          DESIGN_ISSUE_PROPOSALS: ${{ vars.HEXYBOT_DESIGN_ISSUE_PROPOSALS == 'true' && vars.HEXYBOT_LINEAR_QA == 'true' }}
           DESIGN_CHROMATIC: ${{ vars.HEXYBOT_DESIGN_CHROMATIC }}
           DESIGN_EXPECTED_HEAD: ${{ inputs.head }}
           DESIGN_BASE: ${{ needs.capture.outputs.base }}

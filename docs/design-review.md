@@ -119,13 +119,19 @@ the number of accessibility rules triggered. Use the pinned Playwright CLI
 DOM snapshots and request data. Use synthetic fixtures and share the bundle
 only with authorized repository readers.
 
-## Proposed extensions
+## Propose a private issue
 
-Issue intake can propose a
-new ticket for owner approval and send approved media through
-[Linear file uploads][linear-media]. A repository can separately opt into
-blocking checks for stable assertions with owner-approved baselines.
+Set `HEXYBOT_DESIGN_ISSUE_PROPOSALS` and `HEXYBOT_LINEAR_QA` to `true` to
+include a proposed issue payload when the browser report contains a
+candidate defect and no issue is linked. Review the proposal, add the
+expected behavior, and choose the screenshots to share. An allowlisted
+maintainer can approve it through [the private Linear QA workflow](linear-qa.md).
+The proposed request ID stays the same for a PR and scenario across reruns.
+
+## Proposed extension
+
+A repository can separately opt into blocking checks for stable assertions
+with owner-approved baselines.
 
 [github-media]: https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli
 [github-app-media]: https://github.com/cli/cli/issues/14309
-[linear-media]: https://linear.app/developers/how-to-upload-a-file-to-linear

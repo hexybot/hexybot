@@ -111,12 +111,22 @@ test("publishes once, updates its own summary, and rejects stale or revoked evid
     request,
   );
   assert.match(String(comments.get(7)?.body), /Chromatic UI Review/);
+  await publishEvidence(
+    { ...scope, issue: undefined, proposeIssue: true },
+    evidence,
+    "synthetic",
+    request,
+  );
+  const summary = String(comments.get(7)?.body);
+  assert.match(summary, /Proposed Linear issue/);
+  assert.match(summary, /"artifact_id": 4/);
+  assert.match(summary, /"files": \[/);
   currentHead = "c".repeat(40);
   await assert.rejects(publishEvidence(scope, evidence, "synthetic", request));
   currentHead = head;
   privateRepo = false;
   await assert.rejects(publishEvidence(scope, evidence, "synthetic", request));
-  assert.equal(writes.length, 8);
+  assert.equal(writes.length, 9);
 });
 
 test("loads only the newest Chromatic status from the approved producer and project", async () => {

@@ -40,6 +40,7 @@ try {
         pull,
         scenario: requestedScenario || undefined,
         chromatic: env.DESIGN_CHROMATIC || undefined,
+        proposeIssue: env.DESIGN_ISSUE_PROPOSALS === "true",
         issue: env.DESIGN_ISSUE ? Number(env.DESIGN_ISSUE) : undefined,
         base: env.DESIGN_BASE,
         head: env.DESIGN_EXPECTED_HEAD,
