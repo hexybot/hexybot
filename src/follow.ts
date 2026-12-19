@@ -444,7 +444,7 @@ export function followActor(step: ReturnType<typeof nextStep>) {
     "fix-ci": "PR author",
     "wait-ci": "Required CI",
     "changes-requested": "PR author",
-    "inspect-feedback": "Maintainer",
+    "inspect-feedback": "PR author",
     "wait-review": "Configured reviewer",
     "wait-owners": "Independent owner",
     "wait-mergeability": "GitHub",
@@ -452,4 +452,21 @@ export function followActor(step: ReturnType<typeof nextStep>) {
     "ready-for-human": "Maintainer",
   };
   return actors[step];
+}
+
+export function followSummary(
+  number: number,
+  result: Pick<Awaited<ReturnType<typeof follow>>, "step" | "sha" | "checkSummary" | "coverage">,
+) {
+  const actor = followActor(result.step);
+  return [
+    `### HexyBot · PR #${number}`,
+    actor && `**Next responsible role** · ${actor}`,
+    followText(result.step),
+    result.checkSummary,
+    result.coverage,
+    `Advisory · revision \`${result.sha.slice(0, 12)}\``,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }

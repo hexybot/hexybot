@@ -77,7 +77,7 @@ test("restores only an externally pinned map for the exact scope", () => {
 
 test("local scanner reports retain rule identity and distinguish off-diff and failed runs", async () => {
   const result = (startLine: number) => ({
-    ruleId: "org.assignment",
+    ruleId: "org:assignment",
     message: { text: "Review the assignment" },
     locations: [
       {
@@ -90,24 +90,53 @@ test("local scanner reports retain rule identity and distinguish off-diff and fa
   });
   const run = {
     tool: { driver: { name: "Semgrep OSS" } },
-    results: [result(2), result(1)],
+    results: [
+      result(2),
+      result(1),
+      result(1),
+      { ...result(1), locations: [] },
+      { ...result(1), locations: [...result(1).locations, ...result(2).locations] },
+    ],
     invocations: [{ executionSuccessful: true }],
   };
   const report = await analyze([file], { version: "2.1.0", runs: [run] }, process.cwd());
-  assert.equal(report.findings.find((item) => item.source === "sarif")?.rule, "org.assignment");
+  assert.equal(report.findings.find((item) => item.source === "sarif")?.rule, "org:assignment");
   assert.deepEqual(report.scanners, [
-    { tool: "Semgrep OSS", status: "complete", offDiff: 1, omitted: 0 },
+    { tool: "Semgrep OSS", status: "partial", offDiff: 1, omitted: 2, duplicates: 1 },
   ]);
   const failed = await analyze(
     [file],
     {
       version: "2.1.0",
-      runs: [{ ...run, invocations: [{ executionSuccessful: false }], results: [] }],
+      runs: [{ ...run, invocations: [{ executionSuccessful: false }] }],
     },
     process.cwd(),
   );
   assert.equal(failed.scanners?.[0]?.status, "failed");
   assert.equal(failed.coverage.complete, false);
+  assert.equal(
+    failed.findings.some((item) => item.source === "sarif"),
+    false,
+  );
+  assert.equal(report.findings.find((item) => item.source === "sarif")?.tool, "Semgrep OSS");
+  assert.equal(report.findings.filter((item) => item.source === "sarif").length, 1);
+  const oddFile = { ...file, path: "src/check#one?.ts" };
+  const oddResult = result(1);
+  oddResult.locations[0]!.physicalLocation.artifactLocation.uri = "src/check%23one%3F.ts";
+  const encoded = await analyze(
+    [oddFile],
+    { version: "2.1.0", runs: [{ ...run, results: [oddResult] }] },
+    process.cwd(),
+  );
+  assert.equal(encoded.findings.find((item) => item.source === "sarif")?.path, oddFile.path);
+  await assert.rejects(
+    analyze(
+      [file],
+      { version: "2.1.0", runs: [{ ...run, invocations: [{ executionSuccessful: "false" }] }] },
+      process.cwd(),
+    ),
+    /invalid SARIF invocation/i,
+  );
 });
 
 test("explicit scanner failure cannot produce empty successful diagnostics in the strict path", async () => {
@@ -118,4 +147,12 @@ test("explicit scanner failure cannot produce empty successful diagnostics in th
     }),
     /scanner did not complete/i,
   );
+});
+
+test("strict SARIF still accepts missing invocation status", async () => {
+  const report = await analyze([file], {
+    version: "2.1.0",
+    runs: [{ invocations: [{}], results: [] }],
+  });
+  assert.equal(report.findings[0]?.source, "deterministic");
 });

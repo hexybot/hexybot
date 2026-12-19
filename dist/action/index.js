@@ -1465,6 +1465,15 @@ function buildContext(evidence) {
   }
   return { chunks: chunks2, bytes, budget, selected };
 }
+function invocationStatuses(invocations) {
+  if (invocations === void 0) return [];
+  return array(invocations, 10).map((invocation) => {
+    const status = object2(invocation).executionSuccessful;
+    if (status !== void 0 && typeof status !== "boolean")
+      throw new Error("Invalid SARIF invocation status");
+    return status;
+  });
+}
 function importDiagnostics(input, current, evidence) {
   const data = object2(input);
   if ("findings" in data) {
@@ -1478,9 +1487,7 @@ function importDiagnostics(input, current, evidence) {
   if (data.version !== "2.1.0") throw new Error("Expected generic findings or SARIF 2.1.0");
   const entries = array(data.runs, 10).flatMap((value) => {
     const run = object2(value);
-    if (run.invocations !== void 0 && array(run.invocations, 10).some(
-      (invocation) => object2(invocation).executionSuccessful !== true
-    ))
+    if (invocationStatuses(run.invocations).includes(false))
       throw new Error("SARIF scanner did not complete");
     return array(run.results ?? [], 10);
   });
@@ -1524,27 +1531,38 @@ function importDiagnostics(input, current, evidence) {
 function localSarif(data, current, evidence, root) {
   const findings = [];
   const scanners = [];
+  const seen = /* @__PURE__ */ new Set();
   for (const value of array(data.runs, 10)) {
     const run = object2(value);
     const name = object2(object2(run.tool).driver).name;
     if (typeof name !== "string" || !/^[a-z0-9][a-z0-9 ._-]{0,79}$/i.test(name) || riskyText.test(name))
       throw new Error("Invalid SARIF tool name");
-    const attempts = run.invocations === void 0 ? [] : array(run.invocations, 10).map(object2);
+    const attempts = invocationStatuses(run.invocations);
     const scanner = {
       tool: name,
-      status: attempts.length && attempts.every((attempt) => attempt.executionSuccessful === true) ? "complete" : "unknown",
+      status: attempts.length && attempts.every((attempt) => attempt === true) ? "complete" : "unknown",
       offDiff: 0,
+      duplicates: 0,
       omitted: 0
     };
     scanners.push(scanner);
-    if (attempts.some((attempt) => attempt.executionSuccessful === false)) {
+    if (attempts.includes(false)) {
       scanner.status = "failed";
       continue;
     }
     for (const entry of array(run.results ?? [], 1e3)) {
       const result2 = object2(entry);
-      const location = object2(array(result2.locations, 1)[0]);
+      const locations = result2.locations === void 0 ? [] : array(result2.locations, 100);
+      const location = locations.length === 1 ? object2(locations[0]) : void 0;
+      if (!location?.physicalLocation) {
+        scanner.omitted++;
+        continue;
+      }
       const physical = object2(location.physicalLocation);
+      if (physical.region === void 0) {
+        scanner.omitted++;
+        continue;
+      }
       const artifact = object2(physical.artifactLocation);
       if (typeof artifact.uri !== "string" || artifact.uri.length > 1500 || artifact.index !== void 0 || /[:?#]/.test(artifact.uri) || artifact.uriBaseId !== void 0 && !(/^semgrep(?: oss| ce)?$/i.test(name) && artifact.uriBaseId === "%SRCROOT%"))
         throw new Error("Unsupported local SARIF path");
@@ -1558,15 +1576,24 @@ function localSarif(data, current, evidence, root) {
       const end = Number(region.endLine ?? region.startLine);
       if (typeof region.startLine !== "number" || region.endLine !== void 0 && typeof region.endLine !== "number" || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start)
         throw new Error("Invalid SARIF region");
+      if (end - start >= 100 || findings.length >= 10) {
+        scanner.omitted++;
+        continue;
+      }
       const rows = evidence.get(path);
-      if (!rows || end - start >= rows.size || Array.from({ length: end - start + 1 }, (_, i) => start + i).some((line) => !rows.has(line))) {
+      let grounded = !!rows;
+      for (let line = start; grounded && line <= end; line++) {
+        grounded = rows?.has(line) === true;
+      }
+      if (!grounded) {
         if (current.skipped.some((file) => file.path === path)) scanner.omitted++;
         else scanner.offDiff++;
         continue;
       }
+      const uriPath = path.split("/").map(encodeURIComponent).join("/");
       const normalized = {
         ...result2,
-        locations: [{ physicalLocation: { artifactLocation: { uri: encodeURI(path) }, region } }]
+        locations: [{ physicalLocation: { artifactLocation: { uri: uriPath }, region } }]
       };
       const [finding] = importDiagnostics(
         { version: "2.1.0", runs: [{ results: [normalized] }] },
@@ -1574,16 +1601,22 @@ function localSarif(data, current, evidence, root) {
         evidence
       );
       if (!finding) continue;
-      if (findings.length >= 10) {
-        scanner.omitted++;
+      const rule = result2.ruleId;
+      const safeRule = typeof rule === "string" && /^[\w./:-]{1,160}$/.test(rule) && !riskyText.test(rule) ? rule : void 0;
+      const key = JSON.stringify([
+        name,
+        safeRule,
+        finding,
+        end,
+        region.startColumn,
+        region.endColumn
+      ]);
+      if (seen.has(key)) {
+        scanner.duplicates++;
         continue;
       }
-      const rule = result2.ruleId;
-      findings.push({
-        ...finding,
-        tool: name,
-        ...typeof rule === "string" && /^[\w./-]{1,160}$/.test(rule) && !riskyText.test(rule) ? { rule } : {}
-      });
+      seen.add(key);
+      findings.push({ ...finding, tool: name, ...safeRule ? { rule: safeRule } : {} });
     }
     if (scanner.omitted && scanner.status === "complete") scanner.status = "partial";
   }

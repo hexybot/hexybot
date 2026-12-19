@@ -48,8 +48,9 @@ from a trusted scanner run against the staged code. The CLI matches relative
 paths, absolute paths under the working directory and Semgrep's
 `%SRCROOT%` against the staged snapshot. It does not use paths to read files.
 
-The `scanners` field reports tool status and counts off-diff and omitted
-findings. Missing invocation status stays unknown. An explicitly failed
+The `scanners` field reports tool status and counts off-diff, duplicate and
+omitted findings. Reports omit results with no single physical location or
+with ranges longer than 100 lines. Missing invocation status stays unknown. An explicitly failed
 scanner supplies no findings and makes coverage incomplete. Invalid report
 structure still stops the command. The diagnostics context for hosted reviews
 continues to accept the strict format with up to ten results, repo-relative

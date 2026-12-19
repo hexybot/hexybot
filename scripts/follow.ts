@@ -1,5 +1,5 @@
 import { appendFileSync, readFileSync } from "node:fs";
-import { follow, followActor, followText } from "../src/follow.ts";
+import { follow, followSummary } from "../src/follow.ts";
 
 const env = process.env;
 const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH ?? "", "utf8"));
@@ -32,14 +32,5 @@ const result = await follow(
   fetch,
   scope,
 );
-const actor = followActor(result.step);
-const sections = [
-  `### HexyBot · PR #${number}`,
-  actor && `**Next responsible role** · ${actor}`,
-  followText(result.step),
-  result.checkSummary,
-  result.coverage,
-  `Advisory · revision \`${result.sha.slice(0, 12)}\``,
-];
-appendFileSync(env.GITHUB_STEP_SUMMARY ?? "", `${sections.filter(Boolean).join("\n\n")}\n`);
+appendFileSync(env.GITHUB_STEP_SUMMARY ?? "", `${followSummary(number, result)}\n`);
 console.log(result.step);
