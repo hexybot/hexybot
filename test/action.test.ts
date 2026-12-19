@@ -729,21 +729,22 @@ test("hosted council publishes surviving findings as incomplete", async () => {
     },
   };
   const packet = await phase({ ...work, step: "prepare" });
-  const worker = (member: (typeof members)[number]) => async () =>
-    member.profile === "default"
-      ? JSON.stringify({
-          findings: [
-            {
-              path: "file",
-              line: 1,
-              title: "Missing guard",
-              severity: "low",
-              evidence: "Empty input throws",
-              suggestion: "Handle empty input",
-            },
-          ],
-        })
-      : "invalid JSON";
+  const worker = (member: (typeof members)[number]) => {
+    if (member.profile === "other") throw new Error("Simulated unavailable credential");
+    return async () =>
+      JSON.stringify({
+        findings: [
+          {
+            path: "file",
+            line: 1,
+            title: "Missing guard",
+            severity: "low",
+            evidence: "Empty input throws",
+            suggestion: "Handle empty input",
+          },
+        ],
+      });
+  };
   const reason = {
     ...work,
     step: "reason" as const,

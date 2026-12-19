@@ -35,7 +35,7 @@ export async function collect(
   ok(members.length >= 2 && members.length <= 3);
   if (!input.files.length) return members.map(() => []);
   const third = advisor && members.length === 3 ? members[2] : undefined;
-  const engines = (third ? members.slice(0, 2) : members).map(worker);
+  const reviewers = third ? members.slice(0, 2) : members;
   const gaps = new Set<ContextGap>();
   const recordGaps = (values: ContextGap[]) => {
     for (const gap of values) gaps.add(gap);
@@ -51,8 +51,10 @@ export async function collect(
     }
   }
   const votes = await Promise.all(
-    engines.map((engine, i) =>
-      attempt(i, () => review(input, engine, style, specialist(i, engines.length), recordGaps)),
+    reviewers.map((member, i) =>
+      attempt(i, () =>
+        review(input, worker(member), style, specialist(i, reviewers.length), recordGaps),
+      ),
     ),
   );
   if (third) {

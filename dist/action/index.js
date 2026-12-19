@@ -4812,7 +4812,7 @@ async function collect2(input, members, worker, style, advisor = false, reportGa
   requireValue(members.length >= 2 && members.length <= 3);
   if (!input.files.length) return members.map(() => []);
   const third = advisor && members.length === 3 ? members[2] : void 0;
-  const engines2 = (third ? members.slice(0, 2) : members).map(worker);
+  const reviewers = third ? members.slice(0, 2) : members;
   const gaps = /* @__PURE__ */ new Set();
   const recordGaps = (values) => {
     for (const gap of values) gaps.add(gap);
@@ -4828,8 +4828,11 @@ async function collect2(input, members, worker, style, advisor = false, reportGa
     }
   }
   const votes = await Promise.all(
-    engines2.map(
-      (engine, i) => attempt(i, () => review(input, engine, style, specialist(i, engines2.length), recordGaps))
+    reviewers.map(
+      (member, i) => attempt(
+        i,
+        () => review(input, worker(member), style, specialist(i, reviewers.length), recordGaps)
+      )
     )
   );
   if (third) {
