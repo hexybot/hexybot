@@ -70,7 +70,7 @@ jobs:
       - id: prepare
         env:
           HEXYBOT_REVIEW_GRAPH: ${{ vars.HEXYBOT_REVIEW_GRAPH }}
-        uses: hexybot/hexybot@aa5d52f0e9a7871f8937d9ad486b7bd6ef4abd1f
+        uses: hexybot/hexybot@df0c02816ebb0d3d6a19b431eac4a117c8219222
         with:
           phase: prepare
           provider: ${{ env.PROVIDER }}
@@ -102,6 +102,12 @@ jobs:
           HEXYBOT_SCOPE_TOKEN: ${{ vars.HEXYBOT_KNOWLEDGE && github.token || '' }}
           CONTEXT7_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'CONTEXT7_API_KEY') && secrets.CONTEXT7_API_KEY || '' }}
           BRAVE_SEARCH_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'BRAVE_SEARCH_API_KEY') && secrets.BRAVE_SEARCH_API_KEY || '' }}
+          FIRECRAWL_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'FIRECRAWL_API_KEY') && secrets.FIRECRAWL_API_KEY || '' }}
+          SERPER_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'SERPER_API_KEY') && secrets.SERPER_API_KEY || '' }}
+          JINA_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'JINA_API_KEY') && secrets.JINA_API_KEY || '' }}
+          PARALLEL_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'PARALLEL_API_KEY') && secrets.PARALLEL_API_KEY || '' }}
+          SEARXNG_URL: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'SEARXNG_URL') && secrets.SEARXNG_URL || '' }}
+          HEXYBOT_CUSTOM_SEARCH_URL: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'HEXYBOT_CUSTOM_SEARCH_URL') && secrets.HEXYBOT_CUSTOM_SEARCH_URL || '' }}
           TAVILY_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'TAVILY_API_KEY') && secrets.TAVILY_API_KEY || '' }}
           EXA_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'EXA_API_KEY') && secrets.EXA_API_KEY || '' }}
           HEXYBOT_MCP_CONNECTIONS: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'HEXYBOT_MCP_CONNECTIONS') && secrets.HEXYBOT_MCP_CONNECTIONS || '' }}
@@ -111,7 +117,7 @@ jobs:
           HEXYBOT_MODEL_KEY_DEEP: ${{ contains(fromJSON(needs.prepare.outputs.keys), 'HEXYBOT_MODEL_KEY_DEEP') && secrets.HEXYBOT_MODEL_KEY_DEEP || '' }}
           HEXYBOT_MODEL_KEY_SECONDARY: ${{ contains(fromJSON(needs.prepare.outputs.keys), 'HEXYBOT_MODEL_KEY_SECONDARY') && secrets.HEXYBOT_MODEL_KEY_SECONDARY || '' }}
         if: "!startsWith(needs.prepare.outputs.provider, 'pi/')"
-        uses: hexybot/hexybot@aa5d52f0e9a7871f8937d9ad486b7bd6ef4abd1f
+        uses: hexybot/hexybot@df0c02816ebb0d3d6a19b431eac4a117c8219222
         with:
           phase: reason
           provider: ${{ env.PROVIDER }}
@@ -123,7 +129,7 @@ jobs:
         if: startsWith(needs.prepare.outputs.provider, 'pi/')
         with:
           repository: hexybot/hexybot
-          ref: aa5d52f0e9a7871f8937d9ad486b7bd6ef4abd1f
+          ref: df0c02816ebb0d3d6a19b431eac4a117c8219222
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: startsWith(needs.prepare.outputs.provider, 'pi/')
@@ -140,6 +146,12 @@ jobs:
           HEXYBOT_SCOPE_TOKEN: ${{ vars.HEXYBOT_KNOWLEDGE && github.token || '' }}
           CONTEXT7_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'CONTEXT7_API_KEY') && secrets.CONTEXT7_API_KEY || '' }}
           BRAVE_SEARCH_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'BRAVE_SEARCH_API_KEY') && secrets.BRAVE_SEARCH_API_KEY || '' }}
+          FIRECRAWL_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'FIRECRAWL_API_KEY') && secrets.FIRECRAWL_API_KEY || '' }}
+          SERPER_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'SERPER_API_KEY') && secrets.SERPER_API_KEY || '' }}
+          JINA_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'JINA_API_KEY') && secrets.JINA_API_KEY || '' }}
+          PARALLEL_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'PARALLEL_API_KEY') && secrets.PARALLEL_API_KEY || '' }}
+          SEARXNG_URL: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'SEARXNG_URL') && secrets.SEARXNG_URL || '' }}
+          HEXYBOT_CUSTOM_SEARCH_URL: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'HEXYBOT_CUSTOM_SEARCH_URL') && secrets.HEXYBOT_CUSTOM_SEARCH_URL || '' }}
           TAVILY_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'TAVILY_API_KEY') && secrets.TAVILY_API_KEY || '' }}
           EXA_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'EXA_API_KEY') && secrets.EXA_API_KEY || '' }}
           HEXYBOT_MCP_CONNECTIONS: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'HEXYBOT_MCP_CONNECTIONS') && secrets.HEXYBOT_MCP_CONNECTIONS || '' }}
@@ -183,7 +195,7 @@ jobs:
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
-        uses: hexybot/hexybot@aa5d52f0e9a7871f8937d9ad486b7bd6ef4abd1f
+        uses: hexybot/hexybot@df0c02816ebb0d3d6a19b431eac4a117c8219222
         with:
           phase: publish
           provider: ${{ env.PROVIDER }}
@@ -225,7 +237,7 @@ jobs:
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
-        uses: hexybot/hexybot@aa5d52f0e9a7871f8937d9ad486b7bd6ef4abd1f
+        uses: hexybot/hexybot@df0c02816ebb0d3d6a19b431eac4a117c8219222
         with:
           phase: triage
           provider: ${{ env.PROVIDER }}
@@ -236,7 +248,7 @@ jobs:
         if: startsWith(env.PROVIDER, 'pi/')
         with:
           repository: hexybot/hexybot
-          ref: aa5d52f0e9a7871f8937d9ad486b7bd6ef4abd1f
+          ref: df0c02816ebb0d3d6a19b431eac4a117c8219222
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: startsWith(env.PROVIDER, 'pi/')
