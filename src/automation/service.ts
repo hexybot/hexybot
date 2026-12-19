@@ -466,7 +466,25 @@ async function execute(q: Queue, job: Job, deps: Deps) {
         q.reserve(job);
       });
     };
+    const panel = deps.extensions;
     await respond(turn, {
+      teach:
+        panel && deps.env?.HEXYBOT_LEARNING_COMMANDS === "true" && p.owners.includes(turn.id)
+          ? async (repo, action, topic) => {
+              await panel.verify(repo);
+              guard();
+              const outcome =
+                action === "incorrect" ? "dismissed" : action === "missed" ? "missed" : "confirmed";
+              panel.change(
+                new URLSearchParams({
+                  action: action === "forget" ? "forget" : "feedback",
+                  pr: String(number),
+                  topic,
+                  outcome,
+                }),
+              );
+            }
+          : undefined,
       repo: p.repo,
       repoId: p.repoId,
       appId: deps.appId,

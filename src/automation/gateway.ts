@@ -360,7 +360,7 @@ export function repositoryGateway(
         const action = form.get("action") ?? "";
         if (
           extensions &&
-          ["probe", "feedback", "promote", "revoke", "enable", "disable"].includes(action)
+          ["probe", "forget", "feedback", "promote", "revoke", "enable", "disable"].includes(action)
         ) {
           authorizeForm(q, session?.id ?? password, authorization, form);
           if (action === "probe") {

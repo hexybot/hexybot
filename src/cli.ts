@@ -38,6 +38,9 @@ const help = `HexyBot · advisory review
   hexybot review --staged --provider codex|command-code|openai [--model ID] [--credentials NAME,NAME] [--json]
   hexybot login|logout|status codex [NAME [POLICY.json]]
   hexybot review --staged --acp PROFILE.json [--session NAME [--restart]] [--json]
+  hexybot propose-skills OWNER_ID REPO_ID FEEDBACK.json
+  hexybot compare-strategies OWNER_ID REPO_ID TRIAL.json
+  hexybot intelligence SCOPE.json
   hexybot evaluate-learning OWNER_ID REPO_ID TRIAL.json
   hexybot learn OWNER_ID REPO_ID FEEDBACK.json
   hexybot analyze --staged [DIAGNOSTICS.json]
@@ -257,6 +260,9 @@ async function main() {
   if (
     [
       "learn",
+      "propose-skills",
+      "compare-strategies",
+      "intelligence",
       "evaluate-learning",
       "analyze",
       "graph",

@@ -148,6 +148,13 @@ test("operator previews, reservations, health and approved reminders stay scoped
       "a".repeat(40),
     );
     t.after(() => q.close());
+    if (id === 7) {
+      q.enqueue("draft", { number: 10 }, "example");
+      const job = q.claim();
+      assert.ok(job);
+      q.draftOutcome(job, { result: "published", candidatesChecked: 2, phases: {} });
+      q.finish(job, "done", { number: 10 });
+    }
     const panel = new ExtensionPanel(q, env, ledger);
     const secret = "x".repeat(32);
     assert.match(
@@ -191,6 +198,19 @@ test("operator previews, reservations, health and approved reminders stay scoped
   assert.equal(a.profile().rules.length, 1);
   assert.equal(b.profile().rules.length, 0);
   assert.throws(() => act("promote", { revision: "stale" }));
+  assert.match(a.html(), /Repository intelligence/);
+  assert.match(a.html(), /1 published after multiple checks/);
+  assert.doesNotMatch(b.html(), /1 published after multiple checks/);
+  assert.match(a.html(), /#1 · retries/);
+  assert.doesNotMatch(b.html(), /#1 · retries/);
+  const previous = a.revision();
+  act("feedback", { pr: "5", topic: "retries", outcome: "confirmed" });
+  assert.throws(() => act("promote", { revision: previous }));
+  act("forget", { pr: "1", topic: "retries" });
+  assert.equal(a.profile().rules.length, 0);
+  assert.doesNotMatch(a.html(), /#1 · retries/);
+  act("feedback", { pr: "4", topic: "migration", outcome: "missed" });
+  assert.match(a.html(), /Reproduce #4/);
   act("disable", { source: "docs" });
   assert.equal(
     a.filter(planKnowledge(JSON.parse(env.HEXYBOT_KNOWLEDGE), scope, "work")).entries.length,

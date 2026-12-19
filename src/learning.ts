@@ -2,7 +2,16 @@ import { object, requireValue as ok, positiveId } from "./github/rest.ts";
 import type { Engine } from "./review.ts";
 
 const lifetime = 90 * 86400000;
-const topics = {
+export const topics = {
+  migration: "Check migration ordering, existing data and compatibility during rollout.",
+  contracts: "Check public contracts against consumers and older supported clients.",
+  dependencies: "Check dependency changes against supported versions and lockfiles.",
+  incidents: "Check previously failing inputs against current error handling and recovery.",
+  documentation: "Verify documented examples against changed public behavior.",
+  lifecycle: "Check resource cleanup on failure, interruption and cancellation.",
+  performance: "Check for unbounded work on realistic inputs and repeated calls.",
+  validation: "Trace invalid and missing inputs through existing validation.",
+  release: "Check packaged artifacts against changed source and runtime requirements.",
   retries: "Check for duplicate side effects after retries or interrupted writes.",
   isolation: "Check that reads and writes stay within the intended tenant.",
   compatibility: "Check existing callers and supported runtime versions.",
@@ -17,7 +26,7 @@ function topic(value: unknown) {
 // Curated offline observations only. One vote per topic per PR.
 export function learn(input: unknown, ownerId: number, repoId: number, now = Date.now()) {
   ok(positiveId(ownerId) && positiveId(repoId) && Array.isArray(input) && input.length <= 5000);
-  const groups = new Map<keyof typeof topics, Map<number, { at: number; confirmed: boolean }>>();
+  const groups = new Map<keyof typeof topics, Map<number, { at: number; outcome: string }>>();
   for (const raw of input) {
     const row = object(raw);
     const { at, pr, outcome } = row;
@@ -28,21 +37,21 @@ export function learn(input: unknown, ownerId: number, repoId: number, now = Dat
         positiveId(at) &&
         at <= now &&
         positiveId(pr) &&
-        (outcome === "confirmed" || outcome === "dismissed"),
+        (outcome === "confirmed" || outcome === "missed" || outcome === "dismissed"),
     );
     const key = topic(row.topic);
     if (at + lifetime <= now) continue;
-    const votes = groups.get(key) ?? new Map<number, { at: number; confirmed: boolean }>();
+    const votes = groups.get(key) ?? new Map<number, { at: number; outcome: string }>();
     const old = votes.get(pr);
-    const confirmed = outcome === "confirmed";
-    ok(!old || (old.confirmed === confirmed && old.at === at));
-    votes.set(pr, { at, confirmed });
+
+    ok(!old || (old.outcome === outcome && old.at === at));
+    votes.set(pr, { at, outcome });
     groups.set(key, votes);
   }
   const rules = [];
   for (const [key, votes] of groups) {
     const rows = [...votes.values()];
-    const count = rows.filter((r) => r.confirmed).length;
+    const count = rows.filter((r) => r.outcome !== "dismissed").length;
     const confirmed = count > rows.length / 2;
     if (count === rows.length - count || Math.max(count, rows.length - count) < 3) continue;
     // Recompile as soon as any contributing observation expires.
