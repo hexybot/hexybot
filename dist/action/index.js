@@ -4510,7 +4510,10 @@ init_findings();
 init_rest();
 init_knowledge();
 
-// src/credentials.ts
+// src/planner.ts
+init_rest();
+
+// src/provider-credentials.ts
 init_transient();
 async function quotaError(response, provider) {
   if (response.status === 402) return true;
@@ -4551,9 +4554,6 @@ async function quotaError(response, provider) {
   }
 }
 var maxDelay = 24 * 60 * 60 * 1e3;
-
-// src/planner.ts
-init_rest();
 
 // src/shadow.ts
 init_core();

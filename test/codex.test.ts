@@ -55,7 +55,7 @@ test("gateway accepts API key sets and pinned ACP models only on configured task
 });
 
 test("only explicit exhaustion advances once in order and charges the fallback", async () => {
-  const { ordered, withQuota } = await import("../src/credentials.ts");
+  const { ordered, withQuota } = await import("../src/provider-credentials.ts");
   for (const [status, code, retry] of [
     [429, "usage_limit_reached", true],
     [429, "rate_limit_exceeded", false],
@@ -189,7 +189,7 @@ test("headless Pi refresh persists, quota advances and revoked credentials stop 
 test("gateway key order is honored across coding providers without accepting HTTP failures", async (t) => {
   const { gatewayEngine } = await import("../src/automation/gateway.ts");
   const { piCatalog } = await import("../src/pi.ts");
-  const { Exhausted } = await import("../src/credentials.ts");
+  const { Exhausted } = await import("../src/provider-credentials.ts");
   const original = globalThis.fetch;
   t.after(() => {
     globalThis.fetch = original;
@@ -236,7 +236,7 @@ test("gateway key order is honored across coding providers without accepting HTT
 });
 
 test("malformed quota fields and conflicting codes cannot authorize another account", async () => {
-  const { ordered, withQuota } = await import("../src/credentials.ts");
+  const { ordered, withQuota } = await import("../src/provider-credentials.ts");
   for (const error of [
     { code: [1113] },
     { code: "rate_limit_exceeded", type: "insufficient_quota" },
@@ -293,7 +293,7 @@ test("temporary Pi errors remain retryable without disclosing response text or s
 });
 
 test("cancellation wins against late success and quota, and a denied reservation stops fallback", async () => {
-  const { ordered, Exhausted } = await import("../src/credentials.ts");
+  const { ordered, Exhausted } = await import("../src/provider-credentials.ts");
   for (const success of [true, false]) {
     const controller = new AbortController();
     const run = ordered([
@@ -320,7 +320,7 @@ test("cancellation wins against late success and quota, and a denied reservation
 });
 
 test("only pre-connection failures are retryable and oversized errors cannot trigger fallback", async () => {
-  const { withQuota } = await import("../src/credentials.ts");
+  const { withQuota } = await import("../src/provider-credentials.ts");
   const { TransientRequestError } = await import("../src/transient.ts");
   const { chat, route } = await import("../src/review.ts");
   for (const code of ["ECONNREFUSED", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT", "ECONNRESET"]) {
@@ -390,7 +390,7 @@ test("gateway saves the last request, waits at zero and restores the primary aft
 });
 
 test("throttling delays the queue without rotating accounts", async () => {
-  const { withQuota, ordered } = await import("../src/credentials.ts");
+  const { withQuota, ordered } = await import("../src/provider-credentials.ts");
   const { TransientRequestError } = await import("../src/transient.ts");
   const engine = ordered([
     withQuota(

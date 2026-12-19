@@ -14,8 +14,8 @@ import { type Credential, createModels, InMemoryCredentialStore } from "@earendi
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { credentialNames } from "./automation/models.ts";
 import { type Subscription, subscriptions } from "./automation/subscriptions.ts";
-import { ordered, withQuota } from "./credentials.ts";
 import { recordModelUsage } from "./model-usage.ts";
+import { ordered, withQuota } from "./provider-credentials.ts";
 import { providerNetwork } from "./proxy.ts";
 import type { Engine } from "./review.ts";
 import { checkTransientStatus } from "./transient.ts";

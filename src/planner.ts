@@ -1,7 +1,7 @@
-import { quotaError } from "./credentials.ts";
 import { allowed, isMode, type Mode, planned, simulate, supports } from "./decision.ts";
 import { object, requireValue as ok } from "./github/rest.ts";
 import type { Profile } from "./profiles.ts";
+import { quotaError } from "./provider-credentials.ts";
 import type { Engine } from "./review.ts";
 import { shadow } from "./shadow.ts";
 import type { Plan } from "./teams.ts";
