@@ -18,6 +18,7 @@ test("live compliance status replaces old results and removes closed PRs without
   const policy = configure({ compliance: { enabled: true, frameworks: ["PCI-DSS"] } })!;
   let branch = "main",
     badPolicy = false;
+  let unavailable = false;
   let currentPolicy = policy as typeof policy | undefined;
   let head = "b".repeat(40),
     state = "open",
@@ -26,6 +27,7 @@ test("live compliance status replaces old results and removes closed PRs without
   let afterRead: (() => void) | undefined;
   const read = async (path: string) => {
     if (path.endsWith("/pulls/10")) {
+      if (unavailable) throw new Error("private API diagnostics");
       const response = {
         number: 10,
         state,
@@ -93,6 +95,18 @@ test("live compliance status replaces old results and removes closed PRs without
   assert.equal((await sync("10")).status, "error");
   assert.equal(statuses().find((s) => s.scope === "pr:10")?.policyDigest, undefined);
   badPolicy = false;
+  partial = false;
+  assert.equal((await sync("10")).status, "findings");
+  afterRead = () => {
+    unavailable = true;
+  };
+  assert.equal((await sync("10")).status, "error");
+  const unverified = statuses().find((s) => s.scope === "pr:10");
+  assert.equal(unverified?.status, "error");
+  assert.equal(unverified?.coverage, undefined);
+  assert.equal(unverified?.head, head);
+  assert.equal((await sync("10")).status, "error");
+  unavailable = false;
   afterRead = () => {
     head = "d".repeat(40);
   };

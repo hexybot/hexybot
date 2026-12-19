@@ -40,21 +40,32 @@ export async function syncStatus(options: Options, deps: Dependencies) {
   const names = repo.split("/");
   ok(names.every((name) => name !== "." && name !== ".."));
   const prefix = "/repos/" + names.map(encodeURIComponent).join("/");
+  class ReadUnavailable extends Error {}
+  let bound = false;
+  async function read(path: string) {
+    try {
+      return await deps.read(path);
+    } catch {
+      throw new ReadUnavailable();
+    }
+  }
+
   async function current() {
-    const metadata = object(await deps.read(prefix));
+    const metadata = object(await read(prefix));
     ok(
       positiveId(metadata.id) &&
         positiveId(object(metadata.owner).id) &&
         `${object(metadata.owner).id}/${metadata.id}` === id &&
         typeof metadata.default_branch === "string",
     );
+    bound = true;
     const branch = metadata.default_branch;
     const segments = branch.split("/");
     ok(segments.every((segment) => segment && segment !== "." && segment !== ".."));
     const ref = segments.map(encodeURIComponent).join("/");
     let head: string | undefined;
     if (number !== undefined) {
-      const pr = object(await deps.read(`${prefix}/pulls/${number}`));
+      const pr = object(await read(`${prefix}/pulls/${number}`));
       ok(pr.number === number && (pr.state === "open" || pr.state === "closed"));
       if (pr.state === "closed") return;
       const target = object(pr.base);
@@ -68,7 +79,7 @@ export async function syncStatus(options: Options, deps: Dependencies) {
         return;
       head = sha(candidate.sha);
     }
-    const branchRef = object(await deps.read(`${prefix}/git/ref/heads/${ref}`));
+    const branchRef = object(await read(`${prefix}/git/ref/heads/${ref}`));
     ok(branchRef.ref === `refs/heads/${branch}`);
     const base = sha(object(branchRef.object).sha);
     return { branch, base, head: head ?? base };
@@ -86,8 +97,47 @@ export async function syncStatus(options: Options, deps: Dependencies) {
     return { scope, status };
   }
 
-  const target = await current();
-  if (!target) return (await current()) ? { scope, status: "stale" } : remove("removed");
+  async function refresh() {
+    try {
+      return await current();
+    } catch (error) {
+      if (!(error instanceof ReadUnavailable)) throw error;
+      return "unavailable" as const;
+    }
+  }
+
+  function failedRead(known?: { base: string; head: string }, policy?: Policy) {
+    const result = { scope, status: "error" as const };
+    // Only update after GitHub has bound this run to the journal's numeric ID.
+    if (!bound || (!policy && !existsSync(file))) return result;
+    const log = journal(file, [id], true);
+    try {
+      const prior = log.statuses(id).find((row) => row.scope === scope);
+      const refs = known ?? prior;
+      if (refs && (policy || prior))
+        log.saveStatus(id, {
+          ...result,
+          base: refs.base,
+          head: refs.head,
+          at: new Date().toISOString(),
+          revision,
+          policyDigest: policy && digest(policy),
+        });
+    } finally {
+      log.close();
+    }
+    return result;
+  }
+
+  async function confirmRemoval(known?: { base: string; head: string }, policy?: Policy) {
+    const again = await refresh();
+    if (again === "unavailable") return failedRead(known, policy);
+    return again ? { scope, status: "stale" } : remove("removed");
+  }
+
+  const target = await refresh();
+  if (target === "unavailable") return failedRead();
+  if (!target) return confirmRemoval();
 
   let policy: Policy | undefined, report: Scan | undefined;
   let failed = false;
@@ -98,8 +148,9 @@ export async function syncStatus(options: Options, deps: Dependencies) {
     // Store only the outcome. Errors can contain paths or source material.
     failed = true;
   }
-  const live = await current();
-  if (!live) return (await current()) ? { scope, status: "stale" } : remove("removed");
+  const live = await refresh();
+  if (live === "unavailable") return failedRead(target, policy);
+  if (!live) return confirmRemoval(target, policy);
   if (live.branch !== target.branch || live.head !== target.head || live.base !== target.base)
     return { scope, status: "stale" };
   if (!failed && !policy) return remove("disabled");
