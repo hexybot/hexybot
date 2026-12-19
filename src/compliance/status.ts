@@ -11,7 +11,7 @@ export type AuditStatus = {
   head: string;
   at: string;
   revision: string;
-  policyDigest: string;
+  policyDigest?: string;
   status: "clear" | "findings" | "partial" | "error";
   coverage?: Scan["coverage"];
   summary?: Scan["summary"];
@@ -40,17 +40,18 @@ export async function syncStatus(options: Options, deps: Dependencies) {
   const names = repo.split("/");
   ok(names.every((name) => name !== "." && name !== ".."));
   const prefix = "/repos/" + names.map(encodeURIComponent).join("/");
-  const metadata = object(await deps.read(prefix));
-  ok(
-    `${object(metadata.owner).id}/${metadata.id}` === id &&
-      typeof metadata.default_branch === "string",
-  );
-  const branch = metadata.default_branch;
-  const segments = branch.split("/");
-  ok(segments.every((segment) => segment && segment !== "." && segment !== ".."));
-  const ref = segments.map(encodeURIComponent).join("/");
-
   async function current() {
+    const metadata = object(await deps.read(prefix));
+    ok(
+      positiveId(metadata.id) &&
+        positiveId(object(metadata.owner).id) &&
+        `${object(metadata.owner).id}/${metadata.id}` === id &&
+        typeof metadata.default_branch === "string",
+    );
+    const branch = metadata.default_branch;
+    const segments = branch.split("/");
+    ok(segments.every((segment) => segment && segment !== "." && segment !== ".."));
+    const ref = segments.map(encodeURIComponent).join("/");
     let head: string | undefined;
     if (number !== undefined) {
       const pr = object(await deps.read(`${prefix}/pulls/${number}`));
@@ -70,7 +71,7 @@ export async function syncStatus(options: Options, deps: Dependencies) {
     const branchRef = object(await deps.read(`${prefix}/git/ref/heads/${ref}`));
     ok(branchRef.ref === `refs/heads/${branch}`);
     const base = sha(object(branchRef.object).sha);
-    return { base, head: head ?? base };
+    return { branch, base, head: head ?? base };
   }
 
   function remove(status: "removed" | "disabled") {
@@ -86,25 +87,31 @@ export async function syncStatus(options: Options, deps: Dependencies) {
   }
 
   const target = await current();
-  if (!target) return remove("removed");
-  const policy = deps.policy(target.base);
-  if (!policy) return remove("disabled");
-  let report: Scan | undefined;
+  if (!target) return (await current()) ? { scope, status: "stale" } : remove("removed");
+
+  let policy: Policy | undefined, report: Scan | undefined;
+  let failed = false;
   try {
-    report = deps.scan(target.head, policy);
+    policy = deps.policy(target.base);
+    if (policy) report = deps.scan(target.head, policy);
   } catch {
     // Store only the outcome. Errors can contain paths or source material.
+    failed = true;
   }
   const live = await current();
-  if (!live) return remove("removed");
-  if (live.head !== target.head || live.base !== target.base) return { scope, status: "stale" };
+  if (!live) return (await current()) ? { scope, status: "stale" } : remove("removed");
+  if (live.branch !== target.branch || live.head !== target.head || live.base !== target.base)
+    return { scope, status: "stale" };
+  if (!failed && !policy) return remove("disabled");
+  if (!policy && !existsSync(file)) return { scope, status: "error" };
 
   const result: AuditStatus = {
-    ...target,
+    base: target.base,
+    head: target.head,
     scope,
     at: new Date().toISOString(),
     revision,
-    policyDigest: digest(policy),
+    policyDigest: policy && digest(policy),
     status: !report
       ? "error"
       : report.coverage.partial
@@ -117,7 +124,7 @@ export async function syncStatus(options: Options, deps: Dependencies) {
   };
   const log = journal(file, [id], true);
   try {
-    log.saveStatus(id, result);
+    if (policy || log.statuses(id).some((row) => row.scope === scope)) log.saveStatus(id, result);
   } finally {
     log.close();
   }

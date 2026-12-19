@@ -34,6 +34,19 @@ export function commit(value?: string) {
   ok(result.status === 0 && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(id) && (!value || value === id));
   return id;
 }
+// The trusted status runner fetches the immutable object selected by the live
+// API when a ref has moved beyond its shallow checkout.
+export function ensureAuditCommit(sha: string) {
+  ok(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(sha));
+  const present = spawnSync("git", ["cat-file", "-e", sha + "^{commit}"], {
+    env,
+    stdio: "ignore",
+    timeout: 5000,
+  });
+  if (present.status !== 0)
+    git(["-c", "fetch.recurseSubmodules=false", "fetch", "--no-tags", "--depth=1", "origin", sha]);
+  ok(commit(sha));
+}
 function entries(sha: string, path?: string) {
   return git(["ls-tree", "-rlz", "--full-tree", sha, "--", ...(path ? [path] : [])])
     .toString()

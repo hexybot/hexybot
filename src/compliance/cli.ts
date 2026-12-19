@@ -1,7 +1,7 @@
 import { digest } from "../core.ts";
 import { requireValue as ok, Rest } from "../github/rest.ts";
 import { catalog, guidance, revision, today } from "./index.ts";
-import { checkoutRoot, commit, localPolicy, scan } from "./local.ts";
+import { checkoutRoot, commit, ensureAuditCommit, localPolicy, scan } from "./local.ts";
 import { checkpointRelease, releaseEvidence, validateJournalPath } from "./release.ts";
 import { rules } from "./rules.ts";
 import { trace } from "./trace.ts";
@@ -110,9 +110,12 @@ export async function compliance(args: string[]) {
       { file, id, repo, scope, enabled: true },
       {
         read: async (path) => (await restApi.json(path)).data,
-        policy: localPolicy,
+        policy: (sha) => {
+          ensureAuditCommit(sha);
+          return localPolicy(sha);
+        },
         scan: (sha, policy) => {
-          ok(commit(sha));
+          ensureAuditCommit(sha);
           return scan(policy, sha);
         },
       },
