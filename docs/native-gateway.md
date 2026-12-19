@@ -62,6 +62,14 @@ printf '%s' "$hexy_pilot_secret" | node --input-type=module -e '
 unset hexy_pilot_secret
 ```
 
+For GitHub delivery testing, use a dedicated test GitHub App with only the
+**Issues** webhook event selected. Set its webhook URL to the pilot Worker's
+`/github` endpoint and give it a secret used only by that App and Worker.
+The signature authenticates the payload body. The Worker uses the unsigned
+`X-GitHub-Event` header to select events, so the App's subscription limits
+the event types sent to this endpoint.
+[GitHub webhook events and payloads](https://docs.github.com/en/webhooks/webhook-events-and-payloads)
+
 `GET /healthz` reports Worker liveness. `POST /github` verifies the GitHub
 signature against the bounded request body. It only records opened, edited
 and reopened GitHub issues on an approved repository. A Durable Object per
