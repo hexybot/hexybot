@@ -50,17 +50,19 @@ export async function mintAppToken(
   if (response.status !== 201) {
     const rateLimited =
       response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after");
-    let accessDenied = [401, 404, 422].includes(response.status);
-    if (response.status === 403 && !rateLimited) {
+    let accessDenied = [401, 404].includes(response.status);
+    if ([403, 422].includes(response.status) && !rateLimited) {
       // GitHub can also return 403 for secondary rate limits without a retry header.
       const message = await json(response)
         .then((data) => object(data).message)
         .catch(() => undefined);
       accessDenied =
         typeof message === "string" &&
-        /^(?:resource not accessible by integration|this installation has been suspended)\.?$/i.test(
-          message,
-        );
+        [
+          "resource not accessible by integration",
+          "this installation has been suspended",
+          "the permissions requested are not granted to this installation",
+        ].includes(message.toLowerCase().replace(/\.$/, ""));
     } else {
       await response.body?.cancel().catch(() => {});
     }

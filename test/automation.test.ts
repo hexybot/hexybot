@@ -486,7 +486,13 @@ test("denied App token scopes leave actionable operator feedback and can be retr
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const pem = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
   const request: typeof fetch = async () =>
-    Response.json({ message: "sensitive upstream detail" }, { status: 422 });
+    Response.json(
+      {
+        message: "The permissions requested are not granted to this installation.",
+        errors: ["sensitive upstream detail"],
+      },
+      { status: 422 },
+    );
   await work(q, {
     token: (scope) => installationToken(q.p, scope, 25, pem, request),
     appId: 25,
@@ -513,12 +519,16 @@ test("denied App token scopes leave actionable operator feedback and can be retr
 test("ambiguous and rate-limited App token responses keep generic status guidance", async () => {
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const pem = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
-  for (const message of ["You have exceeded a secondary rate limit.", "Forbidden"]) {
+  for (const { status, message } of [
+    { status: 403, message: "You have exceeded a secondary rate limit." },
+    { status: 403, message: "Forbidden" },
+    { status: 422, message: "Validation Failed" },
+  ]) {
     await assert.rejects(
       installationToken(policy(config), "comment", 25, pem, async () =>
-        Response.json({ message }, { status: 403 }),
+        Response.json({ message }, { status }),
       ),
-      { message: "GitHub App token mint returned HTTP 403." },
+      { message: `GitHub App token mint returned HTTP ${status}.` },
     );
   }
 });
@@ -559,6 +569,12 @@ test("configured failure notifications can deliver without a GitHub token", asyn
   assert.equal(q.deliveries()[0]?.status, "done");
   assert.equal(await work(q, deps), false);
   assert.equal(mints, 1);
+  // The previous CLI purges work without knowing about the failure table.
+  q.db.prepare("DELETE FROM work WHERE tenant=?").run(p.tenant);
+  assert.equal(
+    q.db.prepare("SELECT message FROM work_failures WHERE tenant=?").get(p.tenant),
+    undefined,
+  );
 });
 test("clarification is resumed exactly once with the approved answer", async (t) => {
   const { q, calls, send, comment, drain } = setup(t);

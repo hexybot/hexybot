@@ -19,7 +19,8 @@ createServer({ requestTimeout: 15000, headersTimeout: 10000 }, async (req, res) 
       body: Readable.toWeb(req) as ReadableStream<Uint8Array>,
     };
     const result = await relay(new Request("http://localhost/github", init), process.env);
-    res.writeHead(result.status).end();
+    const body = result.body ? await result.text() : undefined;
+    res.writeHead(result.status, Object.fromEntries(result.headers)).end(body);
   } catch {
     res.writeHead(400).end();
   }
