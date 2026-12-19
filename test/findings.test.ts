@@ -213,3 +213,142 @@ test("a long source quote drops the replacement and preserves the prose finding"
     [finding],
   );
 });
+
+const github = { repo: "org/project", head: "a".repeat(40) };
+const complete = { ...snapshot, skipped: [] };
+
+test("the review indexes every inline concern by severity and pinned line without repeating evidence", () => {
+  const comments: import("../src/findings.ts").InlineComment[] = [];
+  const body = renderComment(
+    complete,
+    [
+      { ...finding, severity: "medium", line: 5, title: "Lost update" },
+      finding,
+      { ...finding, title: "Empty input" },
+      { ...finding, severity: "low", title: "Boundary value", evidence: "Zero is valid" },
+    ],
+    undefined,
+    comments,
+    undefined,
+    { github },
+  );
+  assert.match(body, /4 findings.*2 high.*1 medium.*1 low.*2 inline threads/);
+  assert.match(body, /2 added lines in 1 file/);
+  assert.match(
+    body,
+    /High · Null dereference.*Inline[\s\S]*High · Empty input.*Inline[\s\S]*Medium · Lost update.*Inline[\s\S]*Low · Boundary value/,
+  );
+  assert.ok(
+    body.includes("https://github.com/org/project/blob/" + github.head + "/src/example.ts#L5"),
+  );
+  assert.equal(body.match(/#L4\)/g)?.length, 3);
+  assert.doesNotMatch(body, /Value may be null/);
+  assert.match(body, /Zero is valid/);
+  assert.equal(comments.length, 2);
+  assert.match(
+    comments[0]?.body ?? "",
+    /^\*\*High · Null dereference\*\*[\s\S]*Impact[\s\S]*Suggested fix/,
+  );
+  assert.match(comments[0]?.body ?? "", /<summary>High · Empty input<\/summary>/);
+});
+
+test("reviews keep the lead remedy visible and fold secondary detail only on GitHub", () => {
+  const pair = [
+    finding,
+    { ...finding, title: "Less urgent", severity: "low" as const, suggestion: "Use a fallback" },
+  ];
+  const body = renderComment(complete, pair, undefined, undefined, undefined, { github });
+  assert.match(
+    body,
+    /Check it first[\s\S]*Low · Less urgent[\s\S]*<details><summary>Evidence and suggested fix<\/summary>[\s\S]*Use a fallback/,
+  );
+  assert.doesNotMatch(renderComment(complete, pair), /<details>|github\.com/);
+  assert.doesNotMatch(
+    renderComment(complete, [finding], undefined, undefined, undefined, { github }),
+    /<details>/,
+  );
+});
+
+test("locations cannot inject Markdown, mentions or off-site links", () => {
+  const path = "dir/a #1).ts";
+  const body = renderComment(
+    complete,
+    [
+      { ...finding, path },
+      { ...finding, path: "@evil/\u0060](https://bad.test)" },
+    ],
+    undefined,
+    undefined,
+    undefined,
+    { github },
+  );
+  assert.ok(body.includes("/dir/a%20%231%29.ts#L4"));
+  assert.doesNotMatch(
+    body,
+    /https:\/\/bad|@evil|\]\(https:\/\/github\.com\/org\/project\/blob\/[^)]+@evil/,
+  );
+  const invalid = renderComment(complete, [finding], undefined, undefined, undefined, {
+    github: { ...github, repo: "bad](https://bad.test)" },
+  });
+  assert.doesNotMatch(invalid, /https:|bad\.test/);
+});
+
+test("incomplete reviews state the limits, an action and test status even with no supported findings", () => {
+  for (const body of [
+    renderComment(snapshot, []),
+    renderComment(complete, [], undefined, undefined, undefined, { insufficient: 2 }),
+    renderComment(complete, [], undefined, undefined, undefined, {
+      gaps: ["missing-caller", "truncated-diff"],
+    }),
+  ]) {
+    assert.match(body, /^## Review incomplete/);
+    assert.match(body, /Tests weren’t run/);
+    assert.match(body, /\*\*Next step\*\*/);
+    assert.doesNotMatch(body, /spot a concrete regression|no concrete regression|private\.txt/i);
+  }
+  const partial = renderComment(complete, [], undefined, undefined, undefined, {
+    gaps: ["missing-caller", "truncated-diff"],
+  });
+  assert.match(partial, /caller or consumer/);
+  assert.match(partial, /incomplete/);
+  assert.match(partial, /full diff/);
+});
+
+test("a repeat-only update points back to open threads without implying the issue went away", async () => {
+  const { digest } = await import("../src/core.ts");
+  const key = JSON.stringify([
+    finding.path,
+    finding.line,
+    digest([finding.title, finding.severity, finding.evidence, finding.suggestion, null]),
+  ]);
+  const body = renderComment(complete, [finding], undefined, [], new Map([[key, false]]), {
+    github,
+  });
+  assert.match(body, /No new findings to post/);
+  assert.match(body, /1 finding is already open/);
+  assert.doesNotMatch(body, /Null dereference|spot a concrete regression|fixed|resolved/i);
+});
+
+test("expanded escaping cannot silently drop a large review or leave stale inline comments", () => {
+  const path = "(".repeat(490);
+  const many = Array.from({ length: 10 }, (_, i) => ({
+    ...finding,
+    path,
+    line: i + 1,
+    severity: i === 0 ? ("high" as const) : ("low" as const),
+    title: "&".repeat(159) + i,
+    evidence: "&".repeat(600),
+    suggestion: "&".repeat(400),
+  }));
+  const comments: import("../src/findings.ts").InlineComment[] = [];
+  const body = renderComment(complete, many, undefined, comments, undefined, { github });
+  assert.ok(Buffer.byteLength(body) < 65000);
+  assert.match(body, /10 findings/);
+  assert.equal(comments.length, 1);
+  assert.equal(comments[0]?.body.match(/Suggested fix/g)?.length, 1);
+  assert.match(body, /1 inline thread/);
+  const plain = renderComment(complete, many, undefined, undefined, undefined, { github });
+  assert.ok(Buffer.byteLength(plain) < 65000);
+  assert.match(plain, /Showing \d of 10 findings/);
+  assert.equal(plain.match(/Suggested fix/g)?.length, Number(plain.match(/Showing (\d+)/)?.[1]));
+});

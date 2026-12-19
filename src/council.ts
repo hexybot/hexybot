@@ -3,6 +3,7 @@ import {
   type ContextGap,
   type Finding,
   type InlineComment,
+  type ReviewDisplay,
   renderComment,
   validateFindings,
 } from "./findings.ts";
@@ -81,7 +82,7 @@ export function summarize(
   votes: unknown,
   inline?: InlineComment[],
   history?: ReadonlyMap<string, boolean>,
-  display?: { style?: Personality; trace?: string; insufficient?: number; gaps?: ContextGap[] },
+  display?: ReviewDisplay & { trace?: string },
 ) {
   ok(Array.isArray(votes) && votes.length === members.length);
   const severity = ["high", "medium", "low"];

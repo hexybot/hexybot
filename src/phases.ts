@@ -331,8 +331,8 @@ export async function phase(task: Action): Promise<string> {
   // Reconstruct the line map from GitHub. Only the findings cross the model boundary.
   const report = decode(task.report);
   if (hash !== report.hash) throw new Error("Stale review.");
-  const appendChecks = (body: string) =>
-    policy ? body + "\n\n" + feedback(inspectPatch(policy, input)) : body;
+  const checks = policy ? "\n\n" + feedback(inspectPatch(policy, input)) : "";
+  const appendChecks = (body: string) => body + checks;
   const inline: InlineComment[] | undefined = ctx.inlineBotId ? [] : undefined;
   const history = inline && ctx.automatic ? await task.api.threadHistory?.(ctx, auth) : undefined;
   const expected = ctx.handle ? compatibility(input, node) : undefined;
@@ -361,8 +361,9 @@ export async function phase(task: Action): Promise<string> {
   if (expected && gaps.length) throw new Error("Unexpected review context gaps.");
   const complete = (insufficient: number) =>
     !expected && !insufficient && !gaps.length && input.files.length > 0 && !input.skipped.length;
-  const commit = `Commit ${auth.head.slice(0, 12)}`;
-  const attribution = selected ? ` · ${task.router?.mode} → ${selected.name}` : "";
+  // Reserve space for scope, attribution, receipt and optional compliance feedback.
+  const github = { repo: ctx.repo, head: auth.head, maxBytes: 64_000 - Buffer.byteLength(checks) };
+  const attribution = selected ? `${task.router?.mode} → ${selected.name}` : "";
   if (members && !expected && (selected ? selected.mode === "council" : !task.team)) {
     if (!Array.isArray(report.votes) || report.votes.length !== members.length)
       throw new Error("Invalid votes.");
@@ -383,16 +384,11 @@ export async function phase(task: Action): Promise<string> {
         style,
         insufficient,
         gaps,
-        trace: [commit + attribution, summary].filter(Boolean).join("\n\n"),
+        github,
+        trace: [attribution, summary].filter(Boolean).join("\n\n"),
       },
     );
-    await task.api.publish(
-      ctx,
-      auth,
-      appendChecks(input.files.length ? body : `${body}\n\n${commit}`),
-      inline,
-      complete(insufficient),
-    );
+    await task.api.publish(ctx, auth, appendChecks(body), inline, complete(insufficient));
     return "published";
   }
   const findings = validateFindings({ findings: report.findings }, input);
@@ -401,6 +397,7 @@ export async function phase(task: Action): Promise<string> {
   const { kept, summary, insufficient } = verified([findings]);
   const body = renderComment(input, kept[0] ?? [], undefined, inline, history, {
     style,
+    github,
     runtimeOnly: !!expected,
     insufficient,
     gaps,
@@ -417,9 +414,16 @@ export async function phase(task: Action): Promise<string> {
     auth,
     [
       appendChecks(body),
-      summary,
-      input.files.length ? details("Review details", `${commit} · ${by}${attribution}`) : commit,
-    ].join("\n\n"),
+      input.files.length
+        ? details(
+            "Review details",
+            [by, attribution].filter(Boolean).join(" · "),
+            ...(summary ? [summary] : []),
+          )
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
     inline,
     complete(insufficient),
   );

@@ -581,3 +581,87 @@ test("malformed optional caller context does not discard bounded multilingual fe
     },
   });
 });
+
+test("hosted solo and council reviews foreground the authorized revision and keep provider detail folded", async () => {
+  const members = council(
+    catalog(config, { edge: { ...config, model: "second", secret: "HEXYBOT_MODEL_KEY_EDGE" } }),
+    ["default", "edge"],
+  );
+  for (const group of [undefined, members]) {
+    const work = { ...run, members: group };
+    const packet = await phase({ ...work, step: "prepare", api });
+    const engine = async (system: string) => {
+      assert.match(system, /title.*consequence/i);
+      assert.match(system, /suggestion.*regression check/i);
+      return JSON.stringify({
+        findings: [
+          {
+            path: "file",
+            line: 1,
+            severity: "medium",
+            title: "Lost result",
+            evidence: "The caller sees zero",
+            suggestion: "Keep the result",
+          },
+        ],
+      });
+    };
+    const report = await phase({ ...work, step: "reason", packet, engine, worker: () => engine });
+    let posted = "";
+    await phase({
+      ...work,
+      step: "publish",
+      report,
+      api: {
+        ...api,
+        publish: async (_c, _a, body) => {
+          posted = body;
+        },
+      },
+    });
+    const [visible, detail] = posted.split("<details>");
+    assert.ok(visible?.includes(auth.head.slice(0, 12)));
+    assert.ok(visible?.includes("https://github.com/test/project/blob/" + auth.head + "/file#L1"));
+    assert.doesNotMatch(visible ?? "", /command-code/);
+    assert.match(detail ?? "", /command-code/);
+    assert.equal(posted.match(/Lost result/g)?.length, 1);
+  }
+});
+
+test("oversized links fall back to plain locations before publication without losing findings", async () => {
+  const path = `${"a".repeat(235)}/${"b".repeat(235)}.ts`;
+  const files = async () => [{ path, patch: "@@ -0,0 +1,10 @@\n" + "+new\n".repeat(10) }];
+  const findings = Array.from({ length: 10 }, (_, i) => ({
+    path,
+    line: i + 1,
+    severity: "low",
+    title: "&".repeat(160),
+    evidence: "&".repeat(600),
+    suggestion: "&".repeat(400),
+  }));
+  const client = { ...api, files };
+  const packet = await phase({ ...run, step: "prepare", api: client });
+  const report = await phase({
+    ...run,
+    step: "reason",
+    packet,
+    engine: async () => JSON.stringify({ findings }),
+  });
+  let body = "";
+  await phase({
+    ...run,
+    step: "publish",
+    report,
+    api: {
+      ...client,
+      publish: async (_c, _a, text) => {
+        body = text;
+      },
+    },
+  });
+  assert.ok(Buffer.byteLength(body) < 65000);
+  assert.match(body, /10 findings/);
+  assert.equal(body.match(/Suggested fix/g)?.length, 10);
+  assert.doesNotMatch(body, /github\.com/);
+  assert.ok(body.includes(auth.head.slice(0, 12)));
+});
