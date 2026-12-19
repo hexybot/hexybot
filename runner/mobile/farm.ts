@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
-
-import { lstatSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 
 function command([profile, project, model, version, ...extra]: readonly string[]): [
@@ -8,7 +7,20 @@ function command([profile, project, model, version, ...extra]: readonly string[]
   string[],
 ] {
   if (profile === "sauce" && (project === "ios" || project === "android") && model === undefined) {
-    return ["saucectl", ["run", "--config", `.sauce/${project}.yml`, "--select-suite", "hexybot"]];
+    return [
+      "saucectl",
+      [
+        "run",
+        "--config",
+        `.sauce/${project}.yml`,
+        "--select-suite",
+        "hexybot",
+        "--retries",
+        "0",
+        "--dry-run=false",
+        "--async=false",
+      ],
+    ];
   }
   if (
     (profile === "firebase-ios" || profile === "firebase-android") &&
@@ -83,7 +95,11 @@ export function runFarm(
     );
 }
 
-if (import.meta.main) {
+// Node 24.0 and 24.1 lack import.meta.main.
+if (
+  import.meta.main ??
+  (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename)
+) {
   try {
     runFarm(process.argv.slice(2), spawnSync, process.cwd(), process.env);
     console.log("Device farm passed");

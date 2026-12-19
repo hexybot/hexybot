@@ -42,11 +42,33 @@ test("farm profiles wait for the selected suite and use a fixed artifact layout"
     ],
     [
       ["sauce", "ios"],
-      ["saucectl", "run", "--config", ".sauce/ios.yml", "--select-suite", "hexybot"],
+      [
+        "saucectl",
+        "run",
+        "--config",
+        ".sauce/ios.yml",
+        "--select-suite",
+        "hexybot",
+        "--retries",
+        "0",
+        "--dry-run=false",
+        "--async=false",
+      ],
     ],
     [
       ["sauce", "android"],
-      ["saucectl", "run", "--config", ".sauce/android.yml", "--select-suite", "hexybot"],
+      [
+        "saucectl",
+        "run",
+        "--config",
+        ".sauce/android.yml",
+        "--select-suite",
+        "hexybot",
+        "--retries",
+        "0",
+        "--dry-run=false",
+        "--async=false",
+      ],
     ],
   ] as const) {
     let calls = 0;
@@ -56,7 +78,7 @@ test("farm profiles wait for the selected suite and use a fixed artifact layout"
         calls++;
         assert.deepEqual([file, ...args], expected);
         assert.equal(options.shell, false);
-        assert.ok(options.timeout > 0);
+        assert.equal(options.timeout, 1_800_000);
         assert.equal(options.cwd, dir);
         return { status: 0 };
       },

@@ -119,7 +119,8 @@ Place the reviewed config in `.sauce/android.yml` or `.sauce/ios.yml`.
 Name the selected suite `hexybot` in each config. The runner passes
 `--select-suite hexybot`. Point it at the staged app and tests, select explicit devices and limit
 concurrency. Require [synchronous execution](https://docs.saucelabs.com/dev/cli/saucectl/run/)
-with failures propagated. Disable dry runs, retries and asynchronous mode.
+with failures propagated. The runner explicitly sets zero suite retries and disables dry runs and
+asynchronous mode. Disable any retries in the native tests as well.
 Supply `SAUCE_USERNAME` and `SAUCE_ACCESS_KEY` only to that step.
 
 ```sh
