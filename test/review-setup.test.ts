@@ -177,7 +177,7 @@ test("setup reports the installed review pin and detects mixed phase revisions",
   for (const [publish, state] of [
     [pin, "pass"],
     ["b".repeat(40), "fix"],
-  ]) {
+  ] as const) {
     const checks = await reviewChecks(
       repo,
       fixture({
