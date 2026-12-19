@@ -44,7 +44,7 @@ export function controlPath(path: string) {
       path,
     ) ||
     /(?:^|\/)\.hexybot\//i.test(path) ||
-    /^\.github\/workflows\/(?:hexybot[\w-]*|follow|remediation|issue-intake|governance|hosted-draft|takeover)\.ya?ml$/i.test(
+    /^\.github\/workflows\/(?:hexybot[\w-]*|independent-review|follow|remediation|issue-intake|governance|hosted-draft|takeover)\.ya?ml$/i.test(
       path,
     )
   );
