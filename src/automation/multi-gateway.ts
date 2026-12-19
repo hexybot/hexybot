@@ -52,6 +52,25 @@ function environment(source: NodeJS.ProcessEnv, env: NodeJS.ProcessEnv = Object.
   return env;
 }
 
+// Check the method and path before reading a hosted grant or policy from disk.
+function dedicatedRoute(method: string | undefined, url: string | undefined) {
+  if (method === "GET")
+    return (
+      url?.split("?", 1)[0] === "/operator/callback" ||
+      [
+        "/operator",
+        "/operator/login",
+        "/operator/checks",
+        "/operator/traces",
+        "/operator/codex",
+      ].includes(url ?? "")
+    );
+  return (
+    method === "POST" &&
+    ["/operator", "/operator/logout", "/operator/codex", "/dispatch"].includes(url ?? "")
+  );
+}
+
 export function multiGateway(
   config: string,
   data: string,
@@ -221,7 +240,8 @@ export function multiGateway(
             return;
           }
           const site = hosts.get(req.headers.host ?? "");
-          if (!site || (admit && !site.current())) {
+          if (site && frontDoor(req, res, true)) return;
+          if (!site || (admit && (!dedicatedRoute(req.method, req.url) || !site.current()))) {
             res.writeHead(404).end();
             return;
           }
