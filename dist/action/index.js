@@ -2736,9 +2736,9 @@ function fields(value, keys2) {
   requireValue(Object.keys(row).every((k) => keys2.includes(k)));
   return row;
 }
-function list(value, parse3, max = 100) {
+function list(value, parse2, max = 100) {
   requireValue(Array.isArray(value) && value.length <= max);
-  return value.map(parse3);
+  return value.map(parse2);
 }
 function label(value) {
   requireValue(typeof value === "string" && /^[a-zA-Z][a-zA-Z0-9_.-]{0,47}$/.test(value));
@@ -5438,7 +5438,6 @@ init_rest();
 
 // src/automation/review-setup.ts
 init_rest();
-import { parse as parse2 } from "yaml";
 var repoPattern = /^[a-z0-9][a-z0-9-]*\/[a-z0-9_-][a-z0-9._-]*$/i;
 
 // src/recipes/index.ts

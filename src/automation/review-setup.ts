@@ -1,4 +1,3 @@
-import { parse } from "yaml";
 import { object, requireValue as ok, positiveId } from "../github/rest.ts";
 
 export const repoPattern = /^[a-z0-9][a-z0-9-]*\/[a-z0-9_-][a-z0-9._-]*$/i;
@@ -150,6 +149,7 @@ export async function reviewChecks(repo: Repo, read: Reader, quick = false) {
           typeof file.content === "string" &&
           file.content.length <= 64_000,
       );
+      const { parse } = await import("yaml");
       const jobs = object(object(parse(Buffer.from(file.content, "base64").toString("utf8"))).jobs);
       const phases = ["prepare", "reason", "publish"].map((stage) => {
         const steps = object(jobs[stage]).steps;
