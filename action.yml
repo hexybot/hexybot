@@ -32,6 +32,8 @@ outputs:
     description: JSON array of selected council key names
   key:
     description: Name of the selected repository secret for the reason job
+  lookup_keys:
+    description: JSON array of credential names for approved matching review sources
   packet:
     description: Bounded diff for the reason phase
   report:

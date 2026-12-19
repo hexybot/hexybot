@@ -170,6 +170,7 @@ export function dispatchEngine(
   env: NodeJS.ProcessEnv,
   build: Build,
   onResponse?: (row: string) => void,
+  monitor?: (status: string, start: number, cost: number | null) => void,
 ) {
   const { tenant, routing: r } = q.p;
   const rates = tokenRates(env.HEXYBOT_TOKEN_RATES);
@@ -280,6 +281,8 @@ export function dispatchEngine(
       const chosen = await choose();
       const { v, model, slot, h, rate, micros, index, included } = chosen;
       const row = randomUUID();
+      let costMicros: number | null = null;
+      const start = Date.now();
       let hints: ReturnType<typeof capacity> | undefined;
       const engine = build(
         v,
@@ -300,6 +303,7 @@ export function dispatchEngine(
           q.db
             .prepare("UPDATE inference SET input=?,output=?,micros=? WHERE tenant=? AND response=?")
             .run(input, output, cost, tenant, row);
+          costMicros = cost;
           account(route, input, output);
         },
       );
@@ -370,6 +374,7 @@ export function dispatchEngine(
         q.db
           .prepare("UPDATE inference SET result=? WHERE tenant=? AND response=?")
           .run(result, tenant, row);
+        monitor?.(result, start, costMicros);
         if (result !== "failed" && result !== "exhausted") save(q, slot, model, h);
       }
     }

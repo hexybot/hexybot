@@ -251,6 +251,8 @@ function fixture(sparse = false, history = false) {
 test("publishes the verified tree once and replays the existing draft", async () => {
   const { options, verify, checked, writes, changed } = fixture();
   const expected = { url: "https://github.com/owner/repo/pull/1", tree: changed.tree };
+  await assert.rejects(runDraft({ ...options, resumeCommit: "f".repeat(40) }, verify));
+  assert.deepEqual(writes, []);
   assert.deepEqual(await runDraft(options, verify), expected);
   options.engine = async () => assert.fail("replay invoked the engine");
   assert.deepEqual(await runDraft(options, verify), expected);

@@ -1,0 +1,46 @@
+{
+  "ownerId": 12,
+  "maxLookups": 3,
+  "deny": ["sentry"],
+  "sources": {
+    "react-docs": {
+      "kind": "context7",
+      "package": "react",
+      "version": "19",
+      "library": "/reactjs/react.dev",
+      "topic": "effect cleanup"
+    },
+    "release-notes": {
+      "kind": "web",
+      "providers": ["brave", "tavily", "exa"],
+      "mode": "fallback",
+      "cacheSeconds": 0,
+      "package": "react",
+      "topic": "breaking changes in effect cleanup"
+    },
+    "react-wiki": { "kind": "deepwiki", "package": "react", "repo": "facebook/react" },
+    "lifecycle": {
+      "kind": "skill",
+      "name": "lifecycle",
+      "description": "Check resource ownership in components",
+      "body": "Check that each subscription has a matching cleanup when a component unmounts.",
+      "paths": ["src/components/"],
+      "tasks": ["review", "question", "work"]
+    },
+    "team-spec": {
+      "kind": "notion",
+      "paths": ["src/components/"],
+      "tasks": ["review", "question", "work"]
+    },
+    "project-spec": { "kind": "linear", "paths": ["src/components/"], "tasks": ["review", "work"] }
+  },
+  "defaults": { "docs": "react-docs", "checks": "lifecycle" },
+  "repositories": {
+    "34": {
+      "use": { "spec": "team-spec" },
+      "allow": ["project-spec", "release-notes", "react-wiki"]
+    },
+    "35": { "use": { "docs": null } },
+    "36": { "disabled": true }
+  }
+}

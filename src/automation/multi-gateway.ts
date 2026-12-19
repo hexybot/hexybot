@@ -1,6 +1,7 @@
 import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { object, requireValue as ok } from "../github/rest.ts";
 import { repositoryList } from "./admin-ui.ts";
 import { repositoryGateway, serve } from "./gateway.ts";
@@ -61,6 +62,7 @@ export function multiGateway(
     .filter((name) => name.endsWith(".json"))
     .sort();
   ok(files.length > 0);
+  let ledger: DatabaseSync | undefined;
   const pool = new DatabasePool(
     Number(source.HEXYBOT_MAX_OPEN_DATABASES ?? 32),
     Number(source.HEXYBOT_IDLE_MINUTES ?? 15),
@@ -114,7 +116,7 @@ export function multiGateway(
         throw new Error(
           "Self-hosting supports one GitHub organization and installation per gateway.",
         );
-      resolve(p.installation, local);
+      resolve(p.installation, local, p.repoId);
       const current = () => {
         try {
           return (
@@ -130,7 +132,14 @@ export function multiGateway(
       queues.push(q);
       const useShared = login && origin === env.HEXYBOT_DASHBOARD_ORIGIN;
       const due = wakeQueue(q, database);
+      const budget = source["HEXYBOT_INSTALLATION_" + p.installation + "__HEXYBOT_SEARCH_BUDGET"];
+      if (budget !== undefined) {
+        ok(budget.trim());
+        env.HEXYBOT_SEARCH_BUDGET = budget;
+        ledger ??= new DatabaseSync(join(data, "search-spend.sqlite"));
+      }
       const site = repositoryGateway(q, current, env, {
+        ledger: budget ? ledger : undefined,
         run,
         login: useShared ? login : undefined,
         due,
@@ -146,6 +155,7 @@ export function multiGateway(
     }
   } catch (error) {
     for (const q of queues) q.close();
+    ledger?.close();
     pool.evict(Infinity);
     throw error;
   }
@@ -156,7 +166,9 @@ export function multiGateway(
       try {
         if (req.method !== "POST" || req.url !== "/github") {
           if (origin && login && req.headers.host === new URL(origin).host) {
-            const match = req.url?.match(/^\/operator\/r\/([1-9]\d*)(?:\/(?:codex|checks))?$/);
+            const match = req.url?.match(
+              /^\/operator\/r\/([1-9]\d*)(?:\/(?:codex|checks|traces))?$/,
+            );
             if (match) {
               const selected = shared.get(Number(match[1]));
               if (selected) {
@@ -264,6 +276,7 @@ export function multiGateway(
         ...sites.map((site) => site.stop()),
       ]);
       for (const q of queues) q.close();
+      ledger?.close();
     },
   };
 }

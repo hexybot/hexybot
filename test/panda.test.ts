@@ -76,3 +76,22 @@ test("summaries omit source, paths and candidate text, retaining bounded task co
   assert.doesNotMatch(advice.text, /private/);
   assert.ok(advice.text.length < 1600 && advice.text.endsWith("end"));
 });
+
+test("the replay averages the middle timings for an even-sized sample", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "panda-bench-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const python = join(root, "python");
+  writeFileSync(
+    python,
+    `#!/bin/sh
+cat >/dev/null
+awk 'BEGIN { printf "["; for (i=1;i<=114;i++) printf "%s{\\"category\\":\\"bugfix\\",\\"difficulty\\":3,\\"ms\\":%d}", (i==1?"":","), i; print "]" }'
+`,
+    { mode: 0o700 },
+  );
+  const replay = spawnSync(process.execPath, ["scripts/bench-router.ts", python, root], {
+    encoding: "utf8",
+  });
+  assert.equal(replay.status, 0, replay.stderr);
+  assert.equal(JSON.parse(replay.stdout).panda.medianMs, 57.5);
+});

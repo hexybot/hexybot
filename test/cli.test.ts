@@ -348,3 +348,61 @@ test("draft preflight checks the committed tree without exposing source or paths
     rmSync(cwd, { recursive: true, force: true });
   }
 });
+
+test("skill import and staged knowledge previews stay offline, scoped and free of skill bodies", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "hexy-skills-"));
+  try {
+    const cmd = (args: string[], config?: unknown) =>
+      spawnSync(
+        process.execPath,
+        ["--permission", "--allow-fs-read=*", "--allow-child-process", cli, ...args],
+        {
+          cwd,
+          encoding: "utf8",
+          env: {
+            PATH: process.env.PATH,
+            HOME: cwd,
+            HEXYBOT_KNOWLEDGE: JSON.stringify(config),
+            CONTEXT7_API_KEY: "synthetic-key",
+          },
+        },
+      );
+    execFileSync("git", ["init", "-q"], { cwd });
+    writeFileSync(
+      join(cwd, "SKILL.md"),
+      "---\nname: boundary-check\ndescription: Check edge cases\n---\nConsider empty input.",
+    );
+    writeFileSync(join(cwd, "example.ts"), "import 'sample';");
+    execFileSync("git", ["add", "example.ts"], { cwd });
+    const skill = cmd(["skill", "SKILL.md"]);
+    assert.equal(skill.status, 0, skill.stderr);
+    const root = execFileSync(process.execPath, ["-p", "process.cwd()"], {
+      cwd,
+      encoding: "utf8",
+    }).trim();
+    const config = {
+      ownerId: 41,
+      sources: {
+        edge: JSON.parse(skill.stdout),
+        docs: { kind: "context7", package: "sample", library: "/test/sample" },
+      },
+      defaults: { a: "edge", b: "docs" },
+      repositories: { 12: { root, private: true } },
+    };
+    const args = ["review", "--staged", "--dry-run", "--json"];
+    const result = cmd(args, config);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(
+      JSON.parse(result.stdout).knowledge.map((s: { id: string }) => s.id),
+      ["edge", "docs"],
+    );
+    assert.doesNotMatch(result.stdout, /empty input|synthetic-key/);
+    assert.equal(
+      JSON.parse(cmd(args, { ...config, repositories: { 12: { root: "/another" } } }).stdout)
+        .knowledge,
+      undefined,
+    );
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});

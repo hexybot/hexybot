@@ -42,6 +42,9 @@ function compare(python: string, artifacts: string) {
   );
   const elapsedMs = Math.round(performance.now() - start);
   const durations = profiles.map((p) => p.ms).sort((a, b) => a - b);
+  const lowerMiddle = durations[Math.floor((durations.length - 1) / 2)];
+  const upperMiddle = durations[Math.floor(durations.length / 2)];
+  assert.ok(lowerMiddle !== undefined && upperMiddle !== undefined);
   const matches = results.filter((r, i) => profiles[i]?.category === r.category);
   const agreements = results.filter((r, i) => profiles[i]?.suggestedKind === r.actual);
   const sensitive = results.filter(
@@ -52,7 +55,7 @@ function compare(python: string, artifacts: string) {
     kindAgreements: agreements.length,
     sensitiveSoloSuggestions: sensitive.length,
     samples: profiles.length,
-    medianMs: durations[Math.floor(durations.length / 2)],
+    medianMs: (lowerMiddle + upperMiddle) / 2,
     p95Ms: durations[Math.ceil(durations.length * 0.95) - 1],
     elapsedMs,
   };

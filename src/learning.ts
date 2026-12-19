@@ -88,13 +88,14 @@ export function guided(
       );
   }
   if (!hints.length) return engine;
-  return (system, data, signal) =>
+  return (system, data, signal, beforeFallback) =>
     engine(
       [system, ...hints, "Keep reporting all supported regressions regardless of category."].join(
         " ",
       ),
       data,
       signal,
+      beforeFallback,
     );
 }
 

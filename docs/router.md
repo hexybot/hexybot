@@ -172,7 +172,7 @@ export HEXYBOT_PANDA_ARTIFACTS=/path/to/PandaOrchestrator/artifacts/panda-router
 node dist/cli.js route auto examples/router.json issue examples/shadow.json --dry-run --panda
 ```
 
-The optional `panda` field reports category, expected difficulty and a proposed mapping to solo below 4, council from 4 to below 7 and team from 7. These thresholds are experimental. The field cannot affect routing, budgets or publication. Omit `--dry-run` only for an authorized live route with a trusted configuration. Shadow profiling runs after a successful dispatch. Missing configuration, invalid output, hash mismatch or a five-second timeout returns an unavailable flag. Omit `--panda` to disable it.
+The optional `panda` field reports category, expected difficulty and a proposed mapping to solo below 4, council from 4 to below 7 and team from 7. These thresholds are experimental. The field cannot affect routing, budgets or publication. Omit `--dry-run` only for an authorized live route with a trusted configuration. On a dry run, Panda profiles the input before the CLI prints the preview. On a live run, it profiles only after dispatch succeeds. Missing configuration, invalid output, hash mismatch or a five-second timeout returns an unavailable flag. Omit `--panda` to disable it.
 
 The local helper receives a title and up to 1,200 body characters or staged review risk, file count and size. It excludes candidates, raw diffs and paths. It uses isolated Python with an empty environment, checks the three artifacts and truncates to 512 tokens. No Panda server or outcome database is used. Keep the interpreter and helper trusted, as local isolation does not sandbox arbitrary executables.
 

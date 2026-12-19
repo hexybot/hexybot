@@ -23,6 +23,9 @@ jobs:
   prepare:
     environment: hexybot-prepare
     env:
+      HEXYBOT_COUNCIL_ADVISOR: ${{ vars.HEXYBOT_COUNCIL_ADVISOR }}
+      HEXYBOT_KNOWLEDGE: ${{ vars.HEXYBOT_KNOWLEDGE }}
+      HEXYBOT_REPOSITORY_KNOWLEDGE: ${{ vars.HEXYBOT_REPOSITORY_KNOWLEDGE }}
       HEXYBOT_BOT_ID: ${{ vars.HEXYBOT_BOT_ID }}
       HEXYBOT_REVIEW_BOTS: ${{ vars.HEXYBOT_REVIEW_BOTS }}
       HEXYBOT_ORG_READ_TOKEN: ${{ secrets.HEXYBOT_ORG_READ_TOKEN || (vars.HEXYBOT_PUBLIC_POLICY == 'true' && github.token) || '' }}
@@ -64,12 +67,13 @@ jobs:
       packet: ${{ steps.prepare.outputs.packet }}
       key: ${{ steps.prepare.outputs.key }}
       keys: ${{ steps.prepare.outputs.keys }}
+      lookup_keys: ${{ steps.prepare.outputs.lookup_keys }}
       provider: ${{ steps.prepare.outputs.provider }}
     steps:
       - id: prepare
         env:
           HEXYBOT_REVIEW_GRAPH: ${{ vars.HEXYBOT_REVIEW_GRAPH }}
-        uses: hexybot/hexybot@ad4aa6f328ea90c1f4aeea5dce3aafbb99994421
+        uses: hexybot/hexybot@aa5d52f0e9a7871f8937d9ad486b7bd6ef4abd1f
         with:
           phase: prepare
           provider: ${{ env.PROVIDER }}
@@ -86,6 +90,9 @@ jobs:
       endsWith(vars.HEXYBOT_REVIEW_REPOSITORIES, ']') &&
       contains(fromJSON(vars.HEXYBOT_REVIEW_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) && github.event.comment.body != '@hexybot handle'))
     env:
+      HEXYBOT_COUNCIL_ADVISOR: ${{ vars.HEXYBOT_COUNCIL_ADVISOR }}
+      HEXYBOT_KNOWLEDGE: ${{ vars.HEXYBOT_KNOWLEDGE }}
+      HEXYBOT_REPOSITORY_KNOWLEDGE: ${{ vars.HEXYBOT_REPOSITORY_KNOWLEDGE }}
       HEXYBOT_REVIEW_LEARNING: ${{ vars.HEXYBOT_REVIEW_LEARNING }}
     needs: prepare
     runs-on: ubuntu-latest
@@ -97,12 +104,20 @@ jobs:
       - id: reason
         env:
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+          HEXYBOT_DIAGNOSTICS: ${{ vars.HEXYBOT_DIAGNOSTICS }}
+          HEXYBOT_SCOPE_TOKEN: ${{ vars.HEXYBOT_KNOWLEDGE && github.token || '' }}
+          CONTEXT7_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'CONTEXT7_API_KEY') && secrets.CONTEXT7_API_KEY || '' }}
+          BRAVE_SEARCH_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'BRAVE_SEARCH_API_KEY') && secrets.BRAVE_SEARCH_API_KEY || '' }}
+          TAVILY_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'TAVILY_API_KEY') && secrets.TAVILY_API_KEY || '' }}
+          EXA_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'EXA_API_KEY') && secrets.EXA_API_KEY || '' }}
+          HEXYBOT_MCP_CONNECTIONS: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'HEXYBOT_MCP_CONNECTIONS') && secrets.HEXYBOT_MCP_CONNECTIONS || '' }}
+          HEXYBOT_REPOSITORY_MCP_CONNECTIONS: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'HEXYBOT_REPOSITORY_MCP_CONNECTIONS') && secrets.HEXYBOT_REPOSITORY_MCP_CONNECTIONS || '' }}
           HEXYBOT_MODEL_KEY: ${{ contains(fromJSON(needs.prepare.outputs.keys), 'HEXYBOT_MODEL_KEY') && secrets.HEXYBOT_MODEL_KEY || '' }}
           HEXYBOT_MODEL_KEY_FAST: ${{ contains(fromJSON(needs.prepare.outputs.keys), 'HEXYBOT_MODEL_KEY_FAST') && secrets.HEXYBOT_MODEL_KEY_FAST || '' }}
           HEXYBOT_MODEL_KEY_DEEP: ${{ contains(fromJSON(needs.prepare.outputs.keys), 'HEXYBOT_MODEL_KEY_DEEP') && secrets.HEXYBOT_MODEL_KEY_DEEP || '' }}
           HEXYBOT_MODEL_KEY_SECONDARY: ${{ contains(fromJSON(needs.prepare.outputs.keys), 'HEXYBOT_MODEL_KEY_SECONDARY') && secrets.HEXYBOT_MODEL_KEY_SECONDARY || '' }}
         if: "!startsWith(needs.prepare.outputs.provider, 'pi/')"
-        uses: hexybot/hexybot@ad4aa6f328ea90c1f4aeea5dce3aafbb99994421
+        uses: hexybot/hexybot@aa5d52f0e9a7871f8937d9ad486b7bd6ef4abd1f
         with:
           phase: reason
           provider: ${{ env.PROVIDER }}
@@ -114,7 +129,7 @@ jobs:
         if: startsWith(needs.prepare.outputs.provider, 'pi/')
         with:
           repository: hexybot/hexybot
-          ref: ad4aa6f328ea90c1f4aeea5dce3aafbb99994421
+          ref: aa5d52f0e9a7871f8937d9ad486b7bd6ef4abd1f
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: startsWith(needs.prepare.outputs.provider, 'pi/')
@@ -127,6 +142,14 @@ jobs:
         run: node src/action.ts
         env:
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+          HEXYBOT_DIAGNOSTICS: ${{ vars.HEXYBOT_DIAGNOSTICS }}
+          HEXYBOT_SCOPE_TOKEN: ${{ vars.HEXYBOT_KNOWLEDGE && github.token || '' }}
+          CONTEXT7_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'CONTEXT7_API_KEY') && secrets.CONTEXT7_API_KEY || '' }}
+          BRAVE_SEARCH_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'BRAVE_SEARCH_API_KEY') && secrets.BRAVE_SEARCH_API_KEY || '' }}
+          TAVILY_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'TAVILY_API_KEY') && secrets.TAVILY_API_KEY || '' }}
+          EXA_API_KEY: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'EXA_API_KEY') && secrets.EXA_API_KEY || '' }}
+          HEXYBOT_MCP_CONNECTIONS: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'HEXYBOT_MCP_CONNECTIONS') && secrets.HEXYBOT_MCP_CONNECTIONS || '' }}
+          HEXYBOT_REPOSITORY_MCP_CONNECTIONS: ${{ contains(fromJSON(needs.prepare.outputs.lookup_keys), 'HEXYBOT_REPOSITORY_MCP_CONNECTIONS') && secrets.HEXYBOT_REPOSITORY_MCP_CONNECTIONS || '' }}
           HEXYBOT_MODEL_KEY: ${{ contains(fromJSON(needs.prepare.outputs.keys), 'HEXYBOT_MODEL_KEY') && secrets.HEXYBOT_MODEL_KEY || '' }}
           HEXYBOT_MODEL_KEY_FAST: ${{ contains(fromJSON(needs.prepare.outputs.keys), 'HEXYBOT_MODEL_KEY_FAST') && secrets.HEXYBOT_MODEL_KEY_FAST || '' }}
           HEXYBOT_MODEL_KEY_DEEP: ${{ contains(fromJSON(needs.prepare.outputs.keys), 'HEXYBOT_MODEL_KEY_DEEP') && secrets.HEXYBOT_MODEL_KEY_DEEP || '' }}
@@ -140,6 +163,9 @@ jobs:
   publish:
     environment: hexybot-publish
     env:
+      HEXYBOT_COUNCIL_ADVISOR: ${{ vars.HEXYBOT_COUNCIL_ADVISOR }}
+      HEXYBOT_KNOWLEDGE: ${{ vars.HEXYBOT_KNOWLEDGE }}
+      HEXYBOT_REPOSITORY_KNOWLEDGE: ${{ vars.HEXYBOT_REPOSITORY_KNOWLEDGE }}
       HEXYBOT_BOT_ID: ${{ vars.HEXYBOT_BOT_ID }}
       HEXYBOT_REVIEW_BOTS: ${{ vars.HEXYBOT_REVIEW_BOTS }}
       HEXYBOT_ORG_READ_TOKEN: ${{ secrets.HEXYBOT_ORG_READ_TOKEN || (vars.HEXYBOT_PUBLIC_POLICY == 'true' && github.token) || '' }}
@@ -166,7 +192,7 @@ jobs:
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
-        uses: hexybot/hexybot@ad4aa6f328ea90c1f4aeea5dce3aafbb99994421
+        uses: hexybot/hexybot@aa5d52f0e9a7871f8937d9ad486b7bd6ef4abd1f
         with:
           phase: publish
           provider: ${{ env.PROVIDER }}
@@ -212,7 +238,7 @@ jobs:
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
-        uses: hexybot/hexybot@ad4aa6f328ea90c1f4aeea5dce3aafbb99994421
+        uses: hexybot/hexybot@aa5d52f0e9a7871f8937d9ad486b7bd6ef4abd1f
         with:
           phase: triage
           provider: ${{ env.PROVIDER }}
@@ -223,7 +249,7 @@ jobs:
         if: startsWith(env.PROVIDER, 'pi/')
         with:
           repository: hexybot/hexybot
-          ref: ad4aa6f328ea90c1f4aeea5dce3aafbb99994421
+          ref: aa5d52f0e9a7871f8937d9ad486b7bd6ef4abd1f
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: startsWith(env.PROVIDER, 'pi/')

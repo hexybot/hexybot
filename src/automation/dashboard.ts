@@ -25,17 +25,25 @@ function nonce(q: Queue, secret: string, minute = Math.floor(Date.now() / 60000)
     .update(JSON.stringify([q.p.tenant, q.p.revision, minute]))
     .digest("hex");
 }
-export function operator(
+export function authorizeForm(
   q: Queue,
   secret: string,
   authorization: Authorization | undefined,
   form: URLSearchParams,
 ) {
   ok(authenticated(secret, authorization));
-  const token = form.get("token"),
-    id = form.get("id") ?? "",
-    action = form.get("action");
+  const token = form.get("token");
   ok(token === nonce(q, secret) || token === nonce(q, secret, Math.floor(Date.now() / 60000) - 1));
+}
+export function operator(
+  q: Queue,
+  secret: string,
+  authorization: Authorization | undefined,
+  form: URLSearchParams,
+) {
+  authorizeForm(q, secret, authorization, form);
+  const id = form.get("id") ?? "",
+    action = form.get("action");
   if (action === "pause") return q.stop();
   ok(/^[a-f0-9]{32}$/.test(id) && q.get(id)?.revision === q.p.revision);
   if (action === "cancel") return q.cancel(id);
@@ -168,7 +176,13 @@ export function dashboard(
   q: Queue,
   secret: string,
   authorization?: Authorization,
-  settings: { admin?: boolean; price?: number; codex?: boolean; root?: string } = {},
+  settings: {
+    extensions?: import("./extensions.ts").ExtensionPanel;
+    admin?: boolean;
+    price?: number;
+    codex?: boolean;
+    root?: string;
+  } = {},
 ) {
   if (!authenticated(secret, authorization)) return;
   const root = settings.root ?? "/operator";
@@ -261,6 +275,7 @@ export function dashboard(
  ${settings.admin && settings.codex ? `<p><a class="primary" href="${root}/codex">Manage model connections</a> <a href="${root}/codex#proxies">Provider proxies</a></p>` : ""}
  ${settings.admin ? `${authorization === githubAdmin ? `<p><a href="${root}/checks">Check GitHub Actions setup →</a></p>` : ""}<details><summary>GitHub Actions setup</summary><p>GitHub Actions runs separately from this gateway. Use <a href="https://github.com/${q.p.repo}/settings/environments">protected environments</a> for sensitive jobs. Check <a href="https://github.com/${q.p.repo}/settings/secrets/actions">repository secrets</a> before sharing organization credentials. Private repositories on GitHub Free require their own secrets.</p></details>` : ""}
  </div></section>
+ ${settings.admin && settings.extensions ? settings.extensions.html(form, root) : ""}
  <h2 id="usage">Last seven days · UTC</h2>
  ${usage.length ? "" : "<p>No model calls reserved in the last seven days.</p>"}
  ${usage.map((day) => `<p>${htmlText(day.day)} · ${day.used} calls <meter value="${day.used}" max="${q.p.maxCalls}"></meter> ${settings.price ? `Estimated USD ${((Number(day.used) * settings.price) / 1000000).toFixed(6)}` : ""}</p>`).join("")}
