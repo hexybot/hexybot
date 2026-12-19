@@ -12,6 +12,13 @@ import { chat, defaults, isPiProvider, review, route } from "./review.ts";
 const help = `HexyBot · advisory review
   hexybot route MODE CONFIG.json --staged [--dry-run]
   hexybot route MODE CONFIG.json TASK INPUT.json [--dry-run]
+  hexybot recipes list
+  hexybot recipes try CONFIG.json
+  hexybot recipes run CONFIG.json [EVIDENCE.json] [--github]
+  hexybot recipes scan CONFIG.json BASE_SHA HEAD_SHA
+  hexybot recipes gate CONFIG.json PR HEAD_SHA --github
+  hexybot recipes record CONFIG.json HISTORY.sqlite [EVIDENCE.json] [--github]
+  hexybot recipes history|chat|notify CONFIG.json HISTORY.sqlite
   hexybot shadow TASK INPUT.json [--provider jev|flash|luna]
   hexybot review --staged --dry-run [--graph PROFILE.json] [--json]
   hexybot review --staged --provider codex|command-code|openai [--model ID] [--credentials NAME,NAME] [--json]
@@ -71,6 +78,11 @@ async function main() {
     return 0;
   }
   const only = (...keys: string[]) => Object.keys(v).every((k) => keys.includes(k));
+  if (command === "recipes") {
+    if (!only("github")) return invalid();
+    const { recipes } = await import("./recipes/cli.ts");
+    return recipes(args.slice(1), !!v.github);
+  }
   if (command === "shadow" || command === "route") {
     const { load } = await import("./commands.ts");
     if (command === "shadow") {

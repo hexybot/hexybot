@@ -12,6 +12,7 @@ import { offline } from "./offline.ts";
 import { readPersonality } from "./personality.ts";
 import { phase } from "./phases.ts";
 import { reviewName } from "./profiles.ts";
+import { recipeAction } from "./recipes/action.ts";
 import { chat, route } from "./review.ts";
 import { setup } from "./teams.ts";
 
@@ -40,6 +41,19 @@ async function main() {
     return;
   }
   const event = JSON.parse(readFileSync(required("GITHUB_EVENT_PATH"), "utf8"));
+  if (step === "wip" || step === "recipes") {
+    const result = await recipeAction(
+      step,
+      required("GITHUB_EVENT_NAME"),
+      event,
+      required("GITHUB_REPOSITORY"),
+      Number(required("GITHUB_REPOSITORY_ID")),
+      required("INPUT_GITHUB-TOKEN"),
+    );
+    appendFileSync(required("GITHUB_STEP_SUMMARY"), `${result.summary}\n`);
+    if (!result.pass) process.exitCode = 1;
+    return;
+  }
   if (step === "offline") {
     const summary = await offline(
       process.cwd(),
@@ -251,11 +265,13 @@ try {
 } catch (error) {
   if (error instanceof GitHubStatusError) console.error(`::error::${error.message}`);
   console.error(
-    process.env.INPUT_PHASE === "triage"
-      ? "::error::I couldn’t confirm issue triage. Check the issue and command permissions, then look for an existing reply before retrying."
-      : process.env.INPUT_PHASE === "offline"
-        ? "::error::I couldn’t compare these revisions. Check the checkout and commit history."
-        : "::error::I couldn’t complete this review. Check permissions, the current PR revision and model settings. Look for a posted review before retrying. No approval was issued.",
+    ["wip", "recipes"].includes(process.env.INPUT_PHASE ?? "")
+      ? "::error::Could not verify the event, repository, configuration or current GitHub evidence."
+      : process.env.INPUT_PHASE === "triage"
+        ? "::error::I couldn’t confirm issue triage. Check the issue and command permissions, then look for an existing reply before retrying."
+        : process.env.INPUT_PHASE === "offline"
+          ? "::error::I couldn’t compare these revisions. Check the checkout and commit history."
+          : "::error::I couldn’t complete this review. Check permissions, the current PR revision and model settings. Look for a posted review before retrying. No approval was issued.",
   );
   process.exitCode = 1;
 }

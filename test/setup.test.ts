@@ -99,8 +99,40 @@ test("the local setup service requires auth, downloads a validated policy and re
   assert.equal(config.routing?.windows.default?.start, "23:00");
   query.set("zone", "invalid");
   assert.equal((await fetch(`${url}/policy.json?${query}`, { headers })).status, 400);
+  const recipes = await fetch(`${url}/recipes.json?repo=org%2Fdemo&repoId=7&recipe=ci`, {
+    headers,
+  });
+  assert.equal(recipes.status, 200);
+  assert.deepEqual((await recipes.json()).recipes, ["ci"]);
+  assert.equal(
+    (await fetch(`${url}/recipes.json?repo=org%2Fdemo&repoId=7&recipe=delete`, { headers })).status,
+    400,
+  );
   const closed = once(child, "exit");
   child.kill();
   await closed;
   assert.equal(existsSync(file), false);
+});
+
+test("recipe setup suggests local matches, shows a sample and downloads only a validated selection", () => {
+  for (const marker of ["<script>", "<SCRIPT>", "<ScRiPt src=x>", "confidential-demo"]) {
+    const select = new URLSearchParams({ target: "recipes", goal: `review CI for ${marker}` });
+    const page = setupPage(select);
+    assert.match(page, /Engineering recipes/);
+    assert.match(page, /value="ci" checked/);
+    assert.ok(!page.toLowerCase().includes(marker.toLowerCase()));
+  }
+  const query = new URLSearchParams({
+    target: "recipes",
+    recipe: "ci",
+    repo: "org/demo",
+    repoId: "7",
+    preview: "1",
+  });
+  const preview = setupPage(query);
+  assert.match(preview, /Run 42/);
+  assert.match(preview, /recipes.json/);
+  assert.doesNotMatch(preview, /Incident #17/);
+  query.set("recipe", "deploy");
+  assert.doesNotMatch(setupPage(query), /recipes.json/);
 });

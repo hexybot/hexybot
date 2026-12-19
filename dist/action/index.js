@@ -108,7 +108,7 @@ __export(pi_exports, {
 function piCatalog(provider) {
   return models.getModels(provider).map((model) => model.id).sort();
 }
-function piChat(provider, id, key, request = fetch, report2) {
+function piChat(provider, id, key, request = fetch, report3) {
   const model = models.getModel(provider, id);
   if (!model) throw new Error("Model is missing from the installed Pi catalog.");
   return async (systemPrompt, content, signal) => {
@@ -124,7 +124,7 @@ function piChat(provider, id, key, request = fetch, report2) {
       signal.throwIfAborted();
       if (response.stopReason !== "stop") throw new Error();
       const u = response.usage;
-      report2?.(u.input + u.cacheRead + u.cacheWrite, u.output);
+      report3?.(u.input + u.cacheRead + u.cacheWrite, u.output);
       const answer = response.content.filter((part) => part.type === "text").map((part) => part.text).join("");
       if (!answer || Buffer.byteLength(answer) > 48 * 1024) throw new Error();
       return answer;
@@ -699,12 +699,12 @@ async function authority(scope2, token, disabled, request = fetch) {
     Array.isArray(disabled) && disabled.every((v) => typeof v === "string" && capabilities.includes(v))
   );
   let grant = {};
-  let revision = "";
+  let revision2 = "";
   if (token) {
     const root = `${repo.split("/")[0]}/.github`;
     const get = reader(root, token, request);
-    revision = (await trustedTip(get, root, ownerId)).tip;
-    const file = object(await get(`/contents/hexybot.json?ref=${revision}`));
+    revision2 = (await trustedTip(get, root, ownerId)).tip;
+    const file = object(await get(`/contents/hexybot.json?ref=${revision2}`));
     requireValue(
       file.type === "file" && file.encoding === "base64" && typeof file.content === "string" && file.content.length <= 1e5
     );
@@ -721,7 +721,7 @@ async function authority(scope2, token, disabled, request = fetch) {
   const takeover = allow("takeover");
   const merge = takeover && allow("merge");
   return {
-    revision,
+    revision: revision2,
     bot,
     own: grant.own !== false && !disabled.includes("own"),
     review: allow("review"),
@@ -796,7 +796,7 @@ var groups = [
   ["save", "persist", "persistence", "write"]
 ];
 var vocabulary = new Map(
-  groups.flatMap((group) => group.map((term) => [term, group[0] ?? term]))
+  groups.flatMap((group2) => group2.map((term) => [term, group2[0] ?? term]))
 );
 var ignored = new Set(
   "the a an and is are be can in of to with how why what does when for this that from into on as or".split(
@@ -867,8 +867,8 @@ function validateFindings(value, snapshot2) {
     if (!["high", "medium", "low"].includes(f.severity)) return fail();
     const limits = { title: 160, evidence: 600, suggestion: 400 };
     for (const key of Object.keys(limits)) {
-      const str = f[key];
-      if (typeof str !== "string" || !str.trim() || str.length > limits[key] || unsafe(str) || unsafeGuidance(str))
+      const str2 = f[key];
+      if (typeof str2 !== "string" || !str2.trim() || str2.length > limits[key] || unsafe(str2) || unsafeGuidance(str2))
         return fail();
     }
     const replacement = f.replacement;
@@ -1861,7 +1861,7 @@ import { execFileSync as execFileSync2 } from "node:child_process";
 import { isUtf8 } from "node:buffer";
 import { execFileSync } from "node:child_process";
 function committedFiles(cwd, base, head) {
-  if (![base, head].every((revision) => /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(revision)))
+  if (![base, head].every((revision2) => /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(revision2)))
     throw new Error("Invalid commit range.");
   return collect(cwd, [base, head], 1e3);
 }
@@ -2215,13 +2215,13 @@ function summarize(input, members, votes, inline, history, display) {
   const roster = members.map((member, i) => {
     const findings = validateFindings({ findings: votes[i] }, input);
     for (const finding of findings) {
-      const identity = finding.evidence.length >= 40 ? [finding.evidence, finding.suggestion, finding.replacement ?? null] : finding.title;
-      const key = JSON.stringify([finding.path, finding.line, identity]);
-      const group = groups2.get(key) ?? { finding, attribution: [] };
-      if (severity.indexOf(finding.severity) < severity.indexOf(group.finding.severity))
-        group.finding = finding;
-      group.attribution.push(`${member.profile} (${finding.severity})`);
-      groups2.set(key, group);
+      const identity2 = finding.evidence.length >= 40 ? [finding.evidence, finding.suggestion, finding.replacement ?? null] : finding.title;
+      const key = JSON.stringify([finding.path, finding.line, identity2]);
+      const group2 = groups2.get(key) ?? { finding, attribution: [] };
+      if (severity.indexOf(finding.severity) < severity.indexOf(group2.finding.severity))
+        group2.finding = finding;
+      group2.attribution.push(`${member.profile} (${finding.severity})`);
+      groups2.set(key, group2);
     }
     return `\`${member.profile}\` · ${member.provider} · \`${member.model}\` · ${input.files.length ? `${findings.length} finding${findings.length === 1 ? "" : "s"}` : "skipped"}`;
   });
@@ -2789,10 +2789,10 @@ function setup(env) {
       requireValue(job !== "draft");
       return adaptive;
     }
-    const group = teams.get(name);
-    if (group) {
-      requireValue(job !== "draft" || group.mode === "team");
-      return group;
+    const group2 = teams.get(name);
+    if (group2) {
+      requireValue(job !== "draft" || group2.mode === "team");
+      return group2;
     }
     requireValue(job !== "draft" || routes.draft === void 0);
     return { name, mode: "solo", members: [select(profiles, name)], calls: 1 };
@@ -2979,8 +2979,8 @@ async function phase(task) {
     }
     return encode(packet);
   }
-  const report2 = decode(task.report);
-  if (hash !== report2.hash) throw new Error("Stale review.");
+  const report3 = decode(task.report);
+  if (hash !== report3.hash) throw new Error("Stale review.");
   const inline = ctx.inlineBotId ? [] : void 0;
   const history = inline && ctx.automatic ? await task.api.threadHistory?.(ctx, auth) : void 0;
   const expected = ctx.handle ? compatibility(input, node) : void 0;
@@ -2989,13 +2989,13 @@ async function phase(task) {
     task: "review",
     files: input.files,
     callers: input.callers
-  }).find((p) => p.name === report2.scenario) : void 0;
-  if (routed ? !selected : report2.scenario !== void 0) throw new Error("Invalid review route.");
+  }).find((p) => p.name === report3.scenario) : void 0;
+  if (routed ? !selected : report3.scenario !== void 0) throw new Error("Invalid review route.");
   const members = selected?.members ?? task.members;
   const commit = `Commit ${auth.head.slice(0, 12)}`;
   const attribution = selected ? ` · ${task.router?.mode} → ${selected.name}` : "";
   if (members && !expected && (selected ? selected.mode === "council" : !task.team)) {
-    const body2 = summarize(input, members, report2.votes, inline, history, {
+    const body2 = summarize(input, members, report3.votes, inline, history, {
       style,
       trace: commit + attribution
     });
@@ -3004,7 +3004,7 @@ async function phase(task) {
 ${commit}`, inline);
     return "published";
   }
-  const findings = validateFindings({ findings: report2.findings }, input);
+  const findings = validateFindings({ findings: report3.findings }, input);
   if (expected && digest(findings) !== digest([expected]))
     throw new Error("Invalid runtime compatibility report.");
   const body = renderComment(input, findings, void 0, inline, history, {
@@ -3024,6 +3024,566 @@ ${commit}`, inline);
     inline
   );
   return "published";
+}
+
+// src/automation/review-setup.ts
+var repoPattern = /^[a-z0-9][a-z0-9-]*\/[a-z0-9_-][a-z0-9._-]*$/i;
+
+// src/recipes/index.ts
+var catalog2 = {
+  ci: {
+    name: "CI doctor",
+    match: /\b(ci|failed checks?|failing builds?)\b/i,
+    uses: ["jobs"],
+    description: "Locate failed jobs and steps for investigation."
+  },
+  flaky: {
+    name: "Flaky tests",
+    match: /\bflak(y|iness|es)\b/i,
+    uses: ["tests"],
+    description: "Find tests that passed and failed on the same commit."
+  },
+  review: {
+    name: "Review coverage",
+    match: /\b(review|coverage|test gaps?)\b/i,
+    uses: ["changes"],
+    description: "Flag changed source files without a matching test change."
+  },
+  docs: {
+    name: "Documentation drift",
+    match: /\b(docs?|documentation)\b/i,
+    uses: ["changes", "docs"],
+    description: "Locate references to removed names in Markdown."
+  },
+  stale: {
+    name: "Stale work",
+    match: /\b(stale|inactive|idle|nudges?)\b/i,
+    uses: ["pulls", "issues"],
+    description: "Find inactive issues and PRs, including stack dependencies."
+  },
+  updates: {
+    name: "Dependency inbox",
+    match: /\b(dependabot|renovate|dependenc(y|ies)|package updates?)\b/i,
+    uses: ["pulls"],
+    description: "Group Dependabot and Renovate PRs for review."
+  },
+  release: {
+    name: "Release draft",
+    match: /\b(releases?|changelogs?)\b/i,
+    uses: ["pulls"],
+    description: "Group recently merged PRs by category."
+  },
+  branches: {
+    name: "Merged branches",
+    match: /\b(branch(es)?|cleanup)\b/i,
+    uses: ["pulls", "branches"],
+    description: "Check branch tips, protection and open PRs before cleanup."
+  },
+  wip: {
+    name: "Work in progress",
+    match: /\b(wip|work in progress|unfinished)\b/i,
+    uses: ["pulls"],
+    description: "Spot draft PRs and explicit hold markers."
+  },
+  errors: {
+    name: "Production errors",
+    match: /\b(errors?|sentry|incidents?|bugsink)\b/i,
+    uses: ["errors", "commits"],
+    description: "Match incident paths to a deployed commit."
+  },
+  support: {
+    name: "Support intake",
+    match: /\b(support|helpdesk|tickets?)\b/i,
+    uses: ["tickets"],
+    description: "Combine matching reports into private issue drafts."
+  },
+  weekly: {
+    name: "Maintainer digest",
+    match: /\b(weekly|digest|briefing|standup)\b/i,
+    uses: ["pulls", "issues"],
+    description: "Count recent merges and open work."
+  }
+};
+var keys = Object.keys(catalog2);
+function configure(input) {
+  const c = object(input);
+  requireValue(
+    Object.keys(c).every(
+      (k) => ["repo", "repoId", "recipes", "days", "staleDays", "exclude", "maxReads", "notify"].includes(
+        k
+      )
+    )
+  );
+  const {
+    repo,
+    repoId,
+    recipes,
+    days = 7,
+    staleDays = 14,
+    exclude = ["pinned", "keep", "security", "blocked"],
+    maxReads = 20,
+    notify = "off"
+  } = c;
+  requireValue(
+    typeof repo === "string" && repo.length <= 150 && repoPattern.test(repo) && positiveId(repoId)
+  );
+  requireValue(
+    Array.isArray(recipes) && recipes.length && recipes.length <= keys.length && new Set(recipes).size === recipes.length && recipes.every((k) => keys.includes(k))
+  );
+  requireValue(
+    positiveId(days) && days <= 90 && positiveId(staleDays) && staleDays <= 365 && positiveId(maxReads) && maxReads <= 50
+  );
+  requireValue(
+    Array.isArray(exclude) && exclude.length <= 30 && exclude.every(
+      (x) => typeof x === "string" && x.trim() && x.length <= 64 && !unsafeChar.test(x) && !riskyText.test(x)
+    )
+  );
+  requireValue(notify === "off" || notify === "attention" || notify === "digest");
+  return {
+    repo,
+    repoId,
+    recipes,
+    days,
+    staleDays,
+    exclude,
+    maxReads,
+    notify
+  };
+}
+function workInProgress(title, commits) {
+  const pattern = /\b(?:wip|work[\s-]+in[\s-]+progress|do[\s-]+not[\s-]+merge)\b|🚧|:construction:/i;
+  return [title, ...commits].some((x) => pattern.test(x));
+}
+var day = 864e5;
+function str(x) {
+  requireValue(
+    typeof x === "string" && x.trim() && x.length <= 240 && !riskyText.test(x) && !unsafeChar.test(x)
+  );
+  return x;
+}
+function list(x) {
+  requireValue(Array.isArray(x) && x.length <= 100);
+  return x.map(str);
+}
+function revision(x) {
+  requireValue(typeof x === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(x));
+  return x;
+}
+function timestamp(x) {
+  requireValue(typeof x === "string" && Number.isFinite(Date.parse(x)));
+  return Date.parse(x);
+}
+function numbers(rows) {
+  return rows.map((r) => {
+    requireValue(positiveId(r.number));
+    return `#${r.number}`;
+  }).join(", ");
+}
+function labels(row) {
+  requireValue(Array.isArray(row.labels));
+  return row.labels.map((l) => str(object(l).name).toLowerCase());
+}
+function group(map, key, value) {
+  const bucket = map.get(key) ?? [];
+  bucket.push(value);
+  map.set(key, bucket);
+}
+function analyze2(id, c, data, now) {
+  const rows = (name) => {
+    const x = data[name];
+    requireValue(Array.isArray(x) && x.length <= 1e3);
+    return x.map(object);
+  };
+  const pulls = catalog2[id].uses.includes("pulls") ? rows("pulls") : [];
+  for (const p of pulls) {
+    requireValue(positiveId(p.number) && (p.state === "open" || p.state === "closed"));
+    const base = object(p.base);
+    if (base.repo !== void 0) requireValue(object(base.repo).id === c.repoId);
+  }
+  const open = pulls.filter((p) => p.state === "open");
+  const issues = () => rows("issues").filter((p) => {
+    requireValue(positiveId(p.number) && (p.state === "open" || p.state === "closed"));
+    return !p.pull_request && p.state === "open";
+  });
+  const merged = () => {
+    const base = str(data.defaultBranch);
+    return pulls.filter(
+      (p) => p.state === "closed" && p.merged_at && object(p.base).ref === base && timestamp(p.merged_at) >= now - c.days * day && timestamp(p.merged_at) <= now
+    );
+  };
+  const items = [];
+  let totals;
+  switch (id) {
+    case "weekly":
+      totals = { merged: merged().length, pulls: open.length, issues: issues().length };
+      items.push(
+        `${totals.merged} merged in ${c.days} days · ${totals.pulls} open PRs · ${totals.issues} open issues`
+      );
+      break;
+    case "release": {
+      const groups2 = /* @__PURE__ */ new Map();
+      for (const p of merged()) {
+        const title = str(p.title);
+        const tags = labels(p);
+        const category = tags.includes("breaking") || /^[\w-]+(?:\([^)]*\))?!:/.test(title) ? "Breaking changes" : tags.includes("bug") || /^fix\b/i.test(title) ? "Fixes" : tags.includes("enhancement") || /^feat\b/i.test(title) ? "Features" : tags.includes("dependencies") ? "Dependencies" : "Other";
+        group(groups2, category, `${title} (${numbers([p])})`);
+      }
+      for (const [category, titles] of groups2)
+        for (const title of titles) items.push(`${category} · ${title}`);
+      break;
+    }
+    case "updates": {
+      const groups2 = /* @__PURE__ */ new Map();
+      for (const p of open) {
+        const bot = object(p.user);
+        if (bot.type !== "Bot" || !(bot.id === 49699333 && bot.login === "dependabot[bot]" || bot.id === 29139614 && bot.login === "renovate[bot]"))
+          continue;
+        const tags = labels(p);
+        group(
+          groups2,
+          tags.includes("security") ? "Security review" : tags.includes("major") ? "Major updates" : "Dependency updates",
+          p
+        );
+      }
+      for (const [key, value] of groups2) items.push(`${key} · ${numbers(value)}`);
+      break;
+    }
+    case "stale": {
+      for (const [kind, entries] of [
+        ["PR", open],
+        ["Issue", issues()]
+      ]) {
+        for (const p of entries) {
+          const age = Math.floor((now - timestamp(p.updated_at)) / day);
+          if (age < c.staleDays || p.draft || labels(p).some((l) => c.exclude.some((e) => l === e.toLowerCase())))
+            continue;
+          const children = kind === "PR" && object(object(p.head).repo ?? {}).id === c.repoId ? open.filter((x) => x !== p && object(x.base).ref === object(p.head).ref) : [];
+          items.push(
+            `${kind} ${numbers([p])} · idle ${age} days${children.length ? ` · supports ${numbers(children)}` : ""}`
+          );
+        }
+      }
+      break;
+    }
+    case "branches": {
+      const base = str(data.defaultBranch);
+      const branches = rows("branches");
+      requireValue(new Set(branches.map((b) => str(b.name))).size === branches.length);
+      const held = new Set(open.flatMap((p) => [str(object(p.base).ref), str(object(p.head).ref)]));
+      for (const p of merged()) {
+        const head = object(p.head);
+        if (!head.repo || object(head.repo).id !== c.repoId) continue;
+        const ref = str(head.ref);
+        const match = branches.find((b) => b.name === ref);
+        if (ref !== base && !held.has(ref) && match?.protected === false && revision(object(match.commit).sha) === revision(head.sha))
+          items.push(
+            `${numbers([p])} · inspect ${ref} at ${String(head.sha).slice(0, 12)} before deletion`
+          );
+      }
+      break;
+    }
+    case "wip":
+      for (const p of open)
+        if (p.draft === true || workInProgress(str(p.title), list(p.messages ?? [])))
+          items.push(`Hold ${numbers([p])} · ${p.draft ? "draft" : "WIP marker"}`);
+      break;
+    case "ci":
+      for (const j of rows("jobs")) {
+        if (!["failure", "timed_out", "action_required", "startup_failure"].includes(
+          String(j.conclusion)
+        ))
+          continue;
+        requireValue(positiveId(j.run_id) && Array.isArray(j.steps));
+        const failed = j.steps.map(object).find((s) => s.conclusion === "failure" || s.conclusion === "timed_out");
+        const step = failed ? str(failed.name) : "inspect job setup";
+        const hint = j.conclusion === "timed_out" ? "check runner time and retries" : /install|npm ci|dependencies/i.test(step) ? "compare lockfile and runtime" : /test/i.test(step) ? "reproduce the failing test at this revision" : "inspect the first failing check";
+        items.push(
+          `Run ${j.run_id} · ${revision(j.head_sha).slice(0, 12)} · ${str(j.name)} / ${step} · ${hint}`
+        );
+      }
+      break;
+    case "flaky": {
+      const outcomes = /* @__PURE__ */ new Map();
+      for (const t of rows("tests")) {
+        const key = JSON.stringify([str(t.suite), str(t.name), revision(t.sha)]);
+        const attempts = outcomes.get(key) ?? /* @__PURE__ */ new Map();
+        const attempt = str(t.attempt);
+        requireValue(t.result === "success" || t.result === "failure");
+        requireValue(!attempts.has(attempt) || attempts.get(attempt) === t.result);
+        attempts.set(attempt, t.result);
+        outcomes.set(key, attempts);
+      }
+      for (const [key, attempts] of [...outcomes].sort((a, b) => b[1].size - a[1].size)) {
+        if (new Set(attempts.values()).size < 2) continue;
+        const [suite, name, sha3] = JSON.parse(key);
+        items.push(
+          `${suite} / ${name} · mixed results on ${sha3.slice(0, 12)} in ${attempts.size} attempts`
+        );
+      }
+      break;
+    }
+    case "review": {
+      const paths = rows("changes").map((x) => str(x.path));
+      const stem = (p) => p.split("/").at(-1)?.replace(/(?:\.(?:spec|test)|_test)?\.[^.]+$/, "").replace(/^test_/, "");
+      const tests = paths.filter(
+        (p) => /(?:^|\/)(?:tests?|__tests__)\/|(?:\.spec|\.test|_test)\.|(?:^|\/)test_/.test(p)
+      );
+      for (const path of paths)
+        if (/\.(?:[cm]?[jt]sx?|py|go|rs)$/.test(path) && !tests.includes(path) && !tests.some((t) => stem(t) === stem(path)))
+          items.push(`${path} · no matching test file changed, check coverage`);
+      break;
+    }
+    case "docs": {
+      const removed = /* @__PURE__ */ new Map();
+      for (const change of rows("changes"))
+        for (const name of list(change.removed)) {
+          requireValue(/^[a-zA-Z_][a-zA-Z0-9_]{2,79}$/.test(name));
+          removed.set(name, str(change.path));
+        }
+      for (const doc of rows("docs")) {
+        const path = str(doc.path);
+        requireValue(typeof doc.text === "string" && doc.text.length <= 2e5);
+        let line = 0;
+        for (const text of doc.text.split("\n")) {
+          line++;
+          for (const name of new Set(text.match(/[a-zA-Z_][a-zA-Z0-9_]*/g) ?? [])) {
+            const source = removed.get(name);
+            if (source) items.push(`${path}:${line} · check ${name} against ${source}`);
+            if (items.length > 100) return { items, totals };
+          }
+        }
+      }
+      break;
+    }
+    case "errors": {
+      const commits = rows("commits");
+      for (const error of rows("errors")) {
+        requireValue(positiveId(error.id));
+        const release = revision(error.release);
+        const paths = list(error.paths);
+        const matched = commits.some(
+          (x) => revision(x.sha) === release && list(x.paths).some((p) => paths.includes(p))
+        );
+        items.push(
+          `Incident #${error.id} · ${matched ? `inspect overlapping paths at ${release.slice(0, 12)}` : "no matching commit evidence"}`
+        );
+      }
+      break;
+    }
+    case "support": {
+      const groups2 = /* @__PURE__ */ new Map();
+      for (const ticket of rows("tickets")) {
+        requireValue(positiveId(ticket.id));
+        const component = str(ticket.component);
+        requireValue(/^[\w.-]+$/.test(component));
+        group(groups2, JSON.stringify([component, str(ticket.fingerprint)]), { number: ticket.id });
+      }
+      for (const [key, ids] of groups2)
+        items.push(`Draft issue · ${JSON.parse(key)[0]} · reports ${numbers(ids)}`);
+      break;
+    }
+  }
+  return { items, totals };
+}
+function report2(c, source, now = Date.now()) {
+  const data = object(source);
+  requireValue(data.repoId === c.repoId);
+  const partial = data.partial ?? [];
+  requireValue(Array.isArray(partial) && partial.every((v) => typeof v === "string"));
+  const sections = c.recipes.map((id) => {
+    const missing = catalog2[id].uses.filter(
+      (key) => !Array.isArray(data[key]) || partial.includes(key)
+    );
+    try {
+      const { items, totals } = id === "branches" && missing.length ? { items: [], totals: void 0 } : analyze2(id, c, data, now);
+      return {
+        id,
+        items: items.slice(0, 100),
+        totals,
+        incomplete: missing.length > 0 || items.length > 100,
+        missing
+      };
+    } catch {
+      return {
+        id,
+        items: [],
+        incomplete: true,
+        missing: missing.length ? missing : ["invalid evidence"]
+      };
+    }
+  });
+  return { repo: c.repo, repoId: c.repoId, sections };
+}
+
+// src/recipes/github.ts
+function identity(c, value) {
+  const repo = object(value);
+  requireValue(repo.id === c.repoId && sameName(repo.full_name, c.repo));
+  return repo;
+}
+async function gate(c, number, head, token, request = fetch) {
+  requireValue(
+    token.trim() && c.recipes.includes("wip") && c.maxReads >= 3 && positiveId(number) && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(head)
+  );
+  const api = new Rest(token, request);
+  const path = `/repos/${c.repo}/pulls/${number}`;
+  async function read() {
+    const p = object((await api.json(path)).data);
+    identity(c, object(p.base).repo);
+    requireValue(
+      p.number === number && p.state === "open" && object(p.head).sha === head && typeof p.title === "string" && typeof p.draft === "boolean" && positiveId(p.commits) && p.commits <= 100
+    );
+    return { title: p.title, draft: p.draft, count: p.commits };
+  }
+  const start = await read();
+  if (start.draft || workInProgress(start.title, [])) return false;
+  const { data, next } = await api.json(`${path}/commits?per_page=100`);
+  requireValue(
+    !next && Array.isArray(data) && data.length === start.count && object(data.at(-1)).sha === head
+  );
+  const messages = data.map((row) => {
+    const message = object(object(row).commit).message;
+    requireValue(typeof message === "string");
+    return message;
+  });
+  const end = await read();
+  requireValue(start.title === end.title && start.count === end.count && !end.draft);
+  return !workInProgress(start.title, messages);
+}
+async function readGithub(c, token, request = fetch, now = Date.now()) {
+  requireValue(token.trim());
+  const api = new Rest(token, request);
+  let reads = 0;
+  const get = (path) => {
+    requireValue(reads < c.maxReads);
+    reads++;
+    return api.json(`/repos/${c.repo}${path}`);
+  };
+  const repo = identity(c, (await get("")).data);
+  requireValue(typeof repo.default_branch === "string" && repo.default_branch);
+  const partial = /* @__PURE__ */ new Set();
+  const result = { repoId: c.repoId, defaultBranch: repo.default_branch };
+  const since = now - c.days * 864e5;
+  const uses = new Set(c.recipes.flatMap((k) => catalog2[k].uses));
+  async function collect3(key, path, closed = false) {
+    const entries = [];
+    for (let page = 1; page <= 5; page++) {
+      const { data, next } = await get(`${path}per_page=100&page=${page}`);
+      requireValue(Array.isArray(data) && data.length <= 100);
+      const rows = data.map(object);
+      entries.push(...rows);
+      if (!next || closed && rows.some((r) => typeof r.updated_at === "string" && Date.parse(r.updated_at) < since))
+        break;
+      if (page === 5 || reads >= c.maxReads) {
+        partial.add(key);
+        break;
+      }
+    }
+    return entries;
+  }
+  async function source(name, fn) {
+    if (!uses.has(name)) return;
+    try {
+      result[name] = await fn();
+    } catch {
+      partial.add(name);
+    }
+  }
+  await source("pulls", async () => {
+    const pulls = await collect3("pulls", "/pulls?state=open&");
+    if (c.recipes.some((k) => ["release", "weekly", "branches"].includes(k))) {
+      try {
+        pulls.push(
+          ...await collect3("pulls", "/pulls?state=closed&sort=updated&direction=desc&", true)
+        );
+      } catch {
+        partial.add("pulls");
+      }
+    }
+    const seen = /* @__PURE__ */ new Set();
+    for (const p of pulls) {
+      requireValue(
+        positiveId(p.number) && !seen.has(p.number) && ["open", "closed"].includes(String(p.state))
+      );
+      identity(c, object(p.base).repo);
+      seen.add(p.number);
+    }
+    return pulls;
+  });
+  await source("issues", () => collect3("issues", "/issues?state=open&"));
+  await source("branches", () => collect3("branches", "/branches?"));
+  await source("jobs", async () => {
+    const { data, next } = await get(
+      `/actions/runs?created=%3E%3D${new Date(since).toISOString().slice(0, 10)}&per_page=100`
+    );
+    const runs = object(data).workflow_runs;
+    requireValue(Array.isArray(runs) && runs.length <= 100);
+    if (next || Number(object(data).total_count) > runs.length) partial.add("jobs");
+    const all = [];
+    for (const raw of runs) {
+      const r = object(raw);
+      if (!["failure", "timed_out", "action_required", "startup_failure"].includes(
+        String(r.conclusion)
+      ))
+        continue;
+      requireValue(positiveId(r.id) && positiveId(r.run_attempt));
+      if (reads >= c.maxReads) {
+        partial.add("jobs");
+        break;
+      }
+      const reply = await get(`/actions/runs/${r.id}/attempts/${r.run_attempt}/jobs?per_page=100`);
+      const { jobs, total_count } = object(reply.data);
+      requireValue(Array.isArray(jobs) && jobs.length <= 100);
+      if (reply.next || total_count !== jobs.length || !jobs.some(
+        (job) => ["failure", "timed_out", "action_required", "startup_failure"].includes(
+          object(job).conclusion
+        )
+      ))
+        partial.add("jobs");
+      for (const job of jobs) {
+        const j = object(job);
+        requireValue(j.run_id === r.id && j.head_sha === r.head_sha);
+        all.push(j);
+      }
+    }
+    return all;
+  });
+  return { ...result, partial: [...partial], reads };
+}
+
+// src/recipes/action.ts
+async function recipeAction(step, name, event, repo, repoId, token) {
+  const payload = object(event);
+  const origin2 = object(payload.repository);
+  requireValue(positiveId(repoId) && origin2.id === repoId && sameName(origin2.full_name, repo));
+  if (step === "wip") {
+    requireValue(name === "pull_request" && positiveId(payload.number));
+    const head = object(object(payload.pull_request).head).sha;
+    requireValue(typeof head === "string");
+    const c2 = configure({ repo, repoId, recipes: ["wip"] });
+    const clear = await gate(c2, payload.number, head, token);
+    return {
+      pass: clear,
+      summary: clear ? "No work-in-progress markers found." : "Hold this PR. Check draft status, the title and all commit messages for work-in-progress markers."
+    };
+  }
+  requireValue(name === "schedule" || name === "workflow_dispatch");
+  const c = configure(JSON.parse(process.env.HEXYBOT_RECIPES ?? "{}"));
+  requireValue(c.repoId === repoId && sameName(c.repo, repo));
+  const result = report2(c, await readGithub(c, token));
+  const lines = ["# HexyBot maintenance", ""];
+  for (const section of result.sections) {
+    lines.push(`## ${catalog2[section.id].name}`, "");
+    if (section.incomplete)
+      lines.push("Partial coverage. Check permissions, inputs and read limits.", "");
+    if (!section.items.length && !section.incomplete) lines.push("No items found.", "");
+    for (const item of section.items)
+      lines.push(`    ${item.replaceAll("@", "＠").replaceAll("<", "‹").replaceAll("](", "] (")}`);
+    lines.push("");
+  }
+  const summary = lines.join("\n");
+  requireValue(Buffer.byteLength(summary) <= 5e5);
+  return { pass: result.sections.every((s) => !s.incomplete), summary };
 }
 
 // src/action.ts
@@ -3051,6 +3611,20 @@ async function main() {
     return;
   }
   const event = JSON.parse(readFileSync(required("GITHUB_EVENT_PATH"), "utf8"));
+  if (step === "wip" || step === "recipes") {
+    const result = await recipeAction(
+      step,
+      required("GITHUB_EVENT_NAME"),
+      event,
+      required("GITHUB_REPOSITORY"),
+      Number(required("GITHUB_REPOSITORY_ID")),
+      required("INPUT_GITHUB-TOKEN")
+    );
+    appendFileSync(required("GITHUB_STEP_SUMMARY"), `${result.summary}
+`);
+    if (!result.pass) process.exitCode = 1;
+    return;
+  }
   if (step === "offline") {
     const summary = await offline(
       process.cwd(),
@@ -3183,7 +3757,7 @@ async function main() {
       Number(required("GITHUB_REPOSITORY_OWNER_ID")),
       Number(required("GITHUB_REPOSITORY_ID"))
     ) : base;
-    const report2 = await phase({
+    const report3 = await phase({
       ...run,
       step,
       engine: apply(engine),
@@ -3191,7 +3765,7 @@ async function main() {
       worker: (member) => apply(chat(member, required(member.secret))),
       packet: required("INPUT_PACKET")
     });
-    appendFileSync(required("GITHUB_OUTPUT"), `report=${report2}
+    appendFileSync(required("GITHUB_OUTPUT"), `report=${report3}
 `);
   } else if (step === "prepare" || step === "publish") {
     let appToken;
@@ -3236,7 +3810,7 @@ try {
 } catch (error) {
   if (error instanceof GitHubStatusError) console.error(`::error::${error.message}`);
   console.error(
-    process.env.INPUT_PHASE === "triage" ? "::error::I couldn’t confirm issue triage. Check the issue and command permissions, then look for an existing reply before retrying." : process.env.INPUT_PHASE === "offline" ? "::error::I couldn’t compare these revisions. Check the checkout and commit history." : "::error::I couldn’t complete this review. Check permissions, the current PR revision and model settings. Look for a posted review before retrying. No approval was issued."
+    ["wip", "recipes"].includes(process.env.INPUT_PHASE ?? "") ? "::error::Could not verify the event, repository, configuration or current GitHub evidence." : process.env.INPUT_PHASE === "triage" ? "::error::I couldn’t confirm issue triage. Check the issue and command permissions, then look for an existing reply before retrying." : process.env.INPUT_PHASE === "offline" ? "::error::I couldn’t compare these revisions. Check the checkout and commit history." : "::error::I couldn’t complete this review. Check permissions, the current PR revision and model settings. Look for a posted review before retrying. No approval was issued."
   );
   process.exitCode = 1;
 }

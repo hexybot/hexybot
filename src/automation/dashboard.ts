@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { instructionOverride, riskyText, unsafeChar, unsafeGuidance } from "../core.ts";
 import { requireValue as ok } from "../github/rest.ts";
 import { adminNav, adminStyle } from "./admin-ui.ts";
+import { decisions, inbox } from "./inbox.ts";
 import type { Queue } from "./queue.ts";
 
 function htmlText(value: unknown) {
@@ -241,6 +242,7 @@ export function dashboard(
  <div class="box"><small>Calls today · UTC</small><b class="metric">${used} / ${q.p.maxCalls}</b><meter value="${used}" max="${q.p.maxCalls}"></meter><br><small>${Math.max(0, q.p.maxCalls - used)} remaining after reservations</small></div>
  <div class="box"><small>Queue health</small><b class="metric">${health.failed} failed</b>${health.overdue} overdue · ${health.expired} expired · ${health.stale} stale</div>
  <div class="box"><small>Repository policy</small><b class="metric">${q.p.owners.length} owner${q.p.owners.length === 1 ? "" : "s"}</b>Public intake ${q.p.publicIntake ? "on" : "off"} · ${q.p.maxAttempts} attempts</div></div>
+ ${inbox(decisions(q))}
  <section id="configuration"><h2>Configuration</h2>
  <div class="box"><h3>Model routing</h3><p>From installation ${q.p.installation} · repository ${q.p.repoId}. Edit the host policy and restart to change routes.</p>
  <div class="scroll"><table><thead><tr><th>Task</th><th>Profile</th><th>Provider</th><th>Model</th><th>Hours</th><th>Fallbacks</th></tr></thead><tbody>${routes.join("")}</tbody></table></div>

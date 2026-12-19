@@ -5,7 +5,7 @@ branding:
   color: yellow
 inputs:
   phase:
-    description: Run offline, app-check, triage, or prepare, reason and publish for PR reviews
+    description: Run offline, app-check, wip, recipes, triage, or prepare, reason and publish for PR reviews
     required: true
   provider:
     description: API provider (command-code or openai)
@@ -14,7 +14,7 @@ inputs:
     description: Model identifier for the selected provider
     default: ""
   github-token:
-    description: Read token for prepare or issue comment token for publish
+    description: Read token for prepare, wip or recipes, or issue comment token for publish
     required: false
   model-key:
     description: API key for the reason job only
