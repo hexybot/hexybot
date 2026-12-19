@@ -68,7 +68,7 @@ export function confirmedBug(issue: Report, rule: Repair, actualBlob: string) {
       rule.signature.trim().length >= 10 &&
       typeof rule.goal === "string" &&
       rule.goal.trim() &&
-      (rule.blob === undefined || /^[a-f0-9]{40}$/.test(rule.blob)) &&
+      (rule.blob === undefined || /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(rule.blob)) &&
       (rule.probe === undefined ||
         (Array.isArray(rule.probe) &&
           rule.probe.length > 0 &&

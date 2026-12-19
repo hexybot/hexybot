@@ -91,7 +91,7 @@ One model handles a standard review. With a [council](docs/orchestration.md#coun
 
 The [verified draft workflow](docs/drafts.md) has its own permissions. An owner reviews the goal, editable paths and check command. By default, the same checks must pass on the original code and the proposed change in isolated Docker runs. HexyBot then opens a draft for human review. [See a pilot draft](https://github.com/hexybot/hexybot/pull/4).
 
-- **GitHub Actions** supports [manual dispatch](docs/drafts.md#run-a-draft-entirely-on-github-actions) and [issue intake](docs/drafts.md#public-issue-intake). No always-on server is required.
+- **GitHub Actions** supports [manual dispatch](docs/drafts.md#run-a-draft-entirely-on-github-actions), [issue intake](docs/drafts.md#public-issue-intake) and [signed spec-bot intake](docs/drafts.md#signed-clean-room-spec-bot-bridge) for pairing with an Ed25519-signed specification bot across SHA-1/SHA-256 repositories and Rust, TSX, Go, Python, JS and TS projects. No always-on server is required.
 - **The experimental gateway** runs on your own host. It keeps [issue conversations and owner decisions](docs/drafts.md#clarify-a-bug-report) in a local queue and can [resume interrupted work](docs/orchestration.md#resume-a-draft-or-start-over).
 
 See [team setups](docs/scenarios.md) for examples and the [documentation index](docs/README.md) for integrations, maintenance and operations.

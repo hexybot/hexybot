@@ -4,15 +4,19 @@ import { dirname, join } from "node:path";
 import { object, requireValue } from "../github/rest.ts";
 
 export type File = { excluded?: true; path: string; mode: string; sha: string; bytes: Buffer };
-export const shaPattern = /^[a-f0-9]{40}(?![\s\S])/;
+export const shaPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})(?![\s\S])/;
 export const maxEntries = 4096;
 export const maxFiles = 2048;
 export const maxFile = 2 * 1024 * 1024;
 export const maxTree = 32 * 1024 * 1024;
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
-export function gitHash(type: "blob" | "tree", bytes: Buffer): string {
-  return createHash("sha1").update(`${type} ${bytes.length}\0`).update(bytes).digest("hex");
+export function gitHash(
+  type: "blob" | "tree",
+  bytes: Buffer,
+  algorithm: "sha1" | "sha256" = "sha1",
+): string {
+  return createHash(algorithm).update(`${type} ${bytes.length}\0`).update(bytes).digest("hex");
 }
 
 export function safePath(path: unknown): asserts path is string {
@@ -40,9 +44,13 @@ export function secretPath(path: string): boolean {
     );
 }
 
-export function treeHash(files: Iterable<File>): string {
+export function treeHash(files: Iterable<File>, algorithm?: "sha1" | "sha256"): string {
+  let inferred: "sha1" | "sha256" | undefined = algorithm;
   const dirs = new Map<string, { name: string; mode: string; sha: string }[]>([[".", []]]);
   for (const file of files) {
+    const fileAlg: "sha1" | "sha256" = file.sha.length === 64 ? "sha256" : "sha1";
+    if (inferred === undefined) inferred = fileAlg;
+    else requireValue(inferred === fileAlg);
     let dir = dirname(file.path);
     if (!dirs.has(dir)) dirs.set(dir, []);
     dirs.get(dir)?.push({
@@ -55,6 +63,7 @@ export function treeHash(files: Iterable<File>): string {
       if (!dirs.has(dir)) dirs.set(dir, []);
     }
   }
+  const hashAlgorithm = inferred ?? "sha1";
   for (const dir of [...dirs.keys()].sort((a, b) => b.length - a.length)) {
     const entries = dirs.get(dir) ?? [];
     const sortName = (entry: (typeof entries)[number]) =>
@@ -68,6 +77,7 @@ export function treeHash(files: Iterable<File>): string {
           Buffer.from(sha, "hex"),
         ]),
       ),
+      hashAlgorithm,
     );
     if (dir === ".") return sha;
     dirs.get(dirname(dir))?.push({ name: dir.slice(dir.lastIndexOf("/") + 1), mode: "40000", sha });
@@ -136,7 +146,7 @@ export async function loadTree(
     requireValue(dir === "." || seen.get(dir) === "040000");
   }
   if (selected) for (const path of selected) requireValue(files.has(path));
-  requireValue(treeHash(files.values()) === sha);
+  requireValue(treeHash(files.values(), sha.length === 64 ? "sha256" : "sha1") === sha);
   return files;
 }
 
@@ -155,7 +165,7 @@ export async function readFiles(get: (path: string) => Promise<unknown>, files: 
     const compact = content.replaceAll("\n", "");
     const bytes = Buffer.from(compact, "base64");
     requireValue(bytes.toString("base64") === compact && bytes.length === file.bytes.length);
-    requireValue(gitHash("blob", bytes) === file.sha);
+    requireValue(gitHash("blob", bytes, file.sha.length === 64 ? "sha256" : "sha1") === file.sha);
     file.bytes = bytes;
     blobs.set(file.sha, bytes);
   }

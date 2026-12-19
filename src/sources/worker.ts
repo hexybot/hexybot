@@ -15,6 +15,7 @@ import { type Tracker, tracker } from "./trackers.ts";
 import { type Suite, verifyPull } from "./verification.ts";
 
 type Scope = {
+  requireTarget?: boolean;
   buildPaths?: string[];
   contextPaths?: string[];
   revisions?: number;
@@ -203,7 +204,15 @@ export async function reconcile(
     const feed = feeds.get(source);
     ok(feed);
     const external = !reserved.includes(source);
-    const scope = c.drafts && Object.hasOwn(c.drafts, source) ? c.drafts[source] : undefined;
+    let scope = c.drafts && Object.hasOwn(c.drafts, source) ? c.drafts[source] : undefined;
+    if (scope?.requireTarget !== undefined) {
+      ok(typeof scope.requireTarget === "boolean" && external);
+      if (scope.requireTarget) {
+        ok(scope.paths.length === 1);
+        const targets = goal?.split(/\r?\n/).filter((line) => /^\s*target\s*:/i.test(line));
+        if (targets?.length !== 1 || targets[0] !== `Target: ${scope.paths[0]}`) scope = undefined;
+      }
+    }
     const binding = c.trackers?.[source];
     const security = source === "dependencies" || source === "scanning";
     const restricted = security && !repo.private;

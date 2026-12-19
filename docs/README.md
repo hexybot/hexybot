@@ -33,6 +33,7 @@ GitHub automation is in preview. Read [pilot evidence and remaining checks](read
 | Authorize PR reviews                        | [Enrollment](review.md#repository-enrollment) and [review grants](authority.md) | [Review workflow](../examples/review.yml)      |
 | Preview an approved change                  | [Manual dispatch](drafts.md#run-a-draft-entirely-on-github-actions)             | [Hosted draft](../examples/hosted-draft.yml)   |
 | Handle reports from contributors            | [Public issue intake](drafts.md#public-issue-intake)                            | [Issue intake](../examples/issue-intake.yml)   |
+| Accept signed spec-bot issues               | [Signed spec-bot bridge](drafts.md#signed-clean-room-spec-bot-bridge)           | [Issue intake](../examples/issue-intake.yml)   |
 | Wait while a contributor works              | [Ownership and follow-up](self-hosting.md)                                      | [Issue watcher](../examples/hexybot-watch.yml) |
 | Track another reviewer's response           | [Follow a PR](scenarios.md#follow-another-reviewer)                             | [PR follow-up](../examples/follow.yml)         |
 | Maintain a specific PR                      | [Owner-requested takeover](authority.md#codeowner-takeover)                     | [Takeover](../examples/takeover.yml)           |
