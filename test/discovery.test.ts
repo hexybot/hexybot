@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { inspectWorkflow } from "../src/sources/discovery.ts";
 
 test("inventory separates dynamic runners and sensitive jobs without echoing workflow bodies", () => {
@@ -64,4 +69,62 @@ test("workflow inventory pairs only active workflow IDs with identical default-b
   assert.equal(ids(path, sha), 22);
   assert.equal(ids(path, "b".repeat(40)), undefined);
   assert.equal(ids(".github/workflows/other.yml", sha), undefined);
+});
+
+test("discovery finds committed repository guidance and stacks without reading their contents", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "hexy-discovery-"));
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" });
+  git("init", "-q");
+  const paths = [
+    "AGENTS.md",
+    "README.md",
+    "docs/deploy.md",
+    "infra/AGENTS.md",
+    "infra/main.tf",
+    "infra/private.tfstate",
+    "web/vite.config.ts",
+    "web/package.json",
+    "api/go.mod",
+    "api/Dockerfile",
+    ".github/workflows/build.yml",
+    ".gitlab-ci.yml",
+  ];
+  for (const path of paths) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(
+      join(root, path),
+      path === ".github/workflows/build.yml"
+        ? "on: [pull_request]\njobs: {check: {runs-on: ubuntu-latest}}\n"
+        : "synthetic text stays in the repository\n",
+    );
+  }
+  git("add", ".");
+  git("-c", "user.name=Fixture", "-c", "user.email=test@example.com", "commit", "-qm", "fixture");
+  writeFileSync(join(root, "Jenkinsfile"), "untracked and ignored");
+  mkdirSync(join(root, "fake"), { recursive: true });
+  symlinkSync("../README.md", join(root, "fake", "AGENTS.md"));
+  git("add", "fake/AGENTS.md");
+  git("-c", "user.name=Fixture", "-c", "user.email=test@example.com", "commit", "-qm", "link");
+  const output = execFileSync(
+    process.execPath,
+    [fileURLToPath(new URL("../scripts/discover.ts", import.meta.url))],
+    {
+      cwd: root,
+      encoding: "utf8",
+    },
+  );
+  const report = JSON.parse(output);
+  assert.deepEqual(report.context, {
+    documents: { paths: ["AGENTS.md", "README.md", "docs/deploy.md", "infra/AGENTS.md"], count: 4 },
+    automation: { paths: [".github/workflows/build.yml", ".gitlab-ci.yml"], count: 2 },
+    stacks: {
+      infrastructure: { paths: ["infra/main.tf"], count: 1 },
+      containers: { paths: ["api/Dockerfile"], count: 1 },
+      web: { paths: ["web/vite.config.ts"], count: 1 },
+      application: { paths: ["api/go.mod", "web/package.json"], count: 2 },
+    },
+  });
+  assert.equal(report.workflows[0].info.events[0], "pull_request");
+  assert.doesNotMatch(output, /private\.tfstate|synthetic text|Jenkinsfile/);
 });

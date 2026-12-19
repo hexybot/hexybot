@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { secret } from "../src/connectors/http.ts";
 import { preflight } from "../src/drafts/preflight.ts";
-import { inspectWorkflow, workflowIds } from "../src/sources/discovery.ts";
+import { inspectWorkflow, repositorySignals, workflowIds } from "../src/sources/discovery.ts";
 import { github } from "../src/sources/github.ts";
 
 const git = (...args: string[]) =>
@@ -24,12 +24,14 @@ if (selection[0] === "--github") {
   lookup = await workflowIds(api.get, head);
 }
 const workflows = [];
+const regularPaths: string[] = [];
 const platforms = new Set<string>();
 for (const file of files) {
   const tab = file.indexOf("\t");
   const [mode, , hash, size] = file.slice(0, tab).split(/ +/);
   const path = file.slice(tab + 1);
-  if (!mode?.startsWith("100") || !hash) continue;
+  if ((mode !== "100644" && mode !== "100755") || !hash) continue;
+  regularPaths.push(path);
   const platform = /^(ios|android|maestro|playwright|\.maestro)\//.exec(path)?.[1];
   if (platform) platforms.add(platform);
   if (!/^\.github\/workflows\/[^/]+\.ya?ml$/.test(path)) continue;
@@ -43,5 +45,17 @@ const sparse = selection.length ? await preflight(selection) : undefined;
 if (head !== git("rev-parse", "--verify", "HEAD^{commit}").trim())
   throw new Error("HEAD changed during inspection");
 console.log(
-  JSON.stringify({ head, remote, full, sparse, platforms: [...platforms], workflows }, null, 2),
+  JSON.stringify(
+    {
+      head,
+      remote,
+      full,
+      sparse,
+      platforms: [...platforms],
+      workflows,
+      context: repositorySignals(regularPaths),
+    },
+    null,
+    2,
+  ),
 );

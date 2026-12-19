@@ -32,6 +32,51 @@ before the build paths and supply `HEXYBOT_SOURCE_READ`. The numeric ID
 must match the repository. Only paths whose committed workflow file matches
 the default branch blob receive an ID. Other project files may differ.
 
+The `context` section lists paths to committed repository guidance, CI
+definitions and common stack markers. Each group reports its total match
+count and displays up to 24 paths. A repository can match several stacks.
+These are filename signals for review. The inventory does not read the
+contents of listed docs or manifests. The detailed `workflows` section
+inspects GitHub Actions YAML. Use the other CI paths to locate the
+corresponding definitions for manual review.
+
+### Review a repository before authorizing edits
+
+1. Read the root README and contributor guidance, then the instructions,
+   architecture notes and runbooks nearest the affected paths at the
+   approved revision. Check ownership and resolve contradictory or stale
+   guidance with the maintainer. Keep model context to explicitly selected
+   documents and code.
+2. Follow the existing CI definitions into their local scripts and reusable
+   workflows. Check which events and paths trigger each job, the runner and
+   working directory, its required status and whether it can deploy or uses
+   credentials. A listed workflow or matching filename grants no authority.
+3. Record the exact target paths, the relevant checks and the handoff before
+   approval. Reuse [path-specific checks](gateway.md#path-specific-instructions-and-checks)
+   for each affected area. When the required verification cannot run in the
+   [offline verifier](drafts.md#patch-and-verification), document the coverage
+   gap and keep the task advisory unless a reviewed verification path exists.
+
+The following are proposed qualification cases for disposable repositories.
+Each should prove a relevant regression fails verification, a corrected
+candidate passes and publication follows the configured approval.
+
+| Task                    | Evidence to look for                                                                    | Verification to qualify                                                                                                                                                                                                       |
+| ----------------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Infrastructure          | Modules, environment boundaries, deployment workflows and runbooks                      | Offline formatting and validation with pinned tools or synthetic fixtures. Hand cloud-backed plans and apply to the repository's owner-controlled process. Keep state, saved plans and secret variables outside draft inputs. |
+| Website                 | Build manifests, route and UI conventions, browser tests and preview workflows          | Build and test with pinned dependencies. Use [browser checks](campaigns.md#browser-and-screenshot-checks) for changed user flows where supported.                                                                             |
+| Backend, CLI or library | Package or workspace boundaries, test conventions and runtime versions                  | Run focused unit and integration checks with local fixtures and fake services. Route externally dependent or platform-specific checks through reviewed CI.                                                                    |
+| Mobile or native system | Platform manifests, toolchain files, simulator or device suites and runner requirements | Run portable checks offline and qualify platform-specific suites on the repository’s reviewed runners.                                                                                                                        |
+| Multi-stack repository  | Component boundaries and shared dependencies                                            | Cover every touched area and the contract between components. Report any required check whose result is unavailable.                                                                                                          |
+
+Draft creation currently limits which file types can be added. In particular,
+new Terraform, YAML and HTML files are outside the current
+[creation allowlist](drafts.md#owner-approved-exceptions). CI workflow edits
+are also protected. Discovering a stack does not qualify it for automated
+drafting.
+
+## Configure the worker
+
 Copy [the example](../examples/sources.json) outside the repository. Set the
 exact repository name and numeric ID. Remove unused sources. Supply
 `HEXYBOT_SOURCE_READ` with metadata, contents and PR read access, Actions and
