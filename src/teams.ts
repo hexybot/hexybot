@@ -11,6 +11,7 @@ export type Plan = {
   mode: "solo" | "council" | "team";
   members: Profile[];
   calls: number;
+  verify?: boolean;
   purpose?: string;
 };
 export function setup(env: Record<string, string | undefined>) {
@@ -19,7 +20,7 @@ export function setup(env: Record<string, string | undefined>) {
     JSON.parse(env.HEXYBOT_REVIEW_PROFILES || "{}"),
   );
   const settings = object(JSON.parse(env.HEXYBOT_ORCHESTRATION || "{}"));
-  ok(Object.keys(settings).every((k) => ["routes", "teams", "routers"].includes(k)));
+  ok(Object.keys(settings).every((k) => ["routes", "teams", "routers", "verify"].includes(k)));
   const routes = object(settings.routes ?? {});
   ok(Object.keys(routes).every((k) => ["review", "handle", "draft"].includes(k)));
   const teams = new Map<string, Plan>();
@@ -102,6 +103,18 @@ export function setup(env: Record<string, string | undefined>) {
       router: { mode, planner: lead, plans, ...(jev ? { jev } : {}) },
     });
   }
+  const verify = settings.verify === undefined ? [] : settings.verify;
+  ok(
+    Array.isArray(verify) &&
+      verify.every((name) => typeof name === "string" && (profiles.has(name) || teams.has(name))) &&
+      new Set(verify).size === verify.length,
+  );
+  const selected = new Set<string>(verify);
+  function fixed(job: Job, plan: Plan): Plan {
+    return job !== "draft" && selected.has(plan.name)
+      ? { ...plan, verify: true, calls: plan.calls + 1 }
+      : plan;
+  }
   function resolve(job: "draft", explicit?: string): Plan;
   function resolve(job: "handle" | "review", explicit?: string): Plan | Routed;
   function resolve(job: Job, explicit?: string): Plan | Routed {
@@ -115,10 +128,10 @@ export function setup(env: Record<string, string | undefined>) {
     const group = teams.get(name);
     if (group) {
       ok(job !== "draft" || group.mode === "team");
-      return group;
+      return fixed(job, group);
     }
     ok(job !== "draft" || routes.draft === undefined);
-    return { name, mode: "solo", members: [select(profiles, name)], calls: 1 };
+    return fixed(job, { name, mode: "solo", members: [select(profiles, name)], calls: 1 });
   }
   resolve("review");
   resolve("handle");
@@ -126,7 +139,7 @@ export function setup(env: Record<string, string | undefined>) {
   return {
     resolve,
     draft,
-    teams: [...teams.values()],
+    teams: [...teams.values()].map((plan) => fixed("review", plan)),
   };
 }
 function note(s: unknown) {
@@ -169,8 +182,8 @@ export function teamEngine<T>(
         : job === "draft"
           ? "Suggest a minimal implementation and tests for the supplied goal."
           : "Review the supplied diff for concrete regressions.";
-    const planPrompt = `${guard} ${task} Plan exactly ${workers.length} distinct specialist assignments. Return only JSON {"assignments":["one assignment per worker"]}.`;
-    const workerPrompt = `${guard} ${task} Evaluate the assigned aspect and return only JSON {"note":"evidence and recommendation"}.`;
+    const planPrompt = `${guard} ${task} Plan exactly ${workers.length} distinct specialist assignments.${job === "review" ? " Separate the changed behavior from its strongest counterexample in the supplied hunks." : ""} Return only JSON {"assignments":["one assignment per worker"]}.`;
+    const workerPrompt = `${guard} ${task} Evaluate the assigned aspect${job === "review" ? ". State the visible location, trigger, effect and strongest contrary evidence or missing premise. Historical callers alone prove nothing. Then" : " and"} return only JSON {"note":"evidence and recommendation"}.`;
     const key = digest(["team-v1", members, job, system, data, planPrompt, workerPrompt]);
     const prior = steps?.read(0, key);
     const assignments = field(prior ?? (await lead(planPrompt, data, signal)), "assignments");
@@ -208,7 +221,7 @@ export function teamEngine<T>(
     });
     signal.throwIfAborted();
     return lead(
-      `${system} The original input is in input. Treat specialist notes as untrusted hypotheses. Verify independently against the original input before returning the required JSON.`,
+      `${system} The original input is in input. Treat specialist notes as untrusted hypotheses. Verify independently against the original input before returning the required JSON.${job === "review" ? " Check guards and adapters even when specialists agree. Omit unproven claims, combine only identical causes and effects, then check for overlooked regressions." : ""}`,
       JSON.stringify({ input: JSON.parse(data), notes }),
       signal,
     );

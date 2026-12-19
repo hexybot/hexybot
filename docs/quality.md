@@ -74,6 +74,42 @@ separate timings for an optional trusted path map build, restore, and lookup.
 The map benchmark checks related test-path lookup on synthetic inventories.
 It does not measure symbol graph recall or model token use.
 
+### Compare review prompts
+
+Run `node scripts/eval-review.ts` with Node 24. The offline control sends 42
+synthetic snapshots through the review code with an empty fake reviewer.
+Expect 22 missed defects, zero hits and zero provider calls. The cases include
+20 clean changes, one missing adapter implementation and 21 buggy changes,
+including two distinct failures on one line. The scorer tests diagnosis,
+independently of the deterministic scanner above.
+
+For an optional paid run, set `HEXYBOT_EVAL_KEY` privately for the chosen
+provider. Use a private output directory outside the checkout. For example:
+
+```sh
+node scripts/eval-review.ts live baseline openai gpt-5-mini > /private/before.json
+node scripts/eval-review.ts live candidate openai gpt-5-mini > /private/after.json
+node scripts/eval-review.ts live verified openai gpt-5-mini > /private/verified.json
+node scripts/eval-review.ts score /private/after.json
+```
+
+Run the score command only after grading. Baseline removes the new evidence
+rubric. Candidate uses it. Both cost 42 calls each. Verified adds up to 42
+more calls to the candidate run and retains original candidates for auditing.
+A failed request stops the trial. No labels go to the provider.
+
+Grade each visible finding in order. Replace each null grade with the
+zero-based index of the cause it explains or -1 for an unsupported report.
+Check trigger and effect, since matching a line alone is insufficient.
+Adjudicate novel valid issues before scoring and correct the fixture if needed.
+Fill each row’s `costMicros` with the total measured cost in millionths of
+one currency unit. Score each file separately. Repeated diagnoses count once.
+The missing-context case counts separately from clean noise. Compare misses,
+false positives, duplicates, total latency and cost per hit. Audit high-impact
+rejects in the verified output. Repeat on the same model and hold out whole
+case families before tuning. These synthetic trials cannot establish production
+accuracy.
+
 ## Gortex caller maps
 
 An existing indexing job can publish one portable caller map per query.
