@@ -1,0 +1,123 @@
+import { type Snapshot, snapshot } from "./core.ts";
+import type { ContextGap } from "./findings.ts";
+import type { Personality } from "./personality.ts";
+import { type Engine, ReviewFailure, review } from "./review.ts";
+
+export const reviewBatchBytes = 12 * 1024;
+
+type File = Snapshot["files"][number];
+const size = (files: File[]) => Buffer.byteLength(JSON.stringify(files));
+
+// Preserve both diff sides and original line numbers when a hunk exceeds the budget.
+function splitHunk(patch: string) {
+  const [header = "", ...rows] = patch.replace(/\n$/, "").split("\n");
+  const range = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(header);
+  if (!range) return [patch];
+  let oldLine = Number(range[1]) + Number(range[2] === "0");
+  let newLine = Number(range[3]) + Number(range[4] === "0");
+  const slices: string[] = [];
+  let block: string[] = [],
+    before = 0,
+    after = 0,
+    bytes = 0;
+  function flush() {
+    if (!block.length) return;
+    slices.push(
+      `@@ -${oldLine - Number(!before)},${before} +${newLine - Number(!after)},${after} @@\n${block.join("\n")}`,
+    );
+    oldLine += before;
+    newLine += after;
+    block = [];
+    before = after = bytes = 0;
+  }
+  for (const row of rows) {
+    const rowBytes = Buffer.byteLength(JSON.stringify(row)) + 8;
+    if (!row.startsWith("\\") && bytes + rowBytes > 9 * 1024) flush();
+    block.push(row);
+    if (row.startsWith(" ") || row.startsWith("-")) before++;
+    if (row.startsWith(" ") || row.startsWith("+")) after++;
+    bytes += rowBytes;
+  }
+  flush();
+  return slices;
+}
+
+export async function reviewBatches(
+  input: Snapshot,
+  engine: Engine,
+  maxCalls: number,
+  style?: Personality,
+  warn?: (error: unknown) => void,
+) {
+  const batches: Snapshot["files"][] = [];
+  let skipped = false;
+  for (const file of input.files) {
+    const parts =
+      size([file]) <= reviewBatchBytes
+        ? [file]
+        : file.patch
+            .split(/\n(?=@@ )/)
+            .flatMap((patch) =>
+              Buffer.byteLength(JSON.stringify(patch)) > 10 * 1024 ? splitHunk(patch) : [patch],
+            )
+            .flatMap((patch) => {
+              const scoped = snapshot([{ path: file.path, patch }]);
+              if (!scoped.files.length) skipped = true;
+              return scoped.files;
+            });
+    for (const part of parts) {
+      if (size([part]) > reviewBatchBytes) {
+        skipped = true;
+        continue;
+      }
+      const batch = batches.at(-1);
+      const prior = batch?.at(-1);
+      const joined =
+        prior?.path === part.path
+          ? {
+              ...part,
+              patch: `${prior.patch}\n${part.patch}`,
+              lines: [...prior.lines, ...part.lines],
+            }
+          : undefined;
+      const next = joined ? [...(batch ?? []).slice(0, -1), joined] : [...(batch ?? []), part];
+      if (batch && size(next) <= reviewBatchBytes) batches[batches.length - 1] = next;
+      else if (batches.length < Math.min(maxCalls, 4)) batches.push([part]);
+      else skipped = true;
+    }
+  }
+
+  const gaps = new Set<ContextGap>(["batched-review"]);
+  let completed = 0;
+  const findings: Awaited<ReturnType<typeof review>> = [];
+  for (let i = 0; i < batches.length; i += 2) {
+    const results = await Promise.allSettled(
+      batches.slice(i, i + 2).map(async (files) => {
+        const paths = new Set(files.map((file) => file.path));
+        const callers = input.callers?.filter((hint) => paths.has(hint.path));
+        return review(
+          { ...input, files, callers, feedback: undefined },
+          engine,
+          style,
+          "Review this batch of complete hunks. Report only the highest-impact regressions.",
+          (values) => {
+            for (const gap of values) gaps.add(gap);
+          },
+          2,
+        );
+      }),
+    );
+    for (const result of results) {
+      if (result.status === "fulfilled") {
+        completed++;
+        findings.push(...result.value);
+      } else {
+        skipped = true;
+        warn?.(result.reason);
+      }
+    }
+  }
+  if (!completed) throw new ReviewFailure("No bounded review batches completed.");
+  if (skipped) gaps.add("missing-batch");
+  return { findings, gaps: [...gaps].sort() };
+}

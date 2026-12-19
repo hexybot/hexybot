@@ -118,6 +118,7 @@ export async function review(
   style?: Personality,
   focus = priorities(input),
   reportGaps?: (gaps: ContextGap[]) => void,
+  findingLimit = 10,
 ) {
   const criteria = input.compliance
     ? " Apply these additional review criteria only to zero-based file indices " +
@@ -128,7 +129,7 @@ export async function review(
   const gapInstructions = reportGaps
     ? ' The supplied hunks have been validated. Normal hunk boundaries and omitted unchanged lines do not imply a truncated diff. If a missing source definition or caller prevents a concrete review judgment, add "contextGaps" to the JSON object using unique values from ["missing-source","missing-caller"]. Omit the field if no such gap affects the review.'
     : "";
-  const system = `${personality(style).review}${criteria} ${instructions}${gapInstructions}${focus ? ` ${focus} ${sweep}` : ""}`;
+  const system = `${personality(style).review}${criteria} ${findingLimit === 10 ? instructions : instructions.replace("at most 10 entries", `at most ${findingLimit} entries`)}${gapInstructions}${focus ? ` ${focus} ${sweep}` : ""}`;
   if (!input.files.length) throw new Error("Nothing to review.");
   const signal = AbortSignal.timeout(90_000);
   const knowledge = input.knowledge?.evidence;
@@ -152,13 +153,16 @@ export async function review(
     const result = object(JSON.parse(content));
     // Patch completeness is established by the snapshot parser and its skipped-file records.
     const gaps = reportGaps
-      ? contextGaps(result.contextGaps).filter((gap) => gap !== "truncated-diff")
+      ? contextGaps(result.contextGaps).filter(
+          (gap) => gap === "missing-source" || gap === "missing-caller",
+        )
       : [];
     if (reportGaps) Reflect.deleteProperty(result, "contextGaps");
     const findings = validateFindings(
       knowledge?.length ? checkSupport(result, knowledge) : result,
       input,
     );
+    if (findings.length > findingLimit) throw new Error("Too many findings.");
     reportGaps?.(gaps);
     return findings;
   } catch {

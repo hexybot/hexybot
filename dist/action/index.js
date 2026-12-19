@@ -354,13 +354,13 @@ function snapshot(raw) {
       continue;
     }
     const selected = { path, patch, lines };
-    const size = Buffer.byteLength(JSON.stringify(selected));
-    if (bytes + size > maxBytes) {
+    const size2 = Buffer.byteLength(JSON.stringify(selected));
+    if (bytes + size2 > maxBytes) {
       omit("review byte limit");
       continue;
     }
     files.push(selected);
-    bytes += size;
+    bytes += size2;
   }
   return { files, skipped, bytes, digest: digest({ files, skipped }) };
 }
@@ -487,13 +487,13 @@ var init_rest = __esm({
           const reader2 = response.body.getReader();
           const decoder2 = new TextDecoder("utf-8", { fatal: true });
           const parts = [];
-          let size = 0;
+          let size2 = 0;
           try {
             for (; ; ) {
               const { done, value } = await reader2.read();
               if (done) break;
-              size += value.byteLength;
-              requireValue(size <= maxBytes2);
+              size2 += value.byteLength;
+              requireValue(size2 <= maxBytes2);
               parts.push(decoder2.decode(value, { stream: true }));
             }
             parts.push(decoder2.decode());
@@ -1521,9 +1521,9 @@ function buildContext(evidence) {
         chunk = { path, rows: [] };
         candidate = { path, rows: [row] };
       }
-      const size = Buffer.byteLength(JSON.stringify(candidate));
-      const delta = chunk.rows.length ? size - Buffer.byteLength(JSON.stringify(chunk)) : size + Number(chunks2.length > 0);
-      if (size > chunkLimit || bytes + delta > budget) continue;
+      const size2 = Buffer.byteLength(JSON.stringify(candidate));
+      const delta = chunk.rows.length ? size2 - Buffer.byteLength(JSON.stringify(chunk)) : size2 + Number(chunks2.length > 0);
+      if (size2 > chunkLimit || bytes + delta > budget) continue;
       if (chunk.rows.length) chunks2.pop();
       chunks2.push(candidate);
       chunk = candidate;
@@ -2116,6 +2116,7 @@ function coverage(snapshot2, display) {
   for (const gap of gaps) limits.push(gapMessages[gap]);
   if (gaps.includes("missing-source") || gaps.includes("missing-caller"))
     steps.push("Compare the changed behavior with its definition and callers.");
+  if (gaps.includes("missing-batch")) steps.push("Inspect the unreviewed hunks separately.");
   if (gaps.includes("truncated-diff")) steps.push("Inspect the full diff.");
   if (display.failedReviewers) {
     limits.push(`${count(display.failedReviewers, "reviewer")} failed.`);
@@ -2131,7 +2132,7 @@ function coverage(snapshot2, display) {
   const scope2 = skipped ? `${files} of ${files + skipped} files` : count(files, "file");
   return {
     incomplete: limits.length > 0,
-    description: `Reviewed ${count(lines, "added line")} in ${scope2}.`,
+    description: `${gaps.includes("missing-batch") ? "Selected" : "Reviewed"} ${count(lines, "added line")} in ${scope2}.`,
     notice: limits.length ? [limits.join(" "), `**Next step** · ${steps.join(" ")}`].join("\n\n") : ""
   };
 }
@@ -2287,6 +2288,8 @@ var init_findings = __esm({
     gapMessages = {
       "missing-source": "Source required to verify the change was missing.",
       "missing-caller": "A caller or consumer required to verify the change was missing.",
+      "batched-review": "The diff was reviewed in batches with limited cross-file context.",
+      "missing-batch": "Some batches were skipped or failed.",
       "truncated-diff": "The supplied diff appeared incomplete."
     };
     unsafe = (text) => unsafeChar.test(text) || riskyText.test(text);
@@ -3814,10 +3817,10 @@ function checkSupport(value, knowledge) {
   }
   return response;
 }
-async function review(input, engine, style, focus = priorities(input), reportGaps) {
+async function review(input, engine, style, focus = priorities(input), reportGaps, findingLimit = 10) {
   const criteria = input.compliance ? " Apply these additional review criteria only to zero-based file indices " + input.compliance.indices.join(", ") + ". " + guidance(input.compliance.ids) : "";
   const gapInstructions = reportGaps ? ' The supplied hunks have been validated. Normal hunk boundaries and omitted unchanged lines do not imply a truncated diff. If a missing source definition or caller prevents a concrete review judgment, add "contextGaps" to the JSON object using unique values from ["missing-source","missing-caller"]. Omit the field if no such gap affects the review.' : "";
-  const system = `${personality(style).review}${criteria} ${instructions}${gapInstructions}${focus ? ` ${focus} ${sweep}` : ""}`;
+  const system = `${personality(style).review}${criteria} ${findingLimit === 10 ? instructions : instructions.replace("at most 10 entries", `at most ${findingLimit} entries`)}${gapInstructions}${focus ? ` ${focus} ${sweep}` : ""}`;
   if (!input.files.length) throw new Error("Nothing to review.");
   const signal = AbortSignal.timeout(9e4);
   const knowledge = input.knowledge?.evidence;
@@ -3836,12 +3839,15 @@ async function review(input, engine, style, focus = priorities(input), reportGap
     throw new ReviewFailure("Model response exceeded the review limit.");
   try {
     const result2 = object(JSON.parse(content));
-    const gaps = reportGaps ? contextGaps(result2.contextGaps).filter((gap) => gap !== "truncated-diff") : [];
+    const gaps = reportGaps ? contextGaps(result2.contextGaps).filter(
+      (gap) => gap === "missing-source" || gap === "missing-caller"
+    ) : [];
     if (reportGaps) Reflect.deleteProperty(result2, "contextGaps");
     const findings = validateFindings(
       knowledge?.length ? checkSupport(result2, knowledge) : result2,
       input
     );
+    if (findings.length > findingLimit) throw new Error("Too many findings.");
     reportGaps?.(gaps);
     return findings;
   } catch {
@@ -5450,6 +5456,105 @@ async function choose(options, mode, data, factory, key = process.env.TYPESAFE_A
 // src/phases.ts
 init_presentation();
 
+// src/review-batches.ts
+init_core();
+var reviewBatchBytes = 12 * 1024;
+var size = (files) => Buffer.byteLength(JSON.stringify(files));
+function splitHunk(patch) {
+  const [header = "", ...rows] = patch.replace(/\n$/, "").split("\n");
+  const range = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(header);
+  if (!range) return [patch];
+  let oldLine = Number(range[1]) + Number(range[2] === "0");
+  let newLine = Number(range[3]) + Number(range[4] === "0");
+  const slices = [];
+  let block = [], before = 0, after = 0, bytes = 0;
+  function flush() {
+    if (!block.length) return;
+    slices.push(
+      `@@ -${oldLine - Number(!before)},${before} +${newLine - Number(!after)},${after} @@
+${block.join("\n")}`
+    );
+    oldLine += before;
+    newLine += after;
+    block = [];
+    before = after = bytes = 0;
+  }
+  for (const row of rows) {
+    const rowBytes = Buffer.byteLength(JSON.stringify(row)) + 8;
+    if (!row.startsWith("\\") && bytes + rowBytes > 9 * 1024) flush();
+    block.push(row);
+    if (row.startsWith(" ") || row.startsWith("-")) before++;
+    if (row.startsWith(" ") || row.startsWith("+")) after++;
+    bytes += rowBytes;
+  }
+  flush();
+  return slices;
+}
+async function reviewBatches(input, engine, maxCalls, style, warn) {
+  const batches = [];
+  let skipped = false;
+  for (const file of input.files) {
+    const parts = size([file]) <= reviewBatchBytes ? [file] : file.patch.split(/\n(?=@@ )/).flatMap(
+      (patch) => Buffer.byteLength(JSON.stringify(patch)) > 10 * 1024 ? splitHunk(patch) : [patch]
+    ).flatMap((patch) => {
+      const scoped = snapshot([{ path: file.path, patch }]);
+      if (!scoped.files.length) skipped = true;
+      return scoped.files;
+    });
+    for (const part of parts) {
+      if (size([part]) > reviewBatchBytes) {
+        skipped = true;
+        continue;
+      }
+      const batch = batches.at(-1);
+      const prior = batch?.at(-1);
+      const joined = prior?.path === part.path ? {
+        ...part,
+        patch: `${prior.patch}
+${part.patch}`,
+        lines: [...prior.lines, ...part.lines]
+      } : void 0;
+      const next = joined ? [...(batch ?? []).slice(0, -1), joined] : [...batch ?? [], part];
+      if (batch && size(next) <= reviewBatchBytes) batches[batches.length - 1] = next;
+      else if (batches.length < Math.min(maxCalls, 4)) batches.push([part]);
+      else skipped = true;
+    }
+  }
+  const gaps = /* @__PURE__ */ new Set(["batched-review"]);
+  let completed = 0;
+  const findings = [];
+  for (let i = 0; i < batches.length; i += 2) {
+    const results2 = await Promise.allSettled(
+      batches.slice(i, i + 2).map(async (files) => {
+        const paths2 = new Set(files.map((file) => file.path));
+        const callers = input.callers?.filter((hint) => paths2.has(hint.path));
+        return review(
+          { ...input, files, callers, feedback: void 0 },
+          engine,
+          style,
+          "Review this batch of complete hunks. Report only the highest-impact regressions.",
+          (values) => {
+            for (const gap of values) gaps.add(gap);
+          },
+          2
+        );
+      })
+    );
+    for (const result2 of results2) {
+      if (result2.status === "fulfilled") {
+        completed++;
+        findings.push(...result2.value);
+      } else {
+        skipped = true;
+        warn?.(result2.reason);
+      }
+    }
+  }
+  if (!completed) throw new ReviewFailure("No bounded review batches completed.");
+  if (skipped) gaps.add("missing-batch");
+  return { findings, gaps: [...gaps].sort() };
+}
+
 // src/teams.ts
 init_core();
 init_rest();
@@ -5826,6 +5931,19 @@ async function phase(task) {
     const availablePlans = allowed(task.router?.plans ?? [], routeInput).filter(
       (p) => !available || p.members.every(available)
     );
+    const callBudget = task.router?.maxCalls ?? 0;
+    const batchProfile = task.hostedRecovery && !task.knowledge && !input2.compliance && input2.bytes > reviewBatchBytes && callBudget >= 2 ? availablePlans.find((p) => p.name === task.router?.recovery && p.mode === "solo") : void 0;
+    const batchWorker = batchProfile?.members[0];
+    if (batchWorker) {
+      const result2 = await reviewBatches(
+        input2,
+        worker(batchWorker),
+        callBudget,
+        style,
+        task.reviewerFailed
+      );
+      return encode({ hash: hash2, scenario: batchProfile?.name, ...result2 });
+    }
     const selected2 = task.router ? await choose(
       {
         planner: task.router.planner,

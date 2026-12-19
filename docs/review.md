@@ -284,6 +284,20 @@ pass cannot verify a candidate. The review reports these gaps alongside any
 verified findings. Context gap labels use fixed text. The patch parser checks
 hunk completeness before sending eligible patches to the model.
 
+Hosted adaptive reviews with a configured solo recovery scenario use that
+scenario directly for eligible diffs over 12 KiB. The Action preserves the
+original changed lines and groups related hunks into up to four batches, with
+at most two requests running at a time. Very large hunks can be split at
+line boundaries. Each batch asks for up to two findings and carries matching
+caller hints. It omits prior PR discussion to keep the input focused.
+
+Batching respects the router's call budget. A batch that cannot fit or finish
+leaves a coverage gap, and completed batches can still produce findings.
+Batched reviews report limited cross-file context and do not qualify for
+incremental review based on full coverage. Small diffs, fixed routes, and
+reviews with scoped knowledge or applicable compliance policy keep their
+existing review path.
+
 If one hosted council reviewer fails, a valid response from another reviewer
 can still produce an incomplete advisory review. If the reason job fails
 entirely, the publisher can post a failure notice after rechecking the prepared
