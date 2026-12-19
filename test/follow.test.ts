@@ -286,7 +286,7 @@ test("both follow-up workflows use the published revision with resolved thread a
     const step = workflow.jobs.follow.steps.find(
       (entry: { with?: { repository?: string } }) => entry.with?.repository === "hexybot/hexybot",
     );
-    assert.equal(step?.with?.ref, "472319851585511b19e9d3728b57648c83d41730", file);
+    assert.equal(step?.with?.ref, "053c85dd2eaa604356d0cd1cc803d93af9cfc7bb", file);
   }
 });
 
