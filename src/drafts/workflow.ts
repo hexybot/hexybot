@@ -62,7 +62,7 @@ export type Options = {
   recordCommit?: (sha: string) => void;
   reviewers?: Engine[];
   outcome?: (report: DraftOutcome) => void | Promise<void>;
-  progress?: (stage: Stage) => void;
+  progress?: (stage: Stage, verifiedTree?: string) => void;
   repo: string;
   base: string;
   taskId: string;
@@ -604,13 +604,13 @@ export async function runDraft(
         repairEngine: input.repairEngine && measure(input.repairEngine),
         repairLadder: input.repairLadder?.map(measure),
         reviewers: input.reviewers?.map(measure),
-        progress: (next) => {
+        progress: (next, verifiedTree) => {
           const now = performance.now();
           current().elapsedMs += now - started;
           phase = next;
           started = now;
           if (next === "verifying") countedCandidate = false;
-          input.progress?.(next);
+          input.progress?.(next, verifiedTree);
         },
       },
       async (...args) => {
@@ -970,10 +970,10 @@ export async function prepareDraft(input: Options, verify: Verify) {
   );
   const tree = treeHash(candidate.values());
   const publish = async () => {
-    options.progress?.("publishing");
     requireValue(treeHash(candidate.values()) === tree);
     for (const f of candidate.values())
       if (!f.excluded) requireValue(gitHash("blob", f.bytes) === f.sha);
+    options.progress?.("publishing", tree);
 
     const facts = {
       base,
