@@ -20,9 +20,9 @@ export function decisions(q: Queue) {
     return [{ repo: q.p.repo, number: r.issue, created: Number(r.created), action }];
   });
 }
-export function inbox(items: ReturnType<typeof decisions>) {
+export function inbox(items: ReturnType<typeof decisions>, view = false) {
   const sorted = items.sort((a, b) => a.created - b.created).slice(0, 50);
-  return `<section id="inbox"><h2>Owner inbox</h2>${
+  return `<section id="inbox"${view ? ' class="view" tabindex="-1"' : ""}><h2>Owner inbox</h2>${
     sorted.length
       ? `<p>${items.length > 50 ? "Showing the oldest 50. " : ""}Open the issue to check the current request and respond as an authorized owner.</p>
  <div class="scroll"><table><thead><tr><th>Waiting since (UTC)</th><th>Issue</th><th>Next step</th></tr></thead>

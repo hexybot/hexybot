@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { requireValue as ok } from "../github/rest.ts";
 import type { SearchMonitor } from "../knowledge/search.ts";
-import { repositoryList } from "./admin-ui.ts";
-import { frontDoor } from "./front-door.ts";
+import { browsePolicy, repositoryList } from "./admin-ui.ts";
+import { frontDoor, signInPage } from "./front-door.ts";
 import { repositoryGateway, serve } from "./gateway.ts";
 import { DatabasePool, jobSlots, wakeQueue } from "./gateway-resources.ts";
 import { hosting } from "./hosting.ts";
@@ -199,7 +199,7 @@ export function multiGateway(
           return;
         }
         const dashboardHost = !!(origin && login && req.headers.host === new URL(origin).host);
-        if (frontDoor(req, res, dashboardHost)) return;
+        if (frontDoor(req, res, login?.entry(req) ?? false)) return;
         if (req.method !== "POST" || req.url !== "/github") {
           if (dashboardHost && login) {
             const match = req.url?.match(
@@ -233,27 +233,41 @@ export function multiGateway(
                   .map((q) => q.p),
                 discover ? ids : undefined,
               );
-              const waiting = list.allowed.flatMap((p) => {
-                const record = records.get(`${p.installation}/${p.repoId}`);
-                return record?.current() ? decisions(record.q) : [];
+              const waiting: ReturnType<typeof decisions> = [];
+              const repositories = list.allowed.flatMap(({ installation, repoId }) => {
+                const record = records.get(`${installation}/${repoId}`);
+                if (!record?.current()) return [];
+                const { q } = record;
+                const { repo, enabled, mode, maxCalls } = q.p;
+                waiting.push(...decisions(q));
+                return [
+                  { repoId, repo, enabled, mode, maxCalls, paused: q.stopped(), calls: q.cost() },
+                ];
               });
               res
                 .writeHead(200, {
                   "Cache-Control": "no-store",
                   "Content-Type": "text/html; charset=utf-8",
-                  "Content-Security-Policy":
-                    "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+                  "Content-Security-Policy": browsePolicy,
                 })
-                .end(repositoryList(list.allowed, discover ? list.missing : undefined, waiting));
+                .end(repositoryList(repositories, discover ? list.missing : undefined, waiting));
             } catch {
               res
                 .writeHead(503, { "Content-Type": "text/html; charset=utf-8" })
-                .end('Could not load repositories. <a href="/operator/login">Sign in again</a>');
+                .end(
+                  signInPage(
+                    req.headers.host ?? "",
+                    "Could not load repositories. Check GitHub access and try again.",
+                  ),
+                );
             }
             return;
           }
           const site = hosts.get(req.headers.host ?? "");
-          if (site && frontDoor(req, res, true)) return;
+          if (site && req.method === "GET" && req.url?.split("?", 1)[0] === "/") {
+            await site.site.handle(req, res);
+            return;
+          }
           if (!site || (admit && (!dedicatedRoute(req.method, req.url) || !site.current()))) {
             res.writeHead(404).end();
             return;

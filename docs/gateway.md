@@ -21,7 +21,33 @@ From a trusted checkout with [frozen dependencies](review.md#build-once) on macO
 
 The wizard stops after 30 minutes or Ctrl+C. It only asks for non-secret settings. These can appear in local browser history. The server removes its temporary password on normal exit. Downloaded files remain.
 
-On a running gateway, open `/operator` to check queue health, remaining calls, effective routing, time windows, fallbacks, spending and job history. Edit the trusted policy on the host for routing changes. Administrators can manage connections, [provider proxies](providers.md#per-provider-proxies) and optional [GitHub Actions secrets](#save-to-github-actions). Each dashboard is scoped to its repository.
+## Self-hosted console
+
+Open `/operator` on your dashboard host. If the reverse proxy also forwards
+`/`, that address offers the same [GitHub sign-in](#github-sign-in-for-repository-administrators)
+and returns an active session to the console. A password-only gateway on
+loopback opens the browser’s password prompt from **Open console**.
+No hosted account or asset server is needed.
+
+On a shared host, search **Repositories** by name. Check the queue status,
+today’s call count and waiting decisions before choosing a repository.
+On a phone, use **Menu** to switch views. The console follows the system
+color scheme. Without JavaScript the dashboard sections remain on one page
+and browser search works in place of the interactive filters.
+
+| View          | What to check                                                                                                                                                                                                   |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Overview      | Follow the checklist on an empty queue. Select a recent job to expand its stages and handoff. Refresh to get current data and fresh forms. Read-only dashboards refresh every 30 seconds.                       |
+| Owner inbox   | Open the original issue to respond as a policy owner. GitHub admin access alone grants no approval rights.                                                                                                      |
+| Jobs          | Filter the latest 50 jobs by status or search by task, issue number or job ID. Expand a job for its attempt, failure or handoff. [Queue controls](#operator-controls-and-estimates) require administrator mode. |
+| Usage         | Compare seven UTC days of model reservations and reported token costs. Check provider capacity, daily write attempts and hourly tracking reads.                                                                 |
+| Configuration | Check intake, limits, routing hours and fallbacks. Change the trusted policy on the host and restart the gateway.                                                                                               |
+
+Administrators can manage models, [provider proxies](providers.md#per-provider-proxies)
+and configured knowledge sources. GitHub sessions also support Actions
+checks and optional [GitHub Actions secrets](#save-to-github-actions).
+A configured model route does not establish provider access. **Test connection**
+uses one synthetic call on a supported login or agent.
 
 ## Find incomplete installations
 
@@ -332,7 +358,7 @@ Cloudflare relay alone does not serve this dashboard or store queue state.
 1. In the same GitHub App, register the [user authorization callback](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/about-the-user-authorization-callback-url) at `https://bot.example.org/operator/callback`. Substitute your dedicated hostname. Set `HEXYBOT_DASHBOARD_ORIGIN=https://bot.example.org` with no trailing slash. Inject the App client ID and a separate client secret as `HEXYBOT_GITHUB_CLIENT_ID` and `HEXYBOT_GITHUB_CLIENT_SECRET`. Leave `HEXYBOT_DASHBOARD_PASSWORD` unset.
 2. Proxy `/operator` and its subpaths over HTTPS preserving Host and Origin. Rate limit login requests. Disable caching and logging of query strings, cookies, request bodies and authorization headers. Keep the backend private. Set `HEXYBOT_DASHBOARD_ADMIN=true` for model enrollment and queue controls.
 3. Visit `/operator` and choose **Sign in with GitHub**. HexyBot uses the [GitHub App user authorization flow](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app) with PKCE. It checks [repositories accessible through that installation](https://docs.github.com/en/rest/apps/installations#list-repositories-accessible-to-the-user-access-token) for the configured ID, name and current admin permission on each request and before saving a login. The installer has no permanent privilege. Repository write access alone is insufficient. The policy owner list still controls issue approvals.
-4. Choose **Manage model connections** to [connect subscriptions](codex.md#connect-other-subscriptions). **Sign out of GitHub session** removes the in-memory dashboard session. Sessions expire after 30 minutes or restart. GitHub errors, missing permissions or a repository beyond the first 1,000 accessible results deny access. Recheck the installation, then sign in again.
+4. Choose **Manage model connections** to [connect subscriptions](codex.md#connect-other-subscriptions). **Sign out** removes the in-memory dashboard session. Sessions expire after 30 minutes or restart. GitHub errors, missing permissions or a repository beyond the first 1,000 accessible results deny access. Recheck the installation, then sign in again.
 
 ## Ask about an issue
 

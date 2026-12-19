@@ -1,14 +1,10 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { instructionOverride, riskyText, unsafeChar, unsafeGuidance } from "../core.ts";
 import { requireValue as ok, positiveId } from "../github/rest.ts";
-import { adminNav, adminStyle } from "./admin-ui.ts";
+import { browseScript, head, htmlText, icon, navigation, search, topBar } from "./admin-ui.ts";
 import { decisions, inbox } from "./inbox.ts";
 import { draftCalibration } from "./model-routing.ts";
 import type { Queue } from "./queue.ts";
-
-function htmlText(value: unknown) {
-  return String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-}
 
 export const githubAdmin = Symbol("verified GitHub repository admin");
 type Authorization = string | typeof githubAdmin;
@@ -124,7 +120,7 @@ function modelActivity(q: Queue) {
     ];
   });
   const table = (headers: string[], data: unknown[][]) =>
-    `<div><table><thead><tr>${headers.map((s) => `<th>${s}</th>`).join("")}</tr></thead><tbody>${data.map((row) => `<tr>${row.map((s) => `<td>${htmlText(s)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+    `<div class="scroll"><table><thead><tr>${headers.map((s) => `<th>${s}</th>`).join("")}</tr></thead><tbody>${data.map((row) => `<tr>${row.map((s) => `<td>${htmlText(s)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
   return `<h2>Model capacity · UTC</h2><p>Estimated USD including reservations · ${budget.join(" · ")}. Unpriced calls excluded.</p>
  ${
    registry.length
@@ -151,10 +147,11 @@ function modelActivity(q: Queue) {
      : ""
  }
  ${calibration.length ? `<h3>Draft verification · current policy</h3><p>Up to 30 checked candidates per model. Fewer than five use the 0.80 prior.</p>${table(["Model", "Checked", "Passed", "Smoothed pass rate"], calibration)}` : ""}
- ${rows.length ? table(["Model", "Smoothed ms", "Requests", "Tokens", "Plan remaining", "Balance", "Unavailable until"], rows) : ""}
+ ${rows.length ? "<h3>Provider limits</h3>" + table(["Model", "Smoothed ms", "Requests", "Tokens", "Plan remaining", "Balance", "Unavailable until"], rows) : ""}
  ${
    calls.length
-     ? table(
+     ? "<h3>Recent calls</h3>" +
+       table(
          ["Time", "Task", "Profile", "Model", "Outcome", "Input", "Output", "Est. USD", "Job ID"],
          calls.map((c) => [
            date(Number(c.at)),
@@ -239,22 +236,34 @@ export function dashboard(
   const root = settings.root ?? "/operator";
   const form = (buttons: string, id = "") =>
     `<form method="post" action="${root}"><input type="hidden" name="token" value="${nonce(q, secret)}"><input type="hidden" name="id" value="${id}">${buttons}</form>`;
-  const button = (name: string) => `<button name="action" value="${name}">${name}</button>`;
+  const health = q.health();
+  const button = (name: string, label: string, danger = false) =>
+    `<button class="${danger ? "danger" : ""}" name="action" value="${name}">${label}</button>`;
   const controls = (j: Record<string, unknown>) => {
     const id = String(j.id);
     if (
+      !settings.admin ||
+      j.revision !== q.p.revision ||
       !/^[a-f0-9]{32}$/.test(id) ||
       !["waiting", "running", "queued", "failed", "held"].includes(String(j.status))
     )
       return "";
-    const redirect =
-      j.kind === "draft" && ["queued", "running"].includes(String(j.status))
-        ? form(
-            `<input required maxlength="600" name="instruction" aria-label="Revised task">${button("redirect")}`,
-            id,
-          )
+    const retry =
+      j.status === "failed"
+        ? Number(j.attempt) < q.p.maxAttempts
+          ? form(button("retry", "Retry job"), id)
+          : "<p>Attempt limit reached.</p>"
         : "";
-    return form(button("cancel") + (j.status === "failed" ? button("retry") : ""), id) + redirect;
+    const redirect =
+      j.kind === "draft" &&
+      !health.paused &&
+      !j.publishing &&
+      j.actor &&
+      ["queued", "running"].includes(String(j.status))
+        ? `<details class="group"><summary>Redirect draft</summary><p>This cancels the draft and starts fresh triage. The new scope needs owner approval.</p>
+      ${form('<label>Revised task<input required maxlength="600" name="instruction" autocomplete="off"></label>' + button("redirect", "Start fresh triage"), id)}</details>`
+        : "";
+    return `${retry}${redirect}<details><summary>Cancel job</summary><p>Stop further work on this job. Existing GitHub changes will remain.</p>${form(button("cancel", "Confirm cancellation", true), id)}</details>`;
   };
   const usage = q.db
     .prepare(
@@ -268,7 +277,8 @@ export function dashboard(
     .all(q.p.tenant);
   const jobs = q.db
     .prepare(
-      `SELECT w.id,w.kind,w.status,w.attempt,w.created,f.message AS failure,
+      `SELECT w.id,w.kind,w.status,w.attempt,w.created,w.revision,f.message AS failure,
+        json_type(w.payload,'$.actor')='object' AS actor,
         json_extract(w.payload,'$.number') AS number,
         json_extract(w.payload,'$.actor.comment') AS approvalComment,
         json_extract(w.payload,'$.base') AS base,
@@ -281,10 +291,10 @@ export function dashboard(
         CASE WHEN w.kind='draft' THEN json_extract(w.payload,'$.draftOutcome') END AS draftOutcome,
         CASE WHEN w.kind='draft' AND w.status='running' THEN json_extract(w.payload,'$.stage') END AS stage
         FROM work w LEFT JOIN work_failures f ON w.status='failed' AND f.tenant=w.tenant AND f.id=w.id
-        WHERE w.tenant=? ORDER BY w.created DESC LIMIT 50`,
+        WHERE w.tenant=? ORDER BY w.created DESC,w.rowid DESC LIMIT 50`,
     )
     .all(q.p.tenant);
-  const health = q.health();
+
   const notices = settings.admin ? q.notices() : [];
   const routes = Object.entries(q.p.routes).flatMap(([task, profile]) => {
     if (!profile || (task === "draft" && q.p.mode === "triage")) return [];
@@ -294,11 +304,13 @@ export function dashboard(
       `<tr>${[task, profile.profile, profile.provider, profile.model, window ? `${window.start}–${window.end} ${window.zone}` : "Any time", fallbacks || "None"].map((v) => `<td>${htmlText(v)}</td>`).join("")}</tr>`,
     ];
   });
-  const used = q.cost();
-  const status = health.paused
-    ? "Paused"
-    : !q.p.enabled
-      ? "Disabled"
+  const budget = q.budget();
+  const used = budget.calls;
+  const flatRate = (settings.price ?? 0) / 1000000;
+  const status = !q.p.enabled
+    ? "Disabled"
+    : health.paused
+      ? "Paused"
       : health.alert
         ? "Needs attention"
         : "Active";
@@ -311,41 +323,145 @@ export function dashboard(
       )
       .join(" → ");
   };
-  const rows = jobs.map((j) => {
-    const status = j.status === "waiting" ? "Waiting for an owner" : (j.stage ?? j.status);
-    const failure = j.failure ? `<p>${htmlText(j.failure)}</p>` : "";
-    return (
-      `<td>${htmlText(new Date(Number(j.created)).toISOString())}</td><td>${htmlText(j.kind)}</td><td>${htmlText(status)}${failure}</td>` +
-      `<td><details><summary>Job details</summary>Attempt ${htmlText(j.attempt)} · ${htmlText(j.id)}<br>${handoff(q.p.repo, j)}${htmlText(trace(j.timeline))}${j.draftOutcome ? `<pre>${htmlText(j.draftOutcome)}</pre>` : ""}</details></td>` +
-      (settings.admin ? `<td>${controls(j)}</td>` : "")
-    );
+  const waiting = decisions(q);
+  const models = !!settings.admin && !!settings.codex;
+  const checks = !!settings.admin && authorization === githubAdmin;
+  const extensions = settings.admin && settings.extensions;
+  const current = q.p;
+  const link = `https://github.com/${current.repo}`;
+  const queueStatus = `<span class="tag dot ${status === "Active" ? "" : "warn"}">${status}</span>`;
+  const snapshot = new Date();
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const day = new Date(snapshot.getTime() - (6 - i) * 86400000).toISOString().slice(0, 10);
+    return { day, used: Number(usage.find((u) => u.day === day)?.used ?? 0) };
   });
-  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">${settings.admin ? "" : '<meta http-equiv="refresh" content="30">'}
- <title>HexyBot · ${htmlText(q.p.repo)}</title>
- <style>${adminStyle}div{overflow:auto}td form{display:flex;align-items:center;gap:.3rem}td button{font-size:.9rem}td input{min-width:10rem}td details{min-width:9rem}</style>
- ${adminNav(false, false, !!settings.admin && !!settings.codex, root)}
- <span class="tag${status === "Active" ? "" : " warn"}">${status}</span> <small>App gateway · ${htmlText(q.p.mode)}</small>
- <h1>${htmlText(q.p.repo)}</h1>
- <div class="cards">
- <div class="box"><small>Calls today · UTC</small><b class="metric">${used} / ${q.p.maxCalls}</b><meter value="${used}" max="${q.p.maxCalls}"></meter><br><small>${Math.max(0, q.p.maxCalls - used)} remaining after reservations</small></div>
- <div class="box"><small>Queue health</small><b class="metric">${health.failed} failed</b>${health.overdue} overdue · ${health.expired} expired · ${health.stale} stale</div>
- <div class="box"><small>Repository policy</small><b class="metric">${q.p.owners.length} owner${q.p.owners.length === 1 ? "" : "s"}</b>Public intake ${q.p.publicIntake ? "on" : "off"} · ${q.p.maxAttempts} attempts</div></div>
- ${inbox(decisions(q))}
- <section id="configuration"><h2>Configuration</h2>
- <div class="box"><h3>Model routing</h3><p>From installation ${q.p.installation} · repository ${q.p.repoId}. Edit the host policy and restart to change routes.</p>
- <div class="scroll"><table><thead><tr><th>Task</th><th>Profile</th><th>Provider</th><th>Model</th><th>Hours</th><th>Fallbacks</th></tr></thead><tbody>${routes.join("")}</tbody></table></div>
- ${settings.admin && settings.codex ? `<p><a class="primary" href="${root}/codex">Manage model connections</a> <a href="${root}/codex#proxies">Provider proxies</a></p>` : ""}
- ${settings.admin ? `${authorization === githubAdmin ? `<p><a href="${root}/checks">Check GitHub Actions setup →</a></p>` : ""}<details><summary>GitHub Actions setup</summary><p>GitHub Actions runs separately from this gateway. Use <a href="https://github.com/${q.p.repo}/settings/environments">protected environments</a> for sensitive jobs. Check <a href="https://github.com/${q.p.repo}/settings/secrets/actions">repository secrets</a> before sharing organization credentials. Private repositories on GitHub Free require their own secrets.</p></details>` : ""}
- </div></section>
- ${settings.admin && settings.extensions ? settings.extensions.html(form, root) : ""}
- <h2 id="usage">Last seven days · UTC</h2>
- ${usage.length ? "" : "<p>No model calls reserved in the last seven days.</p>"}
- ${usage.map((day) => `<p>${htmlText(day.day)} · ${day.used} calls <meter value="${day.used}" max="${q.p.maxCalls}"></meter> ${settings.price ? `Estimated USD ${((Number(day.used) * settings.price) / 1000000).toFixed(6)}` : ""}</p>`).join("")}
- ${tokens.length ? `<h2>Reported model usage · seven days</h2><p>Token estimates are separate from the flat call estimate.</p><div><table><thead><tr><th>Provider / model</th><th>Input</th><th>Output</th><th>Priced responses</th><th>Estimated USD</th></tr></thead><tbody>${tokens.map((t) => `<tr><td>${htmlText(t.model)}</td><td>${t.input}</td><td>${t.output}</td><td>${t.priced} of ${t.calls}</td><td>${t.priced ? Number(t.estimate).toFixed(6) : "No rate"}</td></tr>`).join("")}</tbody></table></div>` : ""}
- ${modelActivity(q)}
- ${notices.length ? `<details class="box"><summary>GitHub notices (${notices.length})</summary><p>Latest deliveries in UTC. Check GitHub for the current state.</p><ul>${notices.map((n) => `<li>${htmlText(new Date(Number(n.received)).toISOString())} · ${htmlText(n.event)}${n.subject ? ` #${htmlText(n.subject)}` : ""} · ${htmlText(n.action)}</li>`).join("")}</ul></details>` : ""}
- <h2 id="jobs">Recent work</h2><div><table><thead><tr><th>Created (UTC)</th><th>Task</th><th>Status</th><th>Job and stages (UTC)</th>${settings.admin ? "<th>Controls</th>" : ""}</tr></thead><tbody>${rows.map((row) => `<tr>${row}</tr>`).join("") || '<tr><td colspan="5">No jobs yet. New webhook deliveries will appear here.</td></tr>'}</tbody></table></div>
- <p><small>Latest 50 jobs${settings.admin ? " · Refresh before submitting if the form has expired" : " · Refreshes every 30 seconds"}</small></p>
- ${settings.admin && !health.paused ? '<details class="box"><summary>Queue controls</summary><p>Pause processing for this repository. Resume from the trusted host.</p>' + form(button("pause")) + "</details>" : ""}
- ${authorization === githubAdmin ? '<form method="post" action="/operator/logout"><button>Sign out of GitHub session</button></form>' : ""}</html>`;
+  const peak = Math.max(1, ...days.map((d) => d.used));
+  const week = days.reduce((total, d) => total + d.used, 0);
+  const chart = `<div class="bars">${days.map((d) => `<div title="${d.day} · ${d.used} calls"><b>${d.used}</b><div aria-hidden="true" class="bar${d.used ? "" : " zero"}" style="height:${Math.round((64 * d.used) / peak)}px"></div><time datetime="${d.day}">${d.day.slice(5).replace("-", "/")}</time></div>`).join("")}</div>`;
+  const rows = jobs.map((j) => {
+    const prior = j.revision !== current.revision;
+    const kind = htmlText(j.kind);
+    const task = kind + (positiveId(j.number) ? " #" + j.number : "");
+    const color =
+      j.status === "failed"
+        ? "bad"
+        : j.status === "waiting" || j.status === "held"
+          ? "warn"
+          : j.status === "done"
+            ? ""
+            : "neutral";
+    const badge = `<span class="tag dot ${color}">${htmlText(j.status === "waiting" ? "Waiting for an owner" : (j.stage ?? j.status))}</span>`;
+    const date = new Date(Number(j.created)).toISOString();
+    const time = `<time datetime="${date}" title="${date}">${date.slice(0, 16).replace("T", " ")} UTC</time>`;
+    const key = htmlText(j.id);
+    const line = `${icon("pulse")}<b class="task">${task}</b>${badge}${time}${icon("chevron-right")}`;
+    const message = j.failure ? `<div class="failure">${htmlText(j.failure)}</div>` : "";
+    const summary = `<details class="job" id="job-${key}" data-status="${htmlText(j.status)}" data-search="${task} ${key} ${htmlText(j.stage ?? "")}"><summary>${line}</summary>${message}
+    <div class="job-body"><p>Attempt ${htmlText(j.attempt)} · <code>${key}</code></p>
+    ${prior ? '<p class="tag warn">Previous policy</p>' : handoff(current.repo, j)}
+    ${j.timeline ? `<p>${htmlText(trace(j.timeline))}</p>` : ""}
+    ${j.draftOutcome ? `<pre>${htmlText(j.draftOutcome)}</pre>` : ""}
+    ${controls(j)}</div></details>`;
+    return { summary, preview: `<a class="item recent" href="#job-${key}">${line}</a>` };
+  });
+  const emptyJobs = '<p class="empty">No jobs yet. New webhook deliveries will appear here.</p>';
+  const facts = (rows: [string, unknown][]) =>
+    `<dl>${rows.map(([k, v]) => `<div class="fact"><dt>${k}</dt><dd>${htmlText(v)}</dd></div>`).join("")}</dl>`;
+  const checklist = `<div class="box group"><h2>Gateway checklist</h2>
+    <ol>
+    <li><b>Policy loaded</b> · <a href="#configuration">Check the mode, routes and limits</a> before sending a task.</li>
+    <li><b>Verify model access</b> · ${models ? `Open <a href="${root}/codex">Models</a> and use Test connection for a supported login or agent. Each test uses one call. ` : ""}Check API keys on the host. A configured route alone does not verify access.</li>
+    <li><b>Check delivery</b> · ${!current.enabled || health.paused ? "Resolve the queue status before testing." : current.githubIssues === false ? "GitHub issue intake is off. Check the configured work source on the host." : current.mode === "triage" ? `Ask a policy owner to comment <code>@hexybot triage</code> on a <a href="${link}/issues">synthetic issue</a>. This uses model quota and may post a reply. Refresh to see the job.` : "Test in triage mode on a disposable repository before allowing code writes."}</li>
+    </ol></div>`;
+  const activity = `<div class="sheet">${
+    rows
+      .slice(0, 5)
+      .map((r) => r.preview)
+      .join("") || emptyJobs
+  }</div>`;
+  const issues = waiting.length > 50 ? "50+" : waiting.length;
+  const next = waiting[0];
+  const healthNote = !current.enabled
+    ? "This policy is disabled. Enable it on the host and restart the gateway to process jobs."
+    : health.paused
+      ? "Processing is paused. Resume the queue from the trusted host after checking the policy."
+      : health.budgetExhausted
+        ? "Daily call limit reached. Reservations reset at midnight UTC."
+        : health.alert
+          ? "Check failed and delayed work, provider limits and spending."
+          : "";
+  return `${head(current.repo, settings.admin ? undefined : 30)}${topBar(authorization === githubAdmin)}
+  <div class="layout">${navigation(root, { waiting: waiting.length, models, checks, extensions: !!extensions })}
+  <main id="main" tabindex="-1">
+  <div class="between"><span class="eyebrow">${settings.admin ? "Administrator" : "Read-only"} · ${htmlText(current.mode)} mode</span>
+  <div class="row"><button class="quiet-link" type="button" data-refresh hidden>Refresh</button><a class="quiet-link" rel="noreferrer" href="${link}">GitHub ${icon("link-external")}</a></div></div>
+  <div class="row"><h1>${htmlText(current.repo)}</h1>${queueStatus}</div>
+  <section class="view" tabindex="-1" id="overview" aria-label="Overview">
+  ${healthNote ? `<p class="box">${icon("alert")} ${healthNote}</p>` : ""}
+  <div class="cards metrics">
+  <a class="choice" href="#inbox"><span class="row">${icon("inbox")}Owner inbox</span><span class="metric">${issues}</span><small>${next ? `${next.action} · #${next.number}` : "No decisions waiting"}</small></a>
+  <a class="choice" href="#jobs"><span class="row">${icon("stack")}Queue health</span><span class="metric">${health.failed} failed</span><small>${health.overdue} overdue · ${health.expired} expired · ${health.stale} stale</small></a>
+  <a class="choice" href="#usage"><span class="row">${icon("graph")}Calls today · UTC</span><span class="metric">${used} / ${current.maxCalls}</span><small>${Math.max(0, current.maxCalls - used)} remaining after reservations</small></a>
+  </div>
+  ${
+    rows.length
+      ? `<div class="between group"><h2>Recent work</h2><a class="quiet-link" href="#jobs">All jobs ${icon("chevron-right")}</a></div>
+  ${activity}`
+      : checklist
+  }
+  <div class="cards group"><div class="box"><div class="between"><h2>Model calls</h2><a href="#usage">Usage</a></div><small>${week} reserved over seven days · UTC</small>${chart}</div>
+  <div class="box"><div class="between"><h2>Repository policy</h2><a href="#configuration">Configuration</a></div>
+  ${facts([
+    ["Owners", current.owners.length],
+    ["Public intake", current.publicIntake ? "On" : "Off"],
+    ["Max attempts", current.maxAttempts],
+  ])}</div></div>
+  ${notices.length ? `<details class="box"><summary>GitHub notices (${notices.length})</summary><p>Latest deliveries in UTC. Check GitHub for the current state.</p><ul>${notices.map((n) => `<li>${htmlText(new Date(Number(n.received)).toISOString())} · ${htmlText(n.event)}${n.subject ? ` #${htmlText(n.subject)}` : ""} · ${htmlText(n.action)}</li>`).join("")}</ul></details>` : ""}
+  </section>
+  ${inbox(waiting, true)}
+  <section class="view" tabindex="-1" id="jobs"><h2>Jobs</h2><p>Latest 50 jobs by creation time in UTC. Open a job for its stages, handoff and available actions.</p>
+  ${rows.length ? search("Search jobs", "Search by task, issue or job ID", [...new Set(jobs.map((j) => String(j.status)))].sort()) : ""}
+  <div class="sheet">${rows.map((r) => r.summary).join("") || emptyJobs}</div>
+  ${settings.admin && !health.paused ? `<details class="box group"><summary>Queue controls</summary><p>Pause processing for this repository. In-flight requests may finish. Resume from the trusted host.</p>${form(button("pause", "Pause queue", true))}</details>` : ""}
+  ${health.paused && current.enabled ? `<p class="group">Resume from the trusted host with <code>admin resume</code> after checking the policy.</p>` : ""}
+  </section>
+  <section class="view" tabindex="-1" id="configuration"><h2>Configuration</h2>
+  <p>Policy settings are read from the gateway host. Edit the trusted policy there and restart to apply changes.</p>
+  <div class="cards"><div class="box"><h3>Repository</h3>${facts([
+    ["Installation ID", current.installation],
+    ["Repository ID", current.repoId],
+    ["Policy", current.enabled ? "Enabled" : "Disabled"],
+    ["Mode", current.mode],
+    ["Owners", current.owners.length],
+    ["Notifications", current.notify],
+  ])}</div>
+  <div class="box"><h3>Intake and limits</h3>${facts([
+    ["GitHub issues", current.githubIssues === false ? "Off" : "On"],
+    ["Public intake", current.publicIntake ? "On" : "Off"],
+    ["Daily calls", current.maxCalls],
+    ["Daily intake per reporter", current.perReporter],
+    ["Max attempts", current.maxAttempts],
+    ["Draft revisions", current.revisions ?? 0],
+  ])}</div></div>
+  <h2>Model routing</h2>
+  <div class="scroll"><table><thead><tr><th>Task</th><th>Profile</th><th>Provider</th><th>Model</th><th>Hours</th><th>Fallbacks</th></tr></thead><tbody>${routes.join("")}</tbody></table></div>
+  ${models ? `<div class="row group"><a class="primary" href="${root}/codex">Manage model connections</a><a href="${root}/codex#proxies">Provider proxies</a></div>` : ""}
+  ${settings.admin ? `<h2>GitHub Actions setup</h2><p>GitHub Actions runs separately. Check <a href="${link}/settings/environments">protected environments</a> and <a href="${link}/settings/secrets/actions">repository secrets</a> before sharing organization credentials.</p>${checks ? `<a class="secondary" href="${root}/checks">Check GitHub Actions setup</a>` : ""}` : ""}
+  </section>
+  ${extensions ? extensions.html(form, root) : ""}
+  <section class="view" tabindex="-1" id="usage"><h2>Usage</h2>
+  <p>Last seven days · UTC. Daily counts include reservations and failed attempts.</p>
+  <div class="cards"><div class="box"><h3>Daily model calls</h3>${chart}</div><div class="box"><h3>Gateway limits · UTC</h3>${facts(
+    [
+      ["Calls today", used + " / " + current.maxCalls],
+      ["Write attempts today", budget.writes + " / " + current.tracking.writesPerDay],
+      ["Tracking reads this hour", budget.trackingReads + " / " + current.tracking.readsPerHour],
+    ],
+  )}</div></div>
+  ${usage.length ? "" : "<p>No model calls reserved in the last seven days.</p>"}
+  ${usage.length && flatRate ? `<details class="box group"><summary>Daily cost estimates · USD ${(week * flatRate).toFixed(6)} over seven days</summary><p>Based on the configured flat price per call, including reservations.</p>${facts(usage.map((d) => [String(d.day), "USD " + (Number(d.used) * flatRate).toFixed(6)]))}</details>` : ""}
+  ${tokens.length ? `<h2>Reported model usage · seven days</h2><p>Token estimates are separate from the flat call estimate.</p><div class="scroll"><table><thead><tr><th>Provider / model</th><th>Input</th><th>Output</th><th>Priced responses</th><th>Estimated USD</th></tr></thead><tbody>${tokens.map((t) => `<tr><td>${htmlText(t.model)}</td><td>${t.input}</td><td>${t.output}</td><td>${t.priced} of ${t.calls}</td><td>${t.priced ? Number(t.estimate).toFixed(6) : "No rate"}</td></tr>`).join("")}</tbody></table></div>` : ""}
+  ${modelActivity(q)}</section>
+  <p class="group"><small>Updated ${snapshot.toISOString().slice(11, 19)} UTC · ${settings.admin ? "Refresh before submitting if the form has expired" : "Refreshes every 30 seconds"}</small></p>
+  </main></div>${browseScript}</html>`;
 }

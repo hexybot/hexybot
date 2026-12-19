@@ -3,6 +3,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { json } from "../connectors/http.ts";
 import { object, requireValue as ok, positiveId } from "../github/rest.ts";
 import type { actionsSecrets } from "./actions-secrets.ts";
+import { pagePolicy } from "./admin-ui.ts";
+import { signInPage } from "./front-door.ts";
 import type { Policy } from "./policy.ts";
 import { repoPattern, repositoryInfo, reviewChecks, reviewReport } from "./review-setup.ts";
 
@@ -175,6 +177,14 @@ export function githubLogin(
     if (p) await verify(id, p);
     return id;
   }
+  function sessionId(req: IncomingMessage) {
+    return req.headers.cookie?.match(/(?:^|; *)__Host-hexy=([a-f0-9]{64})(?:;|$)/)?.[1] ?? "";
+  }
+  function entry(req: IncomingMessage) {
+    if (req.headers.host !== base.host) return false;
+    const session = sessions.get(sessionId(req));
+    return session && session.expires > Date.now() ? ("session" as const) : ("github" as const);
+  }
   async function authorize(
     req: IncomingMessage,
     res: ServerResponse,
@@ -184,21 +194,22 @@ export function githubLogin(
     res.setHeader("Cache-Control", "no-store");
     res.setHeader(
       "Referrer-Policy",
-      req.url?.startsWith("/operator/r/") || req.url === "/operator"
+      req.url?.startsWith("/operator/r/") ||
+        ["/operator", "/operator/checks", "/operator?discover=1"].includes(req.url ?? "")
         ? "same-origin"
         : "no-referrer",
     );
-    res.setHeader(
-      "Content-Security-Policy",
-      "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
-    );
+    res.setHeader("Content-Security-Policy", pagePolicy);
+    if (req.headers.host !== base.host) {
+      res.writeHead(403).end();
+      return;
+    }
     try {
       ok(
-        req.headers.host === base.host &&
-          req.url &&
+        req.url &&
           (req.method === "GET" || (req.method === "POST" && req.headers.origin === origin)),
       );
-      const id = req.headers.cookie?.match(/(?:^|; *)__Host-hexy=([a-f0-9]{64})(?:;|$)/)?.[1] ?? "";
+      const id = sessionId(req);
       const url = new URL(req.url, origin);
       if (req.method === "GET" && req.url === "/operator/login") {
         const flow = start();
@@ -219,12 +230,10 @@ export function githubLogin(
         res.writeHead(303, { Location: "/operator", "Set-Cookie": cookie("", 0) }).end();
         return;
       }
-      if (req.method === "GET" && !sessions.has(id)) {
+      if (req.method === "GET" && entry(req) !== "session") {
         res
           .writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
-          .end(
-            '<!doctype html><title>HexyBot · Sign in</title><h1>HexyBot operations</h1><p>Repository administrators only</p><a href="/operator/login">Sign in with GitHub</a>',
-          );
+          .end(signInPage(base.host));
         return;
       }
       if (target) await verify(id, target);
@@ -277,10 +286,13 @@ export function githubLogin(
       res
         .writeHead(403, { "Content-Type": "text/html; charset=utf-8" })
         .end(
-          'Could not verify repository admin access. <a href="/operator/login">Sign in with GitHub</a>',
+          signInPage(
+            base.host,
+            "Could not verify repository admin access. Check your account and sign in again.",
+          ),
         );
       return;
     }
   }
-  return { start, verify, finish, authorize, visible, inventory };
+  return { start, verify, finish, authorize, visible, inventory, entry };
 }

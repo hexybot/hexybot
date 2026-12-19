@@ -1,5 +1,5 @@
 import { object, requireValue as ok, positiveId } from "../github/rest.ts";
-import { adminNav, adminStyle } from "./admin-ui.ts";
+import { adminStyle, localNav } from "./admin-ui.ts";
 import { policy } from "./policy.ts";
 import { recipePage } from "./recipes.ts";
 
@@ -148,7 +148,7 @@ node "$HEXYBOT" init --pipelines pipeline-plan.json --write</pre>
   const numeric = (label: string, name: "installation" | "user" | "ownerId" | "repoId") =>
     `<label>${label}<input name="${name}" value="${name === "installation" ? "" : (found?.[name] ?? "")}" type="number" min="1" required></label>`;
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Setup · HexyBot</title><style>${adminStyle}</style>
- ${adminNav(true, false)}<span class="tag">Local setup · 30-minute session</span><h1>Where will HexyBot run?</h1>
+ ${localNav()}<span class="tag">Local setup · 30-minute session</span><h1>Where will HexyBot run?</h1>
  <div class="cards">${[
    ["recipes", "Engineering recipes", "Choose reports and preview a sample run."],
    ["local", "On this computer", "Review staged changes and try a model."],
