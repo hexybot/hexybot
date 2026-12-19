@@ -1,0 +1,54 @@
+name: HexyBot compliance status
+on:
+  push:
+    branches: [main]
+  pull_request_target:
+    types: [opened, reopened, synchronize, edited, closed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  audit:
+    if: >-
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
+      vars.HEXYBOT_COMPLIANCE == 'true' &&
+      vars.HEXYBOT_COMPLIANCE_CLI != '' &&
+      vars.HEXYBOT_COMPLIANCE_JOURNAL != '' &&
+      (github.event_name == 'pull_request_target' ||
+       github.ref_name == github.event.repository.default_branch)
+    concurrency:
+      group: hexybot-compliance-status-${{ github.event.pull_request.number || 'default' }}
+      cancel-in-progress: false
+    runs-on:
+      group: hexybot-compliance
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Fetch candidate Git objects
+        if: >-
+          github.event_name == 'pull_request_target' &&
+          github.event.pull_request.head.repo.id == github.event.repository.id
+        # A closed PR can have a deleted ref. The sync step still checks its live state.
+        continue-on-error: true
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: git fetch --no-tags --depth=1 origin "refs/pull/${PR_NUMBER}/head"
+      - name: Refresh compliance status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEXYBOT_COMPLIANCE: ${{ vars.HEXYBOT_COMPLIANCE }}
+          AUDIT_CLI: ${{ vars.HEXYBOT_COMPLIANCE_CLI }}
+          AUDIT_JOURNAL: ${{ vars.HEXYBOT_COMPLIANCE_JOURNAL }}
+          AUDIT_REPO: ${{ github.repository }}
+          AUDIT_REPO_ID: ${{ format('{0}/{1}', github.repository_owner_id, github.repository_id) }}
+          AUDIT_SCOPE: ${{ github.event.pull_request.number || 'default' }}
+        run: |
+          [[ "$AUDIT_CLI" == /* && "$AUDIT_JOURNAL" == /* ]]
+          node "$AUDIT_CLI" compliance status-sync "$AUDIT_JOURNAL" "$AUDIT_REPO_ID" "$AUDIT_REPO" "$AUDIT_SCOPE"

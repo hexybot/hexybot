@@ -1,7 +1,7 @@
 import { digest } from "../core.ts";
-import { requireValue as ok } from "../github/rest.ts";
+import { requireValue as ok, Rest } from "../github/rest.ts";
 import { catalog, guidance, revision, today } from "./index.ts";
-import { commit, localPolicy, scan } from "./local.ts";
+import { checkoutRoot, commit, localPolicy, scan } from "./local.ts";
 import { checkpointRelease, releaseEvidence, validateJournalPath } from "./release.ts";
 import { rules } from "./rules.ts";
 import { trace } from "./trace.ts";
@@ -97,7 +97,36 @@ export async function compliance(args: string[]) {
       invalidInputs || journalError === "failed" ? 1 : partial || journalError ? 3 : 0,
     );
   }
-  if (mode === "scan" || mode === "plan") {
+  if (mode === "status-sync") {
+    const [repo, scope] = rest;
+    ok(file && id && repo && scope && rest.length === 2);
+    if (process.env.HEXYBOT_COMPLIANCE !== "true") return output({ status: "disabled" });
+    const token = process.env.GH_TOKEN;
+    ok(token);
+    validateJournalPath(file, checkoutRoot());
+    const { syncStatus } = await import("./status.ts");
+    const restApi = new Rest(token, fetch);
+    const result = await syncStatus(
+      { file, id, repo, scope, enabled: true },
+      {
+        read: async (path) => (await restApi.json(path)).data,
+        policy: localPolicy,
+        scan: (sha, policy) => {
+          ok(commit(sha));
+          return scan(policy, sha);
+        },
+      },
+    );
+    return output(
+      result,
+      result.status === "partial" || result.status === "stale"
+        ? 3
+        : result.status === "error"
+          ? 1
+          : 0,
+    );
+  }
+  if (mode === "scan" || mode === "plan" || (mode === "audit" && args.length === 1)) {
     ok(args.length === 1);
     const sha = commit();
     ok(sha);
@@ -114,17 +143,24 @@ export async function compliance(args: string[]) {
   }
   ok(file && id);
   const { journal, delta, evidence } = await import("./history.ts");
-  if (mode === "portfolio" || mode === "history" || mode === "release-history") {
+  if (
+    mode === "portfolio" ||
+    mode === "history" ||
+    mode === "release-history" ||
+    mode === "status"
+  ) {
     ok(mode === "portfolio" || !rest.length);
     const log = journal(file, [id, ...rest], false);
     try {
+      if (mode === "status") return output(log.statuses(id));
       if (mode === "release-history") return output(log.releaseHistory(id));
       return output(mode === "portfolio" ? log.portfolio() : log.history(id));
     } finally {
       log.close();
     }
   }
-  ok((mode === "record" || mode === "due") && !rest.length);
+  ok((mode === "record" || mode === "due" || mode === "audit") && !rest.length);
+  if (mode === "audit") validateJournalPath(file, checkoutRoot());
   const sha = commit();
   ok(sha);
   const policy = localPolicy(sha);

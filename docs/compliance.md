@@ -24,6 +24,20 @@ For GitHub reviews, use the example workflow pinned to a revision that includes 
 
 A match shows a file and line, related controls, likely consequence, suggested fix and a way to verify it. The PR summary shows up to ten fixed matches, prioritising actionable and high-severity findings. Ordinary reviewer findings also go through the existing line validation. The scheduled and release commands use fixed checks without a model.
 
+## Run a full repository audit
+
+From a trusted checkout, run `hexybot compliance audit` to scan the committed tree against the configured fixed checks. It reads eligible code and documentation within the configured scope, reports omissions, and returns 3 for partial coverage. It makes no provider calls. Pass an absolute private journal path and the numeric owner/repository IDs to also keep the result in baseline history. Review signing, inventory, and test evidence separately with the [release commands](release-evidence.md).
+
+## Keep the current result for main and open pull requests
+
+Install the [status workflow](../examples/compliance-status.yml) on the protected default branch. Adjust its push filter if the default branch has a name other than `main`. Use a dedicated `hexybot-compliance` runner group restricted to this trusted workflow on the protected default branch. Keep this runner separate from jobs that execute candidate code.
+
+Enroll the repository by numeric owner and repository IDs in `HEXYBOT_REPOSITORIES`. Set `HEXYBOT_COMPLIANCE=true` and enable compliance in the protected repository config. Set `HEXYBOT_COMPLIANCE_CLI` to the absolute path of an operator-installed HexyBot CLI build outside the checkout. Set `HEXYBOT_COMPLIANCE_JOURNAL` to an absolute SQLite path in a private operator directory outside the checkout. Use one database per tenant and keep the same journal available to every run for the repository. The runner needs Node 24 and Git. The workflow uses a read-only GitHub token and checks Git objects without checking out or executing PR code.
+
+Run the workflow manually for the first default-branch check. Subsequent default-branch pushes refresh that result. Opening, updating or reopening a same-repository PR against the default branch refreshes its own result. A merge or close removes the PR's active record. Retargeting it away from the default branch removes it as well. The merged commit gets its own default-branch check. Branches without a PR receive coverage when opened as a PR. Git branches, baseline history, and verified release history are preserved.
+
+Read the journal from the trusted runner with `hexybot compliance status /private/hexybot/history.sqlite 12/34`. Each active record contains the checked head, protected base, policy digest, rule revision, timestamp, coverage and finding counts. A partial or failed scan replaces the older result. Treat a result as stale when its head, protected base, or policy differs from the current target. If a ref changes during a check, rerun against the new refs. The workflow stores no results without opt-in. Removing the Actions opt-in stops future workflow runs. Existing audit records remain subject to operator retention.
+
 ## Keep an evidence history
 
 Run these commands on a trusted checkout of the protected branch, using an absolute database path in a private directory outside the repository. Replace the numbers with the GitHub owner and repository IDs. The operator must verify that the checkout matches those IDs. Use a separate directory and database for each tenant.
