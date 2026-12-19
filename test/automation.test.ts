@@ -78,11 +78,13 @@ function setup(
   context = false,
   security = false,
   scanner = false,
+  planCheckbox = false,
 ) {
   const p = policy({
     ...config,
     mode,
     publicIntake: !security,
+    ...(planCheckbox ? { planCheckbox } : {}),
     ...(scanner
       ? {
           codeFix: {
@@ -156,7 +158,9 @@ function setup(
     issue_url: "https://api.github.com/repos/org/repo/issues/5",
   };
   const secret = "b".repeat(36);
+  const sentComments: Record<string, unknown> = {};
   const send = (isCommand = false, bad = false) => {
+    if (planCheckbox && isCommand) sentComments[`/issues/comments/${comment.id}`] = { ...comment };
     const body = Buffer.from(
       JSON.stringify({
         installation: { id: 3 },
@@ -168,6 +172,31 @@ function setup(
     );
     const signature = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
     return receive(q, isCommand ? "issue_comment" : "issues", body, bad ? "" : signature, secret);
+  };
+  const planComment = {
+    id: 7,
+    user: { id: 111, type: "Bot" },
+    performed_via_github_app: { id: 11 },
+    issue_url: comment.issue_url,
+    created_at: new Date().toISOString(),
+    body: "",
+  };
+  const edit = (body: string, sender = user) => {
+    const previous = planComment.body;
+    planComment.body = body;
+    const payload = Buffer.from(
+      JSON.stringify({
+        installation: { id: 3 },
+        repository,
+        issue,
+        action: "edited",
+        sender,
+        comment: planComment,
+        changes: { body: { from: previous } },
+      }),
+    );
+    const signature = "sha256=" + createHmac("sha256", secret).update(payload).digest("hex");
+    return receive(q, "issue_comment", payload, signature, secret);
   };
   const calls = {
     messages: [] as string[],
@@ -226,7 +255,11 @@ function setup(
     }
     if (path === "/issues/5/comments" && init?.method === "POST") {
       calls.messages.push(JSON.parse(String(init.body)).body);
-      return Response.json({ id: 7 }, { status: 201 });
+      if (calls.messages.length === 1) {
+        planComment.body = calls.messages[0] ?? "";
+        planComment.created_at = new Date(Date.now()).toISOString();
+      }
+      return Response.json(planComment, { status: 201 });
     }
     const bytes = Buffer.from("function add(a,b){return a+b}");
     const sha = gitHash("blob", bytes);
@@ -280,8 +313,10 @@ function setup(
       "/actions/runs?per_page=100": {
         workflow_runs: [{ id: 555, name: "Build", conclusion: "failure" }],
       },
+      ...sentComments,
       [`/issues/comments/${comment.id}`]: comment,
       "/collaborators/maintainer/permission": { permission: calls.permission, user },
+      "/issues/comments/7": planComment,
       "/issues/5/comments?per_page=100": [],
     };
     assert.ok(Object.hasOwn(routes, path), path);
@@ -368,7 +403,7 @@ function setup(
     }
     assert.fail("queue never emptied");
   };
-  return { q, send, calls, issue, comment, drain, run, repository, extra };
+  return { q, send, calls, issue, comment, drain, run, repository, extra, edit, planComment };
 }
 test("signed intake, one proposal, verified approval, one draft and metadata-only notifications", async (t) => {
   const { q, send, calls, comment, drain } = setup(t);
@@ -1337,3 +1372,160 @@ for (const exists of [true, false])
       assert.equal(calls.drafts, Number(exists));
     },
   );
+
+test("the optional plan checkbox and command share one proposal and preserve approval", async (t) => {
+  const { q, send, calls, comment, drain, edit, planComment } = setup(
+    t,
+    "approval",
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    true,
+  );
+  comment.body = "@hexybot plan Handle missing input";
+  const plan = send(true);
+  assert.ok(plan);
+  await drain();
+  const offer = planComment.body;
+  assert.match(offer, /- \[ \] Prepare a proposal/);
+  const checked = offer.replace("- [ ]", "- [x]");
+  assert.equal(edit(checked, { id: 199, login: "outsider", type: "User" }), undefined);
+  planComment.body = offer;
+  assert.equal(edit(checked + "\nextra prose"), undefined);
+  planComment.body = offer;
+  const request = edit(checked);
+  assert.ok(request);
+  comment.id++;
+  comment.body = "@hexybot implement-plan " + q.sign(plan);
+  assert.equal(send(true), request);
+  await drain();
+  assert.equal(q.cost(), 2);
+  assert.equal(q.list("waiting").length, 1);
+  assert.equal(calls.drafts, 0);
+});
+
+test("clarification explains what an answer can start in automatic mode", async (t) => {
+  const { send, calls, drain } = setup(t, "automatic");
+  calls.answer = "clarify";
+  calls.choices = ["Return null", "Throw an error"];
+  assert.ok(send());
+  await drain();
+  assert.match(calls.messages[0] ?? "", /can queue a draft automatically/);
+  assert.equal(calls.drafts, 0);
+});
+
+for (const change of ["issue", "base", "permission", "comment"]) {
+  test(`a checked plan cannot spend or prepare a proposal after a changed ${change}`, async (t) => {
+    const { q, send, calls, issue, comment, drain, edit, planComment } = setup(
+      t,
+      "approval",
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+    );
+    comment.body = "@hexybot plan Handle missing input";
+    assert.ok(send(true));
+    await drain();
+    assert.ok(edit(planComment.body.replace("- [ ]", "- [x]")));
+    if (change === "issue") issue.body = "New scope";
+    if (change === "base") calls.changed = true;
+    if (change === "permission") calls.permission = "read";
+    if (change === "comment") planComment.body = "Edited";
+    await drain();
+    assert.equal(q.cost(), 1);
+    assert.equal(q.list("waiting").length, 0);
+    assert.equal(calls.drafts, 0);
+  });
+}
+
+test("plan offers need configured context", () => {
+  assert.throws(
+    () =>
+      policy({
+        ...config,
+        mode: "approval",
+        planCheckbox: true,
+        paths: ["src/math.js"],
+        image: `node@sha256:${"a".repeat(64)}`,
+        check: ["node", "--test"],
+      }),
+    /contextPaths/,
+  );
+});
+
+test("an unlabelled issue does not advertise automatic drafting after clarification", async (t) => {
+  const { issue, send, calls, drain } = setup(t, "automatic");
+  issue.labels = [];
+  calls.answer = "clarify";
+  assert.ok(send());
+  await drain();
+  assert.match(calls.messages[0] ?? "", /ask for approval/);
+  assert.doesNotMatch(calls.messages[0] ?? "", /queue a draft automatically/);
+});
+
+test("the plan checkbox expires from publication and accepted requests survive queue delays", async (t) => {
+  const { q, send, comment, drain, run, edit, planComment } = setup(
+    t,
+    "approval",
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    true,
+  );
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  comment.body = "@hexybot plan Handle missing input";
+  assert.ok(send(true));
+  assert.ok(await run());
+  now += 25 * 60 * 60 * 1000;
+  assert.ok(await run());
+  const offer = planComment.body;
+  now += 23 * 60 * 60 * 1000;
+  const request = edit(offer.replace("- [ ]", "- [x]"));
+  assert.ok(request);
+  now += 2 * 60 * 60 * 1000;
+  await drain();
+  assert.equal(q.get(request)?.status, "waiting");
+  planComment.body = offer;
+  assert.equal(edit(offer.replace("- [ ]", "- [x]")), undefined);
+});
+
+test("the typed plan request can recover a failed checkbox job once", async (t) => {
+  const { q, send, calls, comment, drain, edit, planComment } = setup(
+    t,
+    "approval",
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    true,
+  );
+  comment.body = "@hexybot plan Handle missing input";
+  const plan = send(true);
+  assert.ok(plan);
+  await drain();
+  const request = edit(planComment.body.replace("- [ ]", "- [x]"));
+  assert.ok(request);
+  planComment.body = "Edited";
+  await drain();
+  assert.equal(q.get(request)?.status, "failed");
+  comment.id++;
+  comment.body = `@hexybot implement-plan ${q.sign(plan)}`;
+  assert.equal(send(true), request);
+  await drain();
+  assert.equal(q.get(request)?.status, "waiting");
+  assert.equal(q.cost(), 2);
+  assert.equal(calls.drafts, 0);
+});
