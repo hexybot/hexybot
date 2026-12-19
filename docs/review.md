@@ -147,7 +147,7 @@ Give the policy token read-only access to the contents of the organization's `.g
 
 ![Prepare reads GitHub, Reason gets the model key and Publish posts the checked result.](../assets/review-flow.svg)
 
-`prepare` checks the request and fetches the PR files via GitHub's API. The workflow never checks out the contributor's code. `reason` receives the selected patches, paths and line numbers and has no GitHub repository permissions. `publish` fetches the diff again, checks every finding, rechecks authorization and looks for an existing bot comment. It has no model key.
+`prepare` checks the request and fetches the PR files via GitHub's API. The workflow never checks out the contributor's code. `reason` receives the selected patches, paths and line numbers and runs with `permissions: {}`. With a knowledge catalog, it uses the workflow token to confirm live repository metadata before a matched lookup. It cannot fetch repository contents or post comments. `publish` fetches the diff again, checks every finding, rechecks authorization and looks for an existing bot comment. It has no model key.
 
 Treat workflow outputs and logs as readable by anyone with Actions access. Base64 encoding is transport only. Review within a single repository whose GitHub audience is allowed to see the diff. Each job can incur a rounded runner-minute charge. See [runner choices](runners.md).
 

@@ -271,6 +271,7 @@ test("only validated source status crosses the Action boundary and policy change
   const report = await phase({
     ...run,
     step: "reason",
+    liveScope: async () => ({ id: 34, owner: { id: 12 }, private: true }),
     packet,
     engine: async (_system, data) => {
       assert.match(data, /repeated side effects/);
@@ -561,4 +562,87 @@ test("prepare requests only static secret names for matched reads", async () => 
     "review",
   );
   assert.deepEqual(await prepare(noMatch), []);
+});
+
+test("multiline imports match only within contiguous additions", () => {
+  for (const patch of [
+    "@@ -0,0 +1,2 @@\n+require(\n+'sample')",
+    "+require(\n+'sample')",
+    "+import(\n+'sample')",
+    "+import\n+'sample'",
+  ]) {
+    const lookup = (patch: string) =>
+      planKnowledge(config, scope, "review", [{ path: "a.ts", patch }]).entries.length;
+    assert.equal(lookup(patch), 1);
+    assert.equal(lookup(patch.replace("\n+'sample", "\n unchanged\n+'sample")), 0);
+  }
+});
+test("later warm cache entries remain usable at the cap", async () => {
+  const cache = new SearchCache();
+  const request: typeof fetch = async () => Response.json({ results: [{ content: "warm" }] });
+  await research(searchPlan({ providers: ["tavily"], cacheSeconds: 20 }), keys, request, cache);
+  const info = await research(
+    searchPlan({ providers: ["brave", "tavily"], cacheSeconds: 20 }, 0),
+    keys,
+    async () => assert.fail(),
+    cache,
+  );
+  assert.equal(info.evidence[0]?.text, "warm");
+});
+test("only engines contributing retained hits get credit", async () => {
+  const plan = searchPlan({ providers: ["brave", "tavily", "exa"], mode: "combine" });
+  const info = await research(plan, keys, async (url) => {
+    const results = [1, 2, 3].map((i) => ({
+      url: "https://example.test/" + i,
+      description: "doc" + i,
+      content: "doc" + i,
+    }));
+    if (String(url).includes("brave")) return Response.json({ web: { results } });
+    if (String(url).includes("exa"))
+      return Response.json({
+        results: [{ url: "https://other.test/", highlights: ["discarded"] }],
+      });
+    return Response.json({ results });
+  });
+  assert.deepEqual(info.usage[0]?.providers, ["brave", "tavily"]);
+});
+test("reason refuses private lookups when live ownership or visibility changes", async () => {
+  const api = {
+    authorize: async () => ({
+      head: "a".repeat(40),
+      base: "b".repeat(40),
+      number: 5,
+      commentId: 3,
+    }),
+    files: async () => diff.files,
+    publish: async () => {},
+  };
+  const run = {
+    knowledge: plan(),
+    id: "job",
+    ctx: { repo: "org/repo", event: {}, actor: "trusted", triggeringActor: "trusted" },
+    config: { provider: "openai" as const, model: "test" },
+  };
+  const packet = await phase({ ...run, step: "prepare", api });
+  for (const live of [
+    { id: 34, owner: { id: 12 }, private: false },
+    { id: 34, owner: { id: 18 }, private: true },
+  ]) {
+    let reads = 0;
+    await assert.rejects(
+      phase({
+        ...run,
+        step: "reason",
+        packet,
+        liveScope: async () => live,
+        credentials: env,
+        request: async () => {
+          reads++;
+          return new Response("unexpected");
+        },
+        engine: async () => '{"findings":[]}',
+      }),
+    );
+    assert.equal(reads, 0);
+  }
 });

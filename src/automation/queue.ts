@@ -63,6 +63,9 @@ export class Queue {
       throw new Error("Unsupported HexyBot database version.");
     }
     this.db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;
+  CREATE TABLE IF NOT EXISTS extensions(tenant TEXT,k TEXT,v TEXT,PRIMARY KEY(tenant,k));
+    CREATE TABLE IF NOT EXISTS observations(tenant TEXT,pr INTEGER,topic TEXT,outcome TEXT,at INTEGER,PRIMARY KEY(tenant,pr,topic));
+    CREATE TABLE IF NOT EXISTS extension_events(tenant TEXT,name TEXT,result TEXT,start INTEGER,duration INTEGER,micros INTEGER);
   CREATE TABLE IF NOT EXISTS work(tenant TEXT, id TEXT, kind TEXT, revision TEXT, payload TEXT, status TEXT, attempt INTEGER, lease TEXT, until INTEGER, created INTEGER, PRIMARY KEY(tenant,id));
   CREATE TABLE IF NOT EXISTS capacity(tenant TEXT,slot TEXT,model TEXT,hints TEXT,warning INTEGER,PRIMARY KEY(tenant,slot));
   CREATE TABLE IF NOT EXISTS inference(tenant TEXT,id TEXT,kind TEXT,model TEXT,profile TEXT,at INTEGER,micros INTEGER,input INTEGER,output INTEGER,fallback INTEGER,result TEXT);
@@ -793,6 +796,8 @@ export class Queue {
   purge() {
     this.tx(() => {
       ok(this.stopped());
+      for (const table of ["extensions", "observations", "extension_events"])
+        this.db.prepare("DELETE FROM " + table + " WHERE tenant LIKE ?").run("%/" + this.p.tenant);
       this.db.prepare("DELETE FROM sessions WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM concepts WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM links WHERE tenant=?").run(this.p.tenant);

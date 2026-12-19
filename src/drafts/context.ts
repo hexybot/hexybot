@@ -23,6 +23,41 @@ function eligible(path: string, mode: string, size: number, scope: string[]) {
   return true;
 }
 
+function passages(content: string, terms: Set<string>) {
+  const lines = content.split("\n");
+  const seen = new Set<string>();
+  const chunks = [];
+  for (let i = 0; i < lines.length; i += 16) {
+    const chunk = lines.slice(i, i + 16).join("\n");
+    if (!chunk.trim() || seen.has(chunk)) continue;
+    seen.add(chunk);
+    const words = new Set(chunk.toLowerCase().match(/[a-z_][a-z_0-9]{2,}/g));
+    const score = [...terms].filter((t) => words.has(t)).length;
+    chunks.push({
+      i,
+      score,
+      text: "[lines " + (i + 1) + "-" + Math.min(i + 16, lines.length) + "]\n" + chunk,
+    });
+  }
+  return chunks
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 4)
+    .sort((a, b) => a.i - b.i)
+    .map((c) => c.text)
+    .join("\n")
+    .slice(0, 4096);
+}
+
+export function architecture(head: string, files: { path: string; content: string }[]) {
+  const modules = files.map(({ path, content }) => {
+    const names = content.matchAll(
+      /^(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:class|function|interface|type|def|fn|struct|func)\s+(\w{1,80})\b/gm,
+    );
+    return { path, symbols: [...new Set(Array.from(names, (m) => m[1]))].slice(0, 8) };
+  });
+  return { head, modules };
+}
+
 export function selectContext(
   files: Map<string, File>,
   scope: string[],
@@ -91,9 +126,11 @@ export function selectContext(
   }
   const selected = [];
   let remaining = 64000;
-  for (const { path, content } of matches.sort(
+  for (const { path, content: raw } of matches.sort(
     (a, b) => b.score - a.score || a.path.localeCompare(b.path),
   )) {
+    const content =
+      index && !scope.includes(path) && raw.length > 4096 ? passages(raw, terms) : raw;
     const size = Buffer.byteLength(content);
     if (remaining < size || selected.length >= 8) {
       ok(!scope.includes(path));

@@ -1,6 +1,7 @@
 import { type CallerHint, digest, type RawFile, type Snapshot, snapshot } from "./core.ts";
 import { collect, summarize } from "./council.ts";
 import { type Finding, type InlineComment, renderComment, validateFindings } from "./findings.ts";
+import { object } from "./github/rest.ts";
 import type { Authorization, Context, GitHub } from "./github.ts";
 import {
   type Plan as KnowledgePlan,
@@ -55,6 +56,7 @@ type Action = {
   config: Route;
   router?: Adaptive;
   members?: Profile[];
+  advisor?: boolean;
   team?: string;
 } & (
   | {
@@ -71,6 +73,7 @@ type Action = {
       step: "reason";
       packet: string;
       credentials?: NodeJS.ProcessEnv;
+      liveScope?: () => Promise<unknown>;
       request?: typeof fetch;
       engine: Engine;
       available?: (member: Profile) => boolean;
@@ -99,6 +102,7 @@ export async function phase(task: Action): Promise<string> {
     style,
     config,
     members: task.members,
+    advisor: task.advisor,
     team: task.team,
     router: task.router,
     knowledge: task.knowledge,
@@ -123,12 +127,25 @@ export async function phase(task: Action): Promise<string> {
     const incompatible = ctx.handle ? compatibility(input, node) : undefined;
     if (incompatible) return encode({ hash, findings: [incompatible] });
     if (task.router && !input.files.length) return encode({ hash, findings: [] });
-    if (input.files.length && task.knowledge)
+    if (input.files.length && task.knowledge) {
+      const selected = selectKnowledge(task.knowledge, input.files);
+      if (selected.entries.length) {
+        const repo = object(await task.liveScope?.());
+        if (
+          repo.id !== selected.scope.repoId ||
+          object(repo.owner).id !== selected.scope.ownerId ||
+          repo.private !== selected.scope.private
+        )
+          throw Error("Repository scope changed.");
+      }
       input.knowledge = await research(
-        selectKnowledge(task.knowledge, input.files),
+        selected,
         task.credentials ?? {},
         task.request,
+        undefined,
+        input,
       );
+    }
     const usage = input.knowledge?.usage;
     if (!task.members && !task.router)
       return encode({
@@ -156,7 +173,12 @@ export async function phase(task: Action): Promise<string> {
     const scenario = selected?.name;
     const kind = selected?.mode ?? (task.team ? "team" : "council");
     if (kind === "council")
-      return encode({ hash, usage, scenario, votes: await collect(input, members, worker, style) });
+      return encode({
+        hash,
+        usage,
+        scenario,
+        votes: await collect(input, members, worker, style, task.advisor),
+      });
     return encode({
       hash,
       usage,

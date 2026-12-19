@@ -263,6 +263,11 @@ if (process.env.TEST_DIST)
         const authHeader = new Headers(init?.headers).get("authorization");
         const stage = process.env.INPUT_PHASE;
         const target = new URL(String(url));
+        if (authHeader === "Bearer scope-only") {
+          assert.equal(stage, "reason");
+          assert.equal(target.pathname, "/repos/" + repo);
+          return Response.json(ctx.event.repository);
+        }
         if (authHeader === "Bearer org-policy") {
           assert.notEqual(stage, "reason");
           assert.equal(target.hostname, "api.github.com");
@@ -397,6 +402,7 @@ if (process.env.TEST_DIST)
         HEXYBOT_MODEL_KEY: "model",
         HEXYBOT_MODEL_KEY_FAST: "model",
         INPUT_PACKET: evidence,
+        HEXYBOT_SCOPE_TOKEN: "scope-only",
       });
       await run("publish", { ...settings, "INPUT_GITHUB-TOKEN": "publish", INPUT_REPORT: votes });
       assert.equal(billed, 3);

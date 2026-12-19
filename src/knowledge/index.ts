@@ -1,5 +1,6 @@
-import { chunks, record, secret, send } from "../connectors/http.ts";
+import { chunks, https, id, json, record, secret, send } from "../connectors/http.ts";
 import { deepWiki, mcp } from "../connectors/mcp.ts";
+import type { Snapshot } from "../core.ts";
 import { requireValue as ok } from "../github/rest.ts";
 import { type Kind, labels, type Plan } from "./policy.ts";
 import { engines, excerpt, LookupLimit, type Provider, SearchCache, search } from "./search.ts";
@@ -54,6 +55,46 @@ async function lookup(
     }
     throw new Error("Invalid source");
   }
+  const grant = connection(s, scope, env);
+  const { endpoint, tool, readOnly } = grant;
+  let token = grant.token;
+  if (grant.oauth) {
+    const auth = record(grant.oauth);
+    ok(token === undefined);
+    const credential = (v: unknown) => {
+      ok(typeof v === "string" && /^[!-~]{1,4096}$/.test(v));
+      return v;
+    };
+    const basic = Buffer.from(
+      [auth.clientId, auth.clientSecret].map((v) => encodeURIComponent(credential(v))).join(":"),
+    ).toString("base64");
+    const res = await send(request, https(auth.tokenUrl), {
+      method: "POST",
+      headers: {
+        Authorization: "Basic " + basic,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: credential(auth.refreshToken),
+      }),
+    });
+    token = record(await json(res)).access_token;
+  }
+  ok(typeof token === "string");
+  const result = await mcp(
+    {
+      endpoint,
+      tokenEnv: "KEY",
+      tools: { [id(tool)]: { readOnly, arguments: record(grant.arguments) } },
+    },
+    { tool },
+    { KEY: token },
+    request,
+  );
+  return toolText(result, token);
+}
+export function connection(s: Entry, scope: Plan["scope"], env: NodeJS.ProcessEnv) {
   // Endpoint, arguments, permission, scope and token are one indivisible grant.
   // A repository can never redirect an organization credential to its own server.
   const shared = record(JSON.parse(env.HEXYBOT_MCP_CONNECTIONS || "{}"));
@@ -63,7 +104,7 @@ async function lookup(
   const grants = local ? own : shared;
   ok(scope.private && Object.hasOwn(grants, s.id));
   const grant = record(grants[s.id]);
-  const { ownerId, repoIds, kind, endpoint, tool, readOnly, token } = grant;
+  const { ownerId, repoIds, kind, endpoint, tool, readOnly, token, oauth } = grant;
   ok(
     ownerId === scope.ownerId &&
       Array.isArray(repoIds) &&
@@ -71,20 +112,23 @@ async function lookup(
       repoIds.includes(scope.repoId) &&
       kind === s.kind &&
       typeof tool === "string" &&
-      typeof token === "string" &&
+      ((typeof token === "string" && oauth === undefined) || (token === undefined && !!oauth)) &&
       readOnly === true,
   );
-  const result = await mcp(
-    {
-      endpoint,
-      tokenEnv: "KEY",
-      tools: { [tool]: { readOnly, arguments: record(grant.arguments) } },
-    },
-    { tool },
-    { KEY: token },
-    request,
-  );
-  return toolText(result, token);
+  https(endpoint);
+  id(tool);
+  record(grant.arguments);
+  return grant;
+}
+
+async function diagnostics(input: Snapshot | undefined, env: NodeJS.ProcessEnv) {
+  ok(input);
+  const { analyze } = await import("../quality/index.ts");
+  const bundle = env.HEXYBOT_DIAGNOSTICS ? record(JSON.parse(env.HEXYBOT_DIAGNOSTICS)) : undefined;
+  if (bundle) ok(bundle.digest === input.digest);
+  const report = await analyze(input.files, bundle?.report);
+  const rows = report.findings.map((f) => [f.path, f.line, f.title].join(" "));
+  return excerpt([...new Set(rows)].slice(0, 12).join("\n") || "No matching diagnostics.");
 }
 
 export async function research(
@@ -92,6 +136,7 @@ export async function research(
   env: NodeJS.ProcessEnv,
   request: typeof fetch = fetch,
   cache = new SearchCache(),
+  input?: Snapshot,
 ): Promise<Knowledge> {
   const evidence: Knowledge["evidence"] = [],
     usage: Usage[] = [];
@@ -117,6 +162,7 @@ export async function research(
   };
   for (const entry of plan.entries) {
     const kind = entry.kind;
+    const start = Date.now();
     try {
       const result =
         "search" in entry && entry.search
@@ -129,12 +175,15 @@ export async function research(
               cache,
             )
           : {
-              text: await lookup(
-                entry,
-                plan.scope,
-                env,
-                kind === "skill" ? bounded : requestForLookup(),
-              ),
+              text:
+                kind === "diagnostics"
+                  ? await diagnostics(input, env)
+                  : await lookup(
+                      entry,
+                      plan.scope,
+                      env,
+                      kind === "skill" ? bounded : requestForLookup(),
+                    ),
             };
       const item = {
         kind,
@@ -153,6 +202,8 @@ export async function research(
       }
     } catch (error) {
       usage.push({ kind, status: error instanceof LookupLimit ? "limit" : "unavailable" });
+    } finally {
+      cache.monitor?.record("source." + entry.id, usage.at(-1)?.status ?? "unavailable", start, 0);
     }
   }
   return { evidence, usage };

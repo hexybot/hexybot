@@ -22,6 +22,7 @@ const help = `HexyBot · advisory review
   hexybot recipes history|chat|notify CONFIG.json HISTORY.sqlite
   hexybot shadow TASK INPUT.json [--provider jev|flash|luna]
   hexybot skill SKILL.md
+  hexybot visual BEFORE.png AFTER.png
   hexybot review --staged --dry-run [--graph PROFILE.json] [--json]
   hexybot review --staged --provider codex|command-code|openai [--model ID] [--credentials NAME,NAME] [--json]
   hexybot login|logout|status codex [NAME [POLICY.json]]
@@ -80,6 +81,16 @@ async function main() {
     return 0;
   }
   const only = (...keys: string[]) => Object.keys(v).every((k) => keys.includes(k));
+  if (command === "visual" && only() && args.length === 3 && args[1] && args[2]) {
+    const { compare } = await import("./visual.ts");
+    const load = (path: string) => {
+      const file = lstatSync(path);
+      if (!file.isFile() || file.size > 2097152) throw Error("Expected a PNG up to 2 MiB.");
+      return readFileSync(path);
+    };
+    console.log(await compare(load(args[1]), load(args[2]), process.env));
+    return 0;
+  }
   if (command === "skill" && only() && args.length === 2 && args[1]) {
     const file = lstatSync(args[1]);
     if (!file.isFile() || file.size > 16384) return invalid();
@@ -134,7 +145,14 @@ async function main() {
     }
     if ("files" in input && input.files.length) {
       const plan = localKnowledge(process.env, process.cwd());
-      if (plan) input.knowledge = await research(selectKnowledge(plan, input.files), process.env);
+      if (plan)
+        input.knowledge = await research(
+          selectKnowledge(plan, input.files),
+          process.env,
+          fetch,
+          undefined,
+          input,
+        );
     }
     const { codex, account } = await import("./codex.ts");
     const menu = routes(config, mode);
@@ -412,7 +430,8 @@ async function main() {
     return 1;
   }
   const style = readPersonality(process.env.HEXYBOT_PERSONALITY || undefined);
-  if (selected?.entries.length) input.knowledge = await research(selected, process.env);
+  if (selected?.entries.length)
+    input.knowledge = await research(selected, process.env, fetch, undefined, input);
   const findings = await runReview();
   async function runReview() {
     if (v.acp) {

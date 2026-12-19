@@ -13,6 +13,7 @@ export function searchOptions({
   providers = ["brave"],
   mode = "fallback",
   cacheSeconds = 0,
+  domains = [],
 }: Record<string, unknown>) {
   ok(
     Array.isArray(providers) &&
@@ -28,7 +29,17 @@ export function searchOptions({
       cacheSeconds >= 0 &&
       cacheSeconds <= 3600,
   );
-  return { providers: providers as Provider[], mode, cacheSeconds };
+  ok(
+    Array.isArray(domains) &&
+      domains.length <= 12 &&
+      domains.every(
+        (d) =>
+          typeof d === "string" &&
+          d.length <= 253 &&
+          /^(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}$/.test(d),
+      ),
+  );
+  return { providers: providers as Provider[], mode, cacheSeconds, domains: domains as string[] };
 }
 export class LookupLimit extends Error {}
 type Hit = { id: string; text: string };
@@ -37,6 +48,15 @@ type Hit = { id: string; text: string };
 // Keep sanitized snippets and opaque matching keys only.
 export class SearchCache {
   private rows = new Map<string, { until: number; hits: Hit[] }>();
+  monitor?: {
+    reserve: (provider: Provider) => number;
+    record: (name: string, result: string, start: number, micros: number) => void;
+  };
+  fresh() {
+    const cache = new SearchCache(this.now);
+    cache.monitor = this.monitor;
+    return cache;
+  }
   private now: () => number;
   constructor(now = Date.now) {
     this.now = now;
@@ -105,7 +125,13 @@ async function results(provider: Provider, key: string, query: string, request: 
   return record(await json(res)).results;
 }
 
-async function snippets(provider: Provider, key: string, query: string, request: typeof fetch) {
+async function snippets(
+  domains: string[],
+  provider: Provider,
+  key: string,
+  query: string,
+  request: typeof fetch,
+) {
   const rows = await results(provider, key, query, request);
   ok(Array.isArray(rows));
   const hits = new Map<string, Hit>();
@@ -122,6 +148,13 @@ async function snippets(provider: Provider, key: string, query: string, request:
               : undefined;
       const text = excerpt(value, key).slice(0, 460);
       const url = typeof row.url === "string" ? URL.parse(row.url) : null;
+      if (
+        domains.length &&
+        (!url ||
+          url.protocol !== "https:" ||
+          !domains.some((d) => url.hostname === d || url.hostname.endsWith("." + d)))
+      )
+        continue;
       if (url) url.hash = "";
       const id = digest(url?.href ?? text);
       if (!hits.has(id)) hits.set(id, { id, text });
@@ -141,33 +174,56 @@ export async function search(
   cache: SearchCache,
 ) {
   const providers: Provider[] = [];
-  const ranked = new Map<string, { text: string; score: number }>();
+  let limited = false;
+  const ranked = new Map<string, { text: string; score: number; contributors: Set<Provider> }>();
   for (const provider of options.providers) {
     try {
       const key = secret(env, engines[provider].key);
-      const id = digest([scope, provider, query, options.cacheSeconds, key]);
-      const hits = await cache.read(id, options.cacheSeconds, () =>
-        snippets(provider, key, query, request()),
-      );
+      const id = digest([scope, provider, query, options.cacheSeconds, options.domains, key]);
+      const start = Date.now();
+      let loaded = false;
+      const hits = await cache.read(id, options.cacheSeconds, async () => {
+        const fetcher = request();
+        const price = cache.monitor?.reserve(provider) ?? 0;
+        loaded = true;
+        let status = "failure";
+        try {
+          const rows = await snippets(options.domains, provider, key, query, fetcher);
+          status = rows.length ? "ok" : "empty";
+          return rows;
+        } finally {
+          cache.monitor?.record(provider, status, start, price);
+        }
+      });
+      if (!loaded) cache.monitor?.record(provider, "hit", start, 0);
       if (!hits.length) continue;
       providers.push(provider);
       // Reciprocal rank fusion. Scores are comparable across engines even
       // when their native relevance scales differ or are absent.
       for (const [index, hit] of hits.entries()) {
-        const row = ranked.get(hit.id) ?? { text: hit.text, score: 0 };
+        const row = ranked.get(hit.id) ?? {
+          text: hit.text,
+          score: 0,
+          contributors: new Set<Provider>(),
+        };
+        row.contributors.add(provider);
         row.score += 1 / (61 + index);
         ranked.set(hit.id, row);
       }
       if (options.mode === "fallback") break;
     } catch (error) {
       if (error instanceof LookupLimit) {
-        if (!providers.length) throw error;
-        break;
+        limited = true;
       }
     }
   }
+  if (limited && !providers.length) throw new LookupLimit();
   ok(providers.length);
   const ordered = [...ranked.values()].sort((a, b) => b.score - a.score);
-  const text = [...new Set(ordered.map((row) => row.text))].slice(0, 3).join("\n");
-  return { providers, text };
+  const kept = [...new Set(ordered.map((row) => row.text))].slice(0, 3);
+  const text = kept.join("\n");
+  const included = new Set(
+    ordered.filter((h) => kept.includes(h.text)).flatMap((h) => [...h.contributors]),
+  );
+  return { providers: providers.filter((p) => included.has(p)), text };
 }

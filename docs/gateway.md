@@ -171,7 +171,7 @@ ordinary work. Returning false or throwing blocks work. Suspension and
 removal events still apply. No environment switch enables multi-tenant
 hosting. Billing and customer signup belong in the hosting service.
 
-Use [review context](knowledge.md#deploy-the-settings) to share approved MCP tools, skills and search providers across selected repositories in one installation.
+Use [review context](knowledge.md#deploy-the-settings) to share approved MCP tools, skills and search providers across selected repositories in one installation. The [extension controls](knowledge.md#operate-the-gateway) let administrators check permissions, test connections, review spending and approve feedback reminders.
 
 For each of `CMD_API_KEY`, `OPENAI_API_KEY` and `HEXYBOT_PI_API_KEY`, the
 gateway selects the first defined value in this order for alpha.json:

@@ -68,13 +68,14 @@ Choose `brave` with [BRAVE_SEARCH_API_KEY](https://api-dashboard.search.brave.co
 
 - `fallback` stops at the first usable result. A missing key costs no lookup. A failed request or empty reply does.
 - `combine` queries the approved providers in order while budget remains. Reciprocal rank fusion rewards pages that rank highly across providers. The same URL with different fragments counts once. At most three distinct snippets reach reviewers.
+- `domains` accepts host names such as `["react.dev"]`. Only HTTPS results on those hosts or their subdomains qualify. The provider still sees the approved query.
 - `cacheSeconds` defaults to zero. Where your provider terms allow reuse, set it to 1–3600. [Brave offers storage rights separately](https://brave.com/search/api/). Leave caching off unless all selected plans permit it.
 
-Each gateway repository has its own in-memory cache of up to 128 successful provider results. The cache matches owner, repository, visibility, provider, query, lifetime and credential fingerprint. Expired entries are ignored and pruned on access. No URLs, API keys, raw pages, MCP replies or failed searches are persisted in this cache. Restarting empties it. CLI and Action caches last only for the current invocation. A council shares one lookup pass. Draft approval checks read fresh evidence.
+Each gateway repository has its own in-memory cache of up to 128 successful provider results. The cache matches owner, repository, visibility, provider, query, lifetime and credential fingerprint. Expired entries are ignored and pruned on access. No URLs, API keys, raw pages, MCP replies or failed searches are persisted in this cache. Restarting empties it. CLI and Action caches last only for the current invocation. A council shares one lookup pass. Draft proposals and approvals both read fresh evidence. Only questions reuse gateway search results across tasks.
 
 ## Connect an MCP tool
 
-Use `linear`, `notion`, `sentry`, `cloudflare`, `figma` or `mcp` for a custom server. These are source labels for a fixed HTTPS MCP call. The operator supplies the compatible endpoint and exact tool. Use a read-only, resource-scoped credential and a server that enforces the grant. A `readOnly` flag cannot make a write-capable tool safe.
+Use `linear`, `notion`, `sentry`, `cloudflare`, `figma`, `confluence`, `datadog` or `mcp` for a custom server. These are source labels for a fixed HTTPS MCP call. The operator supplies the compatible endpoint and exact tool. Use a read-only, resource-scoped credential and a server that enforces the grant. A `readOnly` flag cannot make a write-capable tool safe.
 
 Keep the whole connection in a secret. For the example's repository-specific spec, set `HEXYBOT_REPOSITORY_MCP_CONNECTIONS` to a JSON object like this, replacing the placeholder in private storage.
 
@@ -93,7 +94,9 @@ Keep the whole connection in a secret. For the example's repository-specific spe
 }
 ```
 
-`HEXYBOT_MCP_CONNECTIONS` has the same format for shared connections and allows multiple repository IDs per grant. A repository grant must name exactly one ID. Choose different source IDs across the two stores. Duplicate IDs, mismatched tenants, kinds or malformed credentials make the lookup unavailable. Changing a slot cannot redirect another connection's token. The client requires MCP 2025-11-25, a bearer token and a fixed tool with fixed arguments. It never starts a command, lists tools or accepts arguments from a model. Restrict network egress to approved services.
+`HEXYBOT_MCP_CONNECTIONS` has the same format for shared connections and allows multiple repository IDs per grant. A repository grant must name exactly one ID. Choose different source IDs across the two stores. Duplicate IDs, mismatched tenants, kinds or malformed credentials make the lookup unavailable. Changing a slot cannot redirect another connection's token. The client requires MCP 2025-11-25, a bearer credential and a fixed tool with fixed arguments. It never starts a command, lists tools or accepts arguments from a model. Restrict network egress to approved services.
+
+For OAuth servers, replace the grant's `token` with an `oauth` object containing `tokenUrl`, `clientId`, `clientSecret` and `refreshToken`. HexyBot uses the [refresh grant](https://www.rfc-editor.org/rfc/rfc6749#section-6) with HTTP Basic client authentication before each read. Configure an HTTPS token endpoint and a reusable refresh token. Enrollment and credential rotation stay with the operator. Servers requiring refresh token replacement after every use need an external broker.
 
 ## Import a review skill
 
@@ -134,3 +137,23 @@ To stop all reads and skills, remove the catalog or disable the repository, remo
 [CodeRabbit scopes](https://docs.coderabbit.ai/connections/scopes-review) informed inheritance and repository overrides. [CodeRabbit's review context](https://docs.coderabbit.ai/knowledge-base/mcp-context) informed retrieval before review and source disclosure. [GitHub Copilot](https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/configure-mcp-servers) separates MCP credentials and selects tools. [Claude Code](https://code.claude.com/docs/en/mcp) documents centrally managed restrictions. HexyBot requires explicit enrollment and keeps every call on the host.
 
 Among [Pi packages](https://pi.dev/packages), [pi-web-access](https://pi.dev/packages/pi-web-access) informed ordered fallback and bounded reuse. [pi-search-multi](https://pi.dev/packages/pi-search-multi) informed rank fusion. [pi-mcp-adapter](https://pi.dev/packages/pi-mcp-adapter) and [context-mode](https://pi.dev/packages/context-mode) favor loading only relevant context. HexyBot implements these ideas directly so reviews can run with fixed tools, no extension loader and no shared filesystem cache. Existing [teams](orchestration.md) cover specialist reviews without giving agents delegation rights.
+
+## Operate the gateway
+
+Enable the authenticated admin dashboard and select a source for `work` or `question`. Knowledge & Extensions shows the effective gateway sources, where each was selected, the fixed tool or key status and approved tasks and paths. Disable a source to stop future reads. Enable restores the configured selection only. Test read checks the live private repository and makes a fresh request against the approved resource. It consumes budget and reports status without displaying the response. These switches have no effect on separate Actions runners.
+
+For a shared daily search ceiling set `HEXYBOT_INSTALLATION_123__HEXYBOT_SEARCH_BUDGET` to a JSON value such as `{"dailyMicros":50000,"prices":{"brave":5000,"tavily":8000,"exa":7000}}`. Replace the example prices with your contract rates in millionths of a US dollar per attempt. Use `HEXYBOT_SEARCH_BUDGET` on a single gateway. The SQLite ledger reserves the price before dispatch across repositories of that installation sharing the data directory, resets at UTC midnight and counts failed attempts. Missing prices block that provider when a budget is configured. Cache hits are free. This limit excludes other deployments, model calls and MCP fees.
+
+The administrator can download the last 500 events as [OTLP JSON](https://opentelemetry.io/docs/specs/otlp/). Each export generates new span identifiers. Events contain source or provider identifiers, result, timing and available cost estimates. Keep identifiers non-sensitive. Export is manual and repeated downloads overlap.
+
+Record confirmed or dismissed outcomes by PR and topic. Each PR has one vote per topic. A majority of at least three proposes a fixed reminder. Approve the displayed revision to apply it to private gateway tasks using context. A changed rule set requires fresh approval. Votes expire after 90 days. Revoke stops using the reminders. Bot comments, merges and silence never count as feedback.
+
+When a clarification offers numbered options, reply with `@hexybot answer TOKEN 2`. To annotate a plan use `@hexybot implement-plan TOKEN step 2 Preserve whitespace`. The note goes into a new proposal and grants no publishing rights. With gateway knowledge indexing enabled, directory matches can use deduplicated line ranges from large files. Explicitly selected files stay complete. Questions include a fresh outline of selected symbols, paths and commit so the model can distinguish revisions.
+
+## Additional review options
+
+- Select a built-in skill with `{"kind":"skill","builtin":"accessibility"}`. The other names are `performance`, `minimal-change`, `react` and `web-compatibility`.
+- Select `{"kind":"diagnostics"}` for local changed-line checks. Optionally supply `HEXYBOT_DIAGNOSTICS` as `{"digest":"<snapshot digest>","report":...}` using the [analyzer](quality.md) format or SARIF from a trusted compiler, language server or linter. A mismatched snapshot makes that source unavailable. The reviewer never starts project tooling.
+- With a catalog, the Action uses GitHub metadata access to recheck repository ID, owner and visibility before retrieval. An unavailable or changed scope stops reasoning. Upgrade all phases together.
+- Set the Actions variable `HEXYBOT_COUNCIL_ADVISOR=true` for three-member councils. The third member independently checks locations reported by just one of the first two. It receives no earlier opinions. With no disagreement it performs its ordinary review. The extra sequencing may increase latency.
+- For an explicit visual comparison set `HEXYBOT_VISION_KEY` and `HEXYBOT_VISION_MODELS` to a dedicated API key and a list such as `[{"model":"gpt-4.1-mini","vision":true}]`. Run `node "$HEXYBOT" visual before.png after.png`. This sends both files in full to the first configured [OpenAI vision model](https://developers.openai.com/api/docs/guides/images-vision). Use sanitized PNG screenshots up to 2 MiB each. Inspect the one-line observation locally. It cannot post or approve a change.

@@ -4,7 +4,7 @@ import { digest } from "./core.ts";
 import { mintAppToken, revokeAppToken } from "./github/app.ts";
 import { authority, canReview } from "./github/authority.ts";
 import { acknowledge } from "./github/reactions.ts";
-import { GitHubStatusError, object } from "./github/rest.ts";
+import { GitHubStatusError, object, Rest } from "./github/rest.ts";
 import { GitHub } from "./github.ts";
 import { hostedTriage } from "./hosted.ts";
 import { planKnowledge, repositorySettings } from "./knowledge/index.ts";
@@ -206,6 +206,7 @@ async function main() {
     style,
     ctx,
     config,
+    advisor: process.env.HEXYBOT_COUNCIL_ADVISOR === "true",
     members: plan.mode === "adaptive" ? undefined : members,
     router: plan.mode === "adaptive" ? plan.router : undefined,
     team: plan.mode === "team" ? plan.name : undefined,
@@ -232,6 +233,12 @@ async function main() {
       ...run,
       step,
       credentials: process.env,
+      liveScope: async () =>
+        (
+          await new Rest(required("HEXYBOT_SCOPE_TOKEN"), fetch).json(
+            "/repos/" + required("GITHUB_REPOSITORY"),
+          )
+        ).data,
       engine: apply(engine),
       available: (member) => !!process.env[member.secret]?.trim(),
       worker: (member) => apply(chat(member, required(member.secret))),

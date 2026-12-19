@@ -3,6 +3,9 @@ import { object, requireValue as ok, positiveId } from "../github/rest.ts";
 import { engines, searchOptions } from "./search.ts";
 
 export const labels = {
+  datadog: "Datadog",
+  confluence: "Confluence",
+  diagnostics: "Diagnostics",
   context7: "Context7",
   web: "Web search",
   deepwiki: "DeepWiki",
@@ -39,6 +42,16 @@ function safe(value: unknown, limit: number): asserts value is string {
       !unsafeChar.test(value.replace(/[\r\n\t]/g, "")),
   );
 }
+export const builtins = {
+  accessibility:
+    "Check keyboard navigation, accessible names, focus restoration and error announcements.",
+  performance: "Trace unbounded work, repeated queries and avoidable allocations on hot paths.",
+  "minimal-change":
+    "Use the smallest change that resolves the failing case. Preserve existing APIs and avoid unrelated edits.",
+  react: "Check effect cleanup, stale closures, render purity and stable keys across reordering.",
+  "web-compatibility":
+    "Check browser support, progressive enhancement, responsive layouts and reduced motion.",
+};
 export function skillText(name: unknown, description: unknown, body: unknown) {
   ok(typeof name === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) && name.length <= 64);
   safe(description, 1024);
@@ -68,6 +81,15 @@ function source(id: string, value: unknown) {
   const common = { id, paths: paths as string[], tasks: tasks as Task[] };
   const base = ["kind", "paths", "tasks"];
   if (kind === "skill") {
+    const builtin = object(value).builtin;
+    if (builtin !== undefined) {
+      fields(value, [...base, "builtin"]);
+      ok(typeof builtin === "string" && Object.hasOwn(builtins, builtin));
+      return {
+        ...common,
+        ...skillText(builtin, builtin, builtins[builtin as keyof typeof builtins]),
+      };
+    }
     const { name, description, body } = fields(value, [...base, "name", "description", "body"]);
     return { ...common, ...skillText(name, description, body) };
   }
@@ -84,7 +106,7 @@ function source(id: string, value: unknown) {
       "version",
       "topic",
       ...(kind === "web"
-        ? ["providers", "mode", "cacheSeconds"]
+        ? ["providers", "mode", "cacheSeconds", "domains"]
         : [kind === "context7" ? "library" : "repo"]),
     ]);
     ok(typeof pkg === "string" && pkg.length <= 120 && /^(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(pkg));
@@ -117,21 +139,28 @@ function matches(s: Source, files: Target[]) {
       return false;
     if (!("pkg" in s)) return true;
     if (!patch) return !!s.paths.length;
-    return patch.split("\n").some((line) => {
-      if (!line.startsWith("+")) return false;
-      if (/(^|\/)package\.json$/.test(path)) {
-        const dep = /^\+\s*"([^"]+)"\s*:\s*"[~^]?(\d+(?:\.\d+){0,2})"/.exec(line);
-        return (
-          dep?.[1] === s.pkg &&
-          (!s.version || dep[2] === s.version || dep[2]?.startsWith(s.version + ".") === true)
-        );
-      }
-      for (const m of line.matchAll(
-        /\b(?:from\s*|import\s*(?:\(\s*)?|require\s*\(\s*)["']([^"']+)["']/g,
-      ))
-        if (m[1] === s.pkg || m[1]?.startsWith(s.pkg + "/")) return true;
-      return false;
-    });
+    const blocks = patch.match(/^\+.*(?:\n\+.*)*/gm) ?? [];
+    return blocks
+      .flatMap((block) =>
+        block.startsWith("+") && !/(^|\/)package\.json$/.test(path)
+          ? [block.replaceAll("\n+", "\n")]
+          : block.split("\n"),
+      )
+      .some((line) => {
+        if (!line.startsWith("+")) return false;
+        if (/(^|\/)package\.json$/.test(path)) {
+          const dep = /^\+\s*"([^"]+)"\s*:\s*"[~^]?(\d+(?:\.\d+){0,2})"/.exec(line);
+          return (
+            dep?.[1] === s.pkg &&
+            (!s.version || dep[2] === s.version || dep[2]?.startsWith(s.version + ".") === true)
+          );
+        }
+        for (const m of line.matchAll(
+          /\b(?:from\s*|import\s*(?:\(\s*)?|require\s*\(\s*)["']([^"']+)["']/g,
+        ))
+          if (m[1] === s.pkg || m[1]?.startsWith(s.pkg + "/")) return true;
+        return false;
+      });
   });
 }
 export function lookupKeys(plan: Plan) {
@@ -141,7 +170,7 @@ export function lookupKeys(plan: Plan) {
       if (entry.kind === "context7") keys.add("CONTEXT7_API_KEY");
       else if ("search" in entry && entry.search) {
         for (const provider of entry.search.providers) keys.add(engines[provider].key);
-      } else if (!("pkg" in entry) && entry.kind !== "skill") {
+      } else if (!("pkg" in entry) && entry.kind !== "skill" && entry.kind !== "diagnostics") {
         keys.add("HEXYBOT_MCP_CONNECTIONS");
         keys.add("HEXYBOT_REPOSITORY_MCP_CONNECTIONS");
       }
@@ -227,7 +256,8 @@ export function planKnowledge(
     const s = catalog.get(id);
     ok(s);
     if (!s.tasks.includes(task) || deny.includes(s.kind)) continue;
-    if (!scope.private && !("pkg" in s) && s.kind !== "skill") continue;
+    if (s.kind === "diagnostics" && task !== "review") continue;
+    if (!scope.private && !("pkg" in s) && s.kind !== "skill" && s.kind !== "diagnostics") continue;
     entries.push(s);
   }
   ok(entries.length <= 12);

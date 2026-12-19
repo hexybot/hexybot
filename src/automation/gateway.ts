@@ -6,15 +6,16 @@ import { claudeCode } from "../connectors/claude-code.ts";
 import type { Recovery } from "../connectors/session.ts";
 import { metered, ordered, withQuota } from "../credentials.ts";
 import { mintAppToken } from "../github/app.ts";
-import { requireValue as ok, positiveId } from "../github/rest.ts";
+import { object, requireValue as ok, positiveId, Rest } from "../github/rest.ts";
 import { SearchCache } from "../knowledge/search.ts";
 import { chat, type Usage } from "../review.ts";
 import { actionsSecrets } from "./actions-secrets.ts";
 import { adminNav, adminStyle } from "./admin-ui.ts";
 import { agentRecovery } from "./agent-session.ts";
 import { agentEntry, codexEntry, codexPanel } from "./codex-panel.ts";
-import { dashboard, githubAdmin, operator } from "./dashboard.ts";
+import { authenticated, authorizeForm, dashboard, githubAdmin, operator } from "./dashboard.ts";
 import { acceptDispatch } from "./dispatch.ts";
+import { ExtensionPanel } from "./extensions.ts";
 import { jobSlots } from "./gateway-resources.ts";
 import { duePlans } from "./linked.ts";
 import { dispatchEngine } from "./model-routing.ts";
@@ -56,6 +57,7 @@ export function repositoryGateway(
   current: () => boolean,
   env: NodeJS.ProcessEnv,
   shared?: {
+    ledger?: import("node:sqlite").DatabaseSync;
     run: ReturnType<typeof jobSlots>;
     login?: ReturnType<typeof githubLogin>;
     due: (kind?: "plans") => boolean;
@@ -134,11 +136,12 @@ export function repositoryGateway(
     repo: p.repo,
   });
   const record = accounting(q, env.HEXYBOT_TOKEN_RATES);
-  const searchCache = new SearchCache();
+  const extensions = env.HEXYBOT_KNOWLEDGE ? new ExtensionPanel(q, env, shared?.ledger) : undefined;
+  const searchCache = extensions?.cache ?? new SearchCache();
   const dependencies = (job?: Job) => {
     const makeEngine = (profile: GatewayProfile) =>
       job
-        ? managedEngine(q, job, profile, env)
+        ? managedEngine(q, job, profile, env, extensions)
         : gatewayEngine(profile, p.tenant, env, undefined, record);
     const taskEngines = Object.fromEntries(
       tasks.flatMap((task) => {
@@ -153,6 +156,7 @@ export function repositoryGateway(
       current,
       env,
       searchCache,
+      extensions,
       notification: env.HEXYBOT_NOTIFY_URL,
       engine,
       taskEngines,
@@ -274,6 +278,24 @@ export function repositoryGateway(
       }
       return;
     }
+    if (
+      extensions &&
+      admin &&
+      password &&
+      req.method === "GET" &&
+      req.url === root + "/traces" &&
+      current() &&
+      authenticated(session?.id ?? password, authorization)
+    ) {
+      res
+        .writeHead(200, {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store",
+          "Content-Disposition": "attachment; filename=hexybot-traces.json",
+        })
+        .end(JSON.stringify(extensions.traces()));
+      return;
+    }
     if (panel && req.url === `${root}/codex`) return panel.handle(req, res, session);
     if (password && admin && req.method === "POST" && req.url === root) {
       try {
@@ -291,12 +313,23 @@ export function repositoryGateway(
           parts.push(part);
         }
         ok(current());
-        operator(
-          q,
-          session?.id ?? password,
-          authorization,
-          new URLSearchParams(Buffer.concat(parts).toString()),
-        );
+        const form = new URLSearchParams(Buffer.concat(parts).toString());
+        const action = form.get("action") ?? "";
+        if (
+          extensions &&
+          ["probe", "feedback", "promote", "revoke", "enable", "disable"].includes(action)
+        ) {
+          authorizeForm(q, session?.id ?? password, authorization, form);
+          if (action === "probe") {
+            const api = new Rest(await initial.token("read"), fetch);
+            await extensions.verify(object((await api.json("/repos/" + p.repo)).data));
+            ok(current() && p.enabled);
+            await extensions.test(form.get("source") ?? "");
+          } else extensions.change(form);
+          res.writeHead(303, { Location: root + "#extensions", "Cache-Control": "no-store" }).end();
+          return;
+        }
+        operator(q, session?.id ?? password, authorization, form);
         res.writeHead(303, { Location: root, "Cache-Control": "no-store" }).end();
       } catch {
         res.writeHead(403).end();
@@ -308,6 +341,7 @@ export function repositoryGateway(
         admin,
         price,
         codex: !!panel,
+        extensions,
         root,
       });
       res.setHeader("Cache-Control", "no-store");
@@ -503,17 +537,29 @@ export function gatewayEngine(
   return ordered(engines);
 }
 
-export function managedEngine(q: Queue, job: Job, profile: GatewayProfile, env: NodeJS.ProcessEnv) {
-  return dispatchEngine(q, job, profile, env, (candidate, observe, record) =>
-    gatewayEngine(
-      candidate,
-      q.p.tenant,
-      env,
-      env.HEXYBOT_ACP_RESUME === "true" && candidate.provider === "acp"
-        ? agentRecovery(q, job, candidate.profile)
-        : undefined,
-      record,
-      observe,
-    ),
+export function managedEngine(
+  q: Queue,
+  job: Job,
+  profile: GatewayProfile,
+  env: NodeJS.ProcessEnv,
+  extensions?: ExtensionPanel,
+) {
+  return dispatchEngine(
+    q,
+    job,
+    profile,
+    env,
+    (candidate, observe, record) =>
+      gatewayEngine(
+        candidate,
+        q.p.tenant,
+        env,
+        env.HEXYBOT_ACP_RESUME === "true" && candidate.provider === "acp"
+          ? agentRecovery(q, job, candidate.profile)
+          : undefined,
+        record,
+        observe,
+      ),
+    (status, start, cost) => extensions?.record("model", status, start, cost),
   );
 }

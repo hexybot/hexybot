@@ -185,6 +185,7 @@ function setup(
     fork: false,
     notifyOk: true,
     owners: "* @maintainer",
+    choices: undefined as string[] | undefined,
     message: "Add a missing value test.",
   };
   const request: typeof fetch = async (url, init) => {
@@ -298,7 +299,11 @@ function setup(
           calls.goal = data;
           return JSON.stringify({ message: calls.message });
         }
-        return JSON.stringify({ recommendation: calls.answer, message: calls.message });
+        return JSON.stringify({
+          recommendation: calls.answer,
+          message: calls.message,
+          choices: calls.choices,
+        });
       },
       ...(routed
         ? {
@@ -1243,3 +1248,37 @@ for (const changed of [false, true])
     assert.equal(calls.drafts, changed ? 0 : 1);
     if (!changed) assert.match(calls.goal, /Confirm empty input/);
   });
+
+test("owners pick a numbered clarification and the proposal binds the expanded text", async (t) => {
+  const { q, calls, send, comment, drain } = setup(t);
+  calls.answer = "clarify";
+  calls.choices = ["Return null", "Throw an error"];
+  const id = send();
+  assert.ok(id);
+  await drain();
+  assert.match(calls.messages[0] ?? "", /1\. Return null/);
+  comment.body = "@hexybot answer " + q.sign(id) + " 2";
+  calls.answer = "accept";
+  calls.choices = undefined;
+  send(true);
+  await drain();
+  const proposal = q.list("waiting")[0];
+  assert.ok(proposal);
+  assert.equal(q.get(String(proposal.id))?.payload.answer, "Throw an error");
+});
+test("owner annotations reference a numbered plan step and require a fresh approval", async (t) => {
+  const { q, calls, send, comment, drain } = setup(t, "approval", false, false, false, true);
+  calls.message = "1. Add test 2. Fix parser";
+  comment.body = "@hexybot plan Update parser";
+  const id = send(true);
+  assert.ok(id);
+  await drain();
+  comment.id++;
+  comment.body = "@hexybot implement-plan " + q.sign(id) + " step 2 Preserve whitespace";
+  const proposed = send(true);
+  assert.ok(proposed);
+  await drain();
+  assert.match(String(q.get(proposed)?.payload.instruction), /Preserve whitespace/);
+  assert.equal(q.get(proposed)?.status, "waiting");
+  assert.equal(calls.drafts, 0);
+});

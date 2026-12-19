@@ -99,62 +99,8 @@ var __export = (target, all) => {
     __defProp(target, name, { get: all[name], enumerable: true });
 };
 
-// src/pi.ts
-var pi_exports = {};
-__export(pi_exports, {
-  piCatalog: () => piCatalog,
-  piChat: () => piChat
-});
-function piCatalog(provider) {
-  return models.getModels(provider).map((model) => model.id).sort();
-}
-function piChat(provider, id2, key, request = fetch, report3) {
-  const model = models.getModel(provider, id2);
-  if (!model) throw new Error("Model is missing from the installed Pi catalog.");
-  return async (systemPrompt, content, signal) => {
-    try {
-      const response = await models.completeSimple(
-        model,
-        {
-          systemPrompt,
-          messages: [{ role: "user", content, timestamp: Date.now() }]
-        },
-        { fetch: request, apiKey: key, signal, maxTokens: 4096, maxRetries: 0, timeoutMs: 85e3 }
-      );
-      signal.throwIfAborted();
-      if (response.stopReason !== "stop") throw new Error();
-      const u = response.usage;
-      report3?.(u.input + u.cacheRead + u.cacheWrite, u.output);
-      const answer = response.content.filter((part) => part.type === "text").map((part) => part.text).join("");
-      if (!answer || Buffer.byteLength(answer) > 48 * 1024) throw new Error();
-      return answer;
-    } catch {
-      throw new Error("Pi model request failed or returned incomplete output.");
-    }
-  };
-}
-var builtinModels, models;
-var init_pi = __esm({
-  async "src/pi.ts"() {
-    "use strict";
-    ({ builtinModels } = await import("@earendil-works/pi-ai/providers/all"));
-    models = builtinModels();
-  }
-});
-
-// src/action.ts
-import { appendFileSync, readFileSync } from "node:fs";
-
-// src/automation/spec-handoff.ts
-import { createHash as createHash2, createPublicKey, verify } from "node:crypto";
-
 // src/core.ts
 import { createHash } from "node:crypto";
-var digest = (data) => createHash("sha256").update(JSON.stringify(data)).digest("hex");
-var maxBytes = 48 * 1024;
-var riskyText = /(?:gh[pousr]_|github_pat_|sk-[a-z-]*|xox[baprs]-)[\w-]{16,}|(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:api[-_]?key|secret|token|password|passwd|authorization)["']?\s*[:=]\s*["'`]?[^\s"']{4,}|:\/\/[^/\s]+:[^/\s]+@/i;
-var hidden = /(?:^|\/)(?:\.env(?:\..*)?|\.git|\.ssh|\.aws|\.npmrc|\.netrc|\.pypirc|id_(?:rsa|dsa|ed25519|ecdsa).*|(?:.*[-_.])?(?:credentials?|secrets?|auth|service[-_]?account)(?:[.-].*)?|.*\.(?:pem|key|p12|pfx|jks|keystore))(?=\/|$)/i;
-var unsafeChar = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFFFD]/u;
 function controlPath(path) {
   return /(?:^|\/)(?:\.hexybot|\.?hexybot(?:[.-][\w-]+(?:\.[\w-]+)*)?\.(?:jsonc?|ya?ml|toml)|codeowners|\.mcp\.json|(?:agents|claude|gemini|qwen|skill)\.md)$/i.test(
     path
@@ -252,24 +198,39 @@ function snapshot(raw) {
 function escapeMessage(text) {
   return text.replace(/[\\!*_~#|]/g, (character) => `\\${character}`);
 }
+var digest, maxBytes, riskyText, hidden, unsafeChar;
+var init_core = __esm({
+  "src/core.ts"() {
+    "use strict";
+    digest = (data) => createHash("sha256").update(JSON.stringify(data)).digest("hex");
+    maxBytes = 48 * 1024;
+    riskyText = /(?:gh[pousr]_|github_pat_|sk-[a-z-]*|xox[baprs]-)[\w-]{16,}|(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:api[-_]?key|secret|token|password|passwd|authorization)["']?\s*[:=]\s*["'`]?[^\s"']{4,}|:\/\/[^/\s]+:[^/\s]+@/i;
+    hidden = /(?:^|\/)(?:\.env(?:\..*)?|\.git|\.ssh|\.aws|\.npmrc|\.netrc|\.pypirc|id_(?:rsa|dsa|ed25519|ecdsa).*|(?:.*[-_.])?(?:credentials?|secrets?|auth|service[-_]?account)(?:[.-].*)?|.*\.(?:pem|key|p12|pfx|jks|keystore))(?=\/|$)/i;
+    unsafeChar = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFFFD]/u;
+  }
+});
 
 // src/transient.ts
-var TransientRequestError = class extends Error {
-  retryAt;
-  constructor(message, retryAt) {
-    super(message);
-    this.retryAt = retryAt;
-  }
-};
 function checkTransientStatus(status) {
   if ([408, 429, 500, 502, 503, 504].includes(status)) {
     throw new TransientRequestError("A service is temporarily unavailable.");
   }
 }
+var TransientRequestError;
+var init_transient = __esm({
+  "src/transient.ts"() {
+    "use strict";
+    TransientRequestError = class extends Error {
+      retryAt;
+      constructor(message, retryAt) {
+        super(message);
+        this.retryAt = retryAt;
+      }
+    };
+  }
+});
 
 // src/github/rest.ts
-var origin = "https://api.github.com";
-var maxBytes2 = 16 * 1024 * 1024;
 function requireValue(condition) {
   if (!condition) throw new Error("GitHub response or request was rejected.");
 }
@@ -286,76 +247,1448 @@ function sameName(value, name) {
 function hasNext(link) {
   return /;\s*rel\s*=\s*"next"/i.test(link ?? "");
 }
-var GitHubStatusError = class extends Error {
-  status;
-  constructor(status, operation = "API read") {
-    super(`GitHub ${operation} returned HTTP ${status}.`);
-    this.status = status;
-  }
-};
-var Rest = class {
-  token;
-  request;
-  constructor(token, request) {
-    this.token = token;
-    this.request = request;
-  }
-  async json(path, body) {
-    try {
-      const response = await this.request(origin + path, {
-        method: body ? "POST" : "GET",
-        redirect: "error",
-        signal: AbortSignal.timeout(15e3),
-        headers: {
-          Accept: "application/vnd.github+json",
-          Authorization: `Bearer ${this.token}`,
-          "X-GitHub-Api-Version": "2022-11-28",
-          ...body && { "Content-Type": "application/json" }
-        },
-        body: body && JSON.stringify(body)
-      });
-      if (!body) checkTransientStatus(response.status);
-      if (response.status !== (body && !("query" in body) && !body.event ? 201 : 200)) {
-        await response.body?.cancel().catch(() => {
-        });
-        throw new GitHubStatusError(response.status, body ? "comment POST" : "API read");
+var origin, maxBytes2, GitHubStatusError, Rest;
+var init_rest = __esm({
+  "src/github/rest.ts"() {
+    "use strict";
+    init_transient();
+    origin = "https://api.github.com";
+    maxBytes2 = 16 * 1024 * 1024;
+    GitHubStatusError = class extends Error {
+      status;
+      constructor(status, operation = "API read") {
+        super(`GitHub ${operation} returned HTTP ${status}.`);
+        this.status = status;
       }
-      requireValue(response.body);
-      const reader2 = response.body.getReader();
-      const decoder2 = new TextDecoder("utf-8", { fatal: true });
-      const parts = [];
-      let size = 0;
-      try {
-        for (; ; ) {
-          const { done, value } = await reader2.read();
-          if (done) break;
-          size += value.byteLength;
-          requireValue(size <= maxBytes2);
-          parts.push(decoder2.decode(value, { stream: true }));
+    };
+    Rest = class {
+      token;
+      request;
+      constructor(token, request) {
+        this.token = token;
+        this.request = request;
+      }
+      async json(path, body) {
+        try {
+          const response = await this.request(origin + path, {
+            method: body ? "POST" : "GET",
+            redirect: "error",
+            signal: AbortSignal.timeout(15e3),
+            headers: {
+              Accept: "application/vnd.github+json",
+              Authorization: `Bearer ${this.token}`,
+              "X-GitHub-Api-Version": "2022-11-28",
+              ...body && { "Content-Type": "application/json" }
+            },
+            body: body && JSON.stringify(body)
+          });
+          if (!body) checkTransientStatus(response.status);
+          if (response.status !== (body && !("query" in body) && !body.event ? 201 : 200)) {
+            await response.body?.cancel().catch(() => {
+            });
+            throw new GitHubStatusError(response.status, body ? "comment POST" : "API read");
+          }
+          requireValue(response.body);
+          const reader2 = response.body.getReader();
+          const decoder2 = new TextDecoder("utf-8", { fatal: true });
+          const parts = [];
+          let size = 0;
+          try {
+            for (; ; ) {
+              const { done, value } = await reader2.read();
+              if (done) break;
+              size += value.byteLength;
+              requireValue(size <= maxBytes2);
+              parts.push(decoder2.decode(value, { stream: true }));
+            }
+            parts.push(decoder2.decode());
+          } finally {
+            void reader2.cancel().catch(() => {
+            });
+            reader2.releaseLock();
+          }
+          const link = response.headers.get("link");
+          const next = hasNext(link);
+          const target = link?.match(/<([^<>]+)>;\s*rel\s*=\s*"next"/i)?.[1];
+          const cursor = target && next ? new URL(target, origin).searchParams.get("after") : null;
+          return {
+            data: JSON.parse(parts.join("")),
+            next,
+            ...cursor && cursor.length <= 1024 ? { cursor } : {}
+          };
+        } catch (error) {
+          if (error instanceof TransientRequestError || error instanceof GitHubStatusError) throw error;
+          throw new Error("GitHub API request failed.");
         }
-        parts.push(decoder2.decode());
-      } finally {
-        void reader2.cancel().catch(() => {
-        });
-        reader2.releaseLock();
       }
-      const link = response.headers.get("link");
-      const next = hasNext(link);
-      const target = link?.match(/<([^<>]+)>;\s*rel\s*=\s*"next"/i)?.[1];
-      const cursor = target && next ? new URL(target, origin).searchParams.get("after") : null;
-      return {
-        data: JSON.parse(parts.join("")),
-        next,
-        ...cursor && cursor.length <= 1024 ? { cursor } : {}
-      };
-    } catch (error) {
-      if (error instanceof TransientRequestError || error instanceof GitHubStatusError) throw error;
-      throw new Error("GitHub API request failed.");
+    };
+  }
+});
+
+// src/connectors/http.ts
+function record(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Expected connector JSON object");
+  }
+  return value;
+}
+function string(value) {
+  if (typeof value !== "string" || !value || value.length > limit) {
+    throw new Error("Expected connector string");
+  }
+  return value;
+}
+function id(value) {
+  const result2 = string(value);
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(result2)) throw new Error("Invalid connector identifier");
+  return result2;
+}
+function secret(env, name) {
+  const key = string(name);
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(key)) throw new Error("Invalid credential reference");
+  const value = Object.hasOwn(env, key) ? env[key] : void 0;
+  if (!value || !/^[!-~]{1,4096}$/.test(value)) throw new Error("Invalid connector credential");
+  return value;
+}
+function https(value) {
+  const url = URL.parse(string(value));
+  if (url?.protocol !== "https:" || url.username || url.password || url.hash || url.search) {
+    throw new Error("Invalid connector URL");
+  }
+  return url;
+}
+function parse(value) {
+  try {
+    return JSON.parse(value);
+  } catch {
+    throw new Error("Invalid connector JSON");
+  }
+}
+async function send(request, url, options) {
+  try {
+    const response = await request(url, {
+      ...options,
+      redirect: "error",
+      signal: AbortSignal.timeout(5e3)
+    });
+    if (!response.ok || response.redirected) {
+      void response.body?.cancel().catch(() => {
+      });
+      throw new Error();
+    }
+    return response;
+  } catch {
+    throw new Error("Connector request failed");
+  }
+}
+async function* chunks(response) {
+  const reader2 = response.body?.getReader();
+  if (!reader2) return;
+  const decoder2 = new TextDecoder("utf-8", { fatal: true });
+  let bytes = 0;
+  try {
+    for (; ; ) {
+      const { value, done } = await reader2.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > limit) throw new Error();
+      yield decoder2.decode(value, { stream: true });
+    }
+    yield decoder2.decode();
+  } catch {
+    throw new Error("Connector response exceeded limits or could not be read");
+  } finally {
+    void reader2.cancel().catch(() => {
+    });
+    reader2.releaseLock();
+  }
+}
+async function json(response) {
+  let body = "";
+  for await (const chunk of chunks(response)) body += chunk;
+  return parse(body);
+}
+function redact(value, secrets) {
+  const alternatives = [...new Set(secrets.flatMap((entry) => [entry, encodeURIComponent(entry)]))].sort((a, b) => b.length - a.length).map((entry) => entry.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return alternatives.length ? value.replace(new RegExp(alternatives.join("|"), "g"), "[REDACTED]") : value;
+}
+var limit;
+var init_http = __esm({
+  "src/connectors/http.ts"() {
+    "use strict";
+    limit = 262144;
+  }
+});
+
+// src/concepts.ts
+function concepts(text) {
+  const tokens = text.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().match(/[a-z][a-z0-9]+/g) ?? [];
+  return [
+    ...new Set(tokens.filter((t) => !ignored.has(t)).map((t) => vocabulary.get(t) ?? t))
+  ].sort();
+}
+var groups, vocabulary, ignored;
+var init_concepts = __esm({
+  "src/concepts.ts"() {
+    "use strict";
+    groups = [
+      ["auth", "authenticate", "authentication", "login", "signin", "logon"],
+      ["authorize", "authorization", "permission", "permissions", "access"],
+      ["crash", "panic", "exception", "throw"],
+      ["null", "nil", "undefined", "nullable"],
+      ["delete", "deletion", "remove", "removal"],
+      ["create", "insert", "creation", "add"],
+      ["payment", "payments", "billing", "invoice", "checkout"],
+      ["cache", "memoize", "memoization"],
+      ["concurrent", "concurrency", "parallel", "race"],
+      ["encrypt", "encryption", "encrypted"],
+      ["retry", "retries", "backoff"],
+      ["timeout", "deadline", "timeouts"],
+      ["parse", "parsing", "parser"],
+      ["validate", "validation", "validator"],
+      ["database", "db", "storage", "sql"],
+      ["save", "persist", "persistence", "write"]
+    ];
+    vocabulary = new Map(
+      groups.flatMap((group2) => group2.map((term) => [term, group2[0] ?? term]))
+    );
+    ignored = new Set(
+      "the a an and is are be can in of to with how why what does when for this that from into on as or".split(
+        " "
+      )
+    );
+  }
+});
+
+// src/connectors/mcp.ts
+async function reply(response, expectedId) {
+  const type = response.headers.get("content-type")?.split(";")[0]?.trim();
+  if (type === "application/json") {
+    return result(await json(response), expectedId);
+  }
+  if (type !== "text/event-stream") {
+    void response.body?.cancel().catch(() => {
+    });
+    throw new Error("Unsupported MCP response type");
+  }
+  let pending = "";
+  for await (const chunk of chunks(response)) {
+    pending += chunk;
+    for (; ; ) {
+      const delimiter = /\r?\n\r?\n/.exec(pending);
+      if (!delimiter) break;
+      const frame = pending.slice(0, delimiter.index);
+      pending = pending.slice(delimiter.index + delimiter[0].length);
+      const data = frame.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).replace(/^ /, "")).join("\n");
+      if (!data) continue;
+      const message = record(parse(data));
+      if (message.id === void 0 && typeof message.method === "string" && message.method.startsWith("notifications/"))
+        continue;
+      return result(message, expectedId);
     }
   }
-};
+  throw new Error("Missing MCP response");
+}
+function result(value, expectedId) {
+  const message = record(value);
+  if (message.jsonrpc !== "2.0" || message.id !== expectedId || Object.hasOwn(message, "error") || !Object.hasOwn(message, "result"))
+    throw new Error("Invalid MCP response");
+  return message.result;
+}
+function clean(value, secrets, depth = 0) {
+  if (depth > 32) throw new Error("MCP result exceeded nesting limits");
+  if (typeof value === "string") return redact(value, secrets);
+  if (Array.isArray(value)) return value.map((item) => clean(item, secrets, depth + 1));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        redact(key, secrets),
+        clean(item, secrets, depth + 1)
+      ])
+    );
+  }
+  return value;
+}
+async function mcp(config, input, env, request) {
+  const name = id(input.tool);
+  const tools = record(config.tools);
+  if (!Object.hasOwn(tools, name) || Object.hasOwn(input, "arguments"))
+    throw new Error("MCP diagnostic is not allowed");
+  const tool = record(tools[name]);
+  if (tool.readOnly !== true) throw new Error("MCP diagnostic is not read-only");
+  const args = record(tool.arguments);
+  const endpoint = https(config.endpoint);
+  const token = secret(env, config.tokenEnv);
+  return callTool(request, endpoint, name, args, token);
+}
+function deepWiki(request, repoName, question) {
+  return callTool(request, new URL("https://mcp.deepwiki.com/mcp"), "ask_wiki_question", {
+    repoName,
+    question
+  });
+}
+async function callTool(request, endpoint, name, args, token) {
+  const credentials = token ? [token] : [];
+  const headers = new Headers({
+    ...token ? { authorization: "Bearer " + token } : {},
+    accept: "application/json, text/event-stream",
+    "content-type": "application/json"
+  });
+  const post = (message) => {
+    const body = JSON.stringify({ jsonrpc: "2.0", ...message });
+    if (Buffer.byteLength(body) > limit) throw new Error("MCP request exceeded limits");
+    return send(request, endpoint, { method: "POST", headers: new Headers(headers), body });
+  };
+  const init = await post({
+    id: 1,
+    method: "initialize",
+    params: {
+      protocolVersion: version,
+      capabilities: {},
+      clientInfo: { name: "hexybot", version: "0.0.0" }
+    }
+  });
+  const greeting = record(await reply(init, 1));
+  if (greeting.protocolVersion !== version || !Object.hasOwn(record(greeting.capabilities), "tools"))
+    throw new Error("Unsupported MCP server capabilities");
+  headers.set("MCP-Protocol-Version", version);
+  const session = init.headers.get("Mcp-Session-Id");
+  if (session !== null) {
+    if (!/^[!-~]{1,512}$/.test(session)) throw new Error("Invalid MCP session");
+    credentials.push(session);
+    headers.set("Mcp-Session-Id", session);
+  }
+  const ready = await post({ method: "notifications/initialized" });
+  void ready.body?.cancel().catch(() => {
+  });
+  if (ready.status !== 202) throw new Error("MCP server rejected initialization");
+  const diagnostics2 = record(
+    await reply(
+      await post({
+        id: 2,
+        method: "tools/call",
+        params: { name, arguments: args }
+      }),
+      2
+    )
+  );
+  if (diagnostics2.isError === true) throw new Error("MCP diagnostic failed");
+  return clean(diagnostics2, credentials);
+}
+var version;
+var init_mcp = __esm({
+  "src/connectors/mcp.ts"() {
+    "use strict";
+    init_http();
+    version = "2025-11-25";
+  }
+});
+
+// src/knowledge/search.ts
+function searchOptions({
+  providers: providers2 = ["brave"],
+  mode = "fallback",
+  cacheSeconds = 0,
+  domains = []
+}) {
+  requireValue(
+    Array.isArray(providers2) && providers2.length && providers2.length <= 3 && new Set(providers2).size === providers2.length && providers2.every((p) => typeof p === "string" && Object.hasOwn(engines, p))
+  );
+  requireValue(mode === "fallback" || mode === "combine");
+  requireValue(
+    typeof cacheSeconds === "number" && Number.isInteger(cacheSeconds) && cacheSeconds >= 0 && cacheSeconds <= 3600
+  );
+  requireValue(
+    Array.isArray(domains) && domains.length <= 12 && domains.every(
+      (d) => typeof d === "string" && d.length <= 253 && /^(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}$/.test(d)
+    )
+  );
+  return { providers: providers2, mode, cacheSeconds, domains };
+}
+function excerpt(value, key) {
+  requireValue(
+    typeof value === "string" && value.trim() && !riskyText.test(value) && !instructionOverride(value)
+  );
+  if (key) requireValue(!value.includes(key) && !value.includes(encodeURIComponent(key)));
+  return value.trim().slice(0, 1400);
+}
+async function results(provider, key, query, request) {
+  if (provider === "brave") {
+    const url = new URL("https://api.search.brave.com/res/v1/web/search");
+    url.search = new URLSearchParams({
+      q: query,
+      count: "3",
+      text_decorations: "false"
+    }).toString();
+    const res2 = await send(request, url, { headers: { "X-Subscription-Token": key } });
+    return record(record(await json(res2)).web).results;
+  }
+  const exa = provider === "exa";
+  const res = await send(
+    request,
+    exa ? "https://api.exa.ai/search" : "https://api.tavily.com/search",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...exa ? { "x-api-key": key } : { Authorization: "Bearer " + key }
+      },
+      body: JSON.stringify(
+        exa ? { query, numResults: 3, contents: { highlights: true } } : {
+          query,
+          search_depth: "basic",
+          max_results: 3,
+          include_answer: false,
+          include_raw_content: false
+        }
+      )
+    }
+  );
+  return record(await json(res)).results;
+}
+async function snippets(domains, provider, key, query, request) {
+  const rows = await results(provider, key, query, request);
+  requireValue(Array.isArray(rows));
+  const hits = /* @__PURE__ */ new Map();
+  for (const item of rows.slice(0, 3)) {
+    try {
+      const row = record(item);
+      const value = provider === "brave" ? row.description : provider === "tavily" ? row.content : Array.isArray(row.highlights) ? row.highlights.join(" ") : void 0;
+      const text = excerpt(value, key).slice(0, 460);
+      const url = typeof row.url === "string" ? URL.parse(row.url) : null;
+      if (domains.length && (!url || url.protocol !== "https:" || !domains.some((d) => url.hostname === d || url.hostname.endsWith("." + d))))
+        continue;
+      if (url) url.hash = "";
+      const id2 = digest(url?.href ?? text);
+      if (!hits.has(id2)) hits.set(id2, { id: id2, text });
+    } catch {
+    }
+  }
+  return [...hits.values()];
+}
+async function search(options, scope2, query, env, request, cache) {
+  const providers2 = [];
+  let limited = false;
+  const ranked = /* @__PURE__ */ new Map();
+  for (const provider of options.providers) {
+    try {
+      const key = secret(env, engines[provider].key);
+      const id2 = digest([scope2, provider, query, options.cacheSeconds, options.domains, key]);
+      const start = Date.now();
+      let loaded = false;
+      const hits = await cache.read(id2, options.cacheSeconds, async () => {
+        const fetcher = request();
+        const price = cache.monitor?.reserve(provider) ?? 0;
+        loaded = true;
+        let status = "failure";
+        try {
+          const rows = await snippets(options.domains, provider, key, query, fetcher);
+          status = rows.length ? "ok" : "empty";
+          return rows;
+        } finally {
+          cache.monitor?.record(provider, status, start, price);
+        }
+      });
+      if (!loaded) cache.monitor?.record(provider, "hit", start, 0);
+      if (!hits.length) continue;
+      providers2.push(provider);
+      for (const [index, hit] of hits.entries()) {
+        const row = ranked.get(hit.id) ?? {
+          text: hit.text,
+          score: 0,
+          contributors: /* @__PURE__ */ new Set()
+        };
+        row.contributors.add(provider);
+        row.score += 1 / (61 + index);
+        ranked.set(hit.id, row);
+      }
+      if (options.mode === "fallback") break;
+    } catch (error) {
+      if (error instanceof LookupLimit) {
+        limited = true;
+      }
+    }
+  }
+  if (limited && !providers2.length) throw new LookupLimit();
+  requireValue(providers2.length);
+  const ordered = [...ranked.values()].sort((a, b) => b.score - a.score);
+  const kept = [...new Set(ordered.map((row) => row.text))].slice(0, 3);
+  const text = kept.join("\n");
+  const included = new Set(
+    ordered.filter((h) => kept.includes(h.text)).flatMap((h) => [...h.contributors])
+  );
+  return { providers: providers2.filter((p) => included.has(p)), text };
+}
+var engines, LookupLimit, SearchCache;
+var init_search = __esm({
+  "src/knowledge/search.ts"() {
+    "use strict";
+    init_http();
+    init_core();
+    init_rest();
+    engines = {
+      brave: { name: "Brave Search", key: "BRAVE_SEARCH_API_KEY" },
+      tavily: { name: "Tavily", key: "TAVILY_API_KEY" },
+      exa: { name: "Exa", key: "EXA_API_KEY" }
+    };
+    LookupLimit = class extends Error {
+    };
+    SearchCache = class _SearchCache {
+      rows = /* @__PURE__ */ new Map();
+      monitor;
+      fresh() {
+        const cache = new _SearchCache(this.now);
+        cache.monitor = this.monitor;
+        return cache;
+      }
+      now;
+      constructor(now = Date.now) {
+        this.now = now;
+      }
+      async read(id2, seconds, load) {
+        if (!seconds) return load();
+        const now = this.now();
+        for (const [key, row] of this.rows) if (row.until <= now) this.rows.delete(key);
+        const saved = this.rows.get(id2);
+        if (saved) return saved.hits;
+        const hits = await load();
+        if (hits.length) {
+          const oldest = this.rows.keys().next().value;
+          if (this.rows.size >= 128 && oldest) this.rows.delete(oldest);
+          this.rows.set(id2, { until: this.now() + seconds * 1e3, hits });
+        }
+        return hits;
+      }
+    };
+  }
+});
+
+// src/knowledge/policy.ts
+function fields(value, allowed) {
+  const row = object(value);
+  requireValue(Object.keys(row).every((k) => allowed.includes(k)));
+  return row;
+}
+function identifier(id2) {
+  requireValue(typeof id2 === "string" && /^[a-z][a-z0-9-]{0,47}$/.test(id2));
+}
+function safe(value, limit4) {
+  requireValue(
+    typeof value === "string" && value.trim() && value.length <= limit4 && !riskyText.test(value) && !instructionOverride(value) && !unsafeChar.test(value.replace(/[\r\n\t]/g, ""))
+  );
+}
+function skillText(name, description, body) {
+  requireValue(typeof name === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) && name.length <= 64);
+  safe(description, 1024);
+  safe(body, 2e3);
+  return { kind: "skill", name, description, body };
+}
+function source(id2, value) {
+  identifier(id2);
+  const { kind, paths = [], tasks: tasks2 = ["review"] } = object(value);
+  requireValue(typeof kind === "string" && Object.hasOwn(labels, kind));
+  requireValue(
+    Array.isArray(tasks2) && tasks2.length && tasks2.length <= 3 && tasks2.every((t) => t === "review" || t === "work" || t === "question")
+  );
+  requireValue(
+    Array.isArray(paths) && paths.length <= 12 && paths.every(
+      (p) => typeof p === "string" && /^[\w-][\w./-]*$/.test(p) && !protectedPath(p.replace(/\/$/, ""))
+    )
+  );
+  const common = { id: id2, paths, tasks: tasks2 };
+  const base = ["kind", "paths", "tasks"];
+  if (kind === "skill") {
+    const builtin = object(value).builtin;
+    if (builtin !== void 0) {
+      fields(value, [...base, "builtin"]);
+      requireValue(typeof builtin === "string" && Object.hasOwn(builtins, builtin));
+      return {
+        ...common,
+        ...skillText(builtin, builtin, builtins[builtin])
+      };
+    }
+    const { name, description, body } = fields(value, [...base, "name", "description", "body"]);
+    return { ...common, ...skillText(name, description, body) };
+  }
+  if (kind === "context7" || kind === "web" || kind === "deepwiki") {
+    const {
+      package: pkg,
+      version: version2,
+      topic: topic2 = "API compatibility and breaking changes",
+      library,
+      repo
+    } = fields(value, [
+      ...base,
+      "package",
+      "version",
+      "topic",
+      ...kind === "web" ? ["providers", "mode", "cacheSeconds", "domains"] : [kind === "context7" ? "library" : "repo"]
+    ]);
+    requireValue(typeof pkg === "string" && pkg.length <= 120 && /^(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(pkg));
+    requireValue(
+      version2 === void 0 || typeof version2 === "string" && /^\d{1,4}(?:\.\d{1,5}){0,2}$/.test(version2)
+    );
+    safe(topic2, 150);
+    requireValue(/^[\w .,+()-]+$/.test(topic2));
+    if (kind === "context7")
+      requireValue(typeof library === "string" && /^\/[\w.-]+\/[\w.-]{1,150}$/.test(library));
+    if (kind === "deepwiki") requireValue(typeof repo === "string" && /^[\w.-]+\/[\w.-]{1,150}$/.test(repo));
+    return {
+      ...common,
+      kind,
+      pkg,
+      search: kind === "web" ? searchOptions(object(value)) : void 0,
+      topic: topic2,
+      version: version2,
+      library,
+      repo
+    };
+  }
+  fields(value, base);
+  return { ...common, kind };
+}
+function matches(s, files) {
+  return files.some(({ path, patch }) => {
+    if (s.paths.length && !s.paths.some((p) => p.endsWith("/") ? path.startsWith(p) : path === p))
+      return false;
+    if (!("pkg" in s)) return true;
+    if (!patch) return !!s.paths.length;
+    const blocks = patch.match(/^\+.*(?:\n\+.*)*/gm) ?? [];
+    return blocks.flatMap(
+      (block) => block.startsWith("+") && !/(^|\/)package\.json$/.test(path) ? [block.replaceAll("\n+", "\n")] : block.split("\n")
+    ).some((line) => {
+      if (!line.startsWith("+")) return false;
+      if (/(^|\/)package\.json$/.test(path)) {
+        const dep = /^\+\s*"([^"]+)"\s*:\s*"[~^]?(\d+(?:\.\d+){0,2})"/.exec(line);
+        return dep?.[1] === s.pkg && (!s.version || dep[2] === s.version || dep[2]?.startsWith(s.version + ".") === true);
+      }
+      for (const m of line.matchAll(
+        /\b(?:from\s*|import\s*(?:\(\s*)?|require\s*\(\s*)["']([^"']+)["']/g
+      ))
+        if (m[1] === s.pkg || m[1]?.startsWith(s.pkg + "/")) return true;
+      return false;
+    });
+  });
+}
+function lookupKeys(plan2) {
+  const keys2 = /* @__PURE__ */ new Set();
+  if (plan2.maxLookups)
+    for (const entry of plan2.entries) {
+      if (entry.kind === "context7") keys2.add("CONTEXT7_API_KEY");
+      else if ("search" in entry && entry.search) {
+        for (const provider of entry.search.providers) keys2.add(engines[provider].key);
+      } else if (!("pkg" in entry) && entry.kind !== "skill" && entry.kind !== "diagnostics") {
+        keys2.add("HEXYBOT_MCP_CONNECTIONS");
+        keys2.add("HEXYBOT_REPOSITORY_MCP_CONNECTIONS");
+      }
+    }
+  return [...keys2];
+}
+function selectKnowledge(plan2, files) {
+  return { ...plan2, entries: plan2.entries.filter((s) => matches(s, files)) };
+}
+function planKnowledge(value, scope2, task, files, override) {
+  const {
+    ownerId,
+    sources,
+    defaults: defaults2 = {},
+    repositories,
+    deny = [],
+    maxLookups = 3
+  } = fields(value, ["ownerId", "sources", "defaults", "repositories", "deny", "maxLookups"]);
+  requireValue(
+    positiveId(ownerId) && Number.isInteger(maxLookups) && typeof maxLookups === "number" && maxLookups >= 0 && maxLookups <= 6
+  );
+  requireValue(Array.isArray(deny) && deny.every((k) => typeof k === "string" && Object.hasOwn(labels, k)));
+  const catalog3 = new Map(Object.entries(object(sources)).map(([id2, v]) => [id2, source(id2, v)]));
+  requireValue(catalog3.size <= 64);
+  const empty = { scope: scope2, maxLookups, entries: [] };
+  const repos = object(repositories);
+  if (ownerId !== scope2.ownerId || !positiveId(scope2.repoId) || !Object.hasOwn(repos, scope2.repoId))
+    return empty;
+  const repo = fields(repos[String(scope2.repoId)], [
+    "root",
+    "private",
+    "public",
+    "disabled",
+    "use",
+    "allow"
+  ]);
+  for (const flag of [repo.private, repo.public, repo.disabled])
+    requireValue(flag === void 0 || typeof flag === "boolean");
+  if (repo.disabled || !scope2.private && repo.public !== true) return empty;
+  const choices = /* @__PURE__ */ new Map();
+  const allowed = repo.allow === void 0 ? [] : repo.allow;
+  requireValue(Array.isArray(allowed) && allowed.every((id2) => typeof id2 === "string" && catalog3.has(id2)));
+  const layers = [object(defaults2), object(repo.use === void 0 ? {} : repo.use)];
+  if (override !== void 0) {
+    const setting = fields(override, ["ownerId", "repoId", "use", "disabled"]);
+    requireValue(
+      setting.ownerId === scope2.ownerId && setting.repoId === scope2.repoId && (setting.disabled === void 0 || typeof setting.disabled === "boolean")
+    );
+    if (setting.disabled) return empty;
+    const selection = object(setting.use);
+    requireValue(Object.values(selection).every((id2) => id2 === null || allowed.includes(id2)));
+    layers.push(selection);
+  }
+  for (const layer of layers) {
+    for (const [slot, id2] of Object.entries(layer)) {
+      identifier(slot);
+      if (id2 === null) choices.delete(slot);
+      else {
+        identifier(id2);
+        requireValue(catalog3.has(id2));
+        choices.set(slot, id2);
+      }
+    }
+  }
+  const entries = [];
+  for (const id2 of new Set(choices.values())) {
+    const s = catalog3.get(id2);
+    requireValue(s);
+    if (!s.tasks.includes(task) || deny.includes(s.kind)) continue;
+    if (s.kind === "diagnostics" && task !== "review") continue;
+    if (!scope2.private && !("pkg" in s) && s.kind !== "skill" && s.kind !== "diagnostics") continue;
+    entries.push(s);
+  }
+  requireValue(entries.length <= 12);
+  const plan2 = { scope: scope2, maxLookups, entries };
+  return files ? selectKnowledge(plan2, files) : plan2;
+}
+function repositorySettings(env) {
+  return env.HEXYBOT_REPOSITORY_KNOWLEDGE ? JSON.parse(env.HEXYBOT_REPOSITORY_KNOWLEDGE) : void 0;
+}
+var labels, builtins;
+var init_policy = __esm({
+  "src/knowledge/policy.ts"() {
+    "use strict";
+    init_core();
+    init_rest();
+    init_search();
+    labels = {
+      datadog: "Datadog",
+      confluence: "Confluence",
+      diagnostics: "Diagnostics",
+      context7: "Context7",
+      web: "Web search",
+      deepwiki: "DeepWiki",
+      skill: "Skill",
+      linear: "Linear",
+      notion: "Notion",
+      sentry: "Sentry",
+      cloudflare: "Cloudflare",
+      figma: "Figma",
+      mcp: "Custom MCP"
+    };
+    builtins = {
+      accessibility: "Check keyboard navigation, accessible names, focus restoration and error announcements.",
+      performance: "Trace unbounded work, repeated queries and avoidable allocations on hot paths.",
+      "minimal-change": "Use the smallest change that resolves the failing case. Preserve existing APIs and avoid unrelated edits.",
+      react: "Check effect cleanup, stale closures, render purity and stable keys across reordering.",
+      "web-compatibility": "Check browser support, progressive enhancement, responsive layouts and reduced motion."
+    };
+  }
+});
+
+// src/quality/map.ts
+import { createHash as createHash3 } from "node:crypto";
+function keyFor({ repository, tree, policy }) {
+  if (!/^[\w./-]{1,200}$/.test(repository) || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(tree) || !/^[a-f0-9]{64}$/.test(policy))
+    throw new Error("Invalid trusted map scope");
+  return digest(["hexy-path-map-v1", repository, tree, policy]);
+}
+function buildRepositoryMap(scope2, paths) {
+  if (paths.length > 2e3) throw new Error("Too many map paths");
+  const key = keyFor(scope2);
+  const unique = [...new Set(paths)].sort();
+  for (let offset = 0; offset < unique.length; offset += 100) {
+    const files = unique.slice(offset, offset + 100).map((path) => ({ path }));
+    if (snapshot(files).skipped.some(({ reason }) => reason !== "no text patch")) {
+      throw new Error("Repository map contains an excluded path");
+    }
+  }
+  const contents = JSON.stringify({ key, paths: unique });
+  if (Buffer.byteLength(contents) > limit2) throw new Error("Repository map exceeds byte limit");
+  return { key, contents, checksum: checksumOf(contents) };
+}
+function restoreRepositoryMap(scope2, trustedChecksum, contents) {
+  if (Buffer.byteLength(contents) > limit2 || checksumOf(contents) !== trustedChecksum) return;
+  try {
+    const value = JSON.parse(contents);
+    if (value?.key !== keyFor(scope2) || !Array.isArray(value.paths) || value.paths.some((path) => typeof path !== "string"))
+      return;
+    if (buildRepositoryMap(scope2, value.paths).contents !== contents) return;
+    return { key: value.key, paths: value.paths };
+  } catch {
+    return;
+  }
+}
+var limit2, checksumOf;
+var init_map = __esm({
+  "src/quality/map.ts"() {
+    "use strict";
+    init_core();
+    limit2 = 64 * 1024;
+    checksumOf = (contents) => createHash3("sha256").update(contents).digest("hex");
+  }
+});
+
+// src/quality/index.ts
+var quality_exports = {};
+__export(quality_exports, {
+  analyze: () => analyze,
+  buildRepositoryMap: () => buildRepositoryMap,
+  restoreRepositoryMap: () => restoreRepositoryMap
+});
+function object2(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Invalid diagnostics object");
+  }
+  return value;
+}
+function array(value, limit4) {
+  if (!Array.isArray(value) || value.length > limit4) throw new Error("Invalid diagnostics array");
+  return value;
+}
+function addedRows(patch) {
+  const rows = /* @__PURE__ */ new Map();
+  let line = 0;
+  for (const row of patch.split("\n")) {
+    if (row.startsWith("@@")) line = Number(/^@@ -\d+(?:,\d+)? \+(\d+)/.exec(row)?.[1]);
+    if (row.startsWith(" ")) line++;
+    if (row.startsWith("+")) {
+      if (rows.has(line)) throw new Error("Overlapping changed lines");
+      rows.set(line++, row.slice(1).replace(/\r$/, ""));
+    }
+  }
+  return rows;
+}
+function buildContext(evidence) {
+  const chunks2 = [];
+  let bytes = 2;
+  let selected = 0;
+  for (const [path, rows] of evidence) {
+    let chunk = { path, rows: [] };
+    for (const [line, text] of rows) {
+      const row = [line, text];
+      let candidate = { path, rows: [...chunk.rows, row] };
+      if (Buffer.byteLength(JSON.stringify(candidate)) > chunkLimit) {
+        chunk = { path, rows: [] };
+        candidate = { path, rows: [row] };
+      }
+      const size = Buffer.byteLength(JSON.stringify(candidate));
+      const delta = chunk.rows.length ? size - Buffer.byteLength(JSON.stringify(chunk)) : size + Number(chunks2.length > 0);
+      if (size > chunkLimit || bytes + delta > budget) continue;
+      if (chunk.rows.length) chunks2.pop();
+      chunks2.push(candidate);
+      chunk = candidate;
+      bytes += delta;
+      selected++;
+    }
+  }
+  return { chunks: chunks2, bytes, budget, selected };
+}
+function importDiagnostics(input, current, evidence) {
+  const data = object2(input);
+  if ("findings" in data) {
+    return validateFindings(data, current).map((finding) => {
+      if (!evidence.get(finding.path)?.get(finding.line)?.includes(finding.evidence)) {
+        throw new Error("Imported evidence must quote the changed line");
+      }
+      return { ...finding, source: "generic" };
+    });
+  }
+  if (data.version !== "2.1.0") throw new Error("Expected generic findings or SARIF 2.1.0");
+  const entries = array(data.runs, 10).flatMap((run) => array(object2(run).results ?? [], 10));
+  const findings = array(entries, 10).map((entry) => {
+    const result2 = object2(entry);
+    const locations = array(result2.locations, 1);
+    const physical = object2(object2(locations[0]).physicalLocation);
+    const artifact = object2(physical.artifactLocation);
+    const region = object2(physical.region);
+    const level = result2.level ?? "warning";
+    if (level !== "error" && level !== "warning" && level !== "note" && level !== "none") {
+      throw new Error("Invalid SARIF level");
+    }
+    if (typeof artifact.uri !== "string" || artifact.uri.length > 1500 || artifact.uriBaseId !== void 0 || artifact.index !== void 0 || /[:?#]/.test(artifact.uri)) {
+      throw new Error("Expected a repository-relative SARIF URI");
+    }
+    const path = decodeURIComponent(artifact.uri);
+    const line = region.startLine;
+    const rows = evidence.get(path);
+    const end = region.endLine ?? line;
+    if (typeof line !== "number" || typeof end !== "number" || !Number.isSafeInteger(line) || !Number.isSafeInteger(end) || end < line || end - line >= (rows?.size ?? 0)) {
+      throw new Error("SARIF diagnostic must use a changed line range");
+    }
+    for (let anchor = line; anchor <= end; anchor++) {
+      if (!rows?.has(anchor)) throw new Error("SARIF diagnostic must use a changed line range");
+    }
+    return {
+      path,
+      line,
+      severity: level === "error" ? "high" : level === "warning" ? "medium" : "low",
+      title: object2(result2.message).text,
+      evidence: rows?.get(line)?.trim(),
+      suggestion: "Inspect the reported diagnostic at the changed line."
+    };
+  });
+  return validateFindings({ findings }, current).map((finding) => ({
+    ...finding,
+    source: "sarif"
+  }));
+}
+async function analyze(files, input) {
+  if (new Set(files.map(({ path }) => path)).size !== files.length) {
+    throw new Error("Duplicate changed file path");
+  }
+  const current = snapshot([...files].sort((a, b) => a.path > b.path ? 1 : -1));
+  const evidence = new Map(current.files.map(({ path, patch }) => [path, addedRows(patch)]));
+  const findings = input === void 0 ? [] : importDiagnostics(input, current, evidence);
+  const context2 = buildContext(evidence);
+  let scannedLines = 0;
+  let diagnosticsOmitted = 0;
+  for (const [path, rows] of evidence) {
+    scannedLines += rows.size;
+    if (!/\.[cm]?[jt]sx?$/.test(path)) continue;
+    for (const [line, raw] of rows) {
+      const text = raw.trim();
+      if (!text || unsafeChar.test(text) || riskyText.test(text)) continue;
+      for (const rule of rules) {
+        if (!rule.pattern.test(text)) continue;
+        if (findings.length >= 50) {
+          diagnosticsOmitted++;
+          continue;
+        }
+        findings.push({
+          path,
+          line,
+          severity: "medium",
+          title: rule.title,
+          suggestion: rule.suggestion,
+          evidence: text.slice(0, 600),
+          rule: rule.id,
+          source: "deterministic"
+        });
+      }
+    }
+  }
+  return {
+    fingerprint: current.digest,
+    findings: findings.map((finding) => ({
+      ...finding,
+      fingerprint: digest([
+        finding.source,
+        finding.rule ?? finding.title,
+        finding.path,
+        finding.line,
+        finding.evidence
+      ])
+    })).sort((a, b) => a.fingerprint > b.fingerprint ? 1 : a.fingerprint < b.fingerprint ? -1 : 0),
+    coverage: {
+      complete: !current.skipped.length && !diagnosticsOmitted && context2.selected === scannedLines,
+      reviewedFiles: current.files.length,
+      skipped: current.skipped,
+      scannedLines,
+      contextOmittedLines: scannedLines - context2.selected,
+      diagnosticsOmitted
+    },
+    context: context2
+  };
+}
+var chunkLimit, budget, rules;
+var init_quality = __esm({
+  "src/quality/index.ts"() {
+    "use strict";
+    init_core();
+    init_findings();
+    init_map();
+    chunkLimit = 2048;
+    budget = 8192;
+    rules = [
+      {
+        id: "assignment-in-condition",
+        pattern: /^\s*if\s*\(\s*[\w.]+\s*=(?!=|>)\s*(?:\d+|true|false|null)\s*\)/,
+        title: "Condition assigns a value",
+        suggestion: "Use a comparison if the condition should check the existing value."
+      },
+      {
+        id: "numeric-sort",
+        pattern: /^\s*(?:return\s+|(?:const|let) \w+\s*=\s*)?\[\s*-?\d+\s*,\s*-?\d+(?:\s*,\s*-?\d+)*\s*\]\.sort\(\)\s*;?\s*$/,
+        title: "Numeric array uses lexicographic sorting",
+        suggestion: "Pass a numeric comparator such as (a, b) => a - b."
+      },
+      {
+        id: "unawaited-array-foreach",
+        pattern: /^\s*await\s+[\w.]+\.forEach\(\s*async\b/,
+        title: "Awaiting forEach does not wait for its callbacks",
+        suggestion: "Use an awaited loop or await the promises returned by map."
+      },
+      {
+        id: "empty-object-comparison",
+        pattern: /^\s*(?:if\s*\(\s*|return\s+)[\w.]+\s*===\s*(?:\[\]|\{\})/,
+        title: "Fresh object literal cannot match by identity",
+        suggestion: "Check the collection length or the expected object fields."
+      }
+    ];
+  }
+});
+
+// src/knowledge/index.ts
+function toolText(data, key) {
+  const { content } = record(data);
+  requireValue(Array.isArray(content));
+  return excerpt(
+    content.filter((c) => c?.type === "text" && typeof c.text === "string").map((c) => c.text).join("\n"),
+    key
+  );
+}
+async function lookup(s, scope2, env, request) {
+  if (s.kind === "skill") return s.name + "\n" + s.body;
+  if ("pkg" in s) {
+    const query = [s.pkg, s.version, s.topic].filter(Boolean).join(" ");
+    if (s.kind === "deepwiki" && s.repo) return toolText(await deepWiki(request, s.repo, query));
+    if (s.kind === "context7" && s.library) {
+      const key = secret(env, "CONTEXT7_API_KEY");
+      const url = new URL("https://context7.com/api/v2/context");
+      url.searchParams.set("libraryId", s.library);
+      url.searchParams.set("query", query);
+      if (s.version) url.searchParams.set("version", s.version);
+      const res = await send(request, url, { headers: { Authorization: "Bearer " + key } });
+      let text = "";
+      for await (const chunk of chunks(res)) text += chunk;
+      return excerpt(text, key);
+    }
+    throw new Error("Invalid source");
+  }
+  const grant = connection(s, scope2, env);
+  const { endpoint, tool, readOnly } = grant;
+  let token = grant.token;
+  if (grant.oauth) {
+    const auth = record(grant.oauth);
+    requireValue(token === void 0);
+    const credential = (v) => {
+      requireValue(typeof v === "string" && /^[!-~]{1,4096}$/.test(v));
+      return v;
+    };
+    const basic = Buffer.from(
+      [auth.clientId, auth.clientSecret].map((v) => encodeURIComponent(credential(v))).join(":")
+    ).toString("base64");
+    const res = await send(request, https(auth.tokenUrl), {
+      method: "POST",
+      headers: {
+        Authorization: "Basic " + basic,
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: credential(auth.refreshToken)
+      })
+    });
+    token = record(await json(res)).access_token;
+  }
+  requireValue(typeof token === "string");
+  const result2 = await mcp(
+    {
+      endpoint,
+      tokenEnv: "KEY",
+      tools: { [id(tool)]: { readOnly, arguments: record(grant.arguments) } }
+    },
+    { tool },
+    { KEY: token },
+    request
+  );
+  return toolText(result2, token);
+}
+function connection(s, scope2, env) {
+  const shared = record(JSON.parse(env.HEXYBOT_MCP_CONNECTIONS || "{}"));
+  const own = record(JSON.parse(env.HEXYBOT_REPOSITORY_MCP_CONNECTIONS || "{}"));
+  const local = Object.hasOwn(own, s.id);
+  requireValue(!local || !Object.hasOwn(shared, s.id));
+  const grants = local ? own : shared;
+  requireValue(scope2.private && Object.hasOwn(grants, s.id));
+  const grant = record(grants[s.id]);
+  const { ownerId, repoIds, kind, endpoint, tool, readOnly, token, oauth } = grant;
+  requireValue(
+    ownerId === scope2.ownerId && Array.isArray(repoIds) && (!local || repoIds.length === 1) && repoIds.includes(scope2.repoId) && kind === s.kind && typeof tool === "string" && (typeof token === "string" && oauth === void 0 || token === void 0 && !!oauth) && readOnly === true
+  );
+  https(endpoint);
+  id(tool);
+  record(grant.arguments);
+  return grant;
+}
+async function diagnostics(input, env) {
+  requireValue(input);
+  const { analyze: analyze3 } = await Promise.resolve().then(() => (init_quality(), quality_exports));
+  const bundle = env.HEXYBOT_DIAGNOSTICS ? record(JSON.parse(env.HEXYBOT_DIAGNOSTICS)) : void 0;
+  if (bundle) requireValue(bundle.digest === input.digest);
+  const report3 = await analyze3(input.files, bundle?.report);
+  const rows = report3.findings.map((f) => [f.path, f.line, f.title].join(" "));
+  return excerpt([...new Set(rows)].slice(0, 12).join("\n") || "No matching diagnostics.");
+}
+async function research(plan2, env, request = fetch, cache = new SearchCache(), input) {
+  const evidence = [], usage = [];
+  let calls = 0;
+  const deadline = AbortSignal.timeout(1e4);
+  const bounded = (url, init) => {
+    deadline.throwIfAborted();
+    return request(url, {
+      ...init,
+      signal: init?.signal ? AbortSignal.any([deadline, init.signal]) : deadline
+    });
+  };
+  const requestForLookup = () => {
+    if (calls >= plan2.maxLookups || deadline.aborted) throw new LookupLimit();
+    let started = false;
+    return ((url, init) => {
+      if (!started) {
+        calls++;
+        started = true;
+      }
+      return bounded(url, init);
+    });
+  };
+  for (const entry of plan2.entries) {
+    const kind = entry.kind;
+    const start = Date.now();
+    try {
+      const result2 = "search" in entry && entry.search ? await search(
+        entry.search,
+        plan2.scope,
+        [entry.pkg, entry.version, entry.topic].filter(Boolean).join(" "),
+        env,
+        requestForLookup,
+        cache
+      ) : {
+        text: kind === "diagnostics" ? await diagnostics(input, env) : await lookup(
+          entry,
+          plan2.scope,
+          env,
+          kind === "skill" ? bounded : requestForLookup()
+        )
+      };
+      const item = {
+        kind,
+        text: result2.text,
+        ..."pkg" in entry ? { package: entry.pkg, requestedVersion: entry.version } : {}
+      };
+      if (Buffer.byteLength(JSON.stringify([...evidence, item])) > 8192)
+        usage.push({ kind, status: "limit" });
+      else {
+        evidence.push(item);
+        usage.push({
+          kind,
+          status: "used",
+          ..."providers" in result2 ? { providers: result2.providers } : {}
+        });
+      }
+    } catch (error) {
+      usage.push({ kind, status: error instanceof LookupLimit ? "limit" : "unavailable" });
+    } finally {
+      cache.monitor?.record("source." + entry.id, usage.at(-1)?.status ?? "unavailable", start, 0);
+    }
+  }
+  return { evidence, usage };
+}
+function usageText(usage) {
+  return usage.length ? "Additional context · " + usage.map(
+    ({ kind, providers: providers2, status }) => (providers2 ? providers2.map((p) => engines[p].name).join(" + ") : labels[kind]) + " (" + status + ")"
+  ).join(", ") : "";
+}
+function validateUsage(raw, plan2) {
+  if (raw === void 0) {
+    requireValue(!plan2?.entries.length);
+    return [];
+  }
+  requireValue(Array.isArray(raw) && plan2 && raw.length === plan2.entries.length);
+  return raw.map((item, index) => {
+    const { kind, status } = record(item);
+    const source2 = plan2.entries[index];
+    requireValue(
+      source2 && kind === source2.kind && (status === "used" || status === "limit" || status === "unavailable")
+    );
+    if (kind === "web" && status === "used") {
+      const { providers: providers2 } = record(item);
+      const options = "search" in source2 && source2.search;
+      requireValue(
+        options && Array.isArray(providers2) && providers2.length && providers2.length <= (options.mode === "combine" ? options.providers.length : 1) && new Set(providers2).size === providers2.length && providers2.every((p) => options.providers.includes(p))
+      );
+      return { kind: source2.kind, status, providers: providers2 };
+    }
+    return { kind: source2.kind, status };
+  });
+}
+var init_knowledge = __esm({
+  "src/knowledge/index.ts"() {
+    "use strict";
+    init_http();
+    init_mcp();
+    init_rest();
+    init_policy();
+    init_search();
+    init_policy();
+  }
+});
+
+// src/presentation.ts
+function count(n, noun) {
+  return `${n} ${noun}${n === 1 ? "" : "s"}`;
+}
+function details(label, ...lines) {
+  return `<details><summary>${label}</summary>
+
+${lines.join("\n\n")}
+
+</details>`;
+}
+function noFindings(style) {
+  switch (style) {
+    case "concise":
+      return "No concrete regressions found in the reviewed lines. Tests weren’t run.";
+    case "professional":
+      return "I found no concrete regression in the reviewed lines. I did not run tests.";
+    case "mentor":
+      return "I didn’t spot a concrete regression in the lines I reviewed. I didn’t run tests. Check the changed behavior with a representative input before merging.";
+    default:
+      return "I didn’t spot a concrete regression in the lines I reviewed. I didn’t run tests.";
+  }
+}
+function recommendationText(decision, message, style = "friendly") {
+  const short = style === "concise" || style === "professional";
+  const heading = decision === "clarify" ? short ? "Clarification needed" : "One detail would help" : decision === "narrow" ? short ? "Smaller scope recommended" : "I’d start smaller" : decision === "decline" ? short ? "Recommendation to decline" : "I’d hold off on this change" : short ? "Ready for a proposal" : "This looks ready for a decision";
+  return `**${heading}**
+
+${escapeMessage(message)}`;
+}
+function safeText(input) {
+  return input.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/([\\`*_{}[\]()#+.!|>])/g, "\\$1").replace(/@/g, "@​").replace(/https?:/gi, "blocked:");
+}
+var init_presentation = __esm({
+  "src/presentation.ts"() {
+    "use strict";
+    init_core();
+  }
+});
+
+// src/findings.ts
+function validateFindings(value, snapshot2) {
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== 1 || !("findings" in value))
+    return fail();
+  const raw = value.findings;
+  if (!Array.isArray(raw) || raw.length > 10) return fail();
+  const allowed = new Map(snapshot2.files.map((file) => [file.path, new Set(file.lines)]));
+  const seen = /* @__PURE__ */ new Set();
+  return raw.map((item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return fail();
+    const f = item;
+    if (Object.keys(f).length !== ("replacement" in f ? 7 : 6) || !["path", "line", "severity", "title", "evidence", "suggestion"].every((k) => k in f))
+      return fail();
+    if (typeof f.path !== "string" || f.path.length > 500 || f.path.startsWith("/") || f.path.split("/").includes("..") || unsafe(f.path))
+      return fail();
+    if (!Number.isSafeInteger(f.line) || !allowed.get(f.path)?.has(f.line)) return fail();
+    if (!["high", "medium", "low"].includes(f.severity)) return fail();
+    const limits = { title: 160, evidence: 600, suggestion: 400 };
+    for (const key of Object.keys(limits)) {
+      const str2 = f[key];
+      if (typeof str2 !== "string" || !str2.trim() || str2.length > limits[key] || unsafe(str2) || unsafeGuidance(str2))
+        return fail();
+    }
+    const replacement = f.replacement;
+    if ("replacement" in f && (typeof replacement !== "string" || !replacement.trim() || replacement.length > 300 || unsafe(replacement) || unsafeGuidance(replacement) || /[`@\r\n]|~~~/.test(replacement)))
+      return fail();
+    const duplicateKey = `${f.path}\0${f.line}\0${f.title}`;
+    if (seen.has(duplicateKey)) return fail();
+    seen.add(duplicateKey);
+    return {
+      path: f.path,
+      line: f.line,
+      severity: f.severity,
+      title: f.title,
+      evidence: f.evidence,
+      suggestion: f.suggestion,
+      ...typeof replacement === "string" ? { replacement } : {}
+    };
+  });
+}
+function renderComment(snapshot2, findings, attribution, inline, history, display = {}) {
+  const files = snapshot2.files.length;
+  const skipped = snapshot2.skipped.length;
+  const missing = snapshot2.skipped.filter((item) => item.reason === "no text patch").length;
+  const scope2 = skipped ? [
+    `${count(skipped, "file")} skipped. Coverage is incomplete.`,
+    missing ? `${count(missing, "file")} had no text patch.` : "",
+    "Please check the skipped files separately."
+  ].filter(Boolean).join(" ") : "";
+  if (!files)
+    return [
+      "## Review skipped",
+      "There were no eligible added lines to review. No model or tests ran.",
+      scope2
+    ].filter(Boolean).join("\n\n");
+  const style = display.style ?? "friendly";
+  const out = [display.runtimeOnly ? "## Runtime check only" : "## HexyBot advisory review", ""];
+  const anchors = /* @__PURE__ */ new Set();
+  const key = (f) => JSON.stringify([f.path, f.line]);
+  const fingerprint = (f) => digest([f.title, f.severity, f.evidence, f.suggestion, f.replacement ?? null]);
+  const status = (f) => history?.get(JSON.stringify([f.path, f.line, fingerprint(f)]));
+  const topic2 = (f) => {
+    const terms = concepts(f.title);
+    return terms.length >= 2 ? digest(terms) : void 0;
+  };
+  const levels = ["high", "medium", "low"];
+  const visible = findings.map((f, i) => ({ f, by: attribution?.[i], resolved: status(f) })).filter((row) => row.resolved !== false).sort((a, b) => levels.indexOf(a.f.severity) - levels.indexOf(b.f.severity));
+  const repeated = findings.length - visible.length;
+  const shown = visible.slice(0, 10);
+  if (display.runtimeOnly)
+    out.push(
+      "I checked the proposed Node typings against the pinned runtime. I didn’t review the rest of the diff or run tests. Use `@hexybot review` to review eligible changes.",
+      ""
+    );
+  else {
+    if (!findings.length) out.push(noFindings(style), "");
+    else if (shown.length > 1) {
+      const breakdown = levels.flatMap((level) => {
+        const n = visible.filter((row) => row.f.severity === level).length;
+        return n ? [`${n} ${level}`] : [];
+      });
+      out.push(`**${count(visible.length, "finding")}** · ${breakdown.join(" · ")}`, "");
+    }
+    out.push(
+      [
+        skipped ? `Reviewed added lines in ${files} of ${files + skipped} files.` : `Reviewed added lines in ${count(files, "file")}.`,
+        scope2,
+        findings.length ? "Tests weren’t run." : ""
+      ].filter(Boolean).join(" "),
+      ""
+    );
+  }
+  if (repeated)
+    out.push(
+      `${count(repeated, "finding")} ${repeated === 1 ? "is" : "are"} already open in existing threads.`,
+      ""
+    );
+  if (visible.length > shown.length)
+    out.push(`Showing 10 of ${visible.length} findings, highest severity first.`, "");
+  if (inline) {
+    for (const { f, resolved } of shown)
+      if (resolved === void 0 && f.severity !== "low" && anchors.size < 3) anchors.add(key(f));
+    if (anchors.size) {
+      const first = shown[0];
+      if (first && first.resolved === void 0 && anchors.has(key(first.f)))
+        out.splice(2, 0, `**${safeText(first.f.title)}** (${first.f.severity})`, "");
+      out.push(`See ${count(anchors.size, "inline thread")} on this commit.`, "");
+    }
+  }
+  for (const { f, by, resolved } of shown) {
+    const heading = `**${safeText(f.title)}** (${f.severity})`;
+    const details2 = [
+      safeText(f.evidence),
+      `**Suggested fix** · ${safeText(f.suggestion)}`,
+      ...by ? [`Reported by ${by}`] : []
+    ];
+    const subject = history && topic2(f);
+    if (subject && history && resolved === void 0) {
+      const related = history.get(JSON.stringify([f.path, f.line, "topic", subject]));
+      if (related !== void 0)
+        details2.unshift(
+          related ? "Related resolved discussion on this line." : "Related open discussion on this line."
+        );
+      else if (history.has(JSON.stringify([f.path, "outdated", "topic", subject])))
+        details2.unshift("Possibly related to an outdated discussion in this file.");
+    }
+    if (resolved)
+      details2.unshift("This issue may have returned. A related thread was previously resolved.");
+    if (inline && resolved === void 0 && f.severity !== "low" && anchors.has(key(f))) {
+      const current = inline.find((c) => c.path === f.path && c.line === f.line);
+      if (history) details2.push(`<!-- hexybot-finding:${fingerprint(f)} -->`);
+      if (subject) details2.push(`<!-- hexybot-topic:${subject} -->`);
+      const body = [heading, ...details2].join("\n\n");
+      if (current)
+        current.body += `
+
+<details><summary>${safeText(f.title)} (${f.severity})</summary>
+
+${details2.join("\n\n")}
+
+</details>`;
+      else
+        inline.push({
+          path: f.path,
+          line: f.line,
+          side: "RIGHT",
+          body: f.replacement ? [body, "", "```suggestion", f.replacement, "```"].join("\n") : body
+        });
+      continue;
+    }
+    out.push([heading, `${safeText(f.path)}:${f.line}`, ...details2].join("\n\n"), "");
+  }
+  if (snapshot2.knowledge?.usage.length) out.push(usageText(snapshot2.knowledge.usage), "");
+  return out.join("\n").trimEnd();
+}
+var fail, unsafe;
+var init_findings = __esm({
+  "src/findings.ts"() {
+    "use strict";
+    init_concepts();
+    init_core();
+    init_knowledge();
+    init_presentation();
+    fail = () => {
+      throw new Error("Invalid findings");
+    };
+    unsafe = (text) => unsafeChar.test(text) || riskyText.test(text);
+  }
+});
+
+// src/pi.ts
+var pi_exports = {};
+__export(pi_exports, {
+  piCatalog: () => piCatalog,
+  piChat: () => piChat
+});
+function piCatalog(provider) {
+  return models.getModels(provider).map((model) => model.id).sort();
+}
+function piChat(provider, id2, key, request = fetch, report3) {
+  const model = models.getModel(provider, id2);
+  if (!model) throw new Error("Model is missing from the installed Pi catalog.");
+  return async (systemPrompt, content, signal) => {
+    try {
+      const response = await models.completeSimple(
+        model,
+        {
+          systemPrompt,
+          messages: [{ role: "user", content, timestamp: Date.now() }]
+        },
+        { fetch: request, apiKey: key, signal, maxTokens: 4096, maxRetries: 0, timeoutMs: 85e3 }
+      );
+      signal.throwIfAborted();
+      if (response.stopReason !== "stop") throw new Error();
+      const u = response.usage;
+      report3?.(u.input + u.cacheRead + u.cacheWrite, u.output);
+      const answer = response.content.filter((part) => part.type === "text").map((part) => part.text).join("");
+      if (!answer || Buffer.byteLength(answer) > 48 * 1024) throw new Error();
+      return answer;
+    } catch {
+      throw new Error("Pi model request failed or returned incomplete output.");
+    }
+  };
+}
+var builtinModels, models;
+var init_pi = __esm({
+  async "src/pi.ts"() {
+    "use strict";
+    ({ builtinModels } = await import("@earendil-works/pi-ai/providers/all"));
+    models = builtinModels();
+  }
+});
+
+// src/action.ts
+import { appendFileSync, readFileSync } from "node:fs";
 
 // src/automation/spec-handoff.ts
+init_core();
+init_rest();
+import { createHash as createHash2, createPublicKey, verify } from "node:crypto";
 var footer = /(?:^|\n)<!-- [a-z0-9][a-z0-9-]{0,62}-spec-v1:([A-Za-z0-9_-]+) -->\s*$/;
 var KEY_ID_RE = /^ed25519:[0-9a-f]{16}$/;
 var BOT_LOGIN_RE = /^[a-z0-9][a-z0-9._-]*(?:\[bot\])?$/i;
@@ -579,99 +1912,13 @@ function formatSpecClarificationComment(specId, question, mention) {
   return `${mention} question ${specId} ${cleaned}`;
 }
 
+// src/action.ts
+init_core();
+
 // src/github/app.ts
+init_http();
+init_rest();
 import { sign } from "node:crypto";
-
-// src/connectors/http.ts
-var limit = 262144;
-function record(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("Expected connector JSON object");
-  }
-  return value;
-}
-function string(value) {
-  if (typeof value !== "string" || !value || value.length > limit) {
-    throw new Error("Expected connector string");
-  }
-  return value;
-}
-function id(value) {
-  const result2 = string(value);
-  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(result2)) throw new Error("Invalid connector identifier");
-  return result2;
-}
-function secret(env, name) {
-  const key = string(name);
-  if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(key)) throw new Error("Invalid credential reference");
-  const value = Object.hasOwn(env, key) ? env[key] : void 0;
-  if (!value || !/^[!-~]{1,4096}$/.test(value)) throw new Error("Invalid connector credential");
-  return value;
-}
-function https(value) {
-  const url = URL.parse(string(value));
-  if (url?.protocol !== "https:" || url.username || url.password || url.hash || url.search) {
-    throw new Error("Invalid connector URL");
-  }
-  return url;
-}
-function parse(value) {
-  try {
-    return JSON.parse(value);
-  } catch {
-    throw new Error("Invalid connector JSON");
-  }
-}
-async function send(request, url, options) {
-  try {
-    const response = await request(url, {
-      ...options,
-      redirect: "error",
-      signal: AbortSignal.timeout(5e3)
-    });
-    if (!response.ok || response.redirected) {
-      void response.body?.cancel().catch(() => {
-      });
-      throw new Error();
-    }
-    return response;
-  } catch {
-    throw new Error("Connector request failed");
-  }
-}
-async function* chunks(response) {
-  const reader2 = response.body?.getReader();
-  if (!reader2) return;
-  const decoder2 = new TextDecoder("utf-8", { fatal: true });
-  let bytes = 0;
-  try {
-    for (; ; ) {
-      const { value, done } = await reader2.read();
-      if (done) break;
-      bytes += value.byteLength;
-      if (bytes > limit) throw new Error();
-      yield decoder2.decode(value, { stream: true });
-    }
-    yield decoder2.decode();
-  } catch {
-    throw new Error("Connector response exceeded limits or could not be read");
-  } finally {
-    void reader2.cancel().catch(() => {
-    });
-    reader2.releaseLock();
-  }
-}
-async function json(response) {
-  let body = "";
-  for await (const chunk of chunks(response)) body += chunk;
-  return parse(body);
-}
-function redact(value, secrets) {
-  const alternatives = [...new Set(secrets.flatMap((entry) => [entry, encodeURIComponent(entry)]))].sort((a, b) => b.length - a.length).map((entry) => entry.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  return alternatives.length ? value.replace(new RegExp(alternatives.join("|"), "g"), "[REDACTED]") : value;
-}
-
-// src/github/app.ts
 async function mintAppToken(appId, installation, repoId, pem, permissions, request = fetch) {
   requireValue(positiveId(appId) && positiveId(installation) && positiveId(repoId) && pem.length > 0);
   const now = Math.floor(Date.now() / 1e3);
@@ -713,12 +1960,20 @@ async function revokeAppToken(token, request = fetch) {
   requireValue(response.status === 204);
 }
 
+// src/github/authority.ts
+init_core();
+
 // src/drafts/tree.ts
+init_rest();
 var maxFile = 2 * 1024 * 1024;
 var maxTree = 32 * 1024 * 1024;
 var decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
+// src/github/codeowners.ts
+init_rest();
+
 // src/github/authority.ts
+init_rest();
 var capabilities = ["review", "takeover", "repair", "merge", "deploy", "own"];
 var sha = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 function reader(repo, token, request) {
@@ -790,6 +2045,7 @@ function canReview(pr, permissions) {
 }
 
 // src/github/reactions.ts
+init_rest();
 async function acknowledge(repo, comment, token, request = fetch) {
   const url = `https://api.github.com/repos/${repo}/issues/comments/${comment}/reactions`;
   const send2 = async (content) => {
@@ -820,828 +2076,25 @@ async function acknowledge(repo, comment, token, request = fetch) {
   };
 }
 
+// src/action.ts
+init_rest();
+
 // src/github/peers.ts
+init_rest();
 function permittedPeer(user, actor, grant) {
   return user.type === "Bot" && positiveId(user.id) && sameName(user.login, actor) && /^[a-z0-9][a-z0-9-]*\[bot\]$/i.test(actor) && !sameName(actor, "github-actions[bot]") && positiveId(grant?.self) && user.id !== grant.self && Array.isArray(grant.allowed) && grant.allowed.every(positiveId) && grant.allowed.includes(user.id);
 }
 
+// src/github.ts
+init_rest();
+
+// src/profiles.ts
+init_rest();
+
 // src/review.ts
+init_findings();
+init_rest();
 import { randomUUID } from "node:crypto";
-
-// src/concepts.ts
-var groups = [
-  ["auth", "authenticate", "authentication", "login", "signin", "logon"],
-  ["authorize", "authorization", "permission", "permissions", "access"],
-  ["crash", "panic", "exception", "throw"],
-  ["null", "nil", "undefined", "nullable"],
-  ["delete", "deletion", "remove", "removal"],
-  ["create", "insert", "creation", "add"],
-  ["payment", "payments", "billing", "invoice", "checkout"],
-  ["cache", "memoize", "memoization"],
-  ["concurrent", "concurrency", "parallel", "race"],
-  ["encrypt", "encryption", "encrypted"],
-  ["retry", "retries", "backoff"],
-  ["timeout", "deadline", "timeouts"],
-  ["parse", "parsing", "parser"],
-  ["validate", "validation", "validator"],
-  ["database", "db", "storage", "sql"],
-  ["save", "persist", "persistence", "write"]
-];
-var vocabulary = new Map(
-  groups.flatMap((group2) => group2.map((term) => [term, group2[0] ?? term]))
-);
-var ignored = new Set(
-  "the a an and is are be can in of to with how why what does when for this that from into on as or".split(
-    " "
-  )
-);
-function concepts(text) {
-  const tokens = text.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().match(/[a-z][a-z0-9]+/g) ?? [];
-  return [
-    ...new Set(tokens.filter((t) => !ignored.has(t)).map((t) => vocabulary.get(t) ?? t))
-  ].sort();
-}
-
-// src/connectors/mcp.ts
-var version = "2025-11-25";
-async function reply(response, expectedId) {
-  const type = response.headers.get("content-type")?.split(";")[0]?.trim();
-  if (type === "application/json") {
-    return result(await json(response), expectedId);
-  }
-  if (type !== "text/event-stream") {
-    void response.body?.cancel().catch(() => {
-    });
-    throw new Error("Unsupported MCP response type");
-  }
-  let pending = "";
-  for await (const chunk of chunks(response)) {
-    pending += chunk;
-    for (; ; ) {
-      const delimiter = /\r?\n\r?\n/.exec(pending);
-      if (!delimiter) break;
-      const frame = pending.slice(0, delimiter.index);
-      pending = pending.slice(delimiter.index + delimiter[0].length);
-      const data = frame.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).replace(/^ /, "")).join("\n");
-      if (!data) continue;
-      const message = record(parse(data));
-      if (message.id === void 0 && typeof message.method === "string" && message.method.startsWith("notifications/"))
-        continue;
-      return result(message, expectedId);
-    }
-  }
-  throw new Error("Missing MCP response");
-}
-function result(value, expectedId) {
-  const message = record(value);
-  if (message.jsonrpc !== "2.0" || message.id !== expectedId || Object.hasOwn(message, "error") || !Object.hasOwn(message, "result"))
-    throw new Error("Invalid MCP response");
-  return message.result;
-}
-function clean(value, secrets, depth = 0) {
-  if (depth > 32) throw new Error("MCP result exceeded nesting limits");
-  if (typeof value === "string") return redact(value, secrets);
-  if (Array.isArray(value)) return value.map((item) => clean(item, secrets, depth + 1));
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [
-        redact(key, secrets),
-        clean(item, secrets, depth + 1)
-      ])
-    );
-  }
-  return value;
-}
-async function mcp(config, input, env, request) {
-  const name = id(input.tool);
-  const tools = record(config.tools);
-  if (!Object.hasOwn(tools, name) || Object.hasOwn(input, "arguments"))
-    throw new Error("MCP diagnostic is not allowed");
-  const tool = record(tools[name]);
-  if (tool.readOnly !== true) throw new Error("MCP diagnostic is not read-only");
-  const args = record(tool.arguments);
-  const endpoint = https(config.endpoint);
-  const token = secret(env, config.tokenEnv);
-  return callTool(request, endpoint, name, args, token);
-}
-function deepWiki(request, repoName, question) {
-  return callTool(request, new URL("https://mcp.deepwiki.com/mcp"), "ask_wiki_question", {
-    repoName,
-    question
-  });
-}
-async function callTool(request, endpoint, name, args, token) {
-  const credentials = token ? [token] : [];
-  const headers = new Headers({
-    ...token ? { authorization: "Bearer " + token } : {},
-    accept: "application/json, text/event-stream",
-    "content-type": "application/json"
-  });
-  const post = (message) => {
-    const body = JSON.stringify({ jsonrpc: "2.0", ...message });
-    if (Buffer.byteLength(body) > limit) throw new Error("MCP request exceeded limits");
-    return send(request, endpoint, { method: "POST", headers: new Headers(headers), body });
-  };
-  const init = await post({
-    id: 1,
-    method: "initialize",
-    params: {
-      protocolVersion: version,
-      capabilities: {},
-      clientInfo: { name: "hexybot", version: "0.0.0" }
-    }
-  });
-  const greeting = record(await reply(init, 1));
-  if (greeting.protocolVersion !== version || !Object.hasOwn(record(greeting.capabilities), "tools"))
-    throw new Error("Unsupported MCP server capabilities");
-  headers.set("MCP-Protocol-Version", version);
-  const session = init.headers.get("Mcp-Session-Id");
-  if (session !== null) {
-    if (!/^[!-~]{1,512}$/.test(session)) throw new Error("Invalid MCP session");
-    credentials.push(session);
-    headers.set("Mcp-Session-Id", session);
-  }
-  const ready = await post({ method: "notifications/initialized" });
-  void ready.body?.cancel().catch(() => {
-  });
-  if (ready.status !== 202) throw new Error("MCP server rejected initialization");
-  const diagnostics = record(
-    await reply(
-      await post({
-        id: 2,
-        method: "tools/call",
-        params: { name, arguments: args }
-      }),
-      2
-    )
-  );
-  if (diagnostics.isError === true) throw new Error("MCP diagnostic failed");
-  return clean(diagnostics, credentials);
-}
-
-// src/knowledge/search.ts
-var engines = {
-  brave: { name: "Brave Search", key: "BRAVE_SEARCH_API_KEY" },
-  tavily: { name: "Tavily", key: "TAVILY_API_KEY" },
-  exa: { name: "Exa", key: "EXA_API_KEY" }
-};
-function searchOptions({
-  providers: providers2 = ["brave"],
-  mode = "fallback",
-  cacheSeconds = 0
-}) {
-  requireValue(
-    Array.isArray(providers2) && providers2.length && providers2.length <= 3 && new Set(providers2).size === providers2.length && providers2.every((p) => typeof p === "string" && Object.hasOwn(engines, p))
-  );
-  requireValue(mode === "fallback" || mode === "combine");
-  requireValue(
-    typeof cacheSeconds === "number" && Number.isInteger(cacheSeconds) && cacheSeconds >= 0 && cacheSeconds <= 3600
-  );
-  return { providers: providers2, mode, cacheSeconds };
-}
-var LookupLimit = class extends Error {
-};
-var SearchCache = class {
-  rows = /* @__PURE__ */ new Map();
-  now;
-  constructor(now = Date.now) {
-    this.now = now;
-  }
-  async read(id2, seconds, load) {
-    if (!seconds) return load();
-    const now = this.now();
-    for (const [key, row] of this.rows) if (row.until <= now) this.rows.delete(key);
-    const saved = this.rows.get(id2);
-    if (saved) return saved.hits;
-    const hits = await load();
-    if (hits.length) {
-      const oldest = this.rows.keys().next().value;
-      if (this.rows.size >= 128 && oldest) this.rows.delete(oldest);
-      this.rows.set(id2, { until: this.now() + seconds * 1e3, hits });
-    }
-    return hits;
-  }
-};
-function excerpt(value, key) {
-  requireValue(
-    typeof value === "string" && value.trim() && !riskyText.test(value) && !instructionOverride(value)
-  );
-  if (key) requireValue(!value.includes(key) && !value.includes(encodeURIComponent(key)));
-  return value.trim().slice(0, 1400);
-}
-async function results(provider, key, query, request) {
-  if (provider === "brave") {
-    const url = new URL("https://api.search.brave.com/res/v1/web/search");
-    url.search = new URLSearchParams({
-      q: query,
-      count: "3",
-      text_decorations: "false"
-    }).toString();
-    const res2 = await send(request, url, { headers: { "X-Subscription-Token": key } });
-    return record(record(await json(res2)).web).results;
-  }
-  const exa = provider === "exa";
-  const res = await send(
-    request,
-    exa ? "https://api.exa.ai/search" : "https://api.tavily.com/search",
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...exa ? { "x-api-key": key } : { Authorization: "Bearer " + key }
-      },
-      body: JSON.stringify(
-        exa ? { query, numResults: 3, contents: { highlights: true } } : {
-          query,
-          search_depth: "basic",
-          max_results: 3,
-          include_answer: false,
-          include_raw_content: false
-        }
-      )
-    }
-  );
-  return record(await json(res)).results;
-}
-async function snippets(provider, key, query, request) {
-  const rows = await results(provider, key, query, request);
-  requireValue(Array.isArray(rows));
-  const hits = /* @__PURE__ */ new Map();
-  for (const item of rows.slice(0, 3)) {
-    try {
-      const row = record(item);
-      const value = provider === "brave" ? row.description : provider === "tavily" ? row.content : Array.isArray(row.highlights) ? row.highlights.join(" ") : void 0;
-      const text = excerpt(value, key).slice(0, 460);
-      const url = typeof row.url === "string" ? URL.parse(row.url) : null;
-      if (url) url.hash = "";
-      const id2 = digest(url?.href ?? text);
-      if (!hits.has(id2)) hits.set(id2, { id: id2, text });
-    } catch {
-    }
-  }
-  return [...hits.values()];
-}
-async function search(options, scope2, query, env, request, cache) {
-  const providers2 = [];
-  const ranked = /* @__PURE__ */ new Map();
-  for (const provider of options.providers) {
-    try {
-      const key = secret(env, engines[provider].key);
-      const id2 = digest([scope2, provider, query, options.cacheSeconds, key]);
-      const hits = await cache.read(
-        id2,
-        options.cacheSeconds,
-        () => snippets(provider, key, query, request())
-      );
-      if (!hits.length) continue;
-      providers2.push(provider);
-      for (const [index, hit] of hits.entries()) {
-        const row = ranked.get(hit.id) ?? { text: hit.text, score: 0 };
-        row.score += 1 / (61 + index);
-        ranked.set(hit.id, row);
-      }
-      if (options.mode === "fallback") break;
-    } catch (error) {
-      if (error instanceof LookupLimit) {
-        if (!providers2.length) throw error;
-        break;
-      }
-    }
-  }
-  requireValue(providers2.length);
-  const ordered = [...ranked.values()].sort((a, b) => b.score - a.score);
-  const text = [...new Set(ordered.map((row) => row.text))].slice(0, 3).join("\n");
-  return { providers: providers2, text };
-}
-
-// src/knowledge/policy.ts
-var labels = {
-  context7: "Context7",
-  web: "Web search",
-  deepwiki: "DeepWiki",
-  skill: "Skill",
-  linear: "Linear",
-  notion: "Notion",
-  sentry: "Sentry",
-  cloudflare: "Cloudflare",
-  figma: "Figma",
-  mcp: "Custom MCP"
-};
-function fields(value, allowed) {
-  const row = object(value);
-  requireValue(Object.keys(row).every((k) => allowed.includes(k)));
-  return row;
-}
-function identifier(id2) {
-  requireValue(typeof id2 === "string" && /^[a-z][a-z0-9-]{0,47}$/.test(id2));
-}
-function safe(value, limit4) {
-  requireValue(
-    typeof value === "string" && value.trim() && value.length <= limit4 && !riskyText.test(value) && !instructionOverride(value) && !unsafeChar.test(value.replace(/[\r\n\t]/g, ""))
-  );
-}
-function skillText(name, description, body) {
-  requireValue(typeof name === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) && name.length <= 64);
-  safe(description, 1024);
-  safe(body, 2e3);
-  return { kind: "skill", name, description, body };
-}
-function source(id2, value) {
-  identifier(id2);
-  const { kind, paths = [], tasks: tasks2 = ["review"] } = object(value);
-  requireValue(typeof kind === "string" && Object.hasOwn(labels, kind));
-  requireValue(
-    Array.isArray(tasks2) && tasks2.length && tasks2.length <= 3 && tasks2.every((t) => t === "review" || t === "work" || t === "question")
-  );
-  requireValue(
-    Array.isArray(paths) && paths.length <= 12 && paths.every(
-      (p) => typeof p === "string" && /^[\w-][\w./-]*$/.test(p) && !protectedPath(p.replace(/\/$/, ""))
-    )
-  );
-  const common = { id: id2, paths, tasks: tasks2 };
-  const base = ["kind", "paths", "tasks"];
-  if (kind === "skill") {
-    const { name, description, body } = fields(value, [...base, "name", "description", "body"]);
-    return { ...common, ...skillText(name, description, body) };
-  }
-  if (kind === "context7" || kind === "web" || kind === "deepwiki") {
-    const {
-      package: pkg,
-      version: version2,
-      topic: topic2 = "API compatibility and breaking changes",
-      library,
-      repo
-    } = fields(value, [
-      ...base,
-      "package",
-      "version",
-      "topic",
-      ...kind === "web" ? ["providers", "mode", "cacheSeconds"] : [kind === "context7" ? "library" : "repo"]
-    ]);
-    requireValue(typeof pkg === "string" && pkg.length <= 120 && /^(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(pkg));
-    requireValue(
-      version2 === void 0 || typeof version2 === "string" && /^\d{1,4}(?:\.\d{1,5}){0,2}$/.test(version2)
-    );
-    safe(topic2, 150);
-    requireValue(/^[\w .,+()-]+$/.test(topic2));
-    if (kind === "context7")
-      requireValue(typeof library === "string" && /^\/[\w.-]+\/[\w.-]{1,150}$/.test(library));
-    if (kind === "deepwiki") requireValue(typeof repo === "string" && /^[\w.-]+\/[\w.-]{1,150}$/.test(repo));
-    return {
-      ...common,
-      kind,
-      pkg,
-      search: kind === "web" ? searchOptions(object(value)) : void 0,
-      topic: topic2,
-      version: version2,
-      library,
-      repo
-    };
-  }
-  fields(value, base);
-  return { ...common, kind };
-}
-function matches(s, files) {
-  return files.some(({ path, patch }) => {
-    if (s.paths.length && !s.paths.some((p) => p.endsWith("/") ? path.startsWith(p) : path === p))
-      return false;
-    if (!("pkg" in s)) return true;
-    if (!patch) return !!s.paths.length;
-    return patch.split("\n").some((line) => {
-      if (!line.startsWith("+")) return false;
-      if (/(^|\/)package\.json$/.test(path)) {
-        const dep = /^\+\s*"([^"]+)"\s*:\s*"[~^]?(\d+(?:\.\d+){0,2})"/.exec(line);
-        return dep?.[1] === s.pkg && (!s.version || dep[2] === s.version || dep[2]?.startsWith(s.version + ".") === true);
-      }
-      for (const m of line.matchAll(
-        /\b(?:from\s*|import\s*(?:\(\s*)?|require\s*\(\s*)["']([^"']+)["']/g
-      ))
-        if (m[1] === s.pkg || m[1]?.startsWith(s.pkg + "/")) return true;
-      return false;
-    });
-  });
-}
-function lookupKeys(plan2) {
-  const keys2 = /* @__PURE__ */ new Set();
-  if (plan2.maxLookups)
-    for (const entry of plan2.entries) {
-      if (entry.kind === "context7") keys2.add("CONTEXT7_API_KEY");
-      else if ("search" in entry && entry.search) {
-        for (const provider of entry.search.providers) keys2.add(engines[provider].key);
-      } else if (!("pkg" in entry) && entry.kind !== "skill") {
-        keys2.add("HEXYBOT_MCP_CONNECTIONS");
-        keys2.add("HEXYBOT_REPOSITORY_MCP_CONNECTIONS");
-      }
-    }
-  return [...keys2];
-}
-function selectKnowledge(plan2, files) {
-  return { ...plan2, entries: plan2.entries.filter((s) => matches(s, files)) };
-}
-function planKnowledge(value, scope2, task, files, override) {
-  const {
-    ownerId,
-    sources,
-    defaults: defaults2 = {},
-    repositories,
-    deny = [],
-    maxLookups = 3
-  } = fields(value, ["ownerId", "sources", "defaults", "repositories", "deny", "maxLookups"]);
-  requireValue(
-    positiveId(ownerId) && Number.isInteger(maxLookups) && typeof maxLookups === "number" && maxLookups >= 0 && maxLookups <= 6
-  );
-  requireValue(Array.isArray(deny) && deny.every((k) => typeof k === "string" && Object.hasOwn(labels, k)));
-  const catalog3 = new Map(Object.entries(object(sources)).map(([id2, v]) => [id2, source(id2, v)]));
-  requireValue(catalog3.size <= 64);
-  const empty = { scope: scope2, maxLookups, entries: [] };
-  const repos = object(repositories);
-  if (ownerId !== scope2.ownerId || !positiveId(scope2.repoId) || !Object.hasOwn(repos, scope2.repoId))
-    return empty;
-  const repo = fields(repos[String(scope2.repoId)], [
-    "root",
-    "private",
-    "public",
-    "disabled",
-    "use",
-    "allow"
-  ]);
-  for (const flag of [repo.private, repo.public, repo.disabled])
-    requireValue(flag === void 0 || typeof flag === "boolean");
-  if (repo.disabled || !scope2.private && repo.public !== true) return empty;
-  const choices = /* @__PURE__ */ new Map();
-  const allowed = repo.allow === void 0 ? [] : repo.allow;
-  requireValue(Array.isArray(allowed) && allowed.every((id2) => typeof id2 === "string" && catalog3.has(id2)));
-  const layers = [object(defaults2), object(repo.use === void 0 ? {} : repo.use)];
-  if (override !== void 0) {
-    const setting = fields(override, ["ownerId", "repoId", "use", "disabled"]);
-    requireValue(
-      setting.ownerId === scope2.ownerId && setting.repoId === scope2.repoId && (setting.disabled === void 0 || typeof setting.disabled === "boolean")
-    );
-    if (setting.disabled) return empty;
-    const selection = object(setting.use);
-    requireValue(Object.values(selection).every((id2) => id2 === null || allowed.includes(id2)));
-    layers.push(selection);
-  }
-  for (const layer of layers) {
-    for (const [slot, id2] of Object.entries(layer)) {
-      identifier(slot);
-      if (id2 === null) choices.delete(slot);
-      else {
-        identifier(id2);
-        requireValue(catalog3.has(id2));
-        choices.set(slot, id2);
-      }
-    }
-  }
-  const entries = [];
-  for (const id2 of new Set(choices.values())) {
-    const s = catalog3.get(id2);
-    requireValue(s);
-    if (!s.tasks.includes(task) || deny.includes(s.kind)) continue;
-    if (!scope2.private && !("pkg" in s) && s.kind !== "skill") continue;
-    entries.push(s);
-  }
-  requireValue(entries.length <= 12);
-  const plan2 = { scope: scope2, maxLookups, entries };
-  return files ? selectKnowledge(plan2, files) : plan2;
-}
-function repositorySettings(env) {
-  return env.HEXYBOT_REPOSITORY_KNOWLEDGE ? JSON.parse(env.HEXYBOT_REPOSITORY_KNOWLEDGE) : void 0;
-}
-
-// src/knowledge/index.ts
-function toolText(data, key) {
-  const { content } = record(data);
-  requireValue(Array.isArray(content));
-  return excerpt(
-    content.filter((c) => c?.type === "text" && typeof c.text === "string").map((c) => c.text).join("\n"),
-    key
-  );
-}
-async function lookup(s, scope2, env, request) {
-  if (s.kind === "skill") return s.name + "\n" + s.body;
-  if ("pkg" in s) {
-    const query = [s.pkg, s.version, s.topic].filter(Boolean).join(" ");
-    if (s.kind === "deepwiki" && s.repo) return toolText(await deepWiki(request, s.repo, query));
-    if (s.kind === "context7" && s.library) {
-      const key = secret(env, "CONTEXT7_API_KEY");
-      const url = new URL("https://context7.com/api/v2/context");
-      url.searchParams.set("libraryId", s.library);
-      url.searchParams.set("query", query);
-      if (s.version) url.searchParams.set("version", s.version);
-      const res = await send(request, url, { headers: { Authorization: "Bearer " + key } });
-      let text = "";
-      for await (const chunk of chunks(res)) text += chunk;
-      return excerpt(text, key);
-    }
-    throw new Error("Invalid source");
-  }
-  const shared = record(JSON.parse(env.HEXYBOT_MCP_CONNECTIONS || "{}"));
-  const own = record(JSON.parse(env.HEXYBOT_REPOSITORY_MCP_CONNECTIONS || "{}"));
-  const local = Object.hasOwn(own, s.id);
-  requireValue(!local || !Object.hasOwn(shared, s.id));
-  const grants = local ? own : shared;
-  requireValue(scope2.private && Object.hasOwn(grants, s.id));
-  const grant = record(grants[s.id]);
-  const { ownerId, repoIds, kind, endpoint, tool, readOnly, token } = grant;
-  requireValue(
-    ownerId === scope2.ownerId && Array.isArray(repoIds) && (!local || repoIds.length === 1) && repoIds.includes(scope2.repoId) && kind === s.kind && typeof tool === "string" && typeof token === "string" && readOnly === true
-  );
-  const result2 = await mcp(
-    {
-      endpoint,
-      tokenEnv: "KEY",
-      tools: { [tool]: { readOnly, arguments: record(grant.arguments) } }
-    },
-    { tool },
-    { KEY: token },
-    request
-  );
-  return toolText(result2, token);
-}
-async function research(plan2, env, request = fetch, cache = new SearchCache()) {
-  const evidence = [], usage = [];
-  let calls = 0;
-  const deadline = AbortSignal.timeout(1e4);
-  const bounded = (url, init) => {
-    deadline.throwIfAborted();
-    return request(url, {
-      ...init,
-      signal: init?.signal ? AbortSignal.any([deadline, init.signal]) : deadline
-    });
-  };
-  const requestForLookup = () => {
-    if (calls >= plan2.maxLookups || deadline.aborted) throw new LookupLimit();
-    let started = false;
-    return ((url, init) => {
-      if (!started) {
-        calls++;
-        started = true;
-      }
-      return bounded(url, init);
-    });
-  };
-  for (const entry of plan2.entries) {
-    const kind = entry.kind;
-    try {
-      const result2 = "search" in entry && entry.search ? await search(
-        entry.search,
-        plan2.scope,
-        [entry.pkg, entry.version, entry.topic].filter(Boolean).join(" "),
-        env,
-        requestForLookup,
-        cache
-      ) : {
-        text: await lookup(
-          entry,
-          plan2.scope,
-          env,
-          kind === "skill" ? bounded : requestForLookup()
-        )
-      };
-      const item = {
-        kind,
-        text: result2.text,
-        ..."pkg" in entry ? { package: entry.pkg, requestedVersion: entry.version } : {}
-      };
-      if (Buffer.byteLength(JSON.stringify([...evidence, item])) > 8192)
-        usage.push({ kind, status: "limit" });
-      else {
-        evidence.push(item);
-        usage.push({
-          kind,
-          status: "used",
-          ..."providers" in result2 ? { providers: result2.providers } : {}
-        });
-      }
-    } catch (error) {
-      usage.push({ kind, status: error instanceof LookupLimit ? "limit" : "unavailable" });
-    }
-  }
-  return { evidence, usage };
-}
-function usageText(usage) {
-  return usage.length ? "Additional context · " + usage.map(
-    ({ kind, providers: providers2, status }) => (providers2 ? providers2.map((p) => engines[p].name).join(" + ") : labels[kind]) + " (" + status + ")"
-  ).join(", ") : "";
-}
-function validateUsage(raw, plan2) {
-  if (raw === void 0) {
-    requireValue(!plan2?.entries.length);
-    return [];
-  }
-  requireValue(Array.isArray(raw) && plan2 && raw.length === plan2.entries.length);
-  return raw.map((item, index) => {
-    const { kind, status } = record(item);
-    const source2 = plan2.entries[index];
-    requireValue(
-      source2 && kind === source2.kind && (status === "used" || status === "limit" || status === "unavailable")
-    );
-    if (kind === "web" && status === "used") {
-      const { providers: providers2 } = record(item);
-      const options = "search" in source2 && source2.search;
-      requireValue(
-        options && Array.isArray(providers2) && providers2.length && providers2.length <= (options.mode === "combine" ? options.providers.length : 1) && new Set(providers2).size === providers2.length && providers2.every((p) => options.providers.includes(p))
-      );
-      return { kind: source2.kind, status, providers: providers2 };
-    }
-    return { kind: source2.kind, status };
-  });
-}
-
-// src/presentation.ts
-function count(n, noun) {
-  return `${n} ${noun}${n === 1 ? "" : "s"}`;
-}
-function details(label, ...lines) {
-  return `<details><summary>${label}</summary>
-
-${lines.join("\n\n")}
-
-</details>`;
-}
-function noFindings(style) {
-  switch (style) {
-    case "concise":
-      return "No concrete regressions found in the reviewed lines. Tests weren’t run.";
-    case "professional":
-      return "I found no concrete regression in the reviewed lines. I did not run tests.";
-    case "mentor":
-      return "I didn’t spot a concrete regression in the lines I reviewed. I didn’t run tests. Check the changed behavior with a representative input before merging.";
-    default:
-      return "I didn’t spot a concrete regression in the lines I reviewed. I didn’t run tests.";
-  }
-}
-function recommendationText(decision, message, style = "friendly") {
-  const short = style === "concise" || style === "professional";
-  const heading = decision === "clarify" ? short ? "Clarification needed" : "One detail would help" : decision === "narrow" ? short ? "Smaller scope recommended" : "I’d start smaller" : decision === "decline" ? short ? "Recommendation to decline" : "I’d hold off on this change" : short ? "Ready for a proposal" : "This looks ready for a decision";
-  return `**${heading}**
-
-${escapeMessage(message)}`;
-}
-function safeText(input) {
-  return input.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/([\\`*_{}[\]()#+.!|>])/g, "\\$1").replace(/@/g, "@​").replace(/https?:/gi, "blocked:");
-}
-
-// src/findings.ts
-var fail = () => {
-  throw new Error("Invalid findings");
-};
-var unsafe = (text) => unsafeChar.test(text) || riskyText.test(text);
-function validateFindings(value, snapshot2) {
-  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== 1 || !("findings" in value))
-    return fail();
-  const raw = value.findings;
-  if (!Array.isArray(raw) || raw.length > 10) return fail();
-  const allowed = new Map(snapshot2.files.map((file) => [file.path, new Set(file.lines)]));
-  const seen = /* @__PURE__ */ new Set();
-  return raw.map((item) => {
-    if (!item || typeof item !== "object" || Array.isArray(item)) return fail();
-    const f = item;
-    if (Object.keys(f).length !== ("replacement" in f ? 7 : 6) || !["path", "line", "severity", "title", "evidence", "suggestion"].every((k) => k in f))
-      return fail();
-    if (typeof f.path !== "string" || f.path.length > 500 || f.path.startsWith("/") || f.path.split("/").includes("..") || unsafe(f.path))
-      return fail();
-    if (!Number.isSafeInteger(f.line) || !allowed.get(f.path)?.has(f.line)) return fail();
-    if (!["high", "medium", "low"].includes(f.severity)) return fail();
-    const limits = { title: 160, evidence: 600, suggestion: 400 };
-    for (const key of Object.keys(limits)) {
-      const str2 = f[key];
-      if (typeof str2 !== "string" || !str2.trim() || str2.length > limits[key] || unsafe(str2) || unsafeGuidance(str2))
-        return fail();
-    }
-    const replacement = f.replacement;
-    if ("replacement" in f && (typeof replacement !== "string" || !replacement.trim() || replacement.length > 300 || unsafe(replacement) || unsafeGuidance(replacement) || /[`@\r\n]|~~~/.test(replacement)))
-      return fail();
-    const duplicateKey = `${f.path}\0${f.line}\0${f.title}`;
-    if (seen.has(duplicateKey)) return fail();
-    seen.add(duplicateKey);
-    return {
-      path: f.path,
-      line: f.line,
-      severity: f.severity,
-      title: f.title,
-      evidence: f.evidence,
-      suggestion: f.suggestion,
-      ...typeof replacement === "string" ? { replacement } : {}
-    };
-  });
-}
-function renderComment(snapshot2, findings, attribution, inline, history, display = {}) {
-  const files = snapshot2.files.length;
-  const skipped = snapshot2.skipped.length;
-  const missing = snapshot2.skipped.filter((item) => item.reason === "no text patch").length;
-  const scope2 = skipped ? [
-    `${count(skipped, "file")} skipped. Coverage is incomplete.`,
-    missing ? `${count(missing, "file")} had no text patch.` : "",
-    "Please check the skipped files separately."
-  ].filter(Boolean).join(" ") : "";
-  if (!files)
-    return [
-      "## Review skipped",
-      "There were no eligible added lines to review. No model or tests ran.",
-      scope2
-    ].filter(Boolean).join("\n\n");
-  const style = display.style ?? "friendly";
-  const out = [display.runtimeOnly ? "## Runtime check only" : "## HexyBot advisory review", ""];
-  const anchors = /* @__PURE__ */ new Set();
-  const key = (f) => JSON.stringify([f.path, f.line]);
-  const fingerprint = (f) => digest([f.title, f.severity, f.evidence, f.suggestion, f.replacement ?? null]);
-  const status = (f) => history?.get(JSON.stringify([f.path, f.line, fingerprint(f)]));
-  const topic2 = (f) => {
-    const terms = concepts(f.title);
-    return terms.length >= 2 ? digest(terms) : void 0;
-  };
-  const levels = ["high", "medium", "low"];
-  const visible = findings.map((f, i) => ({ f, by: attribution?.[i], resolved: status(f) })).filter((row) => row.resolved !== false).sort((a, b) => levels.indexOf(a.f.severity) - levels.indexOf(b.f.severity));
-  const repeated = findings.length - visible.length;
-  const shown = visible.slice(0, 10);
-  if (display.runtimeOnly)
-    out.push(
-      "I checked the proposed Node typings against the pinned runtime. I didn’t review the rest of the diff or run tests. Use `@hexybot review` to review eligible changes.",
-      ""
-    );
-  else {
-    if (!findings.length) out.push(noFindings(style), "");
-    else if (shown.length > 1) {
-      const breakdown = levels.flatMap((level) => {
-        const n = visible.filter((row) => row.f.severity === level).length;
-        return n ? [`${n} ${level}`] : [];
-      });
-      out.push(`**${count(visible.length, "finding")}** · ${breakdown.join(" · ")}`, "");
-    }
-    out.push(
-      [
-        skipped ? `Reviewed added lines in ${files} of ${files + skipped} files.` : `Reviewed added lines in ${count(files, "file")}.`,
-        scope2,
-        findings.length ? "Tests weren’t run." : ""
-      ].filter(Boolean).join(" "),
-      ""
-    );
-  }
-  if (repeated)
-    out.push(
-      `${count(repeated, "finding")} ${repeated === 1 ? "is" : "are"} already open in existing threads.`,
-      ""
-    );
-  if (visible.length > shown.length)
-    out.push(`Showing 10 of ${visible.length} findings, highest severity first.`, "");
-  if (inline) {
-    for (const { f, resolved } of shown)
-      if (resolved === void 0 && f.severity !== "low" && anchors.size < 3) anchors.add(key(f));
-    if (anchors.size) {
-      const first = shown[0];
-      if (first && first.resolved === void 0 && anchors.has(key(first.f)))
-        out.splice(2, 0, `**${safeText(first.f.title)}** (${first.f.severity})`, "");
-      out.push(`See ${count(anchors.size, "inline thread")} on this commit.`, "");
-    }
-  }
-  for (const { f, by, resolved } of shown) {
-    const heading = `**${safeText(f.title)}** (${f.severity})`;
-    const details2 = [
-      safeText(f.evidence),
-      `**Suggested fix** · ${safeText(f.suggestion)}`,
-      ...by ? [`Reported by ${by}`] : []
-    ];
-    const subject = history && topic2(f);
-    if (subject && history && resolved === void 0) {
-      const related = history.get(JSON.stringify([f.path, f.line, "topic", subject]));
-      if (related !== void 0)
-        details2.unshift(
-          related ? "Related resolved discussion on this line." : "Related open discussion on this line."
-        );
-      else if (history.has(JSON.stringify([f.path, "outdated", "topic", subject])))
-        details2.unshift("Possibly related to an outdated discussion in this file.");
-    }
-    if (resolved)
-      details2.unshift("This issue may have returned. A related thread was previously resolved.");
-    if (inline && resolved === void 0 && f.severity !== "low" && anchors.has(key(f))) {
-      const current = inline.find((c) => c.path === f.path && c.line === f.line);
-      if (history) details2.push(`<!-- hexybot-finding:${fingerprint(f)} -->`);
-      if (subject) details2.push(`<!-- hexybot-topic:${subject} -->`);
-      const body = [heading, ...details2].join("\n\n");
-      if (current)
-        current.body += `
-
-<details><summary>${safeText(f.title)} (${f.severity})</summary>
-
-${details2.join("\n\n")}
-
-</details>`;
-      else
-        inline.push({
-          path: f.path,
-          line: f.line,
-          side: "RIGHT",
-          body: f.replacement ? [body, "", "```suggestion", f.replacement, "```"].join("\n") : body
-        });
-      continue;
-    }
-    out.push([heading, `${safeText(f.path)}:${f.line}`, ...details2].join("\n\n"), "");
-  }
-  if (snapshot2.knowledge?.usage.length) out.push(usageText(snapshot2.knowledge.usage), "");
-  return out.join("\n").trimEnd();
-}
 
 // src/personality.ts
 var voices = {
@@ -1724,6 +2177,7 @@ function validateProxy(value) {
 }
 
 // src/review.ts
+init_transient();
 var piProviders = [
   "anthropic",
   "cerebras",
@@ -1904,33 +2358,14 @@ function reviewName(body) {
 }
 
 // src/quality/hints.ts
+init_core();
+init_rest();
 import { createHash as createHash4 } from "node:crypto";
 
-// src/quality/map.ts
-import { createHash as createHash3 } from "node:crypto";
-var limit2 = 64 * 1024;
-var checksumOf = (contents) => createHash3("sha256").update(contents).digest("hex");
-function keyFor({ repository, tree, policy }) {
-  if (!/^[\w./-]{1,200}$/.test(repository) || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(tree) || !/^[a-f0-9]{64}$/.test(policy))
-    throw new Error("Invalid trusted map scope");
-  return digest(["hexy-path-map-v1", repository, tree, policy]);
-}
-function buildRepositoryMap(scope2, paths) {
-  if (paths.length > 2e3) throw new Error("Too many map paths");
-  const key = keyFor(scope2);
-  const unique = [...new Set(paths)].sort();
-  for (let offset = 0; offset < unique.length; offset += 100) {
-    const files = unique.slice(offset, offset + 100).map((path) => ({ path }));
-    if (snapshot(files).skipped.some(({ reason }) => reason !== "no text patch")) {
-      throw new Error("Repository map contains an excluded path");
-    }
-  }
-  const contents = JSON.stringify({ key, paths: unique });
-  if (Buffer.byteLength(contents) > limit2) throw new Error("Repository map exceeds byte limit");
-  return { key, contents, checksum: checksumOf(contents) };
-}
-
 // src/quality/graph.ts
+init_core();
+init_rest();
+init_map();
 var limit3 = 256 * 1024;
 function identifier2(value) {
   requireValue(
@@ -2399,6 +2834,9 @@ ${marker}`;
 };
 
 // src/hosted.ts
+init_core();
+init_rest();
+init_presentation();
 async function hostedTriage(input) {
   const { actor, repo, repoId, eventName, engine, request = fetch, appId } = input;
   const event = object(input.event);
@@ -2474,7 +2912,11 @@ ${marker}`;
   }
 }
 
+// src/action.ts
+init_knowledge();
+
 // src/learning.ts
+init_rest();
 var lifetime = 90 * 864e5;
 var topics = {
   retries: "Check for duplicate side effects after retries or interrupted writes.",
@@ -2508,16 +2950,18 @@ function guided(engine, input, ownerId, repoId, now = Date.now()) {
       );
   }
   if (!hints.length) return engine;
-  return (system, data, signal) => engine(
+  return (system, data, signal, beforeFallback) => engine(
     [system, ...hints, "Keep reporting all supported regressions regardless of category."].join(
       " "
     ),
     data,
-    signal
+    signal,
+    beforeFallback
   );
 }
 
 // src/offline.ts
+init_rest();
 import { execFileSync as execFileSync2 } from "node:child_process";
 
 // src/local/staged.ts
@@ -2599,192 +3043,9 @@ function collect(cwd, revisions, fileLimit = 100) {
   return result2;
 }
 
-// src/quality/index.ts
-var chunkLimit = 2048;
-var budget = 8192;
-var rules = [
-  {
-    id: "assignment-in-condition",
-    pattern: /^\s*if\s*\(\s*[\w.]+\s*=(?!=|>)\s*(?:\d+|true|false|null)\s*\)/,
-    title: "Condition assigns a value",
-    suggestion: "Use a comparison if the condition should check the existing value."
-  },
-  {
-    id: "numeric-sort",
-    pattern: /^\s*(?:return\s+|(?:const|let) \w+\s*=\s*)?\[\s*-?\d+\s*,\s*-?\d+(?:\s*,\s*-?\d+)*\s*\]\.sort\(\)\s*;?\s*$/,
-    title: "Numeric array uses lexicographic sorting",
-    suggestion: "Pass a numeric comparator such as (a, b) => a - b."
-  },
-  {
-    id: "unawaited-array-foreach",
-    pattern: /^\s*await\s+[\w.]+\.forEach\(\s*async\b/,
-    title: "Awaiting forEach does not wait for its callbacks",
-    suggestion: "Use an awaited loop or await the promises returned by map."
-  },
-  {
-    id: "empty-object-comparison",
-    pattern: /^\s*(?:if\s*\(\s*|return\s+)[\w.]+\s*===\s*(?:\[\]|\{\})/,
-    title: "Fresh object literal cannot match by identity",
-    suggestion: "Check the collection length or the expected object fields."
-  }
-];
-function object2(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("Invalid diagnostics object");
-  }
-  return value;
-}
-function array(value, limit4) {
-  if (!Array.isArray(value) || value.length > limit4) throw new Error("Invalid diagnostics array");
-  return value;
-}
-function addedRows(patch) {
-  const rows = /* @__PURE__ */ new Map();
-  let line = 0;
-  for (const row of patch.split("\n")) {
-    if (row.startsWith("@@")) line = Number(/^@@ -\d+(?:,\d+)? \+(\d+)/.exec(row)?.[1]);
-    if (row.startsWith(" ")) line++;
-    if (row.startsWith("+")) {
-      if (rows.has(line)) throw new Error("Overlapping changed lines");
-      rows.set(line++, row.slice(1).replace(/\r$/, ""));
-    }
-  }
-  return rows;
-}
-function buildContext(evidence) {
-  const chunks2 = [];
-  let bytes = 2;
-  let selected = 0;
-  for (const [path, rows] of evidence) {
-    let chunk = { path, rows: [] };
-    for (const [line, text] of rows) {
-      const row = [line, text];
-      let candidate = { path, rows: [...chunk.rows, row] };
-      if (Buffer.byteLength(JSON.stringify(candidate)) > chunkLimit) {
-        chunk = { path, rows: [] };
-        candidate = { path, rows: [row] };
-      }
-      const size = Buffer.byteLength(JSON.stringify(candidate));
-      const delta = chunk.rows.length ? size - Buffer.byteLength(JSON.stringify(chunk)) : size + Number(chunks2.length > 0);
-      if (size > chunkLimit || bytes + delta > budget) continue;
-      if (chunk.rows.length) chunks2.pop();
-      chunks2.push(candidate);
-      chunk = candidate;
-      bytes += delta;
-      selected++;
-    }
-  }
-  return { chunks: chunks2, bytes, budget, selected };
-}
-function importDiagnostics(input, current, evidence) {
-  const data = object2(input);
-  if ("findings" in data) {
-    return validateFindings(data, current).map((finding) => {
-      if (!evidence.get(finding.path)?.get(finding.line)?.includes(finding.evidence)) {
-        throw new Error("Imported evidence must quote the changed line");
-      }
-      return { ...finding, source: "generic" };
-    });
-  }
-  if (data.version !== "2.1.0") throw new Error("Expected generic findings or SARIF 2.1.0");
-  const entries = array(data.runs, 10).flatMap((run) => array(object2(run).results ?? [], 10));
-  const findings = array(entries, 10).map((entry) => {
-    const result2 = object2(entry);
-    const locations = array(result2.locations, 1);
-    const physical = object2(object2(locations[0]).physicalLocation);
-    const artifact = object2(physical.artifactLocation);
-    const region = object2(physical.region);
-    const level = result2.level ?? "warning";
-    if (level !== "error" && level !== "warning" && level !== "note" && level !== "none") {
-      throw new Error("Invalid SARIF level");
-    }
-    if (typeof artifact.uri !== "string" || artifact.uri.length > 1500 || artifact.uriBaseId !== void 0 || artifact.index !== void 0 || /[:?#]/.test(artifact.uri)) {
-      throw new Error("Expected a repository-relative SARIF URI");
-    }
-    const path = decodeURIComponent(artifact.uri);
-    const line = region.startLine;
-    const rows = evidence.get(path);
-    const end = region.endLine ?? line;
-    if (typeof line !== "number" || typeof end !== "number" || !Number.isSafeInteger(line) || !Number.isSafeInteger(end) || end < line || end - line >= (rows?.size ?? 0)) {
-      throw new Error("SARIF diagnostic must use a changed line range");
-    }
-    for (let anchor = line; anchor <= end; anchor++) {
-      if (!rows?.has(anchor)) throw new Error("SARIF diagnostic must use a changed line range");
-    }
-    return {
-      path,
-      line,
-      severity: level === "error" ? "high" : level === "warning" ? "medium" : "low",
-      title: object2(result2.message).text,
-      evidence: rows?.get(line)?.trim(),
-      suggestion: "Inspect the reported diagnostic at the changed line."
-    };
-  });
-  return validateFindings({ findings }, current).map((finding) => ({
-    ...finding,
-    source: "sarif"
-  }));
-}
-async function analyze(files, input) {
-  if (new Set(files.map(({ path }) => path)).size !== files.length) {
-    throw new Error("Duplicate changed file path");
-  }
-  const current = snapshot([...files].sort((a, b) => a.path > b.path ? 1 : -1));
-  const evidence = new Map(current.files.map(({ path, patch }) => [path, addedRows(patch)]));
-  const findings = input === void 0 ? [] : importDiagnostics(input, current, evidence);
-  const context2 = buildContext(evidence);
-  let scannedLines = 0;
-  let diagnosticsOmitted = 0;
-  for (const [path, rows] of evidence) {
-    scannedLines += rows.size;
-    if (!/\.[cm]?[jt]sx?$/.test(path)) continue;
-    for (const [line, raw] of rows) {
-      const text = raw.trim();
-      if (!text || unsafeChar.test(text) || riskyText.test(text)) continue;
-      for (const rule of rules) {
-        if (!rule.pattern.test(text)) continue;
-        if (findings.length >= 50) {
-          diagnosticsOmitted++;
-          continue;
-        }
-        findings.push({
-          path,
-          line,
-          severity: "medium",
-          title: rule.title,
-          suggestion: rule.suggestion,
-          evidence: text.slice(0, 600),
-          rule: rule.id,
-          source: "deterministic"
-        });
-      }
-    }
-  }
-  return {
-    fingerprint: current.digest,
-    findings: findings.map((finding) => ({
-      ...finding,
-      fingerprint: digest([
-        finding.source,
-        finding.rule ?? finding.title,
-        finding.path,
-        finding.line,
-        finding.evidence
-      ])
-    })).sort((a, b) => a.fingerprint > b.fingerprint ? 1 : a.fingerprint < b.fingerprint ? -1 : 0),
-    coverage: {
-      complete: !current.skipped.length && !diagnosticsOmitted && context2.selected === scannedLines,
-      reviewedFiles: current.files.length,
-      skipped: current.skipped,
-      scannedLines,
-      contextOmittedLines: scannedLines - context2.selected,
-      diagnosticsOmitted
-    },
-    context: context2
-  };
-}
-
 // src/offline.ts
+init_presentation();
+init_quality();
 async function offline(cwd, eventName, event, head) {
   const sha3 = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/;
   requireValue(sha3.test(head));
@@ -2845,7 +3106,13 @@ Skipped because the push has no previous revision.`;
   return lines.join("\n");
 }
 
+// src/phases.ts
+init_core();
+
 // src/council.ts
+init_findings();
+init_rest();
+init_presentation();
 var briefs = [
   "Trace correctness and unexpected changes to existing behavior.",
   "Exercise boundary conditions, failures and missing regression coverage.",
@@ -2857,11 +3124,12 @@ function council(profiles, names) {
   );
   return names.map((name) => select(profiles, name));
 }
-async function collect2(input, members, worker, style) {
+async function collect2(input, members, worker, style, advisor = false) {
   requireValue(members.length >= 2 && members.length <= briefs.length);
   if (!input.files.length) return members.map(() => []);
   const engines2 = members.map(worker);
-  return Promise.all(
+  const third = advisor && engines2.length === 3 ? engines2.pop() : void 0;
+  const votes = await Promise.all(
     engines2.map(
       (engine, i) => review(
         input,
@@ -2870,6 +3138,27 @@ async function collect2(input, members, worker, style) {
       )
     )
   );
+  if (third) {
+    const location = ({ path, line }) => JSON.stringify([path, line]);
+    const counts = /* @__PURE__ */ new Map();
+    for (const vote of votes)
+      for (const key of new Set(vote.map(location))) counts.set(key, (counts.get(key) ?? 0) + 1);
+    const disputed = new Set([...counts].filter(([, n]) => n === 1).map(([key]) => key));
+    const extra = await review(
+      input,
+      (system, data, signal) => disputed.size ? third(
+        system + " Independently review only disputed locations listed in the untrusted input.",
+        JSON.stringify({
+          review: JSON.parse(data),
+          disputed: [...disputed].map((k) => JSON.parse(k))
+        }),
+        signal
+      ) : third(system + " " + briefs[2], data, signal),
+      style
+    );
+    votes.push(extra.filter((f) => !disputed.size || disputed.has(location(f))));
+  }
+  return votes;
 }
 function summarize(input, members, votes, inline, history, display) {
   requireValue(Array.isArray(votes) && votes.length === members.length);
@@ -2903,7 +3192,13 @@ function summarize(input, members, votes, inline, history, display) {
   ].join("\n\n");
 }
 
+// src/phases.ts
+init_findings();
+init_rest();
+init_knowledge();
+
 // src/credentials.ts
+init_transient();
 async function quotaError(response, provider) {
   if (response.status === 402) return true;
   if (![400, 403, 429].includes(response.status) || !response.body) return false;
@@ -2944,7 +3239,16 @@ async function quotaError(response, provider) {
 }
 var maxDelay = 24 * 60 * 60 * 1e3;
 
+// src/planner.ts
+init_rest();
+
+// src/shadow.ts
+init_core();
+init_rest();
+
 // src/intake.ts
+init_core();
+init_rest();
 function assess(issue) {
   const body = (issue.body ?? "").replaceAll("\r\n", "\n");
   const title = issue.title.replace(/^\[(bug|feature|enhancement)\]\s*/i, "").trim().replace(/\s+/g, " ");
@@ -3245,7 +3549,12 @@ async function choose(options, mode, data, factory, key = process.env.TYPESAFE_A
   return selected;
 }
 
+// src/phases.ts
+init_presentation();
+
 // src/teams.ts
+init_core();
+init_rest();
 function setup(env) {
   const profiles = catalog(
     route(env.HEXYBOT_PROVIDER || "command-code", env.HEXYBOT_MODEL),
@@ -3432,6 +3741,7 @@ async function phase(task) {
     style,
     config,
     members: task.members,
+    advisor: task.advisor,
     team: task.team,
     router: task.router,
     knowledge: task.knowledge,
@@ -3451,12 +3761,21 @@ async function phase(task) {
     const incompatible = ctx.handle ? compatibility(input2, node2) : void 0;
     if (incompatible) return encode({ hash: hash2, findings: [incompatible] });
     if (task.router && !input2.files.length) return encode({ hash: hash2, findings: [] });
-    if (input2.files.length && task.knowledge)
+    if (input2.files.length && task.knowledge) {
+      const selected3 = selectKnowledge(task.knowledge, input2.files);
+      if (selected3.entries.length) {
+        const repo = object(await task.liveScope?.());
+        if (repo.id !== selected3.scope.repoId || object(repo.owner).id !== selected3.scope.ownerId || repo.private !== selected3.scope.private)
+          throw Error("Repository scope changed.");
+      }
       input2.knowledge = await research(
-        selectKnowledge(task.knowledge, input2.files),
+        selected3,
         task.credentials ?? {},
-        task.request
+        task.request,
+        void 0,
+        input2
       );
+    }
     const usage2 = input2.knowledge?.usage;
     if (!task.members && !task.router)
       return encode({
@@ -3482,7 +3801,12 @@ async function phase(task) {
     const scenario = selected2?.name;
     const kind = selected2?.mode ?? (task.team ? "team" : "council");
     if (kind === "council")
-      return encode({ hash: hash2, usage: usage2, scenario, votes: await collect2(input2, members2, worker, style) });
+      return encode({
+        hash: hash2,
+        usage: usage2,
+        scenario,
+        votes: await collect2(input2, members2, worker, style, task.advisor)
+      });
     return encode({
       hash: hash2,
       usage: usage2,
@@ -3555,10 +3879,19 @@ ${commit}`, inline);
   return "published";
 }
 
+// src/recipes/action.ts
+init_rest();
+
+// src/recipes/github.ts
+init_rest();
+
 // src/automation/review-setup.ts
+init_rest();
 var repoPattern = /^[a-z0-9][a-z0-9-]*\/[a-z0-9_-][a-z0-9._-]*$/i;
 
 // src/recipes/index.ts
+init_core();
+init_rest();
 var catalog2 = {
   ci: {
     name: "CI doctor",
@@ -4285,6 +4618,7 @@ async function main() {
     style,
     ctx,
     config,
+    advisor: process.env.HEXYBOT_COUNCIL_ADVISOR === "true",
     members: plan2.mode === "adaptive" ? void 0 : members,
     router: plan2.mode === "adaptive" ? plan2.router : void 0,
     team: plan2.mode === "team" ? plan2.name : void 0,
@@ -4307,6 +4641,9 @@ async function main() {
       ...run,
       step,
       credentials: process.env,
+      liveScope: async () => (await new Rest(required("HEXYBOT_SCOPE_TOKEN"), fetch).json(
+        "/repos/" + required("GITHUB_REPOSITORY")
+      )).data,
       engine: apply(engine),
       available: (member) => !!process.env[member.secret]?.trim(),
       worker: (member) => apply(chat(member, required(member.secret))),
