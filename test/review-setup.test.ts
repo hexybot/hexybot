@@ -9,6 +9,18 @@ function fixture(overrides: Record<string, unknown> = {}) {
     "actions/workflows": list("workflows", [
       { path: ".github/workflows/hexybot.yml", state: "active" },
     ]),
+    "contents/.github/workflows/hexybot.yml": {
+      encoding: "base64",
+      content: Buffer.from(
+        "jobs:\n" +
+          ["prepare", "reason", "publish"]
+            .map(
+              (phase) =>
+                `  ${phase}:\n    steps:\n      - uses: hexybot/hexybot@${"a".repeat(40)}\n`,
+            )
+            .join(""),
+      ).toString("base64"),
+    },
     "actions/variables": list("variables", []),
     "actions/organization-variables": list("variables", [
       { name: "HEXYBOT_REPOSITORIES", value: '["7/42"]' },
@@ -150,4 +162,31 @@ test("local inspection selects a discovered repository and links to the right se
   const failure = await inspectSetup(new URLSearchParams({ inspect: "bad/../value" }), read);
   assert.match(failure, /Could not inspect/);
   assert.doesNotMatch(failure, /bad\/\.\./);
+});
+
+test("setup reports the installed review pin and detects mixed phase revisions", async () => {
+  const pin = "a".repeat(40);
+  const workflow = (publish: string) =>
+    "jobs:\n" +
+    ["prepare", "reason", "publish"]
+      .map(
+        (phase) =>
+          `  ${phase}:\n    steps:\n      - uses: hexybot/hexybot@${phase === "publish" ? publish : pin}\n`,
+      )
+      .join("");
+  for (const [publish, state] of [
+    [pin, "pass"],
+    ["b".repeat(40), "fix"],
+  ]) {
+    const checks = await reviewChecks(
+      repo,
+      fixture({
+        "contents/.github/workflows/hexybot.yml": {
+          encoding: "base64",
+          content: Buffer.from(workflow(publish)).toString("base64"),
+        },
+      }),
+    );
+    assert.equal(checks.find((check) => check.label === "Review pin")?.state, state);
+  }
 });

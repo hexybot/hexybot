@@ -577,6 +577,8 @@ independent of public intake.
 }
 ```
 
+On a shared process, give the receiving repository a dedicated hostname. The shared operator hostname does not route peer dispatch. A single-repository gateway also supports the receiver.
+
 1. Route HTTPS POST `/dispatch` to the API gateway. Set
    `HEXYBOT_PEER_9_1=https://api-gateway.example.test/dispatch` on the web
    gateway. Give it `HEXYBOT_READ_2` and `HEXYBOT_READ_1` for source and
