@@ -8,6 +8,29 @@ import {
 } from "../github/repository-style.ts";
 import type { Personality } from "../personality.ts";
 import { count, details } from "../presentation.ts";
+import { shaPattern } from "./tree.ts";
+import type { Stage } from "./workflow.ts";
+
+const stageDescription: Record<Stage, string> = {
+  baseline: "Checking the pinned base",
+  generating: "Generating a candidate",
+  verifying: "Checking the candidate",
+  reviewing: "Reviewing the candidate",
+  revising: "Revising the candidate",
+  publishing: "Reconciling or publishing the draft",
+};
+
+export function draftProgress(stage: Stage, tree?: string) {
+  const verification =
+    stage === "publishing" && tree && shaPattern.test(tree)
+      ? ` Verified Git tree \`${tree}\`.`
+      : "";
+  const recovery =
+    stage === "publishing"
+      ? " If publication is interrupted, check the repository for an existing draft before retrying."
+      : "";
+  return `- ${stageDescription[stage]}.${verification}${recovery}\n\n`;
+}
 
 type Change = { verb: "Created" | "Updated" | "Removed"; path: string };
 type Draft = {

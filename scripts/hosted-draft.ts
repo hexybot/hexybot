@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { policy } from "../src/automation/policy.ts";
 import { parseTrustedSpecBotsEnv } from "../src/automation/spec-handoff.ts";
 import { draftSource } from "../src/connectors/source.ts";
+import { draftProgress } from "../src/drafts/presentation.ts";
 import { type Recovery, resume } from "../src/drafts/recovery.ts";
 import { mintAppToken, revokeAppToken } from "../src/github/app.ts";
 import { OwnershipHold } from "../src/github/ownership.ts";
@@ -70,6 +71,13 @@ async function main() {
   const quorum = Number(process.env.HEXYBOT_APPROVALS || 1);
   try {
     const result = await hostedDraft({
+      progress: (stage, tree) => {
+        try {
+          appendFileSync(required("GITHUB_STEP_SUMMARY"), draftProgress(stage, tree));
+        } catch {
+          console.warn("Draft progress could not be recorded.");
+        }
+      },
       outcome: (report) =>
         appendFileSync(
           required("GITHUB_STEP_SUMMARY"),

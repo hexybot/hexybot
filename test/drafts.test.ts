@@ -1197,3 +1197,70 @@ test("exhausted ladder cannot spend another repair on retry", async () => {
   assert.equal(repairs, 1);
   assert.deepEqual(f.writes, []);
 });
+
+test("reports the verified tree before any publication writes", async () => {
+  const f = fixture();
+  let reported: string | undefined;
+  f.options.outcome = () => {};
+  f.options.progress = (stage, tree) => {
+    if (stage !== "publishing") return;
+    assert.deepEqual(f.checked, ["before\n", "after\n"]);
+    assert.deepEqual(f.writes, []);
+    reported = tree;
+  };
+  await runDraft(f.options, f.verify);
+  assert.equal(reported, f.changed.tree);
+});
+
+test("a lost draft response is reconciled only while approval is current", async () => {
+  const f = fixture();
+  const request = f.options.request;
+  assert.ok(request);
+  const authorize = f.options.authorize;
+  let approved = true;
+  let reported: string | undefined;
+  f.options.authorize = async () => {
+    if (!approved) throw new Error("approval revoked");
+    await authorize();
+  };
+  f.options.progress = (stage, tree) => {
+    if (stage === "publishing") reported = tree;
+  };
+  f.options.request = async (...args) => {
+    const response = await request(...args);
+    if (args[1]?.method === "POST" && String(args[0]).endsWith("/pulls"))
+      throw new Error("lost response");
+    return response;
+  };
+  await assert.rejects(runDraft(f.options, f.verify));
+  assert.equal(reported, f.changed.tree);
+  assert.equal(f.writes.filter((path) => path === "/pulls").length, 1);
+  const writes = [...f.writes];
+  const checksBeforeReplay = f.checked.length;
+  await assert.rejects(
+    runDraft(f.options, async (...args) => {
+      await f.verify(...args);
+      if (f.checked.length === checksBeforeReplay + 2) approved = false;
+    }),
+    /approval revoked/,
+  );
+  assert.deepEqual(f.checked.slice(checksBeforeReplay), ["before\n", "after\n"]);
+  assert.deepEqual(f.writes, writes);
+  approved = true;
+  f.options.engine = async () => assert.fail("unexpected model call during reconciliation");
+  assert.deepEqual(await runDraft(f.options, f.verify), {
+    tree: f.changed.tree,
+    url: f.pull.html_url,
+  });
+  assert.deepEqual(f.writes, writes);
+});
+
+test("hosted progress includes both Git tree ID formats at publication", async () => {
+  const { draftProgress } = await import("../src/drafts/presentation.ts");
+  for (const size of [40, 64]) {
+    const tree = "a".repeat(size);
+    assert.ok(draftProgress("publishing", tree).includes(`Verified Git tree \`${tree}\`.`));
+    assert.ok(!draftProgress("verifying", tree).includes(tree));
+    assert.ok(!draftProgress("publishing", `${tree}\n`).includes("Verified Git tree"));
+  }
+});
