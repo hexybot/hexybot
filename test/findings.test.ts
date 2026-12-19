@@ -198,3 +198,18 @@ test("inline-only summaries lead with the top concern and explain safe coverage 
   assert.match(body, /no text patch/i);
   assert.doesNotMatch(body, /hidden-path|Value may be null/);
 });
+
+test("a long source quote drops the replacement and preserves the prose finding", () => {
+  const line = "  return " + "x".repeat(600);
+  const input = {
+    ...snapshot,
+    files: [{ path: finding.path, lines: [4], patch: `@@ -4 +4 @@\n-return null;\n+${line}` }],
+  };
+  assert.deepEqual(
+    validateFindings(
+      { findings: [{ ...finding, sourceQuote: line, replacement: "return 1;" }] },
+      input,
+    ),
+    [finding],
+  );
+});

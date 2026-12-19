@@ -97,6 +97,7 @@ test("grading counts known false positives and prioritization errors separately"
   const ranked = rows.find((row) => row.id === "rank-user-impact");
   assert.ok(trap && ranked);
   const correct = structuredClone(rows);
+  assert.equal(score(correct).rankingErrors, 0);
   trap.grades.push(-2);
   trap.findings.push("Null input throws");
   ranked.grades.reverse();

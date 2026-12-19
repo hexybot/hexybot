@@ -93,16 +93,14 @@ export function validateFindings(value: unknown, snapshot: Snapshot): Finding[] 
     )
       return fail();
     const quote = f.sourceQuote;
-    if (
-      "sourceQuote" in f &&
-      (typeof quote !== "string" ||
-        !quote.trim() ||
-        quote.length > 600 ||
-        unsafe(quote.replaceAll("\t", "")))
-    )
-      return fail();
+    if ("sourceQuote" in f && typeof quote !== "string") return fail();
     let exactSource = false;
-    if (typeof quote === "string") {
+    if (
+      typeof quote === "string" &&
+      quote.length <= 600 &&
+      quote.trim() &&
+      !unsafe(quote.replaceAll("\t", ""))
+    ) {
       let rows = sources.get(f.path);
       if (!rows) {
         const file = snapshot.files.find((entry) => entry.path === f.path);
