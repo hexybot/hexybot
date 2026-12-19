@@ -1,5 +1,23 @@
 // Original review prompts, scoped to evidence a repository can actually provide.
 export const catalog = {
+  SLSA: {
+    version: "1.2 Build provenance",
+    skill: "slsa",
+    code: "Trace release bytes to their digest, trusted signer, builder, build type, inputs and source commit. Test rejection of a substituted artifact and an unexpected build parameter.",
+    docs: "Document the trust anchors, expected source and reproducible verification command. Distinguish signed evidence from a SLSA level assessment.",
+  },
+  SPDX: {
+    version: "2.3 JSON",
+    skill: "spdx",
+    code: "Trace the packaged artifact to the signed SBOM subject and described package checksum. Check package identifiers, dependency inventory and omissions.",
+    docs: "Document generation and verification of the SPDX inventory. Check how missing packages and unknown licenses are handled.",
+  },
+  CycloneDX: {
+    version: "1.6 JSON",
+    skill: "cyclonedx",
+    code: "Match the signed SBOM subject and primary component hash to the release. Check the component inventory and how dependency versions are collected.",
+    docs: "Document the CycloneDX format and generation step. Test that a stale primary hash or empty component list fails verification.",
+  },
   SOC2: {
     version: "TSC 2017 (2022 points of focus)",
     skill: "soc2",

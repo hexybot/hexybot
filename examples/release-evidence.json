@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "compliance": {
+    "enabled": true,
+    "frameworks": ["SOC2", "SLSA", "CycloneDX"],
+    "release": {
+      "artifact": "api.tar",
+      "sbom": "CycloneDX",
+      "requirements": [
+        {
+          "id": "api/REQ-1",
+          "framework": "SOC2",
+          "control": "CC6.1",
+          "document": "req.md",
+          "design": "decision.md",
+          "implementation": "api.ts",
+          "test": "api.test.ts"
+        }
+      ]
+    }
+  }
+}
