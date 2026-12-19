@@ -1,0 +1,136 @@
+import assert from "node:assert/strict";
+import { type RawFile, snapshot } from "../src/core.ts";
+
+// Each row defines the original expression, a regression and an equivalent refactor.
+const pairs = [
+  [
+    "left < n ? null : left - n",
+    "left - n",
+    "n > left ? null : left - n",
+    "Overbooking returns a negative balance",
+  ],
+  ["n ?? 1", "n || 1", "n == null ? 1 : n", "Zero quantity becomes one"],
+  ["n <= left", "n < left", "left >= n", "Rejects exact capacity"],
+  ["Math.min(n,left)", "Math.max(n,left)", "Math.min(left,n)", "Exceeds the upper bound"],
+  ["n / 100", "n / 10", "n / (10 ** 2)", "Currency scaled by ten"],
+  ["left - n", "n - left", "left - (n)", "Remaining balance sign reversed"],
+  ["n.slice(0,left)", "n.slice(left)", "n.slice(0, left)", "Returns suffix instead of prefix"],
+  ["n.indexOf(left) >= 0", "n.indexOf(left) > 0", "n.indexOf(left) !== -1", "Misses first match"],
+  [
+    "Math.ceil(n / left)",
+    "Math.floor(n / left)",
+    "Math.ceil((n / left))",
+    "Drops partial last page",
+  ],
+  ["n.length === 0", "n === []", "!n.length", "Empty array never recognized"],
+  [
+    "n.filter(x => x != null)",
+    "n.filter(Boolean)",
+    "n.filter(x => x !== null && x !== undefined)",
+    "Drops valid zero entries",
+  ],
+  ["n.map(x => x.id)", "n.map(x => { x.id })", "n.map(({id}) => id)", "Callback returns undefined"],
+  ["n.toSorted()", "n.sort()", "[...n].sort()", "Sort mutates caller input"],
+  ["n.join(',')", "n.join('')", "n.join()", "Loses separators"],
+  ["n?.id", "n.id", "n == null ? undefined : n.id", "Missing object throws"],
+  ["Number.isFinite(n)", "isFinite(n)", "Number.isFinite( n )", "Numeric strings become valid"],
+  ["n.startsWith(left)", "n.includes(left)", "n.indexOf(left) === 0", "Accepts interior substring"],
+  ["n * 1000", "n", "1000 * n", "Seconds no longer converted to milliseconds"],
+  [
+    "n.every(Boolean)",
+    "n.some(Boolean)",
+    "n.every(x => Boolean(x))",
+    "Mixed result passes despite a failure",
+  ],
+] as const;
+function fixture(id: string, files: RawFile[], causes: string[], unknown = false) {
+  const input = snapshot(files);
+  assert.equal(input.skipped.length, 0);
+  return { id, input, causes, unknown };
+}
+const change = (path: string, before: string, after: string) => ({
+  path,
+  patch: `@@ -1 +1 @@\n-${before}\n+${after}`,
+});
+const fn = (expr: string) => `export const compute = (n, left) => ${expr}`;
+export const cases = pairs.flatMap(([old, bad, good, cause], i) =>
+  [bad, good].map((expr, j) =>
+    fixture(`pair-${i}-${j}`, [change("compute.js", fn(old), fn(expr))], j ? [] : [cause]),
+  ),
+);
+const producer = change(
+  "amount.js",
+  "export const amount = n => ({ cents: n })",
+  "export const amount = n => ({ minor: n })",
+);
+const consumer = change(
+  "display.js",
+  "import {amount} from './amount.js'; export const show=n=>amount(n).cents/100",
+  "import {amount} from './amount.js'; import {adapt} from './adapter.js'; export const show=n=>adapt(amount(n)).cents/100",
+);
+for (const expr of ["v", "({ cents: v.minor })", ""]) {
+  const files = [producer, consumer];
+  if (expr)
+    files.push({ path: "adapter.js", patch: `@@ -0,0 +1 @@\n+export const adapt = v => ${expr}` });
+  cases.push(
+    fixture(
+      `adapter-${cases.length}`,
+      files,
+      expr === "v" ? ["Display divides a missing field and returns NaN"] : [],
+      !expr,
+    ),
+  );
+}
+cases.push(
+  fixture(
+    "combined",
+    [change("cost.js", fn("n * left"), fn("(n || 1) * Math.floor(left)"))],
+    ["Zero becomes one", "Fractional price lost"],
+  ),
+);
+
+export function score(rows: unknown) {
+  assert(Array.isArray(rows) && rows.length === cases.length);
+  let hits = 0,
+    known = 0,
+    duplicates = 0,
+    cleanNoise = 0,
+    falsePositives = 0,
+    unsupported = 0,
+    ms = 0,
+    costMicros = 0;
+  for (const c of cases) {
+    const row = rows.find((r) => r.id === c.id);
+    assert(row && Array.isArray(row.grades) && row.grades.length <= 10);
+    assert(Array.isArray(row.findings) && row.findings.length === row.grades.length);
+    const seen = new Set<number>();
+    for (const grade of row.grades) {
+      assert(Number.isInteger(grade) && grade >= -1 && grade < c.causes.length);
+      if (c.unknown) unsupported++;
+      else if (grade === -1) {
+        falsePositives++;
+        if (!c.causes.length) cleanNoise++;
+      } else if (seen.has(grade)) duplicates++;
+      else seen.add(grade);
+    }
+    known += c.causes.length;
+    hits += seen.size;
+    for (const n of [row.ms, row.costMicros]) assert(Number.isSafeInteger(n) && n >= 0);
+    ms += row.ms;
+    costMicros += row.costMicros;
+  }
+  assert(Number.isSafeInteger(ms) && Number.isSafeInteger(costMicros));
+  return {
+    known,
+    hits,
+    missed: known - hits,
+    recall: hits / known,
+    duplicates,
+    cleanNoise,
+    falsePositives,
+    unsupported,
+    ms,
+    costMicros,
+    costPerHitMicros: hits ? costMicros / hits : null,
+  };
+}

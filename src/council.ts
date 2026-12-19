@@ -7,9 +7,9 @@ import { type Profile, select } from "./profiles.ts";
 import { type Engine, review } from "./review.ts";
 
 const briefs = [
-  "Trace correctness and unexpected changes to existing behavior.",
-  "Exercise boundary conditions, failures and missing regression coverage.",
-  "Trace compatibility, state transitions and concurrent operations.",
+  "Compare inputs and outputs against visible contracts. Which guarantee was lost or restored elsewhere?",
+  "Try a boundary, retry or partial write. Check existing guards before proposing a regression test.",
+  "Trace producer and consumer compatibility through wrappers, state transitions and concurrent operations.",
 ];
 export function council(profiles: Map<string, Profile>, names: unknown) {
   ok(
@@ -82,7 +82,13 @@ export function summarize(
   const roster = members.map((member, i) => {
     const findings = validateFindings({ findings: votes[i] }, input);
     for (const finding of findings) {
-      const key = JSON.stringify([finding.path, finding.line, finding.title]);
+      const key = JSON.stringify([
+        finding.path,
+        finding.line,
+        finding.evidence,
+        finding.suggestion,
+        finding.replacement ?? null,
+      ]);
       const group = groups.get(key) ?? { finding, attribution: [] as string[] };
       if (severity.indexOf(finding.severity) < severity.indexOf(group.finding.severity))
         group.finding = finding;

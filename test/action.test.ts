@@ -415,7 +415,10 @@ test("automatic council repeats never consume the ten visible slots", async () =
   assert.match(inline[0]?.body ?? "", /New issue/);
   assert.match(body, /10 .*already open/);
   assert.doesNotMatch(body, /Showing 10 of 11/);
-  const overflow = summarize(snapshot(raw), members, [old, [{ ...old[0], title: "Other issue" }]]);
+  const overflow = summarize(snapshot(raw), members, [
+    old,
+    [{ ...old[0], title: "Other issue", evidence: "Different failure" }],
+  ]);
   assert.match(overflow, /Showing 10 of 11/);
 });
 
