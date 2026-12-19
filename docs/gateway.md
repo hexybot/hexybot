@@ -292,6 +292,8 @@ edit authority. See [draft controls](drafts.md#context-and-revisions).
 
 ## Monitor the queue
 
+The **Owner inbox** lists up to 50 of the oldest waiting triage decisions under the current policy across repositories you can see. Follow the issue link to respond. Existing owner checks still apply. For separate maintenance reports and optional chat summaries, see [engineering recipes](recipes.md).
+
 For a local process without [GitHub login](#github-sign-in-for-repository-administrators),
 set `HEXYBOT_DASHBOARD_PASSWORD` to a separate random password of at least
 32 characters. Open `http://127.0.0.1:8484/operator` on the gateway host

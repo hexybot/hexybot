@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { codexPanel, localSubscriptions } from "../src/automation/codex-panel.ts";
 import { authenticated } from "../src/automation/dashboard.ts";
+import { recipePolicy } from "../src/automation/recipes.ts";
 import { inspectSetup, setupPage, starterPolicy } from "../src/automation/setup.ts";
 
 if (process.env.CI || process.env.GITHUB_ACTIONS || !process.getuid)
@@ -78,13 +79,16 @@ const server = createServer({ requestTimeout: 15000 }, async (req, res) => {
         .end(setupPage(url.searchParams));
     return;
   }
-  if (url.pathname === "/operator/policy.json") {
+  if (url.pathname === "/operator/policy.json" || url.pathname === "/operator/recipes.json") {
     try {
-      const policy = starterPolicy(url.searchParams);
+      const recipes = url.pathname === "/operator/recipes.json";
+      const policy = recipes ? recipePolicy(url.searchParams) : starterPolicy(url.searchParams);
       res
         .writeHead(200, {
           "Content-Type": "application/json",
-          "Content-Disposition": 'attachment; filename="policy.json"',
+          "Content-Disposition": recipes
+            ? 'attachment; filename="recipes.json"'
+            : 'attachment; filename="policy.json"',
         })
         .end(JSON.stringify(policy, null, 2));
     } catch {

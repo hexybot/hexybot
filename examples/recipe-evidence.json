@@ -1,0 +1,44 @@
+{
+  "repoId": 7,
+  "tests": [
+    {
+      "suite": "node24",
+      "name": "cart",
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "attempt": "1",
+      "result": "success"
+    },
+    {
+      "suite": "node24",
+      "name": "cart",
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "attempt": "2",
+      "result": "failure"
+    }
+  ],
+  "errors": [
+    {
+      "id": 17,
+      "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "paths": ["src/cart.ts"]
+    }
+  ],
+  "commits": [
+    {
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "paths": ["src/cart.ts"]
+    }
+  ],
+  "tickets": [
+    {
+      "id": 23,
+      "component": "cart",
+      "fingerprint": "totals"
+    },
+    {
+      "id": 24,
+      "component": "cart",
+      "fingerprint": "totals"
+    }
+  ]
+}

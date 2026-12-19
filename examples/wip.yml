@@ -1,0 +1,23 @@
+name: HexyBot WIP
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, converted_to_draft, ready_for_review]
+permissions:
+  pull-requests: read
+concurrency:
+  group: hexybot-wip-${{ github.event.number }}
+  cancel-in-progress: true
+jobs:
+  wip:
+    name: HexyBot work in progress
+    if: >-
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id))
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: hexybot/hexybot@dda1f2646d0091426b7c885d56d9fa5bcd5b92a2
+        with:
+          phase: wip
+          github-token: ${{ github.token }}

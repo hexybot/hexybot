@@ -13,6 +13,8 @@
 | Turn an issue into a tested draft  | [Verified drafts](drafts.md)                                      | Runs checks on two trees before publishing a draft PR         |
 | Keep track of longer conversations | [Self-host the App gateway](gateway.md)                           | Stores tasks and owner decisions in a private SQLite database |
 
+Preview [engineering recipes](recipes.md) for maintenance, CI and chat status.
+
 GitHub automation is in preview. Read [pilot evidence and remaining checks](readiness.md) before using private code. Follow the guides for the revision you run. A copied workflow keeps its own [pinned version](review.md#check-the-workflow-version).
 
 ## Review code

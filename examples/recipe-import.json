@@ -1,0 +1,5 @@
+{
+  "repo": "octo/demo",
+  "repoId": 7,
+  "recipes": ["flaky", "errors", "support"]
+}
