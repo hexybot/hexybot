@@ -24,7 +24,8 @@ test("Chromium explores controls, checks transitions and identifies visual regre
     steps: [{ click: "button" }, { expect: "Saved" }],
   };
   const first = await inspect(config);
-  assert.equal(first.explored, 2);
+  // Save becomes Saved in place and is explored once under each label.
+  assert.equal(first.explored, 3);
   assert.equal(first.changedControls, 2);
   assert.equal(first.ok, true);
   const compare = { ...config, golden: first.png, visualDiff: true };

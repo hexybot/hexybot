@@ -221,6 +221,7 @@ export async function inspect(
               n.getAttribute("href"),
               n.getAttribute("onclick"),
               n.getAttribute("aria-label"),
+              n.innerText?.trim().slice(0, 128),
             ]),
         );
       for (const [i, item] of items.entries()) {

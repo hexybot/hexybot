@@ -32,7 +32,8 @@ test("checkout discovery replays the same steps on both revisions", {
   assert.deepEqual(report.results, ["reproduced", "not reproduced"]);
   assert.equal(report.guided.falsePositives, 0);
   assert.equal(report.guided.detected, 1);
-  assert.equal(report.explorer.detected, 0);
+  assert.equal(report.explorer.actions, 6);
+  assert.equal(report.guided.actions, 6);
   assert.doesNotMatch(JSON.stringify(report), /Send money|private/);
 });
 
@@ -55,9 +56,12 @@ test("Gemini suggestions cannot override the action policy", async () => {
 
 test("a changed replay cannot select another fixture or extend the click budget", async () => {
   const { replay } = await import(modulePath);
-  await assert.rejects(replay("https://example.org", ["Help"]));
-  await assert.rejects(replay("index.html", ["Send money"]));
-  await assert.rejects(replay("index.html", Array(4).fill("Help")));
+  await assert.rejects(replay("index.html?other", ["Help"]), /Unsupported replay fixture/);
+  await assert.rejects(replay("index.html", ["Send money"]), /Invalid replay label/);
+  await assert.rejects(
+    replay("index.html", ["Help", "Add item", "Apply discount", "Checkout"]),
+    /Invalid replay length/,
+  );
 });
 
 test("CLI identifies failed operations without exposing untrusted error details", () => {

@@ -22,17 +22,20 @@ node runner/goal-qa.mjs --replay checkout-report.json
 ```
 
 The [fixture](../runner/goal/index.html) changes a button's label in place.
-The original explorer keys on control identity and can miss this transition.
+The explorer includes the first 128 characters of visible text in its
+control identity. It spends one probe on Help before following the checkout
+flow. The guided chooser skips Help.
 The offline chooser matches the goal to currently available labels. Each
-method gets three exploration steps per case. A pending outcome means
+method gets up to three exploration steps per case. Explorer steps count
+probes, excluding clicks to restore a previous state. A pending outcome means
 incomplete coverage. The report counts detections on one seeded case and
 false positives on one clean control. Timings include browser startup and
 exclude independent replay. Zero provider cost excludes Actions minutes.
 
 The [driver](../runner/goal-qa.mjs) limits clicks to approved, visible,
 enabled buttons. It stops on repeated observations or exhausted budget.
-The generated Playwright test is data. Replay accepts only approved labels
-and uses the runner's own total assertion. Two fresh runs must agree on
+The report stores a replay step list of approved button labels. The fixed
+Playwright driver executes the list and checks the total. Two fresh runs must agree on
 each fixture. The seed charges $10 and the corrected control charges $8.
 Unknown totals, inconsistent results and browser failures block success.
 CLI failures identify the operation without printing raw exceptions or paths.

@@ -101,12 +101,14 @@ async function run(entry, explore, hooks) {
 }
 
 export async function replay(entry, steps) {
+  assert(fixtures.includes(entry), "Unsupported replay fixture");
   assert(
-    fixtures.includes(entry) &&
-      Array.isArray(steps) &&
-      steps.length > 0 &&
-      steps.length <= budget &&
-      steps.every((label) => allowed.includes(label)),
+    Array.isArray(steps) && steps.length > 0 && steps.length <= budget,
+    "Invalid replay length",
+  );
+  assert(
+    steps.every((label) => allowed.includes(label)),
+    "Invalid replay label",
   );
   const samples = [];
   for (let i = 0; i < 2; i++) {
