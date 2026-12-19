@@ -81,6 +81,7 @@ function setup(
   security = false,
   scanner = false,
   planCheckbox = false,
+  overrides: Record<string, unknown> = {},
 ) {
   const p = policy({
     ...config,
@@ -128,6 +129,7 @@ function setup(
     check: ["node", "--test"],
     notify: "webhook",
     autoLabel: "small",
+    ...overrides,
   });
   const dir = mkdtempSync(join(tmpdir(), "hex-flow-"));
   const q = new Queue(join(dir, "store"), p, "a".repeat(36));
@@ -1724,4 +1726,35 @@ test("App token throttling and service outages are retryable", async () => {
       TransientRequestError,
     );
   }
+});
+
+test("approval preserves diagnostics eligibility from triage", async (t) => {
+  const overrides = {
+    diagnostics: [
+      {
+        service: "trigger",
+        prefix: "src/",
+        required: false,
+        endpoint: "https://fixture.invalid",
+        tool: "read",
+      },
+    ],
+  };
+  const manual = setup(t, "approval", false, false, false, false, false, false, false, overrides);
+  manual.repository.private = true;
+  const id = manual.send();
+  assert.ok(id);
+  await manual.drain();
+  manual.comment.body = `@hexybot approve ${manual.q.sign(id)}`;
+  manual.send(true);
+  await manual.drain();
+  assert.equal(manual.calls.drafts, 1);
+  assert.doesNotMatch(manual.calls.goal, /Untrusted diagnostics/);
+
+  const auto = setup(t, "automatic", false, false, false, false, false, false, false, overrides);
+  auto.repository.private = true;
+  auto.send();
+  await auto.drain();
+  assert.equal(auto.calls.drafts, 1);
+  assert.match(auto.calls.goal, /Untrusted diagnostics/);
 });
