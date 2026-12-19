@@ -31,9 +31,9 @@ const env = {
   }),
 };
 const window = { zone: "Asia/Hong_Kong", start: "22:00", end: "06:00" };
-function setup(t: TestContext, routing: unknown = {}) {
+function setup(t: TestContext, routing: unknown = {}, maxCalls = base.maxCalls) {
   const dir = mkdtempSync(join(tmpdir(), "capacity-"));
-  const p = policy({ ...base, routing });
+  const p = policy({ ...base, routing, maxCalls });
   const open = () => new Queue(join(dir, "db"), p, "s".repeat(40));
   const q = open();
   t.after(() => {
@@ -245,7 +245,7 @@ test("learning uses completed work of the same tenant and task kind", async (t) 
     q.db.prepare("UPDATE work SET status='failed' WHERE tenant=? AND id=?").run(q.p.tenant, id);
     q.db
       .prepare(
-        "INSERT INTO inference VALUES(?,?,'triage','command-code/two','other',?,10,1,1,0,'ok')",
+        "INSERT INTO inference VALUES(?,?,'triage','command-code/two','other',?,10,1,1,0,'ok',NULL)",
       )
       .run(q.p.tenant, id, Date.now());
   }
@@ -314,4 +314,146 @@ test("operator shows scoped first-pass completion and cost per completion withou
       html.includes("0.000200"),
   );
   assert.ok(!html.includes("private"));
+});
+
+test("approved escalation binds a distinct model at each revision and rejects indirect rerouting", () => {
+  const raw = {
+    ...base,
+    mode: "approval",
+    paths: ["a.ts"],
+    image: `node@sha256:${"a".repeat(64)}`,
+    check: ["test"],
+    revisions: 1,
+    repairLadder: ["other"],
+  };
+  const p = policy(raw);
+  assert.equal(p.repairLadder?.[0]?.model, "two");
+  assert.notEqual(p.revision, policy({ ...raw, repairLadder: undefined }).revision);
+  for (const change of [
+    { mode: "automatic" },
+    { repairProfile: "other" },
+    { draftWorkers: ["other"] },
+    { revisions: 2 },
+    { maxCalls: 1 },
+    { repairLadder: ["default"] },
+    { backupModel: "backup" },
+    { routing: { included: ["default"], fallbacks: { other: ["default"] } } },
+    {
+      profiles: { other: { provider: "openai", model: "one", secret: "HEXYBOT_MODEL_KEY_OTHER" } },
+    },
+  ]) {
+    assert.throws(() => policy({ ...raw, ...change }));
+  }
+});
+
+test("draft learning attributes a regression and repair separately and ignores other tenants and unverified replies", async (t) => {
+  const { q } = setup(
+    t,
+    { learn: true, fallbacks: { default: ["other"] }, allowPaidFallback: true },
+    20,
+  );
+  const unpriced = { ...env, HEXYBOT_TOKEN_RATES: undefined };
+  const { draftCalibration, recordVerdict } = await import("../src/automation/model-routing.ts");
+  const seen: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    seen.push(JSON.parse(String(init.body)).model);
+    return reply();
+  });
+  for (let i = 0; i < 5; i++) {
+    const id = q.enqueue("draft", { number: i + 2 }, String(i + 30));
+    const job = q.claim();
+    assert.ok(job);
+    const run = async (profile: typeof q.p.routes.draft) => {
+      let row = "";
+      await managedEngine(q, job, profile, unpriced, (n) => {
+        row = n;
+      })("system", "data", AbortSignal.timeout(1000), async () => {});
+      return row;
+    };
+    const primary = await run(q.p.routes.draft);
+    const other = q.p.routing?.fallbacks.default?.[0];
+    assert.ok(other);
+    const repair = await run(other);
+    q.save(job, "key", "first", primary);
+    recordVerdict(q, job, "regression");
+    q.save(job, "key", "second", repair);
+    recordVerdict(q, job, "verified");
+    recordVerdict(q, job, "regression");
+    await run(other);
+    q.finish(job, "done", {});
+    q.db
+      .prepare(
+        "INSERT INTO inference VALUES('other',?,'draft','openai/one','default',?,1,1,1,0,'verified',NULL)",
+      )
+      .run(id, Date.now());
+  }
+  assert.deepEqual(draftCalibration(q, "openai/one"), { samples: 5, passed: 0, quality: 0.4 });
+  assert.deepEqual(draftCalibration(q, "command-code/two"), {
+    samples: 5,
+    passed: 5,
+    quality: 0.9,
+  });
+  const panel = await import("../src/automation/dashboard.ts");
+  const html = panel.dashboard(q, "x".repeat(40), panel.githubAdmin);
+  assert.ok(html?.includes("Draft verification") && html.includes("0.40") && html.includes("0.90"));
+  q.enqueue("draft", { number: 33 }, "final");
+  const final = q.claim();
+  assert.ok(final);
+  await managedEngine(q, final, q.p.routes.draft, unpriced)(
+    "system",
+    "data",
+    AbortSignal.timeout(1000),
+    async () => {},
+  );
+  assert.equal(seen.at(-1), "two");
+});
+
+test("a full ladder checkpoint keeps its response identity through vacuum, reopening and repeated verification", async (t) => {
+  const { q, open } = setup(t, { learn: true });
+  const { recordVerdict, draftCalibration } = await import("../src/automation/model-routing.ts");
+  q.enqueue("draft", { number: 44 }, "retry");
+  const job = q.claim();
+  assert.ok(job);
+  t.mock.method(globalThis, "fetch", async () => reply());
+  let response = "";
+  const run = managedEngine(q, job, q.p.routes.draft, env, (id) => {
+    response = id;
+  });
+  await run("system", "first", AbortSignal.timeout(2000), async () => {});
+  await run("system", "second", AbortSignal.timeout(2000), async () => {});
+  const patch = "1:" + "a".repeat(196608);
+  q.save(job, "key", patch, response);
+  q.db.exec("DELETE FROM inference WHERE rowid=1; VACUUM");
+  const next = open();
+  try {
+    assert.equal(next.restore(job, "key"), patch);
+    recordVerdict(next, job, "verified");
+    recordVerdict(next, job, "regression");
+    assert.deepEqual(draftCalibration(next, "openai/one"), { samples: 1, passed: 1, quality: 0.8 });
+  } finally {
+    next.close();
+  }
+});
+
+test("v3 checkpoints upgrade without guessing an originating response", async (t) => {
+  const { q, open } = setup(t, { learn: true });
+  q.enqueue("draft", { number: 44 }, "legacy");
+  const job = q.claim();
+  assert.ok(job);
+  q.save(job, "key", "original");
+  q.db.exec(`DROP INDEX inference_response;
+ ALTER TABLE inference DROP COLUMN response;
+ ALTER TABLE checkpoints DROP COLUMN response;
+ INSERT INTO inference VALUES('2/1','legacy','draft','openai/one','default',1,1,1,1,0,'ok');
+ PRAGMA user_version=3;`);
+  const next = open();
+  try {
+    assert.equal(next.restore(job, "key"), "original");
+    const { recordVerdict } = await import("../src/automation/model-routing.ts");
+    recordVerdict(next, job, "verified");
+    assert.equal(next.db.prepare("SELECT result FROM inference").get()?.result, "ok");
+    assert.equal(next.db.prepare("PRAGMA user_version").get()?.user_version, 4);
+  } finally {
+    next.close();
+  }
 });

@@ -18,7 +18,7 @@ import { acceptDispatch } from "./dispatch.ts";
 import { ExtensionPanel } from "./extensions.ts";
 import { jobSlots } from "./gateway-resources.ts";
 import { duePlans } from "./linked.ts";
-import { dispatchEngine } from "./model-routing.ts";
+import { dispatchEngine, recordVerdict } from "./model-routing.ts";
 import { type GatewayProfile, tasks } from "./models.ts";
 import { githubLogin } from "./operator-login.ts";
 import type { Policy } from "./policy.ts";
@@ -91,6 +91,7 @@ export function repositoryGateway(
   const profiles = [
     ...Object.values(p.routes),
     p.repairProfile,
+    ...(p.repairLadder ?? []),
     ...Object.values(p.routing?.fallbacks ?? {}).flat(),
     ...(p.draftWorkers ?? []),
     ...(p.draftReviewers ?? []),
@@ -140,9 +141,20 @@ export function repositoryGateway(
   const extensions = env.HEXYBOT_KNOWLEDGE ? new ExtensionPanel(q, env, shared?.ledger) : undefined;
   const searchCache = extensions?.cache ?? new SearchCache();
   const dependencies = (job?: Job) => {
+    // A solo draft generates sequentially. Only its final response supplies the patch.
+    let responseId: string | undefined;
     const makeEngine = (profile: GatewayProfile) =>
       job
-        ? managedEngine(q, job, profile, env, extensions)
+        ? managedEngine(
+            q,
+            job,
+            profile,
+            env,
+            (row) => {
+              responseId = row;
+            },
+            extensions,
+          )
         : gatewayEngine(profile, p.tenant, env, undefined, record);
     const taskEngines = Object.fromEntries(
       tasks.flatMap((task) => {
@@ -162,6 +174,11 @@ export function repositoryGateway(
       engine,
       taskEngines,
       draftEngine,
+      repairLadder: p.repairLadder?.map(makeEngine),
+      responseId: () => responseId,
+      verdict: job
+        ? (result: "verified" | "regression") => recordVerdict(q, job, result)
+        : undefined,
       repairEngine: p.repairProfile ? makeEngine(p.repairProfile) : undefined,
       reviewers: p.draftReviewers?.map(makeEngine),
       workerEngines: p.draftWorkers?.map(makeEngine),
@@ -544,6 +561,7 @@ export function managedEngine(
   job: Job,
   profile: GatewayProfile,
   env: NodeJS.ProcessEnv,
+  onResponse?: (row: string) => void,
   extensions?: ExtensionPanel,
 ) {
   return dispatchEngine(
@@ -562,6 +580,7 @@ export function managedEngine(
         record,
         observe,
       ),
+    onResponse,
     (status, start, cost) => extensions?.record("model", status, start, cost),
   );
 }

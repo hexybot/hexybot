@@ -46,7 +46,9 @@ export async function hostedDraft(input: Request) {
     : config.contextPaths;
   ok(!config.deletePaths || (!input.repair && !input.decision));
   ok(
-    !config.draftReviewers &&
+    !config.repairLadder &&
+      !config.repairProfile &&
+      !config.draftReviewers &&
       !config.draftWorkers &&
       !(input.team && (config.revisions || config.explore)),
   );

@@ -57,6 +57,9 @@ type Deps = {
   taskEngines?: Partial<Record<Task, Engine>>;
   draftEngine?: Engine;
   repairEngine?: Engine;
+  repairLadder?: Engine[];
+  responseId?: () => string | undefined;
+  verdict?: (result: "verified" | "regression") => void;
   reviewers?: Engine[];
   workerEngines?: Engine[];
   notification?: string;
@@ -869,6 +872,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       );
     }
     if (p.repairProfile) ok(deps.repairEngine);
+    if (p.repairLadder) ok(deps.repairLadder?.length === p.repairLadder.length);
     const lead = metered(deps.draftEngine ?? deps.engine);
     const team = p.draftPartitions
       ? partitionEngine(
@@ -919,12 +923,22 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       recordCommit: ownership?.receipt,
       reviewers: p.draftReviewers ? deps.reviewers?.map(metered) : undefined,
       engine: team,
+      repairLadder: p.repairLadder ? deps.repairLadder?.map(metered) : undefined,
+      verdict: p.routing?.learn && !p.draftWorkers && !p.draftReviewers ? deps.verdict : undefined,
       repairEngine: p.repairProfile && deps.repairEngine ? metered(deps.repairEngine) : undefined,
       progress: (stage) => q.progress(job, stage),
       signal: AbortSignal.timeout(600000),
       checkpoint: {
         restore: (key) => q.restore(job, key),
-        save: (patch, key) => q.save(job, key, patch),
+        save: (patch, key) =>
+          q.save(
+            job,
+            key,
+            patch,
+            p.routing?.learn && !p.draftWorkers && !p.draftReviewers
+              ? deps.responseId?.()
+              : undefined,
+          ),
         publishing: () => q.publishing(job),
         fresh: q.fresh(job),
       },

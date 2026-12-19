@@ -44,6 +44,8 @@ export async function remedy(input: Input) {
   ok(
     (!input.update || !!input.goal || (positiveId(input.rounds) && input.rounds <= 3)) &&
       (!input.ci || (!input.goal && input.update && p.repairBaseline === true)) &&
+      !p.repairLadder &&
+      !p.repairProfile &&
       !p.draftReviewers &&
       p.enabled &&
       p.mode === "approval" &&

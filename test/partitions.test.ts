@@ -75,3 +75,20 @@ test("isolated edits reject stale and foreign files, checkpoint only validated w
   );
   await assert.rejects(foreign("draft", input, AbortSignal.timeout(1000)));
 });
+
+test("invalid replacement text never poisons the worker checkpoint", async () => {
+  for (const content of ["   ", "\0", "\ud800"]) {
+    const saved: number[] = [];
+    const engine = partitionEngine(
+      groups,
+      files.map(
+        ({ path, before }) =>
+          async () =>
+            JSON.stringify({ edits: [{ path, before, content }] }),
+      ),
+      { read: () => undefined, save: (i) => saved.push(i) },
+    );
+    await assert.rejects(engine("draft", input, AbortSignal.timeout(500)));
+    assert.deepEqual(saved, []);
+  }
+});
