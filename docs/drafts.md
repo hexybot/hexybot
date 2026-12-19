@@ -142,7 +142,7 @@ objects. Use a small pilot repository that fits the tree limits above.
    provider. For repositories where the App only has contents read access, see the installed HexyBot workflow. Its approved job grants contents write to the workflow token and supplies it as `HEXYBOT_GIT_WRITE_TOKEN` only for Git object and ref creation. The App opens the PR, which allows normal PR checks to run. Installation scope comes from the validated policy.
 3. Dispatch **HexyBot verified draft** on the default branch with an open issue
    number. Private repositories can also select an [existing QA ticket](connectors.md#draft-from-an-existing-qa-ticket). Leave approval blank. The job summary shows the selected model, paths,
-   base and approval digest. This run makes no model call and mints no write token.
+   base, verifier image, number of verification suites, acceptance criterion IDs and approval digest. This run makes no model call and mints no write token.
 4. Review the issue and configured scope. Dispatch again with the digest. Any
    change to the issue text, base or policy requires a new preview. HexyBot
    rechecks the maintainer and revision during verification and publication.

@@ -80,3 +80,13 @@ test("multi-gateway projects only enrolled knowledge credentials from the curren
   }
   assert.throws(() => resolve(8, { HEXYBOT_KNOWLEDGE: "{}" }, 34));
 });
+
+test("a malformed hosted catalog disables knowledge without stopping startup", (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const resolve = hosting({ HEXYBOT_INSTALLATION_9__HEXYBOT_KNOWLEDGE: "{}" }, true);
+  const affected: NodeJS.ProcessEnv = {};
+  resolve(9, affected, 4);
+  resolve(10, {}, 5);
+  assert.equal(affected.HEXYBOT_KNOWLEDGE, undefined);
+  assert.equal(warn.mock.callCount(), 1);
+});

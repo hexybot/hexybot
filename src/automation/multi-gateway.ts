@@ -108,7 +108,7 @@ export function multiGateway(
   type Route = { site: ReturnType<typeof repositoryGateway>; current: () => boolean };
   const shared = new Map<number, Route>();
   const settings = repositorySettings(source);
-  const resolve = hosting(source);
+  const resolve = hosting(source, !!admit);
   let organization: string | undefined;
   const ids = new Set<number>();
   const names = new Set<string>();

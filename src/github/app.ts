@@ -1,5 +1,6 @@
 import { sign } from "node:crypto";
 import { json } from "../connectors/http.ts";
+import { checkTransientStatus, TransientRequestError } from "../transient.ts";
 import { GitHubStatusError, object, requireValue as ok, positiveId } from "./rest.ts";
 
 export class AppInstallationAccessError extends GitHubStatusError {
@@ -68,6 +69,9 @@ export async function mintAppToken(
     }
     if (accessDenied && !rateLimited)
       throw new AppInstallationAccessError(response.status, permissions);
+    if (response.status === 403 && rateLimited)
+      throw new TransientRequestError("GitHub App token mint was rate limited.");
+    checkTransientStatus(response.status);
     throw new GitHubStatusError(response.status, "App token mint");
   }
   const result = object(await json(response));

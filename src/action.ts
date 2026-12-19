@@ -257,7 +257,12 @@ async function main() {
             token: async () => (appToken ??= await mint(Number(object(event.repository).id))),
           }
         : undefined;
-    const api = new GitHub(required("INPUT_GITHUB-TOKEN"), fetch, app);
+    const api = new GitHub(
+      required("INPUT_GITHUB-TOKEN"),
+      fetch,
+      app,
+      appId ? Number(appId) : undefined,
+    );
     if (step === "prepare") {
       const graph = process.env.HEXYBOT_REVIEW_GRAPH;
       let lookupKeys: string[] = [];
