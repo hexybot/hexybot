@@ -87,7 +87,9 @@ HEXYBOT_BROWSER_REPAIR_IMAGE=hexybot-browser:smoke node --test --test-name-patte
 ```
 
 The verifier runs offline twice per revision. It checks the initial text
-before the last click and waits for a recognized result. Two broken results
+before the last click, then samples for 3.5 seconds. The final result must
+remain unchanged for at least the last 500 ms. Later updates are outside
+this window. Two broken results
 return 42 and allow generation after ordinary baseline checks. Two fixed
 results return zero. Other results, missing assets and page errors block
 the draft. Review the proposed patch before merging. Disable the rule with

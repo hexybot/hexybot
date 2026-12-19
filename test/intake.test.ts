@@ -96,10 +96,12 @@ test("a git add command in a reproduction is not a feature request", () => {
 });
 
 test("a reported click on Add item is not a request to add a feature", () => {
-  const body = bug.body.replace("Run minutes with zero seconds", "Click Add item and Checkout");
-  assert.equal(confirmedBug({ ...bug, body }, rule, rule.blob), rule.goal);
-  assert.equal(
-    confirmedBug({ ...bug, body: body + " Please add CSV export." }, rule, rule.blob),
-    undefined,
-  );
+  for (const step of ["Click Add item", "Click on Add item", "Tap on “Add item”"]) {
+    const body = bug.body.replace("Run minutes with zero seconds", step + " and Checkout");
+    assert.equal(confirmedBug({ ...bug, body }, rule, rule.blob), rule.goal);
+    assert.equal(
+      confirmedBug({ ...bug, body: body + " Please add CSV export." }, rule, rule.blob),
+      undefined,
+    );
+  }
 });

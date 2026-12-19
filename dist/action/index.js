@@ -4327,7 +4327,7 @@ function assess(issue) {
   };
   const classificationBody = body.replace(
     /### Smallest reproduction\n[\s\S]*?(?=\n### |$)/g,
-    (section) => section.replace(/\b(click|tap|press)[ \t]+["‘“']?add[ \t]+item\b/gi, "$1 item")
+    (section) => section.replace(/\b(click|tap|press)[ \t]+(?:on[ \t]+)?["‘“']?add[ \t]+item\b/gi, "$1 item")
   );
   const feature = /^\[(feature|enhancement)\]/i.test(issue.title) || /### What would success look like\?|\b(?:add|introduce|support for|new (?:feature|option)|feature request)\b/i.test(
     `${title}

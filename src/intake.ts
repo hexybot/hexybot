@@ -22,7 +22,8 @@ function assess(issue: Report) {
   };
   const classificationBody = body.replace(
     /### Smallest reproduction\n[\s\S]*?(?=\n### |$)/g,
-    (section) => section.replace(/\b(click|tap|press)[ \t]+["‘“']?add[ \t]+item\b/gi, "$1 item"),
+    (section) =>
+      section.replace(/\b(click|tap|press)[ \t]+(?:on[ \t]+)?["‘“']?add[ \t]+item\b/gi, "$1 item"),
   );
   const feature =
     /^\[(feature|enhancement)\]/i.test(issue.title) ||

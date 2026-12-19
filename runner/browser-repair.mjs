@@ -46,11 +46,15 @@ export async function probe(workspace, scenario) {
           await click(steps.at(-1));
           const deadline = performance.now() + 3500;
           let value;
+          let unchangedSince = performance.now();
           do {
             await delay(50);
             await target.waitFor({ state: "visible" });
-            value = (await target.innerText()).trim();
-          } while (value !== actual && value !== expected && performance.now() < deadline);
+            const current = (await target.innerText()).trim();
+            if (current !== value) unchangedSince = performance.now();
+            value = current;
+          } while (performance.now() < deadline);
+          assert(deadline - unchangedSince >= 500);
           assert(value === actual || value === expected);
           results.push(value === actual ? 42 : 0);
         },

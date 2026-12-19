@@ -1464,5 +1464,5 @@ test("a matching issue triggers browser reproduction before repair and verified 
     events.push(regression ? "fixed" : "check");
   });
   assert.deepEqual(events, ["reproduced", "check", "repair", "check", "fixed"]);
-  assert.equal(f.writes.at(-1), "/pulls");
+  assert.deepEqual(f.writes, ["/git/blobs", "/git/trees", "/git/commits", "/git/refs", "/pulls"]);
 });
