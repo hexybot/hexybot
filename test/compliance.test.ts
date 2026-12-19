@@ -213,6 +213,7 @@ test("PR guidance and independent feedback are bound to base policy, with no pri
   });
   const publish = { ...run, step: "publish" as const, api, report };
   await phase(publish);
+  assert.match(body, /hexybot compliance audit/);
   assert.match(body, /PCI-DSS Req\. 3.*src\/pay\.ts:1/);
   assert.match(body, /src\/pay.ts:1/);
   assert.doesNotMatch(body, /card\.cvv|private-team|ZZ-99/);
@@ -237,12 +238,20 @@ test("CLI baselines, staged feedback, release gate, history and portfolio isolat
   const file = join(cwd, "app.ts"),
     policy = join(cwd, ".hexybot/config.json"),
     db = join(dir, "history.sqlite");
-  const run = (args: string[], exit = 0) => {
-    const p = spawnSync(process.execPath, [resolve("src/cli.ts"), ...args], {
-      cwd,
-      encoding: "utf8",
-      env: { PATH: process.env.PATH },
-    });
+  const run = (args: string[], exit = 0, env: Record<string, string> = {}) => {
+    const p = spawnSync(
+      process.execPath,
+      [
+        ...(env.GH_TOKEN ? ["--import", join(dir, "github.mjs")] : []),
+        resolve("src/cli.ts"),
+        ...args,
+      ],
+      {
+        cwd,
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, ...env },
+      },
+    );
     assert.equal(p.status, exit, p.stderr + args.join(" "));
     return p.stdout ? JSON.parse(p.stdout) : undefined;
   };
@@ -250,6 +259,7 @@ test("CLI baselines, staged feedback, release gate, history and portfolio isolat
   writeFileSync(file, "export const value = 1;");
   commit();
   assert.equal(audit("scan").enabled, false);
+  assert.equal(audit("audit").enabled, false);
   writeFileSync(
     policy,
     JSON.stringify({
@@ -258,7 +268,7 @@ test("CLI baselines, staged feedback, release gate, history and portfolio isolat
     }),
   );
   const base = commit();
-  assert.equal(audit("record", db, "1/2").delta.baseline, true);
+  assert.equal(audit("audit", db, "1/2").delta.baseline, true);
   writeFileSync(file, "logger.info(card.cvv)\n");
   writeFileSync(policy, "{}");
   git("add", ".");
@@ -269,6 +279,27 @@ test("CLI baselines, staged feedback, release gate, history and portfolio isolat
   const gate = run(["compliance", "gate", base, head], 2);
   assert.equal(gate.delta.new, 1);
   assert.doesNotMatch(JSON.stringify(gate), /app\.ts/);
+  writeFileSync(
+    join(dir, "github.mjs"),
+    `
+    globalThis.fetch = async (url) => {
+      const path = new URL(url).pathname;
+      if (path === "/repos/demo/project") return Response.json({ id: 2, owner: { id: 1 }, default_branch: "main" });
+      if (path === "/repos/demo/project/git/ref/heads/main") return Response.json({ ref: "refs/heads/main", object: { sha: "${base}" } });
+      if (path === "/repos/demo/project/pulls/7") return Response.json(process.env.CLOSED ? { number: 7, state: "closed" } : {
+        number: 7, state: "open", base: { ref: "main", repo: { id: 2 } }, head: { sha: "${head}", repo: { id: 2 } }
+      });
+      throw new Error("Unexpected request");
+    };
+  `,
+  );
+  const sync = ["compliance", "status-sync", db, "1/2", "demo/project", "7"];
+  const optedIn = { GH_TOKEN: "fake", HEXYBOT_COMPLIANCE: "true" };
+  assert.equal(run(sync).status, "disabled");
+  assert.equal(run(sync, 0, optedIn).status, "findings");
+  assert.equal(audit("status", db, "1/2")[0]?.head, head);
+  assert.equal(run(sync, 0, { ...optedIn, CLOSED: "1" }).status, "removed");
+  assert.deepEqual(audit("status", db, "1/2"), []);
   assert.equal(audit("release", base, head).findings.length, 1);
   git("restore", "--source", base, "--", ".hexybot/config.json");
   commit();

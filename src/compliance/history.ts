@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { requireValue as ok } from "../github/rest.ts";
 import type { Scan } from "./local.ts";
 import { rules } from "./rules.ts";
+import type { AuditStatus } from "./status.ts";
 
 type VerifiedRelease = {
   commit: string;
@@ -94,6 +95,10 @@ export function journal(file: string, ids: string[], write: boolean) {
       db.exec(
         "CREATE TABLE IF NOT EXISTS compliance_runs(repo TEXT NOT NULL, stamp TEXT NOT NULL, data TEXT NOT NULL); CREATE INDEX IF NOT EXISTS compliance_repo ON compliance_runs(repo);",
       );
+    if (write)
+      db.exec(
+        "CREATE TABLE IF NOT EXISTS compliance_status(repo TEXT NOT NULL, scope TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(repo,scope));",
+      );
     function version(id: string) {
       return (
         db.prepare("SELECT max(rowid) AS id FROM compliance_runs WHERE repo=?").get(id)?.id ?? null
@@ -109,6 +114,29 @@ export function journal(file: string, ids: string[], write: boolean) {
     return {
       history,
       version,
+      statuses(id: string) {
+        ok(ids.includes(id));
+        if (
+          !db
+            .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='compliance_status'")
+            .get()
+        )
+          return [];
+        return db
+          .prepare("SELECT data FROM compliance_status WHERE repo=? ORDER BY scope")
+          .all(id)
+          .map((row) => JSON.parse(String(row.data)) as AuditStatus);
+      },
+      saveStatus(id: string, status: AuditStatus) {
+        ok(write && ids.includes(id));
+        db.prepare(
+          "INSERT INTO compliance_status VALUES (?,?,?) ON CONFLICT(repo,scope) DO UPDATE SET data=excluded.data",
+        ).run(id, status.scope, JSON.stringify(status));
+      },
+      removeStatus(id: string, scope: string) {
+        ok(write && ids.includes(id));
+        db.prepare("DELETE FROM compliance_status WHERE repo=? AND scope=?").run(id, scope);
+      },
       releaseHistory(id: string) {
         ok(ids.includes(id));
         if (

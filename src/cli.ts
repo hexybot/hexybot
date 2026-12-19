@@ -16,6 +16,9 @@ const help = `HexyBot · advisory review
   hexybot route MODE CONFIG.json --staged [--dry-run] [--panda]
   hexybot route MODE CONFIG.json TASK INPUT.json [--dry-run] [--panda]
   hexybot compliance list|plan|scan
+  hexybot compliance audit [HISTORY.sqlite OWNER_ID/REPO_ID]
+  hexybot compliance status HISTORY.sqlite OWNER_ID/REPO_ID
+  hexybot compliance status-sync HISTORY.sqlite OWNER_ID/REPO_ID OWNER/REPO default|PR_NUMBER
   hexybot compliance record|due|history|release-history HISTORY.sqlite OWNER_ID/REPO_ID
   hexybot compliance portfolio HISTORY.sqlite OWNER_ID/REPO_ID [...]
   hexybot compliance gate BASE_SHA HEAD_SHA

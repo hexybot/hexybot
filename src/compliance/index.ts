@@ -362,6 +362,9 @@ export function feedback(report: Report) {
       "This patch review provides release guidance only for SLSA and SBOM profiles. Verify the built artifact separately with a configured `compliance release-gate`.",
     );
 
+  out.push(
+    "For a full scan of eligible code and documentation, run `hexybot compliance audit` from a trusted checkout.",
+  );
   out.push(report.limits);
   return out.join("\n\n");
 }
