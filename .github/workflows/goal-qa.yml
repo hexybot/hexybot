@@ -12,6 +12,7 @@ on:
       - runner/design/package.json
       - runner/design/package-lock.json
       - test/goal-qa.test.ts
+      - test/browser-matrix.test.ts
 
 permissions:
   contents: read
@@ -23,7 +24,7 @@ jobs:
       endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
       contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id))
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: ${{ vars.HEXYBOT_BROWSER_MATRIX == 'true' && 15 || 5 }}
     env:
       HEXYBOT_PLAYWRIGHT: ${{ github.workspace }}/runner/design/node_modules/playwright
     steps:
@@ -43,3 +44,12 @@ jobs:
           path: checkout-report.json
           retention-days: 3
           if-no-files-found: error
+
+      - name: Install optional browser engines
+        if: vars.HEXYBOT_BROWSER_MATRIX == 'true'
+        run: runner/design/node_modules/.bin/playwright install --with-deps firefox webkit
+      - name: Check cross-browser regression detection
+        if: vars.HEXYBOT_BROWSER_MATRIX == 'true'
+        env:
+          HEXYBOT_BROWSER_MATRIX: "1"
+        run: node --test test/browser-matrix.test.ts

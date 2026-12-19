@@ -109,6 +109,91 @@ test data. OCR can misread text. These checks do not judge subjective
 design quality or access live backends. A trusted browser probe may set
 top-level `regression` to true to signal a detected regression with exit 42.
 
+### Cross-browser verification
+
+Keep the Chromium check on every PR. For UI changes, route a second
+[verification job](sources.md#route-verification-to-different-machines)
+by paths such as `web/**` and shared styles. Give the job a trusted config
+like this one. Mount the candidate at `/workspace` and the approved baselines
+read-only outside it. Disable network access at the runner boundary for all
+engines. Use a disposable verifier with networking disabled, for example
+Docker with `--network=none`. Only after enforcing that boundary, set
+`HEXYBOT_BROWSER_ISOLATED=1` in the trusted verifier environment for Firefox and WebKit.
+Without this confirmation the runner rejects the matrix before launching
+any browser. The setting cannot verify or disable networking itself.
+Firefox offline mode also blocks intercepted fixture navigation. WebKit
+uses offline contexts and Chromium retains its DNS restrictions. Keep
+the runner boundary in place for all three.
+
+```json
+{
+  "browsers": ["chromium", "firefox", "webkit"],
+  "cases": [
+    {
+      "root": "public",
+      "steps": [{ "click": "#save" }, { "expect": "Saved" }],
+      "golden": {
+        "chromium": "/opt/baselines/chromium/saved.png",
+        "firefox": "/opt/baselines/firefox/saved.png",
+        "webkit": "/opt/baselines/webkit/saved.png"
+      }
+    }
+  ]
+}
+```
+
+Omit `golden` for functional checks alone. Each selected engine needs its
+own reference file for comparisons. A single engine also accepts a path
+string. Pin the Playwright version, OS and fonts used to generate each
+baseline. A list may contain each supported engine once. Missing browsers
+fail the check. Omitting `browsers` preserves Chromium and its report format.
+Goal QA and design review keep their existing Chromium captures.
+
+Run `node runner/browser.mjs /opt/checks/ui.json` in the verifier. Cases run
+sequentially in fresh browsers. Matrix reports include `browser` and
+zero-based `caseIndex`. All results must pass. A harness failure such as a
+missing executable or a step timeout takes priority over a regression and
+exits 2. Budget for up to three browser launches per case.
+
+To test the runner from a public checkout on a disposable Linux host, use
+the pinned design dependencies and the synthetic Firefox overflow fixture.
+
+```sh
+npm ci --prefix runner/design --ignore-scripts
+runner/design/node_modules/.bin/playwright install --with-deps chromium firefox webkit
+export HEXYBOT_PLAYWRIGHT="$PWD/runner/design/node_modules/playwright"
+HEXYBOT_BROWSER_MATRIX=1 node --test test/browser-matrix.test.ts
+```
+
+For the same smoke test in the enrolled [checkout pilot](goal-qa.md), set
+the repository variable `HEXYBOT_BROWSER_MATRIX` to `true`. This adds engine
+installation and fixture tests to the pilot and raises its timeout from
+five to fifteen minutes. Application checks still need
+their own scenarios and job. Remove the variable and omit `browsers` to roll
+back to Chromium.
+
+### Hosted release checks
+
+WebKit coverage does not certify Safari on Apple hardware. For a release,
+use a separate trusted job and a revision-specific staging deployment.
+The [farm runner](../runner/mobile/farm.ts) accepts
+`node runner/mobile/farm.ts sauce web`. It selects only the `hexybot` suite
+in `.sauce/web.yml` with retries disabled. Use a pinned saucectl and a
+reviewed [Sauce Labs TestCafe suite](https://docs.saucelabs.com/web-apps/automated-testing/testcafe/)
+for supported Safari or Edge targets. Follow the [farm credential and
+rerun rules](simulator-qa.md#connect-to-verification). Upload only trusted
+test files from a clean staging directory. Keep candidate code and secrets
+out of the uploaded suite. Hosted runs can incur charges and retain media.
+This profile has fake CLI coverage only.
+
+For real mobile browsers, an existing [BrowserStack Automate](https://www.browserstack.com/docs/automate/selenium/sdk-config-generator)
+job can use the same workflow and job matching with `evidence` enabled.
+Configure device and OS selection in that job. No BrowserStack credentials
+are needed by HexyBot. For optional private diagnostics, use a
+[read-only MCP grant](knowledge.md#connect-an-mcp-tool) with a compatible
+operator endpoint scoped to the approved session. Keep provider logs and
+screenshots private. Only the matched Actions job can satisfy verification.
+
 ### Scanner-backed repairs
 
 For `kind` set to `security`, use a private repository and a mandatory
