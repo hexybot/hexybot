@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { verifyLinear } from "../scripts/verify-linear.ts";
+import { draftSource } from "../src/connectors/source.ts";
 
 const scope = {
   tenant: "org",
@@ -38,4 +39,28 @@ test("workspace denial requires a successful scoped read and visibility-only con
   ])
     await assert.rejects(verifyLinear(scope, fixture(change), true));
   await assert.rejects(verifyLinear(scope, async () => Response.error(), true));
+});
+
+test("workspace-visible Linear intake is an exact opt-in, including on recheck", async () => {
+  const read = async (teamVisibility?: unknown, visibility = "public") => {
+    const source = draftSource(
+      scope.issue,
+      {
+        HEXYBOT_SOURCE: "linear",
+        HEXYBOT_LINEAR_READ: "read",
+        HEXYBOT_TRACKERS: JSON.stringify({ linear: { ...scope, teamVisibility } }),
+      },
+      fixture({ team: { id: "team", visibility } }),
+    );
+    assert.ok(typeof source !== "number");
+    return source.read();
+  };
+  await assert.rejects(read());
+  await assert.rejects(read("private"));
+  await assert.rejects(read("public", "private"));
+  await assert.rejects(read("unknown", "unknown"));
+  await assert.rejects(read(null, "private"));
+  const allowed = await read("public");
+  assert.equal(allowed.title, issue.title);
+  assert.notEqual(allowed.id, (await read(undefined, "private")).id);
 });

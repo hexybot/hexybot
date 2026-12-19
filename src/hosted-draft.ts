@@ -6,6 +6,7 @@ import type { draftSource } from "./connectors/source.ts";
 import { digest, instructionOverride, riskyText, unsafeChar } from "./core.ts";
 import { draft } from "./drafts/index.ts";
 import type { Recovery } from "./drafts/recovery.ts";
+import { safePath, secretPath } from "./drafts/tree.ts";
 import { freshApprovalComment } from "./github/approval-comment.ts";
 import { verifyCodeOwner } from "./github/codeowners.ts";
 import { issueGuard, markWatch } from "./github/ownership.ts";
@@ -16,6 +17,7 @@ import type { Engine } from "./review.ts";
 import type { Plan } from "./teams.ts";
 
 type Request = {
+  operator?: { id: number; selectedFilesOnly: boolean };
   compliance?: boolean;
   repo: string;
   repoId: number;
@@ -60,6 +62,18 @@ export async function hostedDraft(input: Request) {
   const contextPaths = config.workflow?.documents.length
     ? [...new Set([...config.workflow.documents, ...(config.contextPaths ?? [])])]
     : config.contextPaths;
+  const operator = input.operator;
+  if (operator) ok(external && positiveId(operator.id) && config.owners.includes(operator.id));
+  const buildPaths = operator?.selectedFilesOnly
+    ? [...new Set([...config.paths, ...(contextPaths ?? [])])]
+    : undefined;
+  if (buildPaths) {
+    ok(!config.createPaths && !config.deletePaths);
+    for (const path of buildPaths) {
+      safePath(path);
+      ok(!secretPath(path));
+    }
+  }
   const gateway = input.gateway;
   ok(!config.deletePaths || (!input.repair && !input.decision));
   ok(
@@ -156,7 +170,7 @@ export async function hostedDraft(input: Request) {
       gatewayCommand = comment.body;
       await verifyActor(approver, user.id);
       if (triggeringActor !== actor) await verifyActor(triggeringActor);
-    } else if (!input.repair) await verifyActor();
+    } else if (!input.repair) await verifyActor(actor, operator?.id);
     const repository = await get("");
     if (external || evidence)
       ok(repository.private === true && repository.visibility === "private");
@@ -243,6 +257,7 @@ export async function hostedDraft(input: Request) {
         : input.decision
           ? "hexybot-comment-draft-v1"
           : "hexybot-hosted-draft-v1",
+      ...(operator ? [["local-operator-v1", operator.id, buildPaths ?? null]] : []),
       config.tenant,
       config.revision,
       ...(input.team ? [input.team] : []),
@@ -314,6 +329,7 @@ export async function hostedDraft(input: Request) {
     issue: label,
     ...(evidence ? { qaEvidenceIncluded: true } : {}),
     paths: config.paths,
+    ...(buildPaths ? { buildPaths } : {}),
     verifier: config.image,
     verificationSuites: 1 + (config.workflow?.checks?.length ?? 0),
     acceptanceCriteria: config.workflow?.criteria?.map(({ id }) => id) ?? [],
@@ -373,6 +389,7 @@ export async function hostedDraft(input: Request) {
     recordCommit: ownership.receipt,
     goal: approved.goal,
     paths: config.paths,
+    buildPaths,
     image: config.image,
     check: config.check,
     repairBaseline: config.repairBaseline,

@@ -9,11 +9,12 @@ can follow upstream.
 
 ## Pick a runtime
 
-| Runtime                                | Use it for                                           | Where it runs                                            |
-| -------------------------------------- | ---------------------------------------------------- | -------------------------------------------------------- |
-| [GitHub Actions](handoff.md)           | Review or turn an approved issue into a tested draft | Company GitHub repository and its verification runners   |
-| [Cloudflare Worker](native-gateway.md) | Receive signed issues and dispatch approved Actions  | Company Cloudflare account with a Durable Object binding |
-| [Node gateway](gateway.md)             | Persistent queues, issue conversations and dashboard | Company VM or container with a private persistent volume |
+| Runtime                                        | Use it for                                           | Where it runs                                            |
+| ---------------------------------------------- | ---------------------------------------------------- | -------------------------------------------------------- |
+| [Local operator](#draft-from-one-linear-issue) | Turn one Linear issue into a verified private draft  | An isolated company runner with Docker                   |
+| [GitHub Actions](handoff.md)                   | Review or turn an approved issue into a tested draft | Company GitHub repository and its verification runners   |
+| [Cloudflare Worker](native-gateway.md)         | Receive signed issues and dispatch approved Actions  | Company Cloudflare account with a Durable Object binding |
+| [Node gateway](gateway.md)                     | Persistent queues, issue conversations and dashboard | Company VM or container with a private persistent volume |
 
 The Worker is an optional entry point for the Actions path. Use the Node
 gateway for the browser dashboard and persistent task queues. Enable one
@@ -72,3 +73,74 @@ Follow the [license guide](licensing.md) when serving a modified version.
 A source link can point to a company repository accessible to the users of
 that deployment. Publish the source needed to reproduce the version they
 use and keep live deployment secrets and state separate.
+
+## Draft from one Linear issue
+
+An enrolled maintainer can preview a single issue and approve it from a
+trusted Node 24 checkout. This path needs no incoming webhook, GitHub
+workflow, tracker label or status change. Keep automatic intake off for
+the same ticket. Start with a synthetic ticket and a disposable private
+repository. The operator must check for existing work and serialize runs.
+
+1. Create a company-owned GitHub App. Install it only on the intended
+   repository with Contents and Pull requests write access. Disable webhooks
+   unless you operate a receiver. A shared App can send events to its
+   existing endpoint even when individual API tokens have narrow scopes.
+2. Run `npm ci --ignore-scripts` at a reviewed HexyBot revision. Prepare
+   the [isolated Docker verifier](drafts.md#patch-and-verification) on a
+   dedicated runner. Preload the exact image by digest. The command never
+   pulls an image or installs dependencies in the sandbox.
+3. Copy [the example](../examples/linear-draft.json) outside the checkout.
+   Replace the issue UUID, organization, team, allowed states, GitHub IDs,
+   default branch, files, provider, image and check. Set `enabled` to true
+   only after review. The [Linear scope](connectors.md#verify-linear-isolation)
+   can also restrict the project. Optional `qaEvidence` follows the
+   [evidence limits](connectors.md#include-reviewed-qa-evidence).
+4. Inject `HEXYBOT_LINEAR_READ` and `HEXYBOT_OPERATOR_TOKEN` at runtime.
+   The latter is a GitHub user credential for reading the authenticated user,
+   repository, collaborator permission and default branch commit. The user
+   must be a listed numeric owner with write or admin access. Run the preview.
+
+   ```sh
+   node scripts/linear-draft.ts /srv/hex/linear-draft.json
+   ```
+
+5. Review the live ticket, evidence, base, model, files and check before
+   sharing the title, description, evidence and selected code with the
+   provider. For the approved run, also inject `HEXYBOT_APP_ID`,
+   `HEXYBOT_APP_PRIVATE_KEY` and `HEXYBOT_DRAFT_MODEL_KEY`. Set
+   `APPROVAL` to the reviewed preview digest.
+
+   ```sh
+   node scripts/linear-draft.ts /srv/hex/linear-draft.json "$APPROVAL"
+   ```
+
+The preview sends no model request and mints no write token. The approved
+run uses a repository-scoped App token and attempts to revoke it on exit.
+It rechecks access, ticket revision and base before publication. A stopped
+run can leave a branch or draft. Check GitHub before retrying the same
+approval. A changed input needs a new preview. Keep review and merge with
+maintainers. Disable the policy for future runs and revoke App access to
+stop publication. The command does not write to Linear.
+
+### Large repositories
+
+The default uses the full tree. With `selectedFilesOnly` set to true, the
+preview lists `buildPaths`. Only the exact existing editable files and
+read-only context files are materialized. The worker still validates the
+full Git tree and preserves unselected entries by hash. Directory selectors,
+creation and deletion are unavailable in this mode. Use an independent
+verifier that works with this subset. Run full repository checks on the
+actual draft before merging.
+
+### Replace an installation
+
+Inventory each receiver, scheduled job and repository first. Test the new
+App with restricted tokens and signed synthetic deliveries. Pause the old
+workers, check for outstanding drafts and archive their databases. Start
+fresh databases for the new installation. Reconcile pending work before
+enabling writes to avoid replay. Verify the selected repository list, token
+scopes, delivery destination and scheduled reads. Then remove the old
+installation and confirm it has lost access. Reinstalling an App can assign
+a new installation ID. Update the routes and repeat the checks before
+resuming. Keep private keys and signing secrets out of infrastructure state.
