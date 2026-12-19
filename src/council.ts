@@ -3,6 +3,7 @@ import {
   type ContextGap,
   type Finding,
   type InlineComment,
+  type ReviewDisplay,
   renderComment,
   validateFindings,
 } from "./findings.ts";
@@ -81,7 +82,7 @@ export function summarize(
   votes: unknown,
   inline?: InlineComment[],
   history?: ReadonlyMap<string, boolean>,
-  display?: { style?: Personality; trace?: string; insufficient?: number; gaps?: ContextGap[] },
+  display?: ReviewDisplay & { trace?: string },
 ) {
   ok(Array.isArray(votes) && votes.length === members.length);
   const severity = ["high", "medium", "low"];
@@ -107,22 +108,20 @@ export function summarize(
     return `\`${member.profile}\` · ${member.provider} · \`${member.model}\` · ${input.files.length ? `${findings.length} finding${findings.length === 1 ? "" : "s"}` : "skipped"}`;
   });
   const all = [...groups.values()];
-  const body = renderComment(
+  const rosterDetails = input.files.length
+    ? details(
+        "Council and review details",
+        `${active.length} perspectives · ${new Set(active.map((m) => m.model)).size} distinct model IDs`,
+        ...roster,
+        ...(display?.trace ? [display.trace] : []),
+      )
+    : "";
+  return renderComment(
     input,
     all.map((g) => g.finding),
     all.map((g) => g.attribution.join(", ")),
     inline,
     history,
-    display,
+    { ...display, footer: [rosterDetails, display?.footer].filter(Boolean).join("\n\n") },
   );
-  if (!input.files.length) return body;
-  return [
-    body,
-    details(
-      "Council and review details",
-      `${active.length} perspectives · ${new Set(active.map((m) => m.model)).size} distinct model IDs`,
-      ...roster,
-      ...(display?.trace ? [display.trace] : []),
-    ),
-  ].join("\n\n");
 }

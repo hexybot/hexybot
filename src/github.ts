@@ -18,6 +18,7 @@ import {
   requireValue,
   sameName,
 } from "./github/rest.ts";
+import { completeCoverage, reviewByteLimit, reviewFrame } from "./github/review-body.ts";
 import { reviewName } from "./profiles.ts";
 import { context as graphScope } from "./quality/graph.ts";
 import { selectHints } from "./quality/hints.ts";
@@ -43,7 +44,6 @@ export type Authorization = {
   commentId: number;
 };
 
-const completeCoverage = "<!-- hexybot-coverage:complete -->";
 const maxFiles = 100;
 const pageSize = 100;
 const maxCommentPages = 10;
@@ -633,7 +633,7 @@ export class GitHub {
               c.side === "RIGHT" &&
               positiveId(c.line) &&
               c.body.length > 0 &&
-              Buffer.byteLength(c.body) <= 65536,
+              Buffer.byteLength(c.body) <= reviewByteLimit,
           ),
       );
       target = { bot: ctx.inlineBotId, head: auth.head };
@@ -644,7 +644,7 @@ export class GitHub {
     const sender = object(object(ctx.event).sender);
     const peer = permittedPeer(sender, ctx.actor, ctx.peer);
     const requestId = peer ? `peer-${sender.id}` : auth.commentId;
-    const marker = `<!-- hexybot-review:${requestId}:${auth.head}:${auth.base} -->`;
+    const { marker, prefix, suffix } = reviewFrame(ctx, auth, requestId, fullCoverage);
     if (await this.alreadyPublished(path, marker, target)) return;
     // On replay, changed thread state can move the same review between surfaces.
     if ((ctx.automatic || peer) && ctx.inlineBotId) {
@@ -660,9 +660,8 @@ export class GitHub {
         return;
     }
     requireValue(sameAuthorization(await this.authorize(ctx), auth));
-    const coverage = ctx.automatic && !ctx.since && fullCoverage ? `${completeCoverage}\n\n` : "";
-    const markedBody = `${ctx.since ? `Limited to PR files changed since ${ctx.since.slice(0, 12)}.\n\n` : ""}${body}\n\n${coverage}${marker}`;
-    requireValue(Buffer.byteLength(markedBody, "utf8") <= 65_536);
+    const markedBody = prefix + body + suffix;
+    requireValue(Buffer.byteLength(markedBody, "utf8") <= reviewByteLimit);
     const writer = this.app ? new Rest(await this.app.token(), this.request) : this.rest;
     try {
       const { data } = await writer.json(

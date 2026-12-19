@@ -180,6 +180,28 @@ settings, then post a fresh review command.
 
 In HexyBot’s repository, run **HexyBot App credentials** from the default branch to check token issuance and revocation. This check makes no model calls and posts no comments. Leave automatic reviews off for the first trial.
 
+## Read the review
+
+Start with the severity counts and the reviewed commit. Each displayed
+finding has a title and a location. On GitHub, supported paths link to the
+line on that commit, even if the branch moves later. Other paths appear as
+escaped text. An **Inline** label means the explanation and fix are in the
+thread on that line. Several findings can share a thread. If the next
+explanation would make a thread too large, it stays in the review body.
+
+In the review body, the first explanation, high severity findings and possible
+recurrences stay open. Expand **Evidence and suggested fix** for other
+explanations. Local staged reviews print the explanations directly. See the
+[example PR review](communication.md#example-pr-review).
+
+The summary counts findings after suppressing open repeats. It shows up to ten
+in severity order. The size check includes reviewer details, compliance
+feedback and space for the publication receipt. If the GitHub message is too
+large, HexyBot removes links
+and expandable formatting from the findings first, then reduces the number
+shown if necessary. The summary reports the displayed and total counts when
+they differ. No additional comments or model calls are needed.
+
 ## Inline GitHub reviews
 
 The default is one PR conversation comment. With an installed GitHub App that has pull request write access, set the repository variable `HEXYBOT_INLINE_BOT_ID` to the numeric user ID of your App bot. For example, run `gh api 'users/hexybot%5Bbot%5D' --jq .id` for the HexyBot App. Substitute your own App slug for a private installation. The App ID and installation ID are different numbers.
@@ -247,7 +269,7 @@ alone never suppresses a finding or changes a thread.
 
 ## Scope and failure behavior
 
-Offline CI review accepts up to 1,000 changed files, analyzes each JavaScript and TypeScript file with its own 48 KiB budget, and reports up to 50 findings in total.
+Offline CI review accepts up to 1,000 changed files, analyzes each JavaScript and TypeScript file with its own 48 KiB budget, and reports up to 50 findings in total. Repeated diagnostics share one suggested fix and list each affected location. The count includes every reported occurrence.
 
 Staged and model reviews reject changes over 100 files. The reviewer selects at most 48 KiB of serialized file records and accepts up to 10 findings. Binary data, missing or incomplete patches, deletion-only files, common credential paths and text matching secret patterns are excluded. Local extraction also skips symlinks and submodules. These filters can miss secrets or omit safe files. Review the preview before sending sensitive code.
 

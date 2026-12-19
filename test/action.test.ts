@@ -70,6 +70,7 @@ test("handle explains an incompatible Node typings update without claiming a ful
     nodeMajor: async () => 24,
     files: async () => [
       ...raw,
+      { path: "private.bin" },
       {
         path: "package.json",
         patch: '@@ -3 +3 @@\n-  "@types/node": "24.19.5",\n+  "@types/node": "26.6.12",',
@@ -91,6 +92,9 @@ test("handle explains an incompatible Node typings update without claiming a ful
   assert.match(posted, /@hexybot review/);
   assert.doesNotMatch(posted, /types-only|reviewed 2/i);
   assert.match(posted, /didn’t review the rest/);
+  assert.match(posted, /1 file skipped.*no text patch/);
+  assert.match(posted, /Check the skipped files separately/);
+  assert.doesNotMatch(posted, /private\.bin|Reviewed \d+ added/);
   assert.match(posted, /package\\\.json:3/);
 });
 
@@ -580,4 +584,123 @@ test("malformed optional caller context does not discard bounded multilingual fe
       return '{"findings":[]}';
     },
   });
+});
+
+test("hosted solo and council reviews foreground the authorized revision and keep provider detail folded", async () => {
+  const members = council(
+    catalog(config, { edge: { ...config, model: "second", secret: "HEXYBOT_MODEL_KEY_EDGE" } }),
+    ["default", "edge"],
+  );
+  for (const group of [undefined, members]) {
+    const work = { ...run, members: group };
+    const packet = await phase({ ...work, step: "prepare", api });
+    const engine = async (system: string) => {
+      assert.match(system, /title.*consequence/i);
+      assert.match(system, /suggestion.*regression check/i);
+      return JSON.stringify({
+        findings: [
+          {
+            path: "file",
+            line: 1,
+            severity: "medium",
+            title: "Lost result",
+            evidence: "The caller sees zero",
+            suggestion: "Keep the result",
+          },
+        ],
+      });
+    };
+    const report = await phase({ ...work, step: "reason", packet, engine, worker: () => engine });
+    let posted = "";
+    await phase({
+      ...work,
+      step: "publish",
+      report,
+      api: {
+        ...api,
+        publish: async (_c, _a, body) => {
+          posted = body;
+        },
+      },
+    });
+    const [visible, detail] = posted.split("<details>");
+    assert.match(visible ?? "", /^Commit `aaaaaaaaaaaa` · Reviewed /m);
+    assert.ok(visible?.includes("https://github.com/test/project/blob/" + auth.head + "/file#L1"));
+    assert.doesNotMatch(visible ?? "", /command-code/);
+    assert.match(detail ?? "", /command-code/);
+    assert.equal(posted.match(/Lost result/g)?.length, 1);
+  }
+});
+
+test("oversized links fall back to plain locations before publication without losing findings", async () => {
+  const path = `${"a".repeat(235)}/${"b".repeat(235)}.ts`;
+  const files = async () => [{ path, patch: "@@ -0,0 +1,10 @@\n" + "+new\n".repeat(10) }];
+  const findings = Array.from({ length: 10 }, (_, i) => ({
+    path,
+    line: i + 1,
+    severity: "low",
+    title: "&".repeat(160),
+    evidence: "&".repeat(600),
+    suggestion: "&".repeat(400),
+  }));
+  const client = { ...api, files };
+  const packet = await phase({ ...run, step: "prepare", api: client });
+  const report = await phase({
+    ...run,
+    step: "reason",
+    packet,
+    engine: async () => JSON.stringify({ findings }),
+  });
+  let body = "";
+  await phase({
+    ...run,
+    step: "publish",
+    report,
+    api: {
+      ...client,
+      publish: async (_c, _a, text) => {
+        body = text;
+      },
+    },
+  });
+  assert.ok(Buffer.byteLength(body) < 65000);
+  assert.match(body, /10 findings/);
+  assert.equal(body.match(/Suggested fix/g)?.length, 10);
+  assert.doesNotMatch(body, /github\.com/);
+  assert.match(body, /^Commit `aaaaaaaaaaaa` · Reviewed /m);
+  const label = path.replace(".ts", "\\.ts");
+  assert.deepEqual(
+    body
+      .split("\n")
+      .filter((line) => line.startsWith("**Low · "))
+      .map((line) => line.split("** · ")[1]),
+    findings.map((f) => `${label}:${f.line}`),
+  );
+});
+
+test("the council roster and trace fit the review budget with the findings", async () => {
+  const { summarize } = await import("../src/council.ts");
+  const { snapshot } = await import("../src/core.ts");
+  const members = council(
+    catalog(config, { edge: { ...config, model: "second", secret: "HEXYBOT_MODEL_KEY_EDGE" } }),
+    ["default", "edge"],
+  );
+  const findings = Array.from({ length: 3 }, (_, i) => ({
+    path: "file",
+    line: 1,
+    severity: "high",
+    title: `Title ${i}`,
+    evidence: "x".repeat(400) + i,
+    suggestion: "Check it",
+  }));
+  const trace = "trace " + "字".repeat(200);
+  const body = summarize(snapshot(raw), members, [findings, []], undefined, undefined, {
+    trace,
+    github: { repo: ctx.repo, head: auth.head, maxBytes: 2000 },
+  });
+  assert.ok(Buffer.byteLength(body) <= 2000);
+  assert.ok(body.includes(trace));
+  assert.match(body, /Council and review details/);
+  assert.match(body, /Showing 1 of 3/);
+  assert.match(body, /Title 0/);
 });

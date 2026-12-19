@@ -899,3 +899,18 @@ test("prepare and publish agree on the previous App-authored review", async () =
   await phase({ ...job, step: "publish", api: client, report });
   assert.equal(posts(), 1);
 });
+
+test("publication reserves space for the receipt and scope before fitting the review", async () => {
+  const { reviewBudget } = await import("../src/github/review-body.ts");
+  for (const context of [ctx, { ...ctx, since: "c".repeat(40) }]) {
+    const { client, state } = fixture();
+    const bytes = reviewBudget(context, auth);
+    const body = "字".repeat(Math.floor(bytes / 3)) + "a".repeat(bytes % 3);
+    await client.publish(context, auth, body);
+    const posted = (state.comments[0] as { body: string }).body;
+    assert.ok(Buffer.byteLength(posted) <= 65_536);
+    assert.ok(posted.includes(body));
+    assert.ok(posted.endsWith(`<!-- hexybot-review:23:${head}:${base} -->`));
+    assert.equal(posted.startsWith("Limited to PR files"), "since" in context);
+  }
+});
