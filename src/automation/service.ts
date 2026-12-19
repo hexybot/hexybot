@@ -13,6 +13,7 @@ import { architecture, repositoryContext } from "../drafts/context.ts";
 import { draft } from "../drafts/index.ts";
 import { reviewRequest } from "../drafts/presentation.ts";
 import { checkCredentials } from "../drafts/workflow.ts";
+import { AppInstallationAccessError } from "../github/app.ts";
 import { verifyCodeOwner } from "../github/codeowners.ts";
 import { issueGuard, markWatch, OwnershipHold } from "../github/ownership.ts";
 import {
@@ -1209,7 +1210,14 @@ export async function work(q: Queue, deps: Deps | ((job: Job) => Deps)) {
       if (error instanceof OwnershipHold) q.defer(job, Date.now() + 900000);
       else if (error instanceof Deferred) q.defer(job, error.retryAt);
       else if (error instanceof TransientRequestError) q.transient(job, error.retryAt);
-      else q.finish(job, "failed", job.payload);
+      else
+        q.finish(
+          job,
+          "failed",
+          job.payload,
+          [],
+          error instanceof AppInstallationAccessError ? error.message : undefined,
+        );
     } catch {
       /* The lease expired or the operator stopped this task. */
     }

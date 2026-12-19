@@ -2,6 +2,20 @@ import { sign } from "node:crypto";
 import { json } from "../connectors/http.ts";
 import { GitHubStatusError, object, requireValue as ok, positiveId } from "./rest.ts";
 
+export class AppInstallationAccessError extends GitHubStatusError {
+  constructor(status: number, permissions: Record<string, "read" | "write">) {
+    super(status, "App token mint");
+    const scopes = Object.entries(permissions)
+      .map(([permission, level]) => `${permission.replaceAll("_", " ")}: ${level}`)
+      .join(", ");
+    const action =
+      status === 401
+        ? "Check that the configured App ID and private key belong to the same GitHub App."
+        : "Check that the installation is active and includes this repository. Ask the account owner to approve any pending App permission changes.";
+    this.message += ` Requested permissions (${scopes}). ${action}`;
+  }
+}
+
 export async function mintAppToken(
   appId: number,
   installation: number,
@@ -33,7 +47,14 @@ export async function mintAppToken(
       signal: AbortSignal.timeout(15000),
     },
   );
-  if (response.status !== 201) throw new GitHubStatusError(response.status, "App token mint");
+  if (response.status !== 201) {
+    await response.body?.cancel().catch(() => {});
+    const rateLimited =
+      response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after");
+    if ([401, 403, 404, 422].includes(response.status) && !rateLimited)
+      throw new AppInstallationAccessError(response.status, permissions);
+    throw new GitHubStatusError(response.status, "App token mint");
+  }
   const result = object(await json(response));
   ok(typeof result.token === "string" && result.token.length > 0);
   return result.token;

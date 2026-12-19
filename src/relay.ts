@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { mintAppToken, revokeAppToken } from "./github/app.ts";
+import { AppInstallationAccessError, mintAppToken, revokeAppToken } from "./github/app.ts";
 import { object, requireValue as ok, positiveId, sameName } from "./github/rest.ts";
 
 type Env = Partial<
@@ -119,7 +119,9 @@ export async function relay(
     } finally {
       await revokeAppToken(token, request).catch(() => {});
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof AppInstallationAccessError)
+      return new Response(error.message, { status: 502 });
     return reply(502);
   }
 }

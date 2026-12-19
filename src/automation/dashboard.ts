@@ -217,7 +217,12 @@ export function dashboard(
     .all(q.p.tenant);
   const jobs = q.db
     .prepare(
-      "SELECT id,kind,status,attempt,created,CASE WHEN kind='draft' THEN json_extract(payload,'$.timeline') END AS timeline,CASE WHEN kind='draft' THEN json_extract(payload,'$.draftOutcome') END AS draftOutcome,CASE WHEN kind='draft' AND status='running' THEN json_extract(payload,'$.stage') END AS stage FROM work WHERE tenant=? ORDER BY created DESC LIMIT 50",
+      `SELECT w.id,w.kind,w.status,w.attempt,w.created,f.message AS failure,
+        CASE WHEN w.kind='draft' THEN json_extract(w.payload,'$.timeline') END AS timeline,
+        CASE WHEN w.kind='draft' THEN json_extract(w.payload,'$.draftOutcome') END AS draftOutcome,
+        CASE WHEN w.kind='draft' AND w.status='running' THEN json_extract(w.payload,'$.stage') END AS stage
+        FROM work w LEFT JOIN work_failures f ON w.status='failed' AND f.tenant=w.tenant AND f.id=w.id
+        WHERE w.tenant=? ORDER BY w.created DESC LIMIT 50`,
     )
     .all(q.p.tenant);
   const health = q.health();
@@ -246,18 +251,15 @@ export function dashboard(
       )
       .join(" → ");
   };
-  const rows = jobs.map(
-    (j) =>
-      [
-        new Date(Number(j.created)).toISOString(),
-        j.kind,
-        j.status === "waiting" ? "Waiting for an owner" : (j.stage ?? j.status),
-      ]
-        .map((v) => `<td>${htmlText(v)}</td>`)
-        .join("") +
+  const rows = jobs.map((j) => {
+    const status = j.status === "waiting" ? "Waiting for an owner" : (j.stage ?? j.status);
+    const failure = j.failure ? `<p>${htmlText(j.failure)}</p>` : "";
+    return (
+      `<td>${htmlText(new Date(Number(j.created)).toISOString())}</td><td>${htmlText(j.kind)}</td><td>${htmlText(status)}${failure}</td>` +
       `<td><details><summary>Job details</summary>Attempt ${htmlText(j.attempt)} · ${htmlText(j.id)}<br>${htmlText(trace(j.timeline))}${j.draftOutcome ? `<pre>${htmlText(j.draftOutcome)}</pre>` : ""}</details></td>` +
-      (settings.admin ? `<td>${controls(j)}</td>` : ""),
-  );
+      (settings.admin ? `<td>${controls(j)}</td>` : "")
+    );
+  });
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">${settings.admin ? "" : '<meta http-equiv="refresh" content="30">'}
  <title>HexyBot · ${htmlText(q.p.repo)}</title>
  <style>${adminStyle}div{overflow:auto}td form{display:flex;align-items:center;gap:.3rem}td button{font-size:.9rem}td input{min-width:10rem}td details{min-width:9rem}</style>

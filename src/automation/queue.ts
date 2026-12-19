@@ -67,6 +67,7 @@ export class Queue {
     CREATE TABLE IF NOT EXISTS observations(tenant TEXT,pr INTEGER,topic TEXT,outcome TEXT,at INTEGER,PRIMARY KEY(tenant,pr,topic));
     CREATE TABLE IF NOT EXISTS extension_events(tenant TEXT,name TEXT,result TEXT,start INTEGER,duration INTEGER,micros INTEGER);
   CREATE TABLE IF NOT EXISTS work(tenant TEXT, id TEXT, kind TEXT, revision TEXT, payload TEXT, status TEXT, attempt INTEGER, lease TEXT, until INTEGER, created INTEGER, PRIMARY KEY(tenant,id));
+  CREATE TABLE IF NOT EXISTS work_failures(tenant TEXT,id TEXT,message TEXT,PRIMARY KEY(tenant,id));
   CREATE TABLE IF NOT EXISTS capacity(tenant TEXT,slot TEXT,model TEXT,hints TEXT,warning INTEGER,PRIMARY KEY(tenant,slot));
   CREATE TABLE IF NOT EXISTS inference(tenant TEXT,id TEXT,kind TEXT,model TEXT,profile TEXT,at INTEGER,micros INTEGER,input INTEGER,output INTEGER,fallback INTEGER,result TEXT);
   CREATE INDEX IF NOT EXISTS inference_time ON inference(tenant,at);
@@ -377,7 +378,9 @@ export class Queue {
   list(status?: string) {
     return this.db
       .prepare(
-        "SELECT id,kind,status,attempt,revision,created,until FROM work WHERE tenant=? AND (? IS NULL OR status=?) ORDER BY created DESC",
+        `SELECT w.id,w.kind,w.status,w.attempt,w.revision,w.created,w.until,f.message AS failure
+         FROM work w LEFT JOIN work_failures f ON w.status='failed' AND f.tenant=w.tenant AND f.id=w.id
+         WHERE w.tenant=? AND (? IS NULL OR w.status=?) ORDER BY w.created DESC`,
       )
       .all(this.p.tenant, status ?? null, status ?? null);
   }
@@ -511,6 +514,7 @@ export class Queue {
         .get(tenant, this.p.revision, now);
       if (!row) return;
       const id = String(row.id);
+      this.db.prepare("DELETE FROM work_failures WHERE tenant=? AND id=?").run(tenant, id);
       this.db
         .prepare(
           "UPDATE work SET lease=?,until=?,status='running',attempt=attempt+1 WHERE tenant=? AND id=?",
@@ -537,6 +541,7 @@ export class Queue {
     status: "waiting" | "done" | "failed" | "rejected",
     payload: Record<string, unknown>,
     effects: { kind: string; payload: Record<string, unknown>; key?: string }[] = [],
+    failure?: string,
   ) {
     this.tx(() => {
       this.guard(job);
@@ -549,12 +554,16 @@ export class Queue {
       this.db
         .prepare("UPDATE work SET status=?,payload=?,until=0,lease='' WHERE tenant=? AND id=?")
         .run(status, JSON.stringify(payload), this.p.tenant, job.id);
+      if (status === "failed" && failure)
+        this.db
+          .prepare("INSERT INTO work_failures(tenant,id,message) VALUES(?,?,?)")
+          .run(this.p.tenant, job.id, failure);
       if (status !== "failed") this.clearTeam(job.id);
       if (status === "done")
         this.db
           .prepare("DELETE FROM checkpoints WHERE tenant=? AND id=?")
           .run(this.p.tenant, job.id);
-      if (["triage", "draft", "question"].includes(job.kind))
+      if (["triage", "draft", "question"].includes(job.kind) || (status === "failed" && failure))
         this.alert(
           job.id,
           job.payload.number,
@@ -855,6 +864,7 @@ export class Queue {
       this.db.prepare("DELETE FROM completed WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM team_steps WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM checkpoints WHERE tenant=?").run(this.p.tenant);
+      this.db.prepare("DELETE FROM work_failures WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM work WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM capacity WHERE tenant=?").run(this.p.tenant);
       this.db.prepare("DELETE FROM inference WHERE tenant=?").run(this.p.tenant);
