@@ -89,14 +89,14 @@ test("local scanner reports retain rule identity and distinguish off-diff and fa
     ],
   });
   const run = {
-    tool: { driver: { name: "Semgrep" } },
+    tool: { driver: { name: "Semgrep OSS" } },
     results: [result(2), result(1)],
     invocations: [{ executionSuccessful: true }],
   };
   const report = await analyze([file], { version: "2.1.0", runs: [run] }, process.cwd());
   assert.equal(report.findings.find((item) => item.source === "sarif")?.rule, "org.assignment");
   assert.deepEqual(report.scanners, [
-    { tool: "Semgrep", status: "complete", offDiff: 1, omitted: 0 },
+    { tool: "Semgrep OSS", status: "complete", offDiff: 1, omitted: 0 },
   ]);
   const failed = await analyze(
     [file],

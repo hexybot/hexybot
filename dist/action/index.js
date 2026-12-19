@@ -1546,7 +1546,7 @@ function localSarif(data, current, evidence, root) {
       const location = object2(array(result2.locations, 1)[0]);
       const physical = object2(location.physicalLocation);
       const artifact = object2(physical.artifactLocation);
-      if (typeof artifact.uri !== "string" || artifact.uri.length > 1500 || artifact.index !== void 0 || /[:?#]/.test(artifact.uri) || artifact.uriBaseId !== void 0 && !(name.toLowerCase() === "semgrep" && artifact.uriBaseId === "%SRCROOT%"))
+      if (typeof artifact.uri !== "string" || artifact.uri.length > 1500 || artifact.index !== void 0 || /[:?#]/.test(artifact.uri) || artifact.uriBaseId !== void 0 && !(/^semgrep(?: oss| ce)?$/i.test(name) && artifact.uriBaseId === "%SRCROOT%"))
         throw new Error("Unsupported local SARIF path");
       const uri = decodeURIComponent(artifact.uri);
       const absolute = isAbsolute(uri);

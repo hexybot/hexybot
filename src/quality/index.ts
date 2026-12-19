@@ -210,7 +210,7 @@ function localSarif(
         artifact.index !== undefined ||
         /[:?#]/.test(artifact.uri) ||
         (artifact.uriBaseId !== undefined &&
-          !(name.toLowerCase() === "semgrep" && artifact.uriBaseId === "%SRCROOT%"))
+          !(/^semgrep(?: oss| ce)?$/i.test(name) && artifact.uriBaseId === "%SRCROOT%"))
       )
         throw new Error("Unsupported local SARIF path");
       const uri = decodeURIComponent(artifact.uri);
