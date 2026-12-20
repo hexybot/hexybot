@@ -125,6 +125,7 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
     later?: string,
     pins?: string[],
     prefixCommits?: string[],
+    mergedBlobs?: { commit: string; line: number; sha: string }[],
   ) => {
     const dep = "5".repeat(40),
       tip = "6".repeat(40);
@@ -170,6 +171,7 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
           path: "src/other.ts",
           line,
           prefixCommits,
+          mergedBlobs,
           ...(suffix && allow ? { suffixCommit: pins ?? (later ? tail : end) } : {}),
         },
         ...(suffix
@@ -204,6 +206,21 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
     tree: tree("a", "d", blob(lastEdit.replace("old", "new")), "7"),
   });
   const above = "intro\n" + below;
+  const both = above + "\nfooter";
+  const pin = { commit: lastPin, line: 7, sha: blob(both.replace("old", "new")) };
+  const mixed = (text: string, pins = [pin]) =>
+    shared(upstream, draft, 5, below, true, text, [firstPin], undefined, pins);
+  assert.deepEqual(await mixed(both), { base: lastPin, tree: tree("a", "d", pin.sha, "7") });
+  await assert.rejects(mixed(both, [{ ...pin, line: 6 }]));
+  await assert.rejects(mixed(both, [{ ...pin, sha: base }]));
+  await assert.rejects(mixed(both, [pin, pin]));
+  await assert.rejects(mixed(both, [{ ...pin, commit: firstPin }]));
+  for (const changed of [
+    both.replace("b\n", "other\n"),
+    both.replace("old", "other"),
+    both + "\n" + below,
+  ])
+    await assert.rejects(mixed(changed, [{ ...pin, sha: blob(changed.replace("old", "new")) }]));
   const prefix = (text: string, pins = [lastPin]) =>
     shared(upstream, draft, 5, below, true, text, [firstPin], pins);
   assert.deepEqual(await prefix(above), {

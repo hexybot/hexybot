@@ -180,6 +180,8 @@ export async function confirmedMerge(
 
 import { gitHash, loadTree, maxFile, sourceText, treeHash } from "../drafts/tree.ts";
 
+type MergedBlobPin = { commit: string; line: number; sha: string };
+
 export type PnpmAdvance = {
   head: string;
   next: string;
@@ -192,6 +194,7 @@ export type PnpmAdvance = {
     line: number;
     suffixCommit?: string | string[];
     prefixCommits?: string[];
+    mergedBlobs?: MergedBlobPin[];
   };
 };
 
@@ -201,7 +204,7 @@ async function sharedBlob(
   before: string,
   draft: string,
   after: string,
-  suffix: boolean,
+  direction: "prefix" | "suffix" | MergedBlobPin | undefined,
   prior?: Buffer,
 ) {
   const [original, candidate, updated] = await Promise.all(
@@ -233,8 +236,20 @@ async function sharedBlob(
       candidate[index] !== original[index] &&
       candidate.every((v, i) => i === index || v === original[i]),
   );
-  const offset = suffix ? 0 : updated.length - original.length;
-  if (suffix) ok(original.slice(0, index + 4).every((v, i) => updated[i] === v));
+  const pin = typeof direction === "object" ? direction : undefined;
+  const offset = pin
+    ? pin.line - line
+    : direction === "suffix"
+      ? 0
+      : updated.length - original.length;
+  if (pin)
+    ok(
+      pin.line >= 4 &&
+        pin.line + 3 <= updated.length &&
+        original.slice(index - 3, index + 4).every((v, i) => updated[pin.line - 4 + i] === v),
+    );
+  else if (direction === "suffix")
+    ok(original.slice(0, index + 4).every((v, i) => updated[i] === v));
   else
     ok(
       index + offset >= 3 &&
@@ -249,7 +264,9 @@ async function sharedBlob(
   updated[index + offset] = replacement;
   const merged = Buffer.from(updated.join("\n"));
   ok(merged.length <= maxFile);
-  return { sha: gitHash("blob", merged), merged, line: line + offset };
+  const sha = gitHash("blob", merged);
+  if (pin) ok(sha === pin.sha);
+  return { sha, merged, line: line + offset };
 }
 
 export type WorkflowAdvance = {
@@ -282,7 +299,7 @@ export async function workflowAdvance(
       via.every((x) => typeof x === "string" && /^[a-f0-9]{40}$/.test(x)),
   );
   const preflight = "scripts/maestro-seed-preflight.sh";
-  const directions = new Map<string, "prefix" | "suffix">();
+  const directions = new Map<string, "prefix" | "suffix" | MergedBlobPin>();
   const tooling = new Map<string, Set<string>>();
   const steps = [...via, next];
   if (pnpm !== undefined) {
@@ -344,6 +361,24 @@ export async function workflowAdvance(
               tooling.get(commit)?.has(sharedPath),
           );
           directions.set(commit, direction);
+          previousIndex = index;
+        }
+      }
+      const blobs = pnpm.sharedLine.mergedBlobs;
+      if (blobs !== undefined) {
+        ok(Array.isArray(blobs) && blobs.length > 0 && blobs.length <= tail.length);
+        let previousIndex = -1;
+        for (const pin of blobs) {
+          const index = tail.indexOf(pin?.commit);
+          ok(
+            index > previousIndex &&
+              !directions.has(pin.commit) &&
+              tooling.get(pin.commit)?.has(sharedPath) &&
+              Number.isSafeInteger(pin.line) &&
+              typeof pin.sha === "string" &&
+              /^[0-9a-f]{40}$/.test(pin.sha),
+          );
+          directions.set(pin.commit, pin);
           previousIndex = index;
         }
       }
@@ -506,7 +541,7 @@ export async function workflowAdvance(
           a.sha,
           staged.sha,
           b.sha,
-          direction === "suffix",
+          direction,
           previous?.merged,
         );
         candidate.set(name, { ...b, sha: previous.sha });

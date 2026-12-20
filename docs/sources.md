@@ -962,7 +962,14 @@ preserve every line from the start through three lines past the relocated
 replacement, with unique context. For later edits above the replacement,
 list their SHAs in order in `sharedLine.prefixCommits` with full manifests.
 These must preserve everything from three lines before the replacement to
-the end of the file. Each commit may appear in only one list. The worker
+the end of the file. For edits on both sides, use an ordered
+`sharedLine.mergedBlobs` list. Each entry pins the later `commit`, the
+one-based replacement `line` after that commit and the expected Git blob
+`sha` from an independently verified clean merge. Include the full tooling
+manifest. The worker requires the original line and three lines on each
+side to match uniquely, applies just the replacement to the updated file
+and checks the resulting blob hash. Reject conflicts before pinning.
+Each commit may appear in only one list. The worker
 tracks the relocated line after each edit. Other overlaps block promotion.
 Verify independence before pinning. The last SHA becomes the verification base.
 
