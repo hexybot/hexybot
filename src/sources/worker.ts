@@ -62,7 +62,7 @@ type Scope = {
 };
 export type Policy = Repository & {
   workflowAdvance?: WorkflowAdvance;
-  pnpmAdvance?: { head: string; next: string };
+  pnpmAdvance?: { head: string; next: string; sourceCommits?: string[] };
   promoteDrafts?: string[];
   requestReview?: string[];
   planReviewCommand?: string;
@@ -305,7 +305,13 @@ export async function reconcile(
     return { ...pin, head };
   };
   const history = (pin: WorkflowAdvance, base: string) => ({
-    previous: [base, ...(pin.via ?? []), ...(c.pnpmAdvance ? [pin.next] : [])],
+    previous: [
+      base,
+      ...(pin.via ?? []),
+      ...(c.pnpmAdvance
+        ? [pin.next, c.pnpmAdvance.next, ...(c.pnpmAdvance.sourceCommits ?? [])].slice(0, -1)
+        : []),
+    ],
     requireCurrentGate: c.pnpmAdvance !== undefined,
     path: pin.path,
   });
@@ -991,7 +997,11 @@ export async function reconcile(
       );
       const advance = advanceFor(key, head);
       if (advance && advance.head === head && binding.mergeController === "github") {
-        ok(typeof base === "string" && repo.head === (c.pnpmAdvance?.next ?? advance.next));
+        ok(
+          typeof base === "string" &&
+            repo.head ===
+              (c.pnpmAdvance?.sourceCommits?.at(-1) ?? c.pnpmAdvance?.next ?? advance.next),
+        );
         const next = (await workflowAdvance(advance, { head, base, tree }, api.get, c.pnpmAdvance))
           .base;
         const evidence = history(advance, base);
