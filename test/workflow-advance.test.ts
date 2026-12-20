@@ -94,7 +94,7 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
   const original = "top\na\nb\nc\nold\nd\ne\nf\nend";
   const draft = original.replace("old", "new");
   const upstream = original.replace("top", "expanded\nheader");
-  const shared = async (update: string, patch = draft, line = 5) => {
+  const shared = async (update: string, patch = draft, line = 5, suffix?: string, allow = true) => {
     const dep = "5".repeat(40),
       tip = "6".repeat(40);
     const build = (text: string, workflow: string, lock: string) => {
@@ -107,6 +107,11 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
       build(original, "d", "7"),
       build(update, "d", "7"),
     ];
+    const end = "7".repeat(40);
+    if (suffix !== undefined) {
+      commits.push(end);
+      trees.push(build(suffix, "d", "7"));
+    }
     const staged = build(patch, "b", "6");
     const entries = new Map(data);
     for (const [i, sha] of commits.entries()) {
@@ -124,7 +129,15 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
         head,
         next: dep,
         sourceCommits: [tip],
-        sharedLine: { commit: tip, path: "src/other.ts", line },
+        sharedLine: {
+          commit: tip,
+          path: "src/other.ts",
+          line,
+          ...(suffix && allow ? { suffixCommit: end } : {}),
+        },
+        ...(suffix
+          ? { disjointCommits: [end], tooling: [{ commit: end, paths: ["src/other.ts"] }] }
+          : {}),
       },
     );
   };
@@ -138,6 +151,15 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
   await assert.rejects(shared(upstream.replace("end", "edited")));
   await assert.rejects(shared(upstream, draft.replace("top", "extra")));
   await assert.rejects(shared(upstream, draft, 4));
+  const below = upstream + "\nmore";
+  assert.deepEqual(await shared(upstream, draft, 5, below), {
+    base: "7".repeat(40),
+    tree: tree("a", "d", blob(below.replace("old", "new")), "7"),
+  });
+  await assert.rejects(shared(upstream, draft, 5, below, false));
+  for (const word of ["header", "old", "f"])
+    await assert.rejects(shared(upstream, draft, 5, below.replace(word, "edited")));
+  await assert.rejects(shared(upstream, draft, 5, below + "\n" + upstream));
   const old = tree("a", "b"),
     candidate = tree("c", "b"),
     updated = tree("a", "d"),
