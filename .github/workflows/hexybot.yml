@@ -160,7 +160,7 @@ jobs:
       HEXYBOT_DISABLE: ${{ vars.HEXYBOT_DISABLE }}
     concurrency:
       group: hexybot-progress-${{ github.event.issue.number || github.event.pull_request.number }}
-      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 2
     continue-on-error: true
@@ -344,6 +344,43 @@ jobs:
           if [[ "$REVIEW_OK" == true ]]; then reaction=+1; fi
           gh api --silent "repos/$GITHUB_REPOSITORY/$target/reactions" -f content="$reaction"
 
+  # A newer push can cancel reasoning before publish gets a runner. Only
+  # the acknowledgement that received HTTP 201 has an ID to remove.
+  cleanup:
+    needs: [acknowledge, publish]
+    if: >-
+      ((startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id))) ||
+      (startsWith(vars.HEXYBOT_REVIEW_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REVIEW_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REVIEW_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) && !contains(fromJSON('["@hexbot handle","/hexbot handle","@hexybot handle","/hexybot handle"]'), github.event.comment.body))) &&
+      always() && vars.HEXYBOT_REACTIONS != 'false' && needs.acknowledge.outputs.eyes != '' &&
+      (cancelled() || needs.publish.result == 'cancelled' || needs.publish.result == 'skipped')
+    permissions:
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    continue-on-error: true
+    steps:
+      - name: Remove interrupted review acknowledgement
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENT: ${{ github.event.comment.id }}
+          PULL: ${{ github.event.pull_request.number }}
+          EYES: ${{ needs.acknowledge.outputs.eyes }}
+        run: |
+          if [[ ! "$EYES" =~ ^[1-9][0-9]*$ ]]; then exit 0; fi
+          if [[ "$COMMENT" =~ ^[1-9][0-9]*$ ]]; then
+            target="issues/comments/$COMMENT"
+          elif [[ "$PULL" =~ ^[1-9][0-9]*$ ]]; then
+            target="issues/$PULL"
+          else
+            exit 0
+          fi
+          gh api --silent --method DELETE "repos/$GITHUB_REPOSITORY/$target/reactions/$EYES"
+
   finish:
     needs: [prepare, progress, reason, publish]
     if: >-
@@ -363,7 +400,7 @@ jobs:
       HEXYBOT_DISABLE: ${{ vars.HEXYBOT_DISABLE }}
     concurrency:
       group: hexybot-progress-${{ github.event.issue.number || github.event.pull_request.number }}
-      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 2
     continue-on-error: true

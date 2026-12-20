@@ -27,10 +27,12 @@ With the updated workflow, GitHub Actions puts 👀 on the review command
 or, for an automatic review, on the PR itself. It reacts to a command with
 👍 when the review workflow publishes successfully, or 😕 if preparation,
 reasoning or publication fails. At publication it removes only the 👀 added
-by this run. Automatic reviews leave no outcome reaction on the PR. Cancellation can leave that reaction behind. A successful run
-can still report incomplete
-coverage. Read the report for skipped files and findings. Reactions never
-approve changes. Set `HEXYBOT_REACTIONS=false` to disable them.
+by this run. Automatic reviews leave no outcome reaction on the PR. If a new
+push cancels a review before publication, a cleanup job tries to remove that
+run’s 👀 by ID. Forced cancellation can still leave it behind. A successful
+run can report incomplete coverage. Read the report for skipped files and
+findings. Reactions never approve changes. Set `HEXYBOT_REACTIONS=false`
+to disable them.
 
 If a manual review stops in preparation, open the **issue_comment** run in
 Actions. Check the named authorization step and the current PR base before

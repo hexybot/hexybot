@@ -110,3 +110,45 @@ test("automatic review feedback targets the PR and never leaves an approval on i
     assert.match(finish.run, /exit 0[\s\S]*reaction=confused/);
   }
 });
+
+test("superseded reviews can remove their own eyes even if publish never runs", async () => {
+  const { parse } = await import("yaml");
+  const { readFileSync } = await import("node:fs");
+  const { execFileSync } = await import("node:child_process");
+  for (const file of [".github/workflows/hexybot.yml", "examples/review.yml"]) {
+    const { jobs } = parse(readFileSync(file, "utf8"));
+    const job = jobs.cleanup;
+    assert.ok(job, file);
+    assert.deepEqual(job.needs, ["acknowledge", "publish"]);
+    assert.match(job.if, /always\(\)/);
+    assert.match(job.if, /cancelled\(\)/);
+    assert.match(job.if, /needs.acknowledge.outputs.eyes != ''/);
+    assert.deepEqual(job.permissions, { issues: "write" });
+    assert.equal(job["continue-on-error"], true);
+    assert.doesNotMatch(JSON.stringify(job), /secrets\.|HEXYBOT_PROGRESS/);
+    const [step] = job.steps;
+    assert.match(step.env.EYES, /needs.acknowledge.outputs.eyes/);
+    assert.match(step.env.PULL, /event.pull_request.number/);
+    assert.match(step.env.COMMENT, /event.comment.id/);
+    for (const [eyes, comment, pull, path] of [
+      ["93", "", "5", "issues/5"],
+      ["94", "8", "", "issues/comments/8"],
+      ["", "", "5", ""],
+      ["93", "", "../5", ""],
+      ["93/other", "", "5", ""],
+    ] as const) {
+      const output = execFileSync(
+        "bash",
+        ["-e", "-c", 'function gh() { echo "$*"; }\n' + step.run],
+        {
+          encoding: "utf8",
+          env: { GITHUB_REPOSITORY: "org/repo", EYES: eyes, COMMENT: comment, PULL: pull },
+        },
+      );
+      assert.equal(
+        output.trim(),
+        path ? `api --silent --method DELETE repos/org/repo/${path}/reactions/${eyes}` : "",
+      );
+    }
+  }
+});

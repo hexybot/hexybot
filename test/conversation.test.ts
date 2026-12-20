@@ -115,6 +115,7 @@ function fixture(
     change: () => {},
     next: false,
     lost: false,
+    denyReply: false,
     reactions: false,
   };
   const prompts: string[] = [],
@@ -122,9 +123,11 @@ function fixture(
     tokens: string[] = [];
   const reviews: unknown[] = [];
   const reactions: string[] = [];
+  const events: string[] = [];
   const request: typeof fetch = async (url, init) => {
     const path = String(url).slice(("https://api.github.com" + root).length);
     if (path.includes("/reactions")) {
+      events.push(init?.method === "POST" ? "eyes" : "remove");
       reactions.push(init?.method + " " + path);
       return init?.method === "POST"
         ? Response.json({ id: 64, content: "eyes" }, { status: 201 })
@@ -132,6 +135,8 @@ function fixture(
     }
     if (init?.method === "POST") {
       const { body } = JSON.parse(String(init.body));
+      events.push("reply");
+      if (state.denyReply) return new Response(null, { status: 403 });
       writes.push({ path, body });
       const reply = post(4, hexy, body);
       posts.push(reply);
@@ -182,6 +187,7 @@ function fixture(
     posts,
     reviews,
     reactions,
+    events,
     event,
     comment,
     state,
@@ -582,5 +588,26 @@ test("conversation reacts to the validated reply itself, including an inline fol
     const path = (surface === "inline" ? "/pulls" : "/issues") + "/comments/3/reactions";
     assert.deepEqual(f.reactions, ["POST " + path, "DELETE " + path + "/64"]);
     assert.equal(f.writes.length, 1);
+  }
+});
+
+test("gateway keeps eyes through reply publication and removes them on failure or a lost response", async (t) => {
+  for (const surface of ["issue", "inline"]) {
+    for (const result of ["ok", "denied", "lost", "unauthorized"]) {
+      const f = fixture(t, "Would that also happen after a timeout?", surface);
+      f.state.reactions = true;
+      f.state.lost = result === "lost";
+      f.state.denyReply = result === "denied";
+      if (result === "unauthorized") f.state.permission = "read";
+      const id = f.send();
+      assert.ok(id);
+      await f.run();
+      assert.deepEqual(
+        f.events,
+        result === "unauthorized" ? [] : ["eyes", "reply", "remove"],
+        surface + " " + result,
+      );
+      assert.equal(f.q.get(id)?.status, result === "denied" ? "failed" : "done");
+    }
   }
 });

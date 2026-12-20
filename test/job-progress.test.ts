@@ -343,3 +343,22 @@ test("a progress note displaced by later discussion can still be closed with a c
   await update("stopped", f.authorize);
   assert.match(String(f.comments[0]?.body), /Draft run stopped/);
 });
+
+test("delayed review jobs cannot overwrite or close a newer run on the same PR", async () => {
+  const f = fixture();
+  const review = (id: string) =>
+    jobProgress("review", 7, async () => "mock", { ...f.env, GITHUB_RUN_ID: id }, f.request);
+  const prior = review("91");
+  const latest = review("92");
+  await prior("review", f.authorize);
+  await latest("review", f.authorize);
+  await prior("stopped", f.authorize);
+  await prior("review", f.authorize);
+  assert.equal(f.writes.length, 2);
+  assert.match(String(f.comments[0]?.body), /review:92:1:active/);
+  await latest("finished", f.authorize);
+  await prior("finished", f.authorize);
+  assert.equal(f.comments.length, 1);
+  assert.match(String(f.comments[0]?.body), /review:92:1:closed/);
+  assert.equal(f.writes.length, 3);
+});

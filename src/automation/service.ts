@@ -459,20 +459,22 @@ async function execute(q: Queue, job: Job, deps: Deps) {
   const issuePath = `/issues/${number}`;
   // These optional writes count against the tenant budget. Keep capacity for
   // the actual reply and never let an unavailable reaction block the work.
-  async function whileWorking<T>(run: () => Promise<T>, target?: ReactionTarget): Promise<T> {
+  async function startReaction(target?: ReactionTarget) {
     if (deps.env?.HEXYBOT_REACTIONS !== "true" || q.budget().writes + 3 > p.tracking.writesPerDay)
-      return run();
-    let finish: Awaited<ReturnType<typeof acknowledge>> | undefined;
+      return;
     try {
       const comment = input.actor && object(input.actor).comment;
       const item = target ?? (positiveId(comment) ? comment : { issue: Number(number) });
       const scope = typeof item !== "number" && "reviewComment" in item ? "reply" : "comment";
-      finish = await acknowledge(p.repo, item, await deps.token(scope), request);
+      return await acknowledge(p.repo, item, await deps.token(scope), request);
     } catch {
       /* Optional feedback. */
     }
-    guard();
+  }
+  async function whileWorking<T>(run: () => Promise<T>): Promise<T> {
+    const finish = await startReaction();
     try {
+      guard();
       return await run();
     } finally {
       await finish?.();
@@ -492,6 +494,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       });
     };
     const panel = deps.extensions;
+    let finish: Awaited<ReturnType<typeof startReaction>>;
     await respond(turn, {
       teach:
         panel && deps.env?.HEXYBOT_LEARNING_COMMANDS === "true" && p.owners.includes(turn.id)
@@ -519,12 +522,14 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       api,
       pulls: turn.pull ? new Rest(await deps.token("dependencies"), request) : undefined,
       write: async () => new Rest(await deps.token(turn.thread ? "reply" : "comment"), request),
-      engine: (...args) =>
-        whileWorking(
-          () => engine(...args),
-          turn.thread ? { reviewComment: turn.comment } : turn.comment,
-        ),
-    });
+      // respond validates the live request before invoking the engine. Keep
+      // the reaction through the final recheck, write and receipt lookup.
+      engine: async (...args) => {
+        finish = await startReaction(turn.thread ? { reviewComment: turn.comment } : turn.comment);
+        guard();
+        return engine(...args);
+      },
+    }).finally(() => finish?.());
     q.finish(job, "done", { number });
     return;
   }

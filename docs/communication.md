@@ -206,8 +206,9 @@ A preview or an external tracker ticket never starts a progress comment.
   attempt and switches to text when the run ends. The actual review or
   draft remains separate. Only the underlying job can report a result.
 - Two optional review jobs use the publish environment. They add runner time
-  and can require environment approvals. The reasoning job gets no App key.
-  Triage and drafts update the note from the existing job.
+  and can require environment approvals. Both jobs share a queue per PR.
+  A delayed update cannot close a newer run’s note. The reasoning job gets
+  no App key. Triage and drafts update the note from the existing job.
 - Automatic repairs, owner approvals and manual drafts share one queue per
   issue. Automatic repairs also run one at a time across the repository.
 - A new push, an edited request or a changed base can stop a job. Cleanup
@@ -220,15 +221,18 @@ A preview or an external tracker ticket never starts a progress comment.
 - Progress is best effort. If permissions change, a run is forcibly cancelled,
   or the comment list is too long to verify, the last update may remain.
   Check the linked run for its current state.
-- Remove `HEXYBOT_PROGRESS` to stop future updates. This leaves existing
-  comments in place. Reaction settings are independent.
+- Remove `HEXYBOT_PROGRESS` to stop updates from new runs. To stop writes
+  immediately, also cancel queued and running workflows that picked up the
+  old setting. Existing comments remain. Reaction settings are independent.
 
 ### Reactions
 
 👀 marks work in progress. An explicit request gets the reaction on the
 message that triggered the job. Automatic reviews use the PR and issue
-work without a command uses the issue. Only a newly created 👀 is removed.
-Interrupted runs can leave one behind.
+work without a command uses the issue. For conversation replies, 👀 stays
+until the reply is posted or the attempt ends. Only a newly created 👀 is
+removed. Superseded reviews attempt cleanup even when publication is skipped.
+Forced cancellation or a failed API request can leave the reaction behind.
 
 In GitHub Actions, review, triage and draft commands get 👍 when the job
 finishes successfully or 😕 when it fails. The result describes the job.

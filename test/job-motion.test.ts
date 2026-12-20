@@ -27,6 +27,11 @@ test("progress is opt-in and isolated from PR preparation, inference and draft p
     assert.match(jobs.progress.if, /HEXYBOT_PROGRESS == 'true'/);
     assert.match(jobs.finish.if, /always\(\)/);
     assert.deepEqual(jobs.progress.concurrency, jobs.finish.concurrency);
+    assert.deepEqual(jobs.progress.concurrency, {
+      group:
+        "hexybot-progress-${{ github.event.issue.number || github.event.pull_request.number }}",
+      queue: "max",
+    });
     assert.equal(jobs.progress.environment, "hexybot-publish");
     assert.doesNotMatch(JSON.stringify([jobs.progress, jobs.finish]), /secrets\.HEXYBOT_MODEL/);
     assert.doesNotMatch(JSON.stringify([jobs.prepare, jobs.reason]), /HEXYBOT_APP_PRIVATE_KEY/);
