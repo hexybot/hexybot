@@ -619,6 +619,18 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
   gateMerged = true;
   const mergedCtx = { ...advanced, merged: { sha: head, base: next, commit: "merged" } };
   assert.equal(await verifyPull(evidenceSuite, mergedCtx), "passed");
+  run.path = ".github/workflows/gate.yml@main";
+  assert.equal(await verifyPull(evidenceSuite, mergedCtx), "passed");
+  run.path = ".github/workflows/gate.yaml@refs/heads/release";
+  assert.equal(await verifyPull(evidenceSuite, mergedCtx), "passed");
+  for (const path of [
+    ".github/workflows/gate.yml@",
+    ".github/workflows/gate.yml@bad ref",
+    ".github/workflows/device.yml@main",
+  ]) {
+    run.path = path;
+    assert.equal(await verifyPull(evidenceSuite, mergedCtx), "waiting");
+  }
   run.path = advanced.verifiedAdvance.path;
   assert.equal(await verifyPull(evidenceSuite, mergedCtx), "waiting");
   run.path = ".github/workflows/gate.yml";

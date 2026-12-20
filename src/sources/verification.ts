@@ -122,6 +122,12 @@ async function captureLink({ api, repo }: Context, run: Record<string, unknown>,
     // Optional evidence must never decide the job verdict.
   }
 }
+function unchangedWorkflow(path: unknown, changed: string) {
+  if (typeof path !== "string") return false;
+  const file = /^(\.github\/workflows\/[\w.-]+\.ya?ml)(?:@[\w.-]+(?:\/[\w.-]+)*)?$/.exec(path)?.[1];
+  return !!file && file !== changed;
+}
+
 export async function verifyPull(suites: Suite[], ctx: Context) {
   const { db, repo, api, pr, tree, env, request, authorize } = ctx;
   ok(positiveId(pr) && /^[a-f0-9]{40}$/.test(tree));
@@ -238,9 +244,7 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
                 (p.base?.sha === snapshot.base ||
                   (ctx.verifiedAdvance &&
                     p.base?.sha === ctx.verifiedAdvance.previous &&
-                    typeof r.path === "string" &&
-                    /^\.github\/workflows\/[\w.-]+\.ya?ml$/.test(r.path) &&
-                    r.path !== ctx.verifiedAdvance.path)),
+                    unchangedWorkflow(r.path, ctx.verifiedAdvance.path))),
             ),
         )
         .sort((a, b) => Number(b.run_number) - Number(a.run_number))[0];
