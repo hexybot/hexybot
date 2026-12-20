@@ -514,3 +514,53 @@ test("an advisor with two clean reviews is shown as skipped", async () => {
   assert.match(body, /2 perspectives · 2 distinct model IDs/);
   assert.match(body, /`three` · skipped/);
 });
+
+test("rejected provider echoes stay out of queue activity, errors and traces", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "security-"));
+  const q = new Queue(
+    join(dir, "queue.db"),
+    parsePolicy({
+      repo: "org/repo",
+      repoId: 7,
+      installation: 3,
+      owners: [14],
+      mode: "triage",
+      maxCalls: 3,
+      enabled: true,
+    }),
+    "a".repeat(40),
+  );
+  try {
+    const key = "synthetic-private-marker";
+    const marker = Buffer.from(key).toString("base64");
+    const env = { HEXYBOT_KNOWLEDGE: JSON.stringify(policy), BRAVE_SEARCH_API_KEY: key };
+    const panel = new ExtensionPanel(q, env);
+    const plan = planKnowledge(policy, scope, "review", diff.files);
+    const result = await research(
+      plan,
+      env,
+      async () =>
+        Response.json({
+          web: { results: [{ url: "https://react.dev/docs", description: marker }] },
+        }),
+      panel.cache,
+    );
+    assert.equal(result.usage[0]?.status, "rejected");
+    const failure = await research(
+      plan,
+      env,
+      async () => {
+        throw new Error(marker);
+      },
+      panel.cache,
+    );
+    assert.equal(failure.usage[0]?.status, "unavailable");
+    const rows = q.db.prepare("SELECT * FROM extension_events").all();
+    assert.match(JSON.stringify(rows), /rejected/);
+    const serialized = JSON.stringify([rows, panel.traces(), panel.html(), failure, result]);
+    for (const value of [marker, key]) assert.ok(!serialized.includes(value));
+  } finally {
+    q.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

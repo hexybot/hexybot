@@ -93,9 +93,22 @@ export async function json(response: Response): Promise<unknown> {
   return parse(body);
 }
 
+export function credentialForms(value: string) {
+  const forms = [
+    value,
+    encodeURIComponent(value),
+    new URLSearchParams({ v: value }).toString().slice(2),
+  ];
+  if (value.length >= 8) {
+    const bytes = Buffer.from(value);
+    forms.push(bytes.toString("base64"), bytes.toString("base64url"));
+  }
+  return forms;
+}
+
 export function redact(value: string, secrets: readonly string[]): string {
   // Replace in one pass so a credential cannot alter an earlier replacement.
-  const alternatives = [...new Set(secrets.flatMap((entry) => [entry, encodeURIComponent(entry)]))]
+  const alternatives = [...new Set(secrets.flatMap(credentialForms))]
     .sort((a, b) => b.length - a.length)
     .map((entry) => entry.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   return alternatives.length

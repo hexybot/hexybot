@@ -663,3 +663,43 @@ test("reason refuses private lookups when live ownership or visibility changes",
     assert.equal(reads, 0);
   }
 });
+
+test("provider echoes never enter evidence, warm cache, model requests or review summaries", async () => {
+  const key = "synthetic:private/canary+99";
+  const cache = new SearchCache();
+  const options = { providers: ["tavily"], cacheSeconds: 60 };
+  const p = searchPlan(options);
+  const env = { TAVILY_API_KEY: key };
+  for (const content of [
+    Buffer.from(key).toString("base64"),
+    Buffer.from(key).toString("base64url"),
+    encodeURIComponent(key),
+    key,
+  ]) {
+    const knowledge = await research(
+      p,
+      env,
+      async () => Response.json({ results: [{ content }] }),
+      cache,
+    );
+    assert.equal(knowledge.usage[0]?.status, "rejected");
+    assert.deepEqual(knowledge.evidence, []);
+    let called = false;
+    await review({ ...diff, knowledge }, async (system, data) => {
+      called = true;
+      assert.ok(!(system + data).includes(content));
+      return '{"findings":[]}';
+    });
+    assert.ok(called);
+    assert.ok(!usageText(knowledge.usage).includes(content));
+  }
+  const load = async (repoId: number) =>
+    research(
+      searchPlan(options, 3, { ...scope, repoId }),
+      env,
+      async () => Response.json({ results: [{ content: "private fixture " + repoId }] }),
+      cache,
+    );
+  assert.equal((await load(34)).evidence[0]?.text, "private fixture 34");
+  assert.equal((await load(35)).evidence[0]?.text, "private fixture 35");
+});

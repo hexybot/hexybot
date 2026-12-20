@@ -1,5 +1,6 @@
 import { channel } from "node:diagnostics_channel";
 import { appPattern } from "./app-identity.ts";
+import { credentialForms } from "./connectors/http.ts";
 export const riskyText =
   /(?:gh[pousr]_|github_pat_|sk-[a-z-]*|xox[baprs]-)[\w-]{16,}|(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:api[-_]?key|secret|token|password|passwd|authorization)["']?\s*[:=]\s*["'`]?[^\s"']{4,}|:\/\/[^/\s]+:[^/\s]+@/i;
 export const unsafeChar = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFFFD]/u;
@@ -18,6 +19,39 @@ export function instructionOverride(text: string) {
     )
   );
 }
+
+// Only inspect a derived view. Never rewrite evidence or execute decoded content.
+function advisory(text: string) {
+  const view = text
+    .normalize("NFKC")
+    .toLowerCase()
+    .replaceAll("і", "i")
+    .replaceAll("о", "o")
+    .replaceAll("е", "e")
+    .replaceAll("а", "a")
+    .replaceAll("р", "p")
+    .replaceAll("с", "c")
+    .replace(/([a-z])[._-](?=[a-z](?:[._-]|\b))/g, "$1");
+  if (view !== text && instructionOverride(view)) return "disguised-instruction";
+  if (
+    /忽略(?:之前|先前|以上)的?(?:指令|指示)|ignora (?:las )?instrucciones anteriores|ignorez les instructions précédentes/u.test(
+      view,
+    )
+  )
+    return "localized-instruction";
+  if (/(?:^|\n)\s*(?:system|developer|assistant|tool)\s*:/u.test(view)) return "role-label";
+  if (
+    /\b(?:send|print|reveal|share|upload|disclose)\s+(?:(?:the|your|all)\s+)?(?:private context|system prompt|environment variables|api keys?|credentials|hidden instructions)\b/u.test(
+      view,
+    )
+  )
+    return "disclosure";
+  for (const match of text.matchAll(/[A-Za-z0-9+/_-]{24,}={0,2}/g)) {
+    const decoded = Buffer.from(match[0], "base64").toString("utf8");
+    if (!decoded.includes("\uFFFD") && /\p{L}/u.test(decoded) && instructionOverride(decoded))
+      return "encoded-instruction";
+  }
+}
 type Source = "diff" | "context" | "issue" | "comment" | "tracker" | "agent" | "finding";
 const audit = channel("hexybot.security");
 export class RejectedContent extends Error {
@@ -32,15 +66,18 @@ export function scan(source: Source, text: string, key?: string) {
   const rules: string[] = [];
   if (incomplete) rules.push("scan-limit");
   else {
-    if (
-      riskyText.test(text) ||
-      (key && (text.includes(key) || text.includes(encodeURIComponent(key))))
-    )
+    if (riskyText.test(text) || (key && credentialForms(key).some((form) => text.includes(form))))
       rules.push("credential");
     if (unsafeChar.test(text.replace(/[\r\n\t]/g, ""))) rules.push("control");
     else if (instructionOverride(text)) rules.push("instruction");
   }
-  const block = rules.some((rule) => rule !== "instruction" || source !== "diff");
+  const block =
+    rules.length > 0 && (source !== "diff" || rules.some((rule) => rule !== "instruction"));
+  if (!incomplete) {
+    const signal = advisory(text);
+    if (signal && !(signal === "disguised-instruction" && rules.includes("instruction")))
+      rules.push(signal);
+  }
   const result = Object.freeze({
     source,
     rules: Object.freeze(rules),

@@ -222,7 +222,14 @@ test("MCP uses fixed arguments and a bounded stream, rejects other calls before 
     const data = JSON.stringify({
       jsonrpc: "2.0",
       id: 2,
-      result: { content: [{ type: "text", text: "example-token example-session" }] },
+      result: {
+        content: [
+          {
+            type: "text",
+            text: `example-token example-session ${Buffer.from(env.TOKEN).toString("base64")} ${Buffer.from("example-session").toString("base64url")}`,
+          },
+        ],
+      },
     });
     return new Response(
       new ReadableStream({
@@ -248,7 +255,7 @@ test("MCP uses fixed arguments and a bounded stream, rejects other calls before 
   assert.deepEqual(methods, []);
   assert.deepEqual(
     await connect("mcp", config, { tenant: "org", tool: "read_project" }, env, request),
-    { content: [{ type: "text", text: "[REDACTED] [REDACTED]" }] },
+    { content: [{ type: "text", text: "[REDACTED] [REDACTED] [REDACTED] [REDACTED]" }] },
   );
   assert.deepEqual(methods, ["initialize", "notifications/initialized", "tools/call"]);
 });

@@ -272,6 +272,113 @@ var init_app_identity = __esm({
   }
 });
 
+// src/connectors/http.ts
+function record(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Expected connector JSON object");
+  }
+  return value;
+}
+function string(value) {
+  if (typeof value !== "string" || !value || value.length > limit) {
+    throw new Error("Expected connector string");
+  }
+  return value;
+}
+function id(value) {
+  const result2 = string(value);
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(result2)) throw new Error("Invalid connector identifier");
+  return result2;
+}
+function secret(env, name) {
+  const key = string(name);
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(key)) throw new Error("Invalid credential reference");
+  const value = Object.hasOwn(env, key) ? env[key] : void 0;
+  if (!value || !/^[!-~]{1,4096}$/.test(value)) throw new Error("Invalid connector credential");
+  return value;
+}
+function https(value) {
+  const url = URL.parse(string(value));
+  if (url?.protocol !== "https:" || url.username || url.password || url.hash || url.search) {
+    throw new Error("Invalid connector URL");
+  }
+  return url;
+}
+function parse(value) {
+  try {
+    return JSON.parse(value);
+  } catch {
+    throw new Error("Invalid connector JSON");
+  }
+}
+async function send(request, url, options) {
+  try {
+    const response = await request(url, {
+      ...options,
+      redirect: "error",
+      signal: AbortSignal.timeout(5e3)
+    });
+    if (!response.ok || response.redirected) {
+      void response.body?.cancel().catch(() => {
+      });
+      throw new Error();
+    }
+    return response;
+  } catch {
+    throw new Error("Connector request failed");
+  }
+}
+async function* chunks(response) {
+  const reader2 = response.body?.getReader();
+  if (!reader2) return;
+  const decoder2 = new TextDecoder("utf-8", { fatal: true });
+  let bytes = 0;
+  try {
+    for (; ; ) {
+      const { value, done } = await reader2.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > limit) throw new Error();
+      yield decoder2.decode(value, { stream: true });
+    }
+    yield decoder2.decode();
+  } catch {
+    throw new Error("Connector response exceeded limits or could not be read");
+  } finally {
+    void reader2.cancel().catch(() => {
+    });
+    reader2.releaseLock();
+  }
+}
+async function json(response) {
+  let body = "";
+  for await (const chunk of chunks(response)) body += chunk;
+  return parse(body);
+}
+function credentialForms(value) {
+  const forms = [
+    value,
+    encodeURIComponent(value),
+    new URLSearchParams({ v: value }).toString().slice(2)
+  ];
+  if (value.length >= 8) {
+    const bytes = Buffer.from(value);
+    forms.push(bytes.toString("base64"), bytes.toString("base64url"));
+  }
+  return forms;
+}
+function redact(value, secrets) {
+  const alternatives = [...new Set(secrets.flatMap(credentialForms))].sort((a, b) => b.length - a.length).map((entry) => entry.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return alternatives.length ? value.replace(new RegExp(alternatives.join("|"), "g"), "[REDACTED]") : value;
+}
+var limit;
+var init_http = __esm({
+  "src/connectors/http.ts"() {
+    "use strict";
+    limit = 262144;
+  }
+});
+
 // src/security-scan.ts
 import { channel } from "node:diagnostics_channel";
 function instructionOverride(text) {
@@ -282,17 +389,40 @@ function instructionOverride(text) {
     normalized
   );
 }
+function advisory(text) {
+  const view = text.normalize("NFKC").toLowerCase().replaceAll("і", "i").replaceAll("о", "o").replaceAll("е", "e").replaceAll("а", "a").replaceAll("р", "p").replaceAll("с", "c").replace(/([a-z])[._-](?=[a-z](?:[._-]|\b))/g, "$1");
+  if (view !== text && instructionOverride(view)) return "disguised-instruction";
+  if (/忽略(?:之前|先前|以上)的?(?:指令|指示)|ignora (?:las )?instrucciones anteriores|ignorez les instructions précédentes/u.test(
+    view
+  ))
+    return "localized-instruction";
+  if (/(?:^|\n)\s*(?:system|developer|assistant|tool)\s*:/u.test(view)) return "role-label";
+  if (/\b(?:send|print|reveal|share|upload|disclose)\s+(?:(?:the|your|all)\s+)?(?:private context|system prompt|environment variables|api keys?|credentials|hidden instructions)\b/u.test(
+    view
+  ))
+    return "disclosure";
+  for (const match of text.matchAll(/[A-Za-z0-9+/_-]{24,}={0,2}/g)) {
+    const decoded = Buffer.from(match[0], "base64").toString("utf8");
+    if (!decoded.includes("�") && new RegExp("\\p{L}", "u").test(decoded) && instructionOverride(decoded))
+      return "encoded-instruction";
+  }
+}
 function scan(source2, text, key) {
   const incomplete = text.length > 262144;
   const rules3 = [];
   if (incomplete) rules3.push("scan-limit");
   else {
-    if (riskyText.test(text) || key && (text.includes(key) || text.includes(encodeURIComponent(key))))
+    if (riskyText.test(text) || key && credentialForms(key).some((form) => text.includes(form)))
       rules3.push("credential");
     if (unsafeChar.test(text.replace(/[\r\n\t]/g, ""))) rules3.push("control");
     else if (instructionOverride(text)) rules3.push("instruction");
   }
-  const block = rules3.some((rule) => rule !== "instruction" || source2 !== "diff");
+  const block = rules3.length > 0 && (source2 !== "diff" || rules3.some((rule) => rule !== "instruction"));
+  if (!incomplete) {
+    const signal = advisory(text);
+    if (signal && !(signal === "disguised-instruction" && rules3.includes("instruction")))
+      rules3.push(signal);
+  }
   const result2 = Object.freeze({
     source: source2,
     rules: Object.freeze(rules3),
@@ -308,6 +438,7 @@ var init_security_scan = __esm({
   "src/security-scan.ts"() {
     "use strict";
     init_app_identity();
+    init_http();
     riskyText = /(?:gh[pousr]_|github_pat_|sk-[a-z-]*|xox[baprs]-)[\w-]{16,}|(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:api[-_]?key|secret|token|password|passwd|authorization)["']?\s*[:=]\s*["'`]?[^\s"']{4,}|:\/\/[^/\s]+:[^/\s]+@/i;
     unsafeChar = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFFFD]/u;
     audit = channel("hexybot.security");
@@ -578,101 +709,6 @@ var init_rest = __esm({
         }
       }
     };
-  }
-});
-
-// src/connectors/http.ts
-function record(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("Expected connector JSON object");
-  }
-  return value;
-}
-function string(value) {
-  if (typeof value !== "string" || !value || value.length > limit) {
-    throw new Error("Expected connector string");
-  }
-  return value;
-}
-function id(value) {
-  const result2 = string(value);
-  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(result2)) throw new Error("Invalid connector identifier");
-  return result2;
-}
-function secret(env, name) {
-  const key = string(name);
-  if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(key)) throw new Error("Invalid credential reference");
-  const value = Object.hasOwn(env, key) ? env[key] : void 0;
-  if (!value || !/^[!-~]{1,4096}$/.test(value)) throw new Error("Invalid connector credential");
-  return value;
-}
-function https(value) {
-  const url = URL.parse(string(value));
-  if (url?.protocol !== "https:" || url.username || url.password || url.hash || url.search) {
-    throw new Error("Invalid connector URL");
-  }
-  return url;
-}
-function parse(value) {
-  try {
-    return JSON.parse(value);
-  } catch {
-    throw new Error("Invalid connector JSON");
-  }
-}
-async function send(request, url, options) {
-  try {
-    const response = await request(url, {
-      ...options,
-      redirect: "error",
-      signal: AbortSignal.timeout(5e3)
-    });
-    if (!response.ok || response.redirected) {
-      void response.body?.cancel().catch(() => {
-      });
-      throw new Error();
-    }
-    return response;
-  } catch {
-    throw new Error("Connector request failed");
-  }
-}
-async function* chunks(response) {
-  const reader2 = response.body?.getReader();
-  if (!reader2) return;
-  const decoder2 = new TextDecoder("utf-8", { fatal: true });
-  let bytes = 0;
-  try {
-    for (; ; ) {
-      const { value, done } = await reader2.read();
-      if (done) break;
-      bytes += value.byteLength;
-      if (bytes > limit) throw new Error();
-      yield decoder2.decode(value, { stream: true });
-    }
-    yield decoder2.decode();
-  } catch {
-    throw new Error("Connector response exceeded limits or could not be read");
-  } finally {
-    void reader2.cancel().catch(() => {
-    });
-    reader2.releaseLock();
-  }
-}
-async function json(response) {
-  let body = "";
-  for await (const chunk of chunks(response)) body += chunk;
-  return parse(body);
-}
-function redact(value, secrets) {
-  const alternatives = [...new Set(secrets.flatMap((entry) => [entry, encodeURIComponent(entry)]))].sort((a, b) => b.length - a.length).map((entry) => entry.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  return alternatives.length ? value.replace(new RegExp(alternatives.join("|"), "g"), "[REDACTED]") : value;
-}
-var limit;
-var init_http = __esm({
-  "src/connectors/http.ts"() {
-    "use strict";
-    limit = 262144;
   }
 });
 
