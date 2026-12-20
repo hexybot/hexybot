@@ -4,7 +4,7 @@ import { shaPattern } from "./drafts/tree.ts";
 import { requireValue as ok } from "./github/rest.ts";
 import { type Personality, personality } from "./personality.ts";
 import type { Engine } from "./review.ts";
-import { checkPublication } from "./security-scan.ts";
+import { checkPublication, RejectedContent } from "./security-scan.ts";
 import { planDelivery, selectBlobs, trustedAreas } from "./sources/plan.ts";
 import type { LinearIssueInfo } from "./team-linear.ts";
 
@@ -207,7 +207,13 @@ export async function scopeConversation(input: ScopeInput): Promise<ScopingPropo
     const serialized = JSON.stringify(parsed);
     checkPublication(serialized, ...(input.secrets ?? []));
     return parsed;
-  } catch {
+  } catch (err) {
+    if (err instanceof RejectedContent) {
+      return {
+        reply:
+          "Model proposal withheld by publication safety check. Use explicit `hexy scope` or `hexy criterion` commands to continue.",
+      };
+    }
     return deterministicFallback(input);
   }
 }

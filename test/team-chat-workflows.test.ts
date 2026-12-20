@@ -504,6 +504,8 @@ test("AI conversational scoping uses repo discovery + Linear search and stays st
       engine: async () => JSON.stringify({ reply: "Leaked super-secret-token" }),
     });
     assert.doesNotMatch(safeFallback.reply, /super-secret-token/);
+    assert.match(safeFallback.reply, /withheld by publication safety check/i);
+    assert.equal(safeFallback.relatedMatch, undefined);
 
     // Full end-to-end natural-language thread in teamChat
     const db = new DatabaseSync(":memory:");
