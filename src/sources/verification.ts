@@ -12,6 +12,7 @@ export type Suite = {
   evidence?: boolean;
   capture?: boolean;
   capturePaths?: string[];
+  captureInput?: string;
   deferSkippedDraftRun?: boolean;
   dispatch?: { inputs: Record<string, string> };
 };
@@ -19,6 +20,7 @@ export function suiteExecution({
   evidence: _evidence,
   capture: _capture,
   capturePaths: _capturePaths,
+  captureInput: _captureInput,
   deferSkippedDraftRun: _defer,
   ...execution
 }: Suite) {
@@ -44,6 +46,15 @@ export function validateSuites(suites: Suite[]) {
             Array.isArray(s.capturePaths) &&
             s.capturePaths.length &&
             s.capturePaths.every((x) => typeof x === "string" && x.trim()))) &&
+        (s.captureInput === undefined ||
+          (s.capturePaths &&
+            s.dispatch &&
+            typeof s.captureInput === "string" &&
+            /^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$/.test(s.captureInput) &&
+            s.captureInput.toLowerCase() !== "candidate_sha" &&
+            Object.keys(s.dispatch.inputs).every(
+              (k) => k.toLowerCase() !== s.captureInput?.toLowerCase(),
+            ))) &&
         Array.isArray(s.jobs) &&
         s.jobs.length &&
         s.jobs.every((x) => typeof x === "string" && x.trim()) &&
@@ -64,7 +75,12 @@ export function choose(suites: Suite[], files: Record<string, unknown>[]) {
       ),
     );
   return suites.flatMap((s) => {
-    if (s.capturePaths && matches(s.capturePaths)) return [{ ...s, capture: true }];
+    if (s.capturePaths && matches(s.capturePaths)) {
+      const dispatch = s.captureInput
+        ? { inputs: { ...s.dispatch?.inputs, [s.captureInput]: "true" } }
+        : s.dispatch;
+      return [{ ...s, dispatch, capture: true }];
+    }
     return matches(s.paths) ? [s] : [];
   });
 }

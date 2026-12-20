@@ -465,11 +465,24 @@ test("renames and shared files select all matching suites", () => {
     dispatch: { inputs: {} },
     evidence: true,
     capturePaths: ["src/ui/**"],
+    captureInput: "show_fixture",
   };
   assert.deepEqual(choose([device], [{ filename: "src/util.ts" }]), [device]);
   assert.equal(
     choose([device], [{ filename: "src/util.ts", previous_filename: "src/ui/tab.ts" }])[0]?.capture,
     true,
+  );
+  assert.deepEqual(choose([device], [{ filename: "src/ui/tab.ts" }])[0]?.dispatch?.inputs, {
+    show_fixture: "true",
+  });
+  for (const captureInput of ["candidate_sha", "", "bad name"]) {
+    assert.throws(() => choose([{ ...device, captureInput }], [{ filename: "src/ui/tab.ts" }]));
+  }
+  assert.throws(() =>
+    choose(
+      [{ ...device, dispatch: { inputs: { show_fixture: "false" } } }],
+      [{ filename: "src/ui/tab.ts" }],
+    ),
   );
   assert.throws(() => choose([{ ...device, evidence: false }], [{ filename: "src/util.ts" }]));
   assert.throws(() => choose([{ ...device, capture: true }], [{ filename: "src/util.ts" }]));
@@ -1917,6 +1930,10 @@ for (const outcome of [
         if (path.includes("/files?")) return [{ filename: "lib.ts" }];
         if (path.includes("/runs?")) return { workflow_runs: [] };
         if (path.endsWith("/dispatches")) {
+          assert.deepEqual(JSON.parse(String(init?.body)).inputs, {
+            candidate_sha: sha,
+            ...(plan ? { show_fixture: "true" } : {}),
+          });
           dispatches++;
           return { workflow_run_id: 20 };
         }
@@ -2152,7 +2169,9 @@ for (const outcome of [
                         jobs: ["device"],
                         dispatch: { inputs: {} },
                         evidence: true,
-                        ...(plan ? { capturePaths: ["lib.ts"] } : { capture: true }),
+                        ...(plan
+                          ? { capturePaths: ["lib.ts"], captureInput: "show_fixture" }
+                          : { capture: true }),
                       },
                     ],
               }
