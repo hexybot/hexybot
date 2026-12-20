@@ -9,8 +9,18 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
     next = "3".repeat(40),
     path = ".github/workflows/check.yml";
   const data = new Map<string, unknown>();
-  function tree(app: string, workflow: string, separate = "9", dep = "6", workspace = dep) {
+  function tree(
+    app: string,
+    workflow: string,
+    separate = "9",
+    dep = "6",
+    workspace = dep,
+    add = false,
+  ) {
     const files = [
+      ...(add
+        ? [{ path: "src/new.ts", mode: "100644" as const, sha: base, bytes: Buffer.alloc(0) }]
+        : []),
       ...["pnpm-lock.yaml", "pnpm-workspace.yaml"].map((path, i) => ({
         path,
         mode: "100644" as const,
@@ -80,6 +90,30 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
       { head: expected, next: deps },
     );
   assert.deepEqual(await upgrade(), { base: deps, tree: tree("c", "f", "9", "7") });
+  const later = "6".repeat(40);
+  const appUpdate = {
+    sha: later,
+    parents: [{ sha: deps }],
+    tree: { sha: tree("a", "f", "8", "7", "7", true) },
+  };
+  data.set("/git/commits/" + later, appUpdate);
+  const follow = (source = candidate) =>
+    workflowAdvance(
+      { head, next: last, path, via: [next] },
+      { head, base, tree: source },
+      async (p) => data.get(p),
+      { head, next: deps, sourceCommits: [later] },
+    );
+  assert.deepEqual(await follow(), { base: later, tree: tree("c", "f", "8", "7", "7", true) });
+  await assert.rejects(follow(tree("c", "b", "9", "6", "6", true)));
+  await assert.rejects(follow(tree("c", "b", "7")));
+  appUpdate.tree.sha = tree("a", "f", "8", "8");
+  await assert.rejects(follow());
+  appUpdate.tree.sha = tree("a", "d", "8", "7");
+  await assert.rejects(follow());
+  appUpdate.tree.sha = tree("a", "f", "8", "7");
+  appUpdate.parents = [{ sha: last }];
+  await assert.rejects(follow());
   await assert.rejects(upgrade(candidate, base));
   await assert.rejects(upgrade(tree("c", "b", "9", "8")));
   dependency.tree.sha = tree("a", "f", "8", "7");

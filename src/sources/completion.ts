@@ -195,7 +195,7 @@ export async function workflowAdvance(
   pin: WorkflowAdvance,
   original: { head: string; base: string; tree: string },
   get: (path: string) => Promise<unknown>,
-  pnpm?: { head: string; next: string },
+  pnpm?: { head: string; next: string; sourceCommits?: string[] },
 ) {
   const { head, next, path } = pin;
   ok(
@@ -212,7 +212,13 @@ export async function workflowAdvance(
   const steps = [...via, next];
   if (pnpm !== undefined) {
     ok(pnpm?.head === head && typeof pnpm.next === "string" && /^[a-f0-9]{40}$/.test(pnpm.next));
-    steps.push(pnpm.next);
+    const commits = pnpm.sourceCommits === undefined ? [] : pnpm.sourceCommits;
+    ok(
+      Array.isArray(commits) &&
+        commits.length <= 4 &&
+        commits.every((sha) => typeof sha === "string" && /^[a-f0-9]{40}$/.test(sha)),
+    );
+    steps.push(pnpm.next, ...commits);
   }
   ok(new Set([original.base, ...steps]).size === steps.length + 1);
   const changes = new Map<string, string[]>();
@@ -252,12 +258,30 @@ export async function workflowAdvance(
         typeof after === "string" &&
         /^[a-f0-9]{40}$/.test(after),
     );
-    const paths = changes.get(sha) ?? [path];
+    const source = pnpm?.sourceCommits?.includes(sha);
+    let paths = changes.get(sha) ?? [path];
     const updated = await loadTree(get, after, paths);
+    if (source) {
+      paths = [...updated.keys()].filter((name) => updated.get(name)?.sha !== old.get(name)?.sha);
+      ok(paths.length > 0 && paths.length <= 128);
+      for (const name of paths) {
+        ok(
+          /^(?:src\/(?:[\w-]+\/)*[\w.-]+\.[jt]sx?|src\/i18n\/[\w-]+\.json|fastlane\/metadata\/[\w-]+\/[\w-]+\.txt)$/.test(
+            name,
+          ),
+        );
+      }
+    }
     for (const name of paths) {
       const a = old.get(name),
         b = updated.get(name),
         staged = candidate.get(name);
+      if (source && !a) {
+        ok(!staged && b?.mode === "100644");
+        old.set(name, b);
+        candidate.set(name, b);
+        continue;
+      }
       ok(
         a &&
           b &&
