@@ -2220,3 +2220,65 @@ test("unlimited intake keeps daily receipts and per-ticket deduplication", async
     await assert.rejects(run("fourth", invalid as Policy["dailyLimit"]));
   assert.equal(writes, 3);
 });
+
+test("Linear completion rechecks the trigger actor and requires a completed team state", async () => {
+  const pageInfo = { hasNextPage: false };
+  let actorId = "someone",
+    type = "started",
+    writes = 0;
+  const row = {
+    ...item,
+    archivedAt: null,
+    trashed: false,
+    team: { id: "t", visibility: "private" },
+    project: { id: "product" },
+    state: { id: "ready", type: "backlog" },
+    labels: { nodes: [{ id: "bot" }], pageInfo },
+  };
+  const source = tracker(
+    "linear",
+    {
+      ...config,
+      kind: "linear",
+      scope: "t",
+      cancelAuthor: 7,
+      statusComment: true,
+      writeEnv: "WRITE",
+      labelActors: ["owner"],
+      doneState: "done",
+    },
+    { ...env, WRITE: "write" },
+    async (_, init) => {
+      const { query } = JSON.parse(String(init?.body));
+      if (query.includes("issueUpdate")) writes++;
+      return Response.json({
+        data: {
+          organization: { id: "workspace" },
+          issues: { nodes: [row], pageInfo },
+          issue: {
+            id: item.id,
+            history: {
+              nodes: [{ actorId, createdAt: "2026-01-01T00:00:00Z", addedLabelIds: ["bot"] }],
+              pageInfo,
+            },
+          },
+          workflowState: { id: "done", team: { id: "t" }, type },
+          issueUpdate: { success: true, issue: { id: item.id, state: { id: "done" } } },
+        },
+      });
+    },
+  );
+  assert.equal((await source.list()).length, 0);
+  actorId = "owner";
+  assert.equal((await source.list()).length, 1);
+  await assert.rejects(source.handoff(item.id, async () => {}));
+  type = "completed";
+  await assert.rejects(
+    source.handoff(item.id, async () => {
+      throw Error("revoked");
+    }),
+  );
+  assert.equal(writes, 0);
+  await source.handoff(item.id, async () => {});
+  assert.equal(writes, 1);
+});

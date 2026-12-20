@@ -1,0 +1,139 @@
+import { object, requireValue as ok, positiveId, Rest } from "../github/rest.ts";
+
+export function authorizedTag(history: unknown, actors: string[], label: string, route?: string) {
+  const page = object(history);
+  ok(object(page.pageInfo).hasNextPage === false && Array.isArray(page.nodes));
+  const changes = page.nodes.map(object).filter((row) => {
+    const labels = [row.addedLabelIds, row.removedLabelIds].flatMap((ids) => {
+      if (ids == null) return [];
+      ok(Array.isArray(ids));
+      return ids;
+    });
+    return (
+      labels.includes(label) ||
+      (route && labels.includes(route)) ||
+      row.updatedDescription ||
+      row.toTitle != null ||
+      row.toProjectId != null ||
+      row.fromProjectId != null ||
+      row.toStateId != null
+    );
+  });
+  const times = changes.map((row) => Date.parse(String(row.createdAt)));
+  ok(times.every(Number.isFinite));
+  const latest = changes.filter((_, i) => times[i] === Math.max(...times));
+  const event = latest[0];
+  if (
+    latest.length !== 1 ||
+    !event ||
+    typeof event.actorId !== "string" ||
+    !actors.includes(event.actorId) ||
+    !Array.isArray(event.addedLabelIds) ||
+    !event.addedLabelIds.includes(label)
+  )
+    return;
+  return [event.actorId, event.createdAt];
+}
+type Target = {
+  repo: string;
+  repoId: number;
+  pr: number;
+  sha: string;
+  base: string;
+  branch: string;
+  key: string;
+  author: number;
+};
+export async function mergeVerified(
+  t: Target & { authorize: () => Promise<void>; token: string; request: typeof fetch },
+) {
+  const api = new Rest(t.token, t.request);
+  const [owner, name] = t.repo.split("/");
+  const response = object(
+    (
+      await api.json("/graphql", {
+        query: `query($owner:String!,$name:String!,$pr:Int!){
+ repository(owner:$owner,name:$name){databaseId isPrivate pullRequest(number:$pr){
+ id state isDraft headRefOid baseRefOid baseRefName headRefName headRepository{databaseId}
+ author{... on Bot{databaseId}} reviewDecision mergeStateStatus
+ reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved}}
+ }}}`,
+        variables: { owner, name, pr: t.pr },
+      })
+    ).data,
+  );
+  ok(!response.errors);
+  const repo = object(object(response.data).repository),
+    p = object(repo.pullRequest),
+    threads = object(p.reviewThreads);
+  ok(
+    repo.databaseId === t.repoId &&
+      repo.isPrivate === true &&
+      typeof p.id === "string" &&
+      p.id &&
+      p.state === "OPEN" &&
+      p.isDraft === false &&
+      p.headRefOid === t.sha &&
+      p.baseRefOid === t.base &&
+      p.baseRefName === t.branch &&
+      p.headRefName === "hexybot/draft-" + t.key.slice(0, 32) &&
+      object(p.headRepository).databaseId === t.repoId &&
+      positiveId(t.author) &&
+      object(p.author).databaseId === t.author &&
+      (p.reviewDecision === null || p.reviewDecision === "APPROVED") &&
+      p.mergeStateStatus === "CLEAN" &&
+      object(threads.pageInfo).hasNextPage === false &&
+      Array.isArray(threads.nodes) &&
+      threads.nodes.every((n) => object(n).isResolved === true),
+  );
+  await t.authorize();
+  const result = object(
+    (
+      await api.json("/graphql", {
+        query: `mutation($id:ID!,$sha:GitObjectID!){
+ mergePullRequest(input:{pullRequestId:$id,expectedHeadOid:$sha,mergeMethod:SQUASH}){pullRequest{merged headRefOid}}}`,
+        variables: { id: p.id, sha: t.sha },
+      })
+    ).data,
+  );
+  ok(!result.errors);
+  const merged = object(object(object(result.data).mergePullRequest).pullRequest);
+  ok(merged.merged === true && merged.headRefOid === t.sha);
+}
+export async function confirmedMerge(
+  t: Target & { tree: string },
+  get: (path: string) => Promise<unknown>,
+  tip: string,
+) {
+  const p = object(await get("/pulls/" + t.pr)),
+    head = object(p.head),
+    base = object(p.base),
+    sha = p.merge_commit_sha;
+  ok(
+    p.number === t.pr &&
+      p.state === "closed" &&
+      p.merged === true &&
+      object(p.user).type === "Bot" &&
+      object(p.user).id === t.author &&
+      head.sha === t.sha &&
+      head.ref === "hexybot/draft-" + t.key.slice(0, 32) &&
+      object(head.repo).id === t.repoId &&
+      object(base.repo).id === t.repoId &&
+      base.ref === t.branch &&
+      typeof sha === "string" &&
+      /^[a-f0-9]{40}$/.test(sha),
+  );
+  const commit = object(await get("/git/commits/" + sha));
+  ok(
+    commit.sha === sha &&
+      object(commit.tree).sha === t.tree &&
+      Array.isArray(commit.parents) &&
+      commit.parents.length === 1 &&
+      object(commit.parents[0]).sha === t.base,
+  );
+  if (tip !== sha) {
+    const compare = object(await get("/compare/" + sha + "..." + tip));
+    ok(compare.status === "ahead" && object(compare.merge_base_commit).sha === sha);
+  }
+  return sha;
+}

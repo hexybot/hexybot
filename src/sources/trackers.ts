@@ -2,6 +2,7 @@ import { https, id, json, record, secret, send, string } from "../connectors/htt
 import { digest } from "../core.ts";
 import { requireValue as ok, positiveId } from "../github/rest.ts";
 import { checkPublication, scan } from "../security-scan.ts";
+import { authorizedTag } from "./completion.ts";
 import { eligible, type Rule, type Task } from "./select.ts";
 
 export type Tracker = Rule & {
@@ -18,6 +19,8 @@ export type Tracker = Rule & {
   writeEnv?: string;
   statusComment?: boolean;
   qaState?: string;
+  doneState?: string;
+  labelActors?: string[];
   publicLabel?: string;
 };
 export function tracker(
@@ -41,6 +44,24 @@ export function tracker(
     ok(
       typeof c.statusComment === "boolean" &&
         (!c.statusComment || ((linear || plan) && c.writeEnv)),
+    );
+  if (c.labelActors !== undefined)
+    ok(
+      linear &&
+        Array.isArray(c.labelActors) &&
+        c.labelActors.length &&
+        c.labelActors.every((a) => id(a)) &&
+        !c.readyOnly &&
+        !c.agent,
+    );
+  if (c.doneState !== undefined)
+    ok(
+      linear &&
+        c.labelActors &&
+        c.statusComment &&
+        c.cancelAuthor &&
+        c.qaState === undefined &&
+        id(c.doneState) !== c.state,
     );
   if (c.qaState !== undefined) {
     ok((linear || plan) && c.writeEnv && id(c.qaState) !== c.state);
@@ -201,15 +222,28 @@ export function tracker(
             !["unstarted", "started", "triage", "backlog"].includes(string(state.type))
           )
             continue;
-          tasks.push(
-            ...task(
-              row,
-              id(state.id),
-              labels.nodes.map((x) => id(record(x).id)),
-              row.assignee === null ? null : record(row.assignee).id,
-              row.delegate === null ? null : record(row.delegate).id,
-            ),
+          const candidates = task(
+            row,
+            id(state.id),
+            labels.nodes.map((x) => id(record(x).id)),
+            row.assignee === null ? null : record(row.assignee).id,
+            row.delegate === null ? null : record(row.delegate).id,
           );
+          if (c.labelActors && candidates.length) {
+            const data = record(
+              await call("", {
+                query: `query Tag($issue:String!){organization{id} issue(id:$issue){id history(first:100){pageInfo{hasNextPage} nodes{createdAt actorId addedLabelIds removedLabelIds updatedDescription toTitle fromProjectId toProjectId toStateId}}}}`,
+                variables: { issue: row.id },
+              }),
+            );
+            const snapshot = record(data.issue);
+            ok(snapshot.id === row.id);
+            const tag = authorizedTag(snapshot.history, c.labelActors, c.label, c.route);
+            if (!tag) continue;
+            for (const candidate of candidates)
+              candidate.revision = digest([candidate.revision, tag]);
+          }
+          tasks.push(...candidates);
         }
         const info = record(page.pageInfo);
         if (info.hasNextPage === false) break;
@@ -288,7 +322,7 @@ export function tracker(
       );
   }
   async function handoff(issue: string, authorize: () => Promise<void>) {
-    const state = c.qaState;
+    const state = c.doneState ?? c.qaState;
     ok(state && c.writeEnv);
     id(issue);
     if (linear) {
@@ -302,7 +336,7 @@ export function tracker(
       const target = record(data.workflowState);
       ok(
         target.id === state &&
-          target.type === "started" &&
+          target.type === (c.doneState ? "completed" : "started") &&
           c.scope &&
           record(target.team).id === c.scope,
       );
