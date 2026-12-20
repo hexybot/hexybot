@@ -226,8 +226,8 @@ test("missing source context is visible even when the primary model reports no f
     api: {
       ...api,
       publish: async (_ctx, _auth, body, _inline, complete) => {
-        assert.match(body, /^## Review incomplete/);
-        assert.match(body, /Source required to verify the change was missing/);
+        assert.match(body, /^## Partial review · More context needed/);
+        assert.match(body, /Check the implementation and its callers/);
         assert.doesNotMatch(body, /spot a concrete regression/);
         assert.equal(complete, false);
       },

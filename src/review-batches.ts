@@ -70,7 +70,7 @@ export async function reviewBatches(
               Buffer.byteLength(JSON.stringify(patch)) > 10 * 1024 ? splitHunk(patch) : [patch],
             )
             .flatMap((patch) => {
-              const scoped = snapshot([{ path: file.path, patch }]);
+              const scoped = snapshot([{ path: file.path, patch }], "review");
               if (!scoped.files.length) skipped = true;
               return scoped.files;
             });
