@@ -15,6 +15,7 @@ const common = {
   channel: key,
   bot: key,
   members: z.record(key, role),
+  contacts: z.partialRecord(role, key).optional(),
   linear: z.strictObject({
     organization: key,
     team: key,
@@ -130,8 +131,10 @@ export function chatAccepted(db: DatabaseSync, input: unknown, ticket: Acceptanc
   // inbox settles, including deliveries held for operator inspection.
   const rows = db
     .prepare(`SELECT data FROM team_threads WHERE tenant=? AND json_extract(data,'$.issue')=?
- AND NOT EXISTS(SELECT 1 FROM team_events WHERE tenant=? AND payload IS NOT NULL) LIMIT 2`)
-    .all(tenant, ticket.issue, tenant);
+ AND json_array_length(data,'$.criteria')>0
+ AND NOT EXISTS(SELECT 1 FROM team_events WHERE tenant=? AND payload IS NOT NULL
+ AND (?='mattermost' OR json_extract(payload,'$.root')=team_threads.root)) LIMIT 2`)
+    .all(tenant, ticket.issue, tenant, c.provider);
   if (rows.length !== 1) return false;
   const d: Discussion = JSON.parse(String(rows[0]?.data));
   return (
@@ -246,13 +249,37 @@ export function teamChat(
       ),
     );
   }
-  async function reply(root: string, message: string) {
+  async function reply(root: string, message: string, route?: Role) {
+    const contact = route && c.contacts?.[route];
+    let mention = "";
+    if (
+      contact &&
+      Object.hasOwn(c.members, contact) &&
+      contact !== c.bot &&
+      c.members[contact] === route
+    ) {
+      if (c.provider === "slack") {
+        if (/^[UW][A-Z0-9]+$/.test(contact)) mention = `<@${contact}> `;
+      } else {
+        const profile = await api(`/api/v4/users/${contact}`);
+        const username = profile.username;
+        if (
+          profile.id === contact &&
+          profile.delete_at === 0 &&
+          typeof username === "string" &&
+          /^[a-z0-9][a-z0-9._-]{0,63}$/.test(username) &&
+          !["all", "here", "channel", "everyone"].includes(username)
+        )
+          mention = `@${username} `;
+      }
+    }
+    if (mention) message = mention + message;
     if (c.provider === "slack") {
       const result = await api("/api/chat.postMessage", {
         channel: c.channel,
         thread_ts: root,
         text: message,
-        mrkdwn: false,
+        mrkdwn: !!mention,
         unfurl_links: false,
         unfurl_media: false,
       });
@@ -380,7 +407,11 @@ export function teamChat(
       } else return "A failed retest needs a new build.";
     } else return `Unavailable for this role or stage. ${help}`;
     save(m.root, d);
-    return summary(d);
+    if (verb === "fail")
+      return `Handoff to developer. Criterion ${Number(arg.split(" ")[0])} failed. Investigate before submitting a new build.\n${summary(d)}`;
+    return verb === "assign"
+      ? `Handoff to ${d.assigned}. Review hexy plan in this thread.\n${summary(d)}`
+      : summary(d);
   }
   let busy = false;
   async function drain() {
@@ -420,7 +451,8 @@ export function teamChat(
             response,
             Number(row.seq),
           );
-          await reply(m.root, response);
+          const handoff = role.safeParse(/^Handoff to (\w+)\./.exec(response)?.[1]);
+          await reply(m.root, response, handoff.success ? handoff.data : undefined);
           db.prepare("UPDATE team_events SET payload=NULL,response=NULL WHERE seq=?").run(
             Number(row.seq),
           );
@@ -480,6 +512,7 @@ export function teamChat(
               await reply(
                 root,
                 `QA requested for merged commit ${revision}. Confirm an installable build contains it, then use hexy build ${revision} and retest each criterion in hexy plan.`,
+                "qa",
               );
               d.requested = revision;
               save(root, d);

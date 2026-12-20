@@ -119,6 +119,17 @@ up to 20 criteria, 20 notes and 10,000 characters of combined detail.
   to their original threads. It flags completion before QA acceptance.
   Different workflow states of the same type do not trigger an update.
 
+### Notify a role contact
+
+Add an optional `"contacts": {"designer": "U3", "graphics": "U4", "developer": "U5", "qa": "U2"}`
+to the channel configuration. Replace each example with a provider user
+ID already listed in `members` for that role. An explicit assignment
+mentions that contact in the thread. A failed retest alerts the developer
+and a worker retest request alerts QA. Missing or mismatched contacts
+leave a plain reply. Mattermost needs permission to read the selected
+user profile to resolve its current username. Contacts never grant roles
+or tracker permissions.
+
 ## Require QA before the worker closes Linear
 
 This optional gate applies to private Linear projects using the
@@ -145,8 +156,9 @@ repository authorization still apply.
 4. The worker checks the current chat configuration, exact issue, title,
    description, private team, project, organization and verified merge SHA.
    It requires one matching thread and an active QA reviewer for every pass.
-   A pause, failed retest or unsettled request in that channel holds
-   completion. Inspect held messages before retrying. A rejected revision
+   A pause, failed retest or unsettled request in the Slack thread holds
+   completion. Mattermost checks the whole channel because the webhook
+   post still needs to be resolved to a thread. Inspect held messages before retrying. A rejected revision
    stays rejected even after selecting another build. A change to the
    ticket body, including formatting changes, requires reconciliation.
 
