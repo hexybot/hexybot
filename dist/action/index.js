@@ -4130,6 +4130,7 @@ function chat(config, key, transport2 = fetch, record2, env = process.env, scope
     )(system, data, signal, reserve);
   }
   const cmd = config.provider === "command-code";
+  const hostedFlash = scope2 === "hosted-review" && extendedHostedReview(config);
   const endpoint = cmd ? "https://api.commandcode.ai/provider/v1/chat/completions" : "https://api.openai.com/v1/chat/completions";
   return async (system, data, signal) => {
     try {
@@ -4146,7 +4147,8 @@ function chat(config, key, transport2 = fetch, record2, env = process.env, scope
           model: config.model,
           stream: false,
           ...cmd ? {
-            max_tokens: scope2 === "hosted-review" && extendedHostedReview(config) ? 8192 : 4096
+            max_tokens: hostedFlash ? 8192 : 4096,
+            ...hostedFlash && { thinking: { type: "disabled" } }
           } : {
             max_completion_tokens: 4096,
             store: false,
