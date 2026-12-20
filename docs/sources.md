@@ -482,3 +482,33 @@ Verification resumes on a later poll. Investigate blocked, ambiguous,
 held or uncertain attempts before manual recovery. Never clear an attempt
 to retry a possibly successful push. Remove the rule to disable repairs.
 This option does not mark drafts ready, approve or merge them.
+
+## Cancel by removing the Linear trigger label
+
+For label-only Linear intake in a private repository, set `cancelAuthor`
+on the tracker to the GitHub bot's numeric user ID. Use enforced
+coordination, persistent storage and a dedicated installation. This
+setting excludes delegation and ready-only triggers. Keep the scoped
+pull request writer available even when discovery finds zero issues.
+
+During draft creation and repair the worker checks the label every
+30 seconds and signals cancellation to running inference and verification.
+On subsequent polls it checks missing tickets directly against Linear.
+A missing list entry, changed state or incomplete label response alone
+cannot authorize closing a PR. The worker rechecks the label, bot identity,
+repository, base branch and exact recorded branch and commit before
+requesting closure. It reads GitHub again after the request. If a merge
+wins the race, the local result is `completed`. It never reverts a merge
+or deletes a branch. A changed open head requires operator inspection.
+
+The worker records the expected commit before sending a PR creation
+request. If GitHub accepts it but the reply is lost, a later poll looks
+up the exact branch. Zero or multiple matches leave the job
+`cancel-blocked` for another check. Inspect persistent blocks manually.
+
+Cancellation is best effort. GitHub and Linear cannot commit changes
+atomically. A push already in flight can finish, and a label removed
+and restored between checks can go unnoticed. Only drafts published with
+this setting have cancellation receipts. A cancelled job stays terminal
+when retagged. Use a new ticket to restart. Remove the setting to stop
+automatic closure.

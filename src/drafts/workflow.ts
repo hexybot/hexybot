@@ -76,6 +76,7 @@ export type Options = {
     original: ReadonlyMap<string, File>,
     candidate: ReadonlyMap<string, File>,
   ) => void;
+  beforePull?: (commit: string) => void;
   recordCommit?: (sha: string) => void;
   reviewers?: Engine[];
   outcome?: (report: DraftOutcome) => void | Promise<void>;
@@ -133,11 +134,17 @@ function github({
   request = fetch,
   authorize,
 }: Pick<Options, "repo" | "token" | "gitWriteToken" | "signal" | "request" | "authorize">) {
-  return async (path: string, body?: object, mode?: 404 | 422 | "sample"): Promise<unknown> => {
+  return async (
+    path: string,
+    body?: object,
+    mode?: 404 | 422 | "sample",
+    beforeSend?: () => void,
+  ): Promise<unknown> => {
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
     deadline.throwIfAborted();
     if (body) await authorize();
     deadline.throwIfAborted();
+    beforeSend?.();
     const response = await request(`https://api.github.com/repos/${repo}${path}`, {
       method: body ? "POST" : "GET",
       signal: deadline,
@@ -691,6 +698,7 @@ async function publishPull(
   base: string,
   primary: string,
   copy: ReturnType<typeof draftText>,
+  beforePull?: Options["beforePull"],
 ) {
   const [owner] = repo.split("/");
   const query = new URLSearchParams({ state: "all", head: `${owner}:${branch}`, per_page: "2" });
@@ -708,6 +716,7 @@ async function publishPull(
       "/pulls",
       { title: copy.title, body: copy.body, head: branch, base: target, draft: true },
       422,
+      () => beforePull?.(commit),
     );
     if (pull !== undefined) requireValue(object(pull).draft === true);
     else pull = await find();
@@ -1304,7 +1313,18 @@ export async function prepareDraft(
     requireValue((await readRef(api, branch)) === commit);
     // Replaying an existing branch can return a draft without making a GitHub write.
     if (existing) await authorize();
-    const url = await publishPull(api, repo, branch, target, commit, marker, base, primary, copy);
+    const url = await publishPull(
+      api,
+      repo,
+      branch,
+      target,
+      commit,
+      marker,
+      base,
+      primary,
+      copy,
+      options.beforePull,
+    );
     if (report) report.publication = { url, tree, head: commit };
     return { url, tree };
   };
