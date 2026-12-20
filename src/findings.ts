@@ -1,5 +1,13 @@
 import { concepts } from "./concepts.ts";
-import { addedRows, digest, riskyText, type Snapshot, unsafeChar, unsafeGuidance } from "./core.ts";
+import {
+  addedRows,
+  digest,
+  riskyText,
+  type Snapshot,
+  testPath,
+  unsafeChar,
+  unsafeGuidance,
+} from "./core.ts";
 import { shaPattern } from "./drafts/tree.ts";
 import { reviewByteLimit } from "./github/review-body.ts";
 import { usageText } from "./knowledge/index.ts";
@@ -134,6 +142,7 @@ export function validateFindings(value: unknown, snapshot: Snapshot): Finding[] 
 
 export type InlineComment = { path: string; line: number; side: "RIGHT"; body: string };
 export type ReviewDisplay = {
+  workflowComparison?: "pins" | "other" | "unavailable";
   style?: Personality;
   runtimeOnly?: boolean;
   footer?: string;
@@ -158,16 +167,78 @@ function location(f: Finding, github: ReviewDisplay["github"]) {
   return `[${label}](https://github.com/${github.repo}/blob/${github.head}/${path}#L${f.line})`;
 }
 
+function additionsByPath(files: Snapshot["files"]) {
+  const totals = { Tests: 0, Docs: 0, Generated: 0, Other: 0 };
+  for (const { path, lines } of files) {
+    const kind = /(?:^|\/)(?:dist|generated)\/|\.generated\./i.test(path)
+      ? "Generated"
+      : /(?:^|\/)docs\/|\.(?:mdx?|rst)$/i.test(path)
+        ? "Docs"
+        : testPath.test(path)
+          ? "Tests"
+          : "Other";
+    totals[kind] += lines.length;
+  }
+  const parts = Object.entries(totals)
+    .filter(([, total]) => total)
+    .map(([name, total]) => `${name} ${total}`);
+  return parts.length > 1 ? ["Eligible additions by path", ...parts].join(" · ") : "";
+}
+
 function coverage(snapshot: Snapshot, display: ReviewDisplay) {
   const files = snapshot.files.length;
   const skipped = snapshot.skipped.length;
-  const missing = snapshot.skipped.filter((item) => item.reason === "no text patch").length;
+
   const gaps = display.gaps ?? [];
   const limits: string[] = [];
   const steps: string[] = [];
   if (skipped) {
     limits.push(`${count(skipped, "file")} skipped.`);
-    if (missing) limits.push(`${count(missing, "file")} had no text patch.`);
+    // Only print fixed template names. Other paths and raw reasons may contain private text.
+    const workflows = [
+      "hexybot",
+      "follow",
+      "independent-review",
+      "remediation",
+      "issue-intake",
+      "governance",
+      "hosted-draft",
+      "takeover",
+    ]
+      .map((name) => `.github/workflows/${name}.yml`)
+      .filter((path) =>
+        snapshot.skipped.some((item) => item.reason === "protected path" && item.path === path),
+      );
+    if (workflows.length)
+      limits.push(
+        `HexyBot protects its own workflow${workflows.length === 1 ? "" : "s"} from model review (${workflows.map((path) => "`" + path + "`").join(", ")}).`,
+      );
+    if (display.workflowComparison === "pins") {
+      limits.push(
+        "Compared with the base workflow. Only the six HexyBot pins changed, all to the same commit ID.",
+      );
+      steps.push("Verify the pinned code before merging.");
+    } else if (display.workflowComparison === "other") {
+      limits.push("The workflow differs from a coordinated six-pin update.");
+      steps.push("Inspect the workflow diff, including permissions and credentials.");
+    } else if (display.workflowComparison === "unavailable") {
+      limits.push("The base and proposed workflow could not be compared.");
+    }
+    for (const [reason, explanation] of [
+      ["protected path", "had protected paths"],
+      ["no text patch", "had no text patch"],
+      ["patch too large", "exceeded the size limit"],
+      ["sensitive or unsafe text", "contained sensitive or unsafe text"],
+      ["no added lines", "had no added lines"],
+      ["incomplete patch", "had an incomplete patch"],
+      ["review byte limit", "exceeded the remaining review budget"],
+    ] as const) {
+      const total = snapshot.skipped.filter(
+        (item) =>
+          item.reason === reason && !(reason === "protected path" && workflows.includes(item.path)),
+      ).length;
+      if (total) limits.push(`${count(total, "file")} ${explanation}.`);
+    }
     steps.push("Check the skipped files separately.");
   }
   for (const gap of gaps) limits.push(gapMessages[gap]);
@@ -301,6 +372,7 @@ function formatReview(
     if (clean) out.push(noFindings(display.style ?? "friendly"));
     out.push(
       [commit, description + (clean ? "" : " Tests weren’t run.")].filter(Boolean).join(" · "),
+      incomplete || compact ? "" : additionsByPath(snapshot.files),
       notice,
     );
   }

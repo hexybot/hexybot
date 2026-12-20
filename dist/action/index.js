@@ -367,7 +367,7 @@ function snapshot(raw) {
 function escapeMessage(text) {
   return text.replace(/[\\!*_~#|]/g, (character) => `\\${character}`);
 }
-var digest, maxBytes, riskyText, hidden, unsafeChar;
+var digest, maxBytes, riskyText, hidden, unsafeChar, testPath;
 var init_core = __esm({
   "src/core.ts"() {
     "use strict";
@@ -376,6 +376,7 @@ var init_core = __esm({
     riskyText = /(?:gh[pousr]_|github_pat_|sk-[a-z-]*|xox[baprs]-)[\w-]{16,}|(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:api[-_]?key|secret|token|password|passwd|authorization)["']?\s*[:=]\s*["'`]?[^\s"']{4,}|:\/\/[^/\s]+:[^/\s]+@/i;
     hidden = /(?:^|\/)(?:\.env(?:\..*)?|\.git|\.ssh|\.aws|\.npmrc|\.netrc|\.pypirc|id_(?:rsa|dsa|ed25519|ecdsa).*|(?:.*[-_.])?(?:credentials?|secrets?|auth|service[-_]?account)(?:[.-].*)?|.*\.(?:pem|key|p12|pfx|jks|keystore))(?=\/|$)/i;
     unsafeChar = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFFFD]/u;
+    testPath = /(?:^|\/)(?:__tests__|tests?|spec)\/|(?:^|[._/-])(?:test|spec)[._-]/i;
   }
 });
 
@@ -2269,16 +2270,64 @@ function location(f, github) {
   const path = encodeURI(f.path).replace(/[#()]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
   return `[${label2}](https://github.com/${github.repo}/blob/${github.head}/${path}#L${f.line})`;
 }
+function additionsByPath(files) {
+  const totals = { Tests: 0, Docs: 0, Generated: 0, Other: 0 };
+  for (const { path, lines } of files) {
+    const kind2 = /(?:^|\/)(?:dist|generated)\/|\.generated\./i.test(path) ? "Generated" : /(?:^|\/)docs\/|\.(?:mdx?|rst)$/i.test(path) ? "Docs" : testPath.test(path) ? "Tests" : "Other";
+    totals[kind2] += lines.length;
+  }
+  const parts = Object.entries(totals).filter(([, total]) => total).map(([name, total]) => `${name} ${total}`);
+  return parts.length > 1 ? ["Eligible additions by path", ...parts].join(" · ") : "";
+}
 function coverage(snapshot2, display) {
   const files = snapshot2.files.length;
   const skipped = snapshot2.skipped.length;
-  const missing = snapshot2.skipped.filter((item) => item.reason === "no text patch").length;
   const gaps = display.gaps ?? [];
   const limits = [];
   const steps = [];
   if (skipped) {
     limits.push(`${count(skipped, "file")} skipped.`);
-    if (missing) limits.push(`${count(missing, "file")} had no text patch.`);
+    const workflows = [
+      "hexybot",
+      "follow",
+      "independent-review",
+      "remediation",
+      "issue-intake",
+      "governance",
+      "hosted-draft",
+      "takeover"
+    ].map((name) => `.github/workflows/${name}.yml`).filter(
+      (path) => snapshot2.skipped.some((item) => item.reason === "protected path" && item.path === path)
+    );
+    if (workflows.length)
+      limits.push(
+        `HexyBot protects its own workflow${workflows.length === 1 ? "" : "s"} from model review (${workflows.map((path) => "`" + path + "`").join(", ")}).`
+      );
+    if (display.workflowComparison === "pins") {
+      limits.push(
+        "Compared with the base workflow. Only the six HexyBot pins changed, all to the same commit ID."
+      );
+      steps.push("Verify the pinned code before merging.");
+    } else if (display.workflowComparison === "other") {
+      limits.push("The workflow differs from a coordinated six-pin update.");
+      steps.push("Inspect the workflow diff, including permissions and credentials.");
+    } else if (display.workflowComparison === "unavailable") {
+      limits.push("The base and proposed workflow could not be compared.");
+    }
+    for (const [reason, explanation] of [
+      ["protected path", "had protected paths"],
+      ["no text patch", "had no text patch"],
+      ["patch too large", "exceeded the size limit"],
+      ["sensitive or unsafe text", "contained sensitive or unsafe text"],
+      ["no added lines", "had no added lines"],
+      ["incomplete patch", "had an incomplete patch"],
+      ["review byte limit", "exceeded the remaining review budget"]
+    ]) {
+      const total = snapshot2.skipped.filter(
+        (item) => item.reason === reason && !(reason === "protected path" && workflows.includes(item.path))
+      ).length;
+      if (total) limits.push(`${count(total, "file")} ${explanation}.`);
+    }
     steps.push("Check the skipped files separately.");
   }
   for (const gap of gaps) limits.push(gapMessages[gap]);
@@ -2378,6 +2427,7 @@ function formatReview(snapshot2, findings, attribution, inline, history, display
     if (clean2) out.push(noFindings(display.style ?? "friendly"));
     out.push(
       [commit, description + (clean2 ? "" : " Tests weren’t run.")].filter(Boolean).join(" · "),
+      incomplete || compact ? "" : additionsByPath(snapshot2.files),
       notice
     );
   }
@@ -4023,12 +4073,15 @@ function checkSupport(value, knowledge) {
   }
   return response;
 }
-async function review(input, engine, style, focus = priorities(input), reportGaps, findingLimit = 10) {
+function extendedHostedReview(route2) {
+  return route2.provider === "command-code" && route2.model === "deepseek/deepseek-v4.1-flash";
+}
+async function review(input, engine, style, focus = priorities(input), reportGaps, findingLimit = 10, timeoutMs = 9e4) {
   const criteria = input.compliance ? " Apply these additional review criteria only to zero-based file indices " + input.compliance.indices.join(", ") + ". " + guidance(input.compliance.ids) : "";
   const gapInstructions = reportGaps ? ' The supplied hunks have been validated. Normal hunk boundaries and omitted unchanged lines do not imply a truncated diff. If a missing source definition or caller prevents a concrete review judgment, add "contextGaps" to the JSON object using unique values from ["missing-source","missing-caller"]. Omit the field if no such gap affects the review.' : "";
   const system = `${personality(style).review}${criteria} ${findingLimit === 10 ? instructions : instructions.replace("at most 10 entries", findingLimit === 1 ? "at most 1 entry" : `at most ${findingLimit} entries`)}${gapInstructions}${focus ? ` ${focus} ${sweep}` : ""}`;
   if (!input.files.length) throw new Error("Nothing to review.");
-  const signal = AbortSignal.timeout(9e4);
+  const signal = AbortSignal.timeout(timeoutMs);
   const knowledge = input.knowledge?.evidence;
   const invoke = (system2, data, signal2) => {
     const scope2 = input.knowledge && approvedTools.get(input.knowledge)?.restrict(data, "default");
@@ -4064,7 +4117,7 @@ async function review(input, engine, style, focus = priorities(input), reportGap
     throw new ReviewFailure("The model returned invalid or ungrounded findings.");
   }
 }
-function chat(config, key, transport2 = fetch, record2, env = process.env) {
+function chat(config, key, transport2 = fetch, record2, env = process.env, scope2) {
   const request = (input, init) => providerNetwork(config.provider, () => transport2(input, init), env);
   if (!key.trim()) throw new ReviewFailure("Missing model key.");
   if (isPiProvider(config.provider)) {
@@ -4092,7 +4145,9 @@ function chat(config, key, transport2 = fetch, record2, env = process.env) {
         body: JSON.stringify({
           model: config.model,
           stream: false,
-          ...cmd ? { max_tokens: 4096 } : {
+          ...cmd ? {
+            max_tokens: scope2 === "hosted-review" && extendedHostedReview(config) ? 8192 : 4096
+          } : {
             max_completion_tokens: 4096,
             store: false,
             response_format: { type: "json_object" }
@@ -4604,6 +4659,42 @@ ${marker}`;
       async (path) => object((await this.rest.json(repositoryPath(ctx.repo) + path)).data),
       auth.base
     );
+  }
+  async compareReviewWorkflow(ctx, auth) {
+    const path = ".github/workflows/hexybot.yml";
+    const read = async (ref) => {
+      requireValue(sha2(ref));
+      const file = object(
+        (await this.rest.json(`${repositoryPath(ctx.repo)}/contents/${path}?ref=${ref}`)).data
+      );
+      requireValue(
+        file.type === "file" && file.path === path && file.encoding === "base64" && typeof file.content === "string" && file.content.length <= 96e3
+      );
+      const bytes = Buffer.from(file.content, "base64");
+      requireValue(bytes.length === file.size && bytes.length <= 65536);
+      return bytes.toString("latin1");
+    };
+    try {
+      const before = await read(auth.base);
+      const after = await read(auth.head);
+      const pin = /^ {8}uses: hexybot\/hexybot@([0-9a-f]{40})$/m;
+      const oldSha = pin.exec(before)?.[1];
+      const newSha = pin.exec(after)?.[1];
+      if (!oldSha || !newSha || oldSha === newSha) return "other";
+      let actions = 0, refs = 0;
+      const expected = before.replace(
+        /^( {8}uses: hexybot\/hexybot@| {10}repository: hexybot\/hexybot\n {10}ref: )([0-9a-f]{40})$/gm,
+        (line, prefix, value) => {
+          if (value !== oldSha) return line;
+          if (prefix.includes("uses:")) actions++;
+          else refs++;
+          return prefix + newSha;
+        }
+      );
+      return actions === 4 && refs === 2 && expected === after ? "pins" : "other";
+    } catch {
+      return "unavailable";
+    }
   }
   async nodeMajor(ctx, auth) {
     try {
@@ -5700,7 +5791,7 @@ ${block.join("\n")}`
   flush();
   return slices;
 }
-async function reviewBatches(input, engine, maxCalls, style, warn) {
+async function reviewBatches(input, engine, maxCalls, style, warn, route2) {
   const batches = [];
   let skipped = false;
   for (const file of input.files) {
@@ -5735,7 +5826,14 @@ ${part.patch}`,
   const findings = [];
   const queue = batches.map((files) => ({ files, retry: false }));
   let calls = queue.length;
+  const deadline = Date.now() + 26e4;
+  const requestMs = route2 && extendedHostedReview(route2) ? 13e4 : 9e4;
   while (queue.length) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      skipped = true;
+      break;
+    }
     const wave = queue.splice(0, 2);
     const results2 = await Promise.allSettled(
       wave.map(async ({ files, retry }) => {
@@ -5749,7 +5847,8 @@ ${part.patch}`,
           (values) => {
             for (const gap of values) gaps.add(gap);
           },
-          retry ? 1 : 2
+          retry ? 1 : 2,
+          Math.min(requestMs, remaining)
         );
       })
     );
@@ -6159,7 +6258,8 @@ async function phase(task) {
         worker(batchWorker),
         callBudget,
         style,
-        task.reviewerFailed
+        task.reviewerFailed,
+        batchWorker
       );
       return encode({ hash: hash2, scenario: batchProfile?.name, ...result2 });
     }
@@ -6215,7 +6315,9 @@ async function phase(task) {
           kind2 === "team" ? teamEngine(members2, worker) : worker(first),
           style,
           void 0,
-          reportGaps
+          reportGaps,
+          10,
+          task.hostedRecovery && kind2 === "solo" && extendedHostedReview(first) ? 13e4 : 9e4
         );
       } catch (error) {
         const backup = availablePlans.find(
@@ -6300,12 +6402,15 @@ async function phase(task) {
       auth,
       `## Review failed
 
-HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the \`reason\` job in GitHub Actions for details. A maintainer can request a fresh review with \`/hexybot review\`.`,
+HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the \`reason\` job in [this workflow run](https://github.com/${ctx.repo}/actions/runs/${id2}) for details. A maintainer can request a fresh review with \`/hexybot review\`.`,
       void 0,
       false
     );
     return "published";
   }
+  const workflowComparison = input.skipped.some(
+    (item) => item.path === ".github/workflows/hexybot.yml" && item.reason === "protected path"
+  ) ? await task.api.compareReviewWorkflow?.(ctx, auth) : void 0;
   const checks = policy ? feedback(inspectPatch(policy, input)) : "";
   const inline = ctx.inlineBotId ? [] : void 0;
   const history = inline && ctx.automatic ? await task.api.threadHistory?.(ctx, auth) : void 0;
@@ -6357,6 +6462,7 @@ HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the
       {
         style,
         insufficient: insufficient2,
+        workflowComparison,
         failedReviewers: failed.length,
         gaps,
         github,
@@ -6382,6 +6488,7 @@ HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the
   const body = renderComment(input, kept[0] ?? [], void 0, inline, history, {
     style,
     github,
+    workflowComparison,
     runtimeOnly: !!expected,
     insufficient,
     gaps,
@@ -7215,7 +7322,8 @@ async function main() {
     id: required("GITHUB_RUN_ID")
   };
   if (step === "reason") {
-    const engine = (system, data, signal) => chat(config, process.env.HEXYBOT_REASON_KEY ?? required("INPUT_MODEL-KEY"))(
+    const hostedChat = (route2, key) => chat(route2, key, fetch, void 0, process.env, "hosted-review");
+    const engine = (system, data, signal) => hostedChat(config, process.env.HEXYBOT_REASON_KEY ?? required("INPUT_MODEL-KEY"))(
       system,
       data,
       signal
@@ -7237,7 +7345,7 @@ async function main() {
       engine: retryReviewRequest(apply(engine)),
       reviewerFailed: (error) => console.warn(`::warning::${reviewFailureMessage(error)}`),
       available: (member) => !!process.env[member.secret]?.trim(),
-      worker: (member) => retryReviewRequest(apply(chat(member, required(member.secret)))),
+      worker: (member) => retryReviewRequest(apply(hostedChat(member, required(member.secret)))),
       packet: required("INPUT_PACKET")
     });
     appendFileSync(required("GITHUB_OUTPUT"), `report=${report3}

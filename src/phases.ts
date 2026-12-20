@@ -24,14 +24,26 @@ import type { Personality } from "./personality.ts";
 import { type Adaptive, choose } from "./planner.ts";
 import { details } from "./presentation.ts";
 import type { Profile } from "./profiles.ts";
-import { type Engine, OutputLimitError, ReviewFailure, type Route, review } from "./review.ts";
+import {
+  type Engine,
+  extendedHostedReview,
+  OutputLimitError,
+  ReviewFailure,
+  type Route,
+  review,
+} from "./review.ts";
 import { reviewBatchBytes, reviewBatches } from "./review-batches.ts";
 import { teamEngine } from "./teams.ts";
 import { TransientRequestError } from "./transient.ts";
 import { reconcile, verifyCandidates } from "./verification.ts";
 
 type Client = Pick<GitHub, "authorize" | "files" | "publish"> &
-  Partial<Pick<GitHub, "nodeMajor" | "threadHistory" | "compliance" | "reviewFeedback">>;
+  Partial<
+    Pick<
+      GitHub,
+      "compareReviewWorkflow" | "nodeMajor" | "threadHistory" | "compliance" | "reviewFeedback"
+    >
+  >;
 function newerNodeTypes(input: Snapshot) {
   const manifest = input.files.find((f) => f.path === "package.json");
   if (!manifest) return;
@@ -248,6 +260,7 @@ export async function phase(task: Action): Promise<string> {
         callBudget,
         style,
         task.reviewerFailed,
+        batchWorker,
       );
       return encode({ hash, scenario: batchProfile?.name, ...result });
     }
@@ -308,6 +321,8 @@ export async function phase(task: Action): Promise<string> {
           style,
           undefined,
           reportGaps,
+          10,
+          task.hostedRecovery && kind === "solo" && extendedHostedReview(first) ? 130_000 : 90_000,
         );
       } catch (error) {
         const backup = availablePlans.find(
@@ -419,12 +434,17 @@ export async function phase(task: Action): Promise<string> {
       auth,
       `## Review failed
 
-HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the \`reason\` job in GitHub Actions for details. A maintainer can request a fresh review with \`/hexybot review\`.`,
+HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the \`reason\` job in [this workflow run](https://github.com/${ctx.repo}/actions/runs/${id}) for details. A maintainer can request a fresh review with \`/hexybot review\`.`,
       undefined,
       false,
     );
     return "published";
   }
+  const workflowComparison = input.skipped.some(
+    (item) => item.path === ".github/workflows/hexybot.yml" && item.reason === "protected path",
+  )
+    ? await task.api.compareReviewWorkflow?.(ctx, auth)
+    : undefined;
   const checks = policy ? feedback(inspectPatch(policy, input)) : "";
   const inline: InlineComment[] | undefined = ctx.inlineBotId ? [] : undefined;
   const history = inline && ctx.automatic ? await task.api.threadHistory?.(ctx, auth) : undefined;
@@ -491,6 +511,7 @@ HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the
       {
         style,
         insufficient,
+        workflowComparison,
         failedReviewers: failed.length,
         gaps,
         github,
@@ -522,6 +543,7 @@ HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the
   const body = renderComment(input, kept[0] ?? [], undefined, inline, history, {
     style,
     github,
+    workflowComparison,
     runtimeOnly: !!expected,
     insufficient,
     gaps,

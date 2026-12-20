@@ -4,6 +4,8 @@
 
 Start with an offline preview to see which files, hunks and added lines HexyBot selects. A live review asks a model for regressions in that selection. HexyBot rejects findings outside the added lines. A review leaves your code unchanged and never approves a PR. [Verified drafts](drafts.md) have a separate workflow and permissions.
 
+Complete reviews with mixed changes show eligible added lines grouped by path. Generated directories and filenames take precedence over docs, then test paths. Other additions include source and configuration. These estimates describe the selected diff and cannot establish test execution or coverage. Compact summaries omit the breakdown.
+
 Choose a [voice for reviews and triage](communication.md) with `HEXYBOT_PERSONALITY`. Friendly is the default. A skipped review names the omission, and a runtime-only check leaves the rest of the diff explicitly unreviewed.
 
 Add [optional review context](knowledge.md) to check library documentation, search approved providers or include a team skill. Preview selected sources offline before enabling live calls.
@@ -271,6 +273,23 @@ local vocabulary of common programming synonyms. A match on the same line
 or in an outdated thread in the same file adds a discussion hint. Similarity
 alone never suppresses a finding or changes a thread.
 
+## Find a hosted review
+
+Open the PR conversation and look for the current commit ID. With inline
+reviews enabled, check the submitted review and its threads in **Files
+changed** too. If you see an older commit, open **Actions → HexyBot review**
+and check the run for the latest push.
+
+A green `publish` job can mean that HexyBot posted a failure notice or a
+partial result. Read the heading and coverage line before relying on it.
+
+- **Review failed** links to the run. Open `reason` to distinguish a timeout
+  from an output limit. Check for an existing review before requesting another.
+- **Review incomplete** lists coverage gaps. **Selected** includes lines from
+  batches that failed or were skipped. Those lines may have no result.
+  **Reviewed** can still appear when a protected file was excluded.
+- **Review skipped** means no eligible lines reached the reviewer.
+
 ## Scope and failure behavior
 
 Offline CI review accepts up to 1,000 changed files, analyzes each JavaScript and TypeScript file with its own 48 KiB budget, and reports up to 50 findings in total. Repeated diagnostics share one suggested fix and list each affected location. The count includes every reported occurrence.
@@ -302,6 +321,14 @@ incremental review based on full coverage. Small diffs, fixed routes, and
 reviews with scoped knowledge or applicable compliance policy keep their
 existing review path.
 
+Hosted Command Code reviews using `deepseek/deepseek-v4.1-flash` request up to
+8,192 output tokens per call because this model repeatedly exhausted 4,096
+tokens before returning findings. This can increase usage and cost. The
+initial adaptive solo request and each batch can run for up to 130 seconds
+on this route. The solo recovery call retains its 90-second limit. Batches
+and their retries share 260 seconds within the five-minute job. Call limits
+stay unchanged.
+
 If a hosted adaptive solo review hits its output limit or times out, the
 Action can retry once on the approved solo recovery route, even if it is
 the same route. The retry keeps the review input and asks for at most two
@@ -311,8 +338,23 @@ calls. Truncated output is discarded.
 If one hosted council reviewer fails, a valid response from another reviewer
 can still produce an incomplete advisory review. If the reason job fails
 entirely, the publisher can post a failure notice after rechecking the prepared
-revision and permissions. Use the reason job's sanitized diagnostic and request
+revision and permissions. Follow the notice link to that workflow run.
+Use the reason job's sanitized diagnostic and request
 a fresh review if needed. A failure notice records no coverage.
+
+An incomplete review can still be a successful run. For example, HexyBot
+excludes its own `.github/workflows/hexybot.yml` from model review. The
+summary names known protected workflow templates and counts other omissions
+by recognized reason without printing their paths. Inspect those changes
+separately in **Files changed**. A failed review records no coverage.
+
+For changes to `.github/workflows/hexybot.yml`, the publisher reads the
+workflow at the authorized base and head commits. It compares the file bytes
+without executing either file or sending the contents to the model. It
+recognizes a synchronized change to the four Action pins and two checkout
+references in the standard template. Other edits and unavailable comparisons
+need manual inspection. This check does not verify the pinned code, grant
+approval or count as full coverage.
 
 A zero finding count applies only to the reviewed lines. No repository-wide reasoning, automatic merge or build verification is implied. For local reviews the exit codes are `0` for an advisory result or successful preview, `1` for operational failure and `2` for invalid arguments.
 

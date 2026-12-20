@@ -5,9 +5,11 @@ Use GitHub Actions for the first pilot. The issue describes the requested change
 ## Install and verify
 
 1. Choose a disposable repository and a synthetic issue with two or fewer editable paths. Start with the [pilot readiness checks](readiness.md) and [draft preflight](drafts.md#check-repository-size-before-enrollment).
-2. Set up the [verified draft workflow](drafts.md#run-a-draft-entirely-on-github-actions) and [PR follow-up](scenarios.md#follow-another-reviewer). Check both pins. The follow-up template pinned to `4723198` preserves submitted decisions during pending reviews and names blocking checks. Update installed copies explicitly.
+2. Set up the [verified draft workflow](drafts.md#run-a-draft-entirely-on-github-actions) and [PR follow-up](scenarios.md#follow-another-reviewer). Check both pins. The follow-up template pinned to `053c85d` names blocking checks and identifies stopped runs that need a decision. Update installed copies explicitly.
 3. Dispatch a preview. Record the selected scope, base revision and approved checks. Approve that exact preview and verify that the run opens one draft with the tested revisions and checks.
 4. Let the draft's CI run. Ask an independent eligible owner to review the current head. Confirm the follow-up run reports the correct next step. Use manual dispatch after resolving or reopening a thread, or if a delivery was missed. The summary reflects the run's observations and identifies the role or system that can move the current revision forward. Check live review and CI status in GitHub and use its native merge protections for the final decision.
+
+When a required check finishes without passing, inspect its linked result. A cancelled, stale, skipped or neutral run puts the next decision with the PR author. It keeps the automation waiting and cannot trigger a repair on its own. An installed workflow needs a revision containing this change.
 
 ## Exercise failure and recovery
 

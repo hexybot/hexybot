@@ -328,6 +328,13 @@ export async function follow(
     sha,
     ...(coverage ? { coverage } : {}),
     ...(checkSummary ? { checkSummary } : {}),
+    // Keep stopped jobs advisory. The fix-ci decision can authorize a repair.
+    ...(step === "wait-ci" &&
+    matchChecks(snapshot, rules.checks).some(
+      ({ run }) => run?.status === "completed" && run.conclusion !== "success",
+    )
+      ? { inspectChecks: true }
+      : {}),
     step,
   } as const;
 }
@@ -456,13 +463,18 @@ export function followActor(step: ReturnType<typeof nextStep>) {
 
 export function followSummary(
   number: number,
-  result: Pick<Awaited<ReturnType<typeof follow>>, "step" | "sha" | "checkSummary" | "coverage">,
+  result: Pick<
+    Awaited<ReturnType<typeof follow>>,
+    "step" | "sha" | "checkSummary" | "coverage" | "inspectChecks"
+  >,
 ) {
-  const actor = followActor(result.step);
+  const actor = result.inspectChecks ? "PR author" : followActor(result.step);
   return [
     `### HexyBot · PR #${number}`,
     actor && `**Next responsible role** · ${actor}`,
-    followText(result.step),
+    result.inspectChecks
+      ? "A required check finished without passing. Inspect the result and decide whether to rerun it."
+      : followText(result.step),
     result.checkSummary,
     result.coverage,
     `Advisory · revision \`${result.sha.slice(0, 12)}\``,

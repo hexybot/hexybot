@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Snapshot } from "../src/core.ts";
+import { type Snapshot, snapshot as selectFiles } from "../src/core.ts";
 import { renderComment, validateFindings } from "../src/findings.ts";
 
 const snapshot: Snapshot = {
@@ -380,4 +380,44 @@ test("a grouped inline thread spills whole explanations into the summary at the 
   assert.match(body, /Null dereference.*Inline/);
   assert.match(body, /Second concern[\s\S]*Second fix/);
   assert.doesNotMatch(body, /Second concern.*Inline|hexybot-finding:|Showing 1 of 2/);
+});
+
+test("coverage identifies known protected workflows without disclosing other paths", () => {
+  const skipped = [
+    { path: ".github/workflows/hexybot.yml", reason: "protected path" },
+    { path: ".github/workflows/hexybot-private.yml", reason: "protected path" },
+    { path: ".env", reason: "protected path" },
+    { path: "internal.ts", reason: "patch too large" },
+    { path: "other.ts", reason: "@untrusted" },
+  ];
+  for (const files of [snapshot.files, []]) {
+    const body = renderComment({ ...snapshot, files, skipped }, []);
+    assert.match(body, /5 files skipped/);
+    assert.match(body, /HexyBot protects its own workflow.*`\.github\/workflows\/hexybot\.yml`/);
+    assert.match(body, /2 files had protected paths/);
+    assert.match(body, /1 file exceeded the size limit/);
+    assert.doesNotMatch(body, /private|\.env|internal\.ts|other\.ts|untrusted/);
+  }
+});
+
+test("breaks down eligible additions by path without claiming test execution", () => {
+  const files = [
+    "src/main.ts",
+    "test/main.ts",
+    "src/main.spec.ts",
+    "docs/guide.md",
+    "dist/action/index.js",
+  ].map((path) => ({ path, patch: "@@ -0,0 +1,2 @@\n+one\n+two" }));
+  const input = selectFiles(files);
+  const body = renderComment(input, []);
+  assert.match(body, /Eligible additions by path · Tests 4 · Docs 2 · Generated 2 · Other 2/);
+  assert.doesNotMatch(body, /main\.spec/);
+  assert.doesNotMatch(
+    renderComment({ ...input, skipped: snapshot.skipped }, []),
+    /Eligible additions/,
+  );
+  assert.doesNotMatch(
+    renderComment(input, [], undefined, undefined, undefined, { runtimeOnly: true }),
+    /Eligible additions/,
+  );
 });

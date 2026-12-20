@@ -10,7 +10,12 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { type Credential, createModels, InMemoryCredentialStore } from "@earendil-works/pi-ai";
+import {
+  type Credential,
+  createModels,
+  getSupportedThinkingLevels,
+  InMemoryCredentialStore,
+} from "@earendil-works/pi-ai";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { credentialNames } from "./automation/models.ts";
 import { type Subscription, subscriptions } from "./automation/subscriptions.ts";
@@ -256,6 +261,13 @@ export function codex(
   const models = modelsFor(new InMemoryCredentialStore(), provider);
   const model = models.getModel(provider, modelId);
   if (!model) throw Error(`Unknown ${subscriptions[kind].title} model.`);
+  const effort = kind === "codex" ? env.HEXYBOT_CODEX_REASONING_EFFORT : undefined;
+  const reasoning =
+    effort === undefined
+      ? undefined
+      : getSupportedThinkingLevels(model).find((level) => level === effort);
+  if (effort !== undefined && reasoning === undefined)
+    throw Error("Unsupported Codex reasoning effort for this model.");
   return ordered(
     scopes.map((scope) =>
       withQuota(
@@ -300,6 +312,7 @@ export function codex(
                     {
                       fetch: request,
                       transport: "sse",
+                      ...(reasoning && reasoning !== "off" && { reasoning }),
                       signal,
                       maxTokens: 4096,
                       maxRetries: 0,

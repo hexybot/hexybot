@@ -184,3 +184,5 @@ export function snapshot(raw: RawFile[]): Snapshot {
 export function escapeMessage(text: string) {
   return text.replace(/[\\!*_~#|]/g, (character) => `\\${character}`);
 }
+
+export const testPath = /(?:^|\/)(?:__tests__|tests?|spec)\/|(?:^|[._/-])(?:test|spec)[._-]/i;

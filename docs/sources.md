@@ -202,6 +202,15 @@ the allowed path before intake. The ticket cannot expand it.
 Provide `HEXYBOT_SOURCE_WRITE` with repository contents and PR write access,
 and `HEXYBOT_MODEL_KEY` for `provider` and optional `model` (default Command
 Code). Use a GitHub App token with appropriate refresh for PR workflows.
+For Codex subscription drafts set `provider` to `codex` and optionally set
+`model`. Supply `HEXYBOT_SOURCE_CODEX_ACCOUNT` with the name of an encrypted
+local [Codex login](codex.md) and `HEXYBOT_CODEX_SECRET` with its encryption key
+instead of a model API key. The operator selects the account through the
+worker environment. Use separate worker environments and accounts for
+unrelated tenants. Gateway repository logins are separate. The source worker
+honors `HEXYBOT_CODEX_REASONING_EFFORT` and the Codex provider proxy settings.
+Missing credentials block drafting without falling back to another provider.
+
 The worker processes at most one draft per pass. SQLite retains task hashes,
 attempts, verification receipts and PR links. The default budget is six
 attempts per UTC day and three per task. Keep the database across restarts.

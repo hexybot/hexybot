@@ -261,8 +261,10 @@ async function main() {
     id: required("GITHUB_RUN_ID"),
   };
   if (step === "reason") {
+    const hostedChat = (route: import("./review.ts").Route, key: string) =>
+      chat(route, key, fetch, undefined, process.env, "hosted-review");
     const engine: import("./review.ts").Engine = (system, data, signal) =>
-      chat(config, process.env.HEXYBOT_REASON_KEY ?? required("INPUT_MODEL-KEY"))(
+      hostedChat(config, process.env.HEXYBOT_REASON_KEY ?? required("INPUT_MODEL-KEY"))(
         system,
         data,
         signal,
@@ -290,7 +292,7 @@ async function main() {
       engine: retryReviewRequest(apply(engine)),
       reviewerFailed: (error) => console.warn(`::warning::${reviewFailureMessage(error)}`),
       available: (member) => !!process.env[member.secret]?.trim(),
-      worker: (member) => retryReviewRequest(apply(chat(member, required(member.secret)))),
+      worker: (member) => retryReviewRequest(apply(hostedChat(member, required(member.secret)))),
       packet: required("INPUT_PACKET"),
     });
     appendFileSync(required("GITHUB_OUTPUT"), `report=${report}\n`);

@@ -789,6 +789,7 @@ test("a failed hosted review publishes a revision-bound notice", async () => {
   assert.equal(posted, "");
   await phase({ ...notice, api: client });
   assert.match(posted, /Review failed/);
+  assert.ok(posted.includes("(https://github.com/test/project/actions/runs/1)"));
   assert.match(posted, /aaaaaaaaaaaa/);
 });
 
@@ -977,5 +978,142 @@ test("only a truncated batch gets a compact retry, after reserving all original 
     );
     assert.deepEqual(seen, budget === 2 ? ["a", "b"] : ["a", "b", "b"]);
     assert.equal(result.gaps.includes("missing-batch"), budget !== 3);
+  }
+});
+
+test("protected workflow comparison stays in publish and never grants coverage", async () => {
+  let calls = 0;
+  let body = "";
+  const client = {
+    ...api,
+    files: async () => [
+      { path: ".github/workflows/hexybot.yml", patch: "@@ -0,0 +1 @@\n+private-setting" },
+    ],
+    compareReviewWorkflow: async () => {
+      calls++;
+      return "pins" as const;
+    },
+    publish: async (
+      _ctx: unknown,
+      _auth: unknown,
+      text: string,
+      _inline: unknown,
+      complete?: boolean,
+    ) => {
+      assert.equal(complete, false);
+      body = text;
+    },
+  };
+  const packet = await phase({ ...run, step: "prepare", api: client });
+  assert.doesNotMatch(Buffer.from(packet, "base64").toString(), /private-setting|hexybot.yml/);
+  const report = await phase({ ...run, step: "reason", packet, engine: async () => assert.fail() });
+  assert.equal(calls, 0);
+  await phase({ ...run, step: "publish", api: client, report });
+  assert.equal(calls, 1);
+  assert.match(body, /Only the six HexyBot pins changed/);
+  assert.doesNotMatch(body, /private-setting/);
+});
+
+test("hosted DeepSeek batches share a bounded deadline across retries", async (t) => {
+  const { snapshot } = await import("../src/core.ts");
+  const { reviewBatches } = await import("../src/review-batches.ts");
+  const input = snapshot(
+    ["a", "b", "c"].map((path) => ({ path, patch: `@@ -0,0 +1 @@\n+${"a".repeat(7000)}` })),
+  );
+  const deadlines: number[] = [];
+  let now = 0;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    deadlines.push(ms);
+    return new AbortController().signal;
+  });
+  const result = await reviewBatches(
+    input,
+    async (_, data) => {
+      const path = JSON.parse(data)[0].path;
+      if (path === "b") now = 125000;
+      if (path === "c") {
+        now = 245000;
+        throw new DOMException("Mock deadline", "TimeoutError");
+      }
+      return '{"findings":[]}';
+    },
+    4,
+    undefined,
+    undefined,
+    { provider: "command-code", model: "deepseek/deepseek-v4.1-flash" },
+  );
+  assert.deepEqual(deadlines, [130000, 130000, 130000, 15000]);
+  assert.ok(result.gaps.includes("missing-batch"));
+});
+
+test("hosted routing applies the selected reviewer deadline to initial solo calls and batches", async (t) => {
+  const deadlines = new WeakMap<AbortSignal, number>();
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    const signal = new AbortController().signal;
+    deadlines.set(signal, ms);
+    return signal;
+  });
+  for (const [model, initial] of [
+    ["deepseek/deepseek-v4.1-flash", 130_000],
+    ["other-model", 90_000],
+  ] as const) {
+    const plan = setup({
+      ...adaptiveEnv,
+      HEXYBOT_PROVIDER: "command-code",
+      HEXYBOT_MODEL: model,
+      HEXYBOT_ORCHESTRATION: JSON.stringify({
+        routers: {
+          smart: {
+            mode: "balanced",
+            planner: "default",
+            maxCalls: 3,
+            choices: ["default", "deep"],
+            recovery: "default",
+          },
+        },
+        routes: { review: "smart" },
+      }),
+    }).resolve("review");
+    assert.equal(plan.mode, "adaptive");
+    const work = { ...run, router: plan.router, hostedRecovery: true };
+    const packet = await phase({ ...work, step: "prepare", api });
+    const attempts: (number | undefined)[] = [];
+    const report = await phase({
+      ...work,
+      step: "reason",
+      packet,
+      engine: async () => assert.fail(),
+      worker: (member) => async (system, _, signal) => {
+        if (system.includes("Select exactly one listed scenario")) return '{"scenario":"default"}';
+        assert.equal(member.model, model);
+        attempts.push(deadlines.get(signal));
+        if (attempts.length === 1) throw new DOMException("Mock timeout", "TimeoutError");
+        return '{"findings":[]}';
+      },
+    });
+    assert.deepEqual(attempts, [initial, 90_000]);
+    await phase({ ...work, step: "publish", api, report });
+
+    const large = {
+      ...api,
+      files: async () =>
+        ["a", "b"].map((path) => ({ path, patch: `@@ -0,0 +1 @@\n+${"a".repeat(7000)}` })),
+    };
+    const batches: (number | undefined)[] = [];
+    const batched = await phase({
+      ...work,
+      step: "reason",
+      packet: await phase({ ...work, step: "prepare", api: large }),
+      engine: async () => assert.fail(),
+      worker: (member) => async (system, _, signal) => {
+        assert.doesNotMatch(system, /Select exactly one listed scenario/);
+        assert.equal(member.model, model);
+        batches.push(deadlines.get(signal));
+        return '{"findings":[]}';
+      },
+    });
+    assert.deepEqual(batches, [initial, initial]);
+    await phase({ ...work, step: "publish", api: large, report: batched });
   }
 });
