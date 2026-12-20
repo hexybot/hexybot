@@ -1785,3 +1785,20 @@ test("Actions pilot stops on denied GitHub writes and revoked publication approv
     assert.deepEqual(f.writes, []);
   }
 });
+
+test("a writer credential in the rendered issue title prevents all draft writes", async () => {
+  const { options, verify, writes } = fixture();
+  await assert.rejects(
+    runDraft(
+      {
+        ...options,
+        issueNumber: 7,
+        issueTitle: "Update syntheticCanaryTitle",
+        gitWriteToken: "syntheticCanaryTitle",
+      },
+      verify,
+    ),
+    /Rejected untrusted content/,
+  );
+  assert.deepEqual(writes, []);
+});

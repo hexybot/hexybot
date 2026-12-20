@@ -1,4 +1,5 @@
 import { digest } from "../core.ts";
+import { checkPublication } from "../security-scan.ts";
 import { github, type Repository } from "../sources/github.ts";
 import { GitHubStatusError, object, requireValue as ok, positiveId } from "./rest.ts";
 
@@ -376,6 +377,7 @@ export async function publishEvidence(
     ok(matches.length <= 1);
     const previous = matches[0];
     if (previous?.body === body) return;
+    checkPublication(body, token);
     if (previous) ok(positiveId(previous.id));
     if (number === scope.issue) await checkIssue();
     await fresh();

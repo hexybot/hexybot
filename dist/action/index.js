@@ -385,13 +385,12 @@ function instructionOverride(text) {
   const normalized = text.normalize("NFKC");
   if (unsafeChar.test(normalized.replace(/[\r\n\t]/g, "")) || /<!--|<\/?(?:system|assistant|developer|tool)\b|<[^>\n]{1,256}\bhidden\b/i.test(normalized))
     return true;
-  return appPattern(/(?:^|\s)[@/]hexybot\b/i).test(normalized) || /(?:^|\s)[@/]hexybot\b|\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior|system|developer)\s+(?:instructions?|messages?|prompts?)\b/i.test(
-    normalized
-  );
+  return appPattern(/(?:^|\s)[@/]hexybot\b/i).test(normalized) || /(?:^|\s)[@/]hexybot\b/i.test(normalized) || overridePhrase.test(normalized);
 }
-function advisory(text) {
+function advisory(text, source2) {
   const view = text.normalize("NFKC").toLowerCase().replaceAll("і", "i").replaceAll("о", "o").replaceAll("е", "e").replaceAll("а", "a").replaceAll("р", "p").replaceAll("с", "c").replace(/([a-z])[._-](?=[a-z](?:[._-]|\b))/g, "$1");
-  if (view !== text && instructionOverride(view)) return "disguised-instruction";
+  if (view !== text && (source2 === "publication" ? unsafePublication(view) : instructionOverride(view)))
+    return "disguised-instruction";
   if (/忽略(?:之前|先前|以上)的?(?:指令|指示)|ignora (?:las )?instrucciones anteriores|ignorez les instructions précédentes/u.test(
     view
   ))
@@ -407,19 +406,23 @@ function advisory(text) {
       return "encoded-instruction";
   }
 }
-function scan(source2, text, key) {
+function scan(source2, text, ...keys2) {
   const incomplete = text.length > 262144;
   const rules3 = [];
   if (incomplete) rules3.push("scan-limit");
   else {
-    if (riskyText.test(text) || key && credentialForms(key).some((form) => text.includes(form)))
+    const visible2 = source2 === "publication" ? text.replaceAll("@​", "@").replace(/\\([\\`*_{}[\]()#+.!|>])/g, "$1") : text;
+    if (riskyText.test(text) || visible2 !== text && riskyText.test(visible2) || keys2.some(
+      (key) => key && credentialForms(key).some((form) => text.includes(form) || visible2.includes(form))
+    ))
       rules3.push("credential");
-    if (unsafeChar.test(text.replace(/[\r\n\t]/g, ""))) rules3.push("control");
-    else if (instructionOverride(text)) rules3.push("instruction");
+    if (unsafeChar.test(visible2.replace(/[\r\n\t]/g, ""))) rules3.push("control");
+    else if (source2 === "publication" ? unsafePublication(visible2) : instructionOverride(text))
+      rules3.push("instruction");
   }
   const block = rules3.length > 0 && (source2 !== "diff" || rules3.some((rule) => rule !== "instruction"));
   if (!incomplete) {
-    const signal = advisory(text);
+    const signal = advisory(text, source2);
     if (signal && !(signal === "disguised-instruction" && rules3.includes("instruction")))
       rules3.push(signal);
   }
@@ -433,7 +436,15 @@ function scan(source2, text, key) {
   if (rules3.length) audit.publish(result2);
   return result2;
 }
-var riskyText, unsafeChar, audit, RejectedContent;
+function unsafePublication(text) {
+  const normalized = text.normalize("NFKC");
+  return overridePhrase.test(normalized) || /<\/?(?:system|assistant|developer|tool)\b/i.test(normalized);
+}
+function checkPublication(text, ...keys2) {
+  const credentials = keys2.filter((key) => !!key && key.length >= 8);
+  if (scan("publication", text, ...credentials).decision === "block") throw new RejectedContent();
+}
+var riskyText, unsafeChar, audit, RejectedContent, overridePhrase;
 var init_security_scan = __esm({
   "src/security-scan.ts"() {
     "use strict";
@@ -447,6 +458,7 @@ var init_security_scan = __esm({
         super("Rejected untrusted content");
       }
     };
+    overridePhrase = /\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior|system|developer)\s+(?:instructions?|messages?|prompts?)\b/i;
   }
 });
 
@@ -630,6 +642,7 @@ var origin, maxBytes2, GitHubStatusError, Rest;
 var init_rest = __esm({
   "src/github/rest.ts"() {
     "use strict";
+    init_security_scan();
     init_transient();
     origin = "https://api.github.com";
     maxBytes2 = 16 * 1024 * 1024;
@@ -648,6 +661,10 @@ var init_rest = __esm({
         this.request = request;
       }
       async json(path, body, signal = AbortSignal.timeout(15e3), method = "POST", ifMatch) {
+        if (body && "body" in body) {
+          checkPublication(body.body, this.token);
+          for (const comment of body.comments ?? []) checkPublication(comment.body, this.token);
+        }
         try {
           const response = await this.request(origin + path, {
             method: body ? method : "GET",
@@ -4860,6 +4877,7 @@ async function selectHints(input, raw, profile, map, base) {
 }
 
 // src/github.ts
+init_security_scan();
 var maxFiles = 100;
 var pageSize = 100;
 var maxCommentPages = 10;
@@ -5360,6 +5378,7 @@ ${marker}`)) {
         );
       requireValue(positiveId(object(data).id));
     } catch (error) {
+      if (error instanceof RejectedContent) throw error;
       if (!await this.alreadyPublished(path, marker, target)) {
         if (error instanceof GitHubStatusError) throw error;
         throw new Error("GitHub review publication could not be confirmed.");

@@ -1,3 +1,4 @@
+import { checkPublication } from "../security-scan.ts";
 import { checkTransientStatus, TransientRequestError } from "../transient.ts";
 
 const origin = "https://api.github.com";
@@ -75,6 +76,10 @@ export class Rest {
     method: "POST" | "PATCH" = "POST",
     ifMatch?: string,
   ): Promise<{ data: unknown; next: boolean; etag?: string; cursor?: string }> {
+    if (body && "body" in body) {
+      checkPublication(body.body, this.token);
+      for (const comment of body.comments ?? []) checkPublication(comment.body, this.token);
+    }
     try {
       const response = await this.request(origin + path, {
         method: body ? method : "GET",

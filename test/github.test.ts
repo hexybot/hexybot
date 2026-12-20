@@ -1067,3 +1067,11 @@ test("automatic summaries touch only an intact, unique HexyBot section and reche
   ])
     assert.deepEqual(result.patches, []);
 });
+
+test("a rejected review is distinguished from an uncertain network write", async () => {
+  const { client, posts } = fixture();
+  await assert.rejects(client.publish(ctx, auth, "token=private-marker"), {
+    message: "Rejected untrusted content",
+  });
+  assert.equal(posts(), 0);
+});

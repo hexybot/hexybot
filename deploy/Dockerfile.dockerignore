@@ -2,6 +2,8 @@
 !src/
 !src/relay.ts
 !src/transient.ts
+!src/security-scan.ts
+!src/app-identity.ts
 !src/connectors/
 !src/connectors/http.ts
 !src/github/

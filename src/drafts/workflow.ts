@@ -9,6 +9,7 @@ import { hasNext, object, requireValue, sameName } from "../github/rest.ts";
 import { modelUsage } from "../model-usage.ts";
 import type { Personality } from "../personality.ts";
 import type { Engine } from "../review.ts";
+import { checkPublication } from "../security-scan.ts";
 import { checkTransientStatus } from "../transient.ts";
 import { inspectContext, selectContext } from "./context.ts";
 import { draftKind, draftText } from "./presentation.ts";
@@ -1249,6 +1250,8 @@ export async function prepareDraft(
     );
     const copy = draftText({ ...facts, format });
     const message = `${copy.headline}\n\n${marker}`;
+    for (const text of [message, copy.title, copy.body])
+      checkPublication(text, options.token, options.gitWriteToken);
     if (resumed) requireValue(resumed.message === marker || resumed.message === message);
     await requireFresh(api, target, base, primary);
     if (options.parent?.update) {

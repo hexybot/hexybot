@@ -14,14 +14,13 @@ export function instructionOverride(text: string) {
     return true;
   return (
     appPattern(/(?:^|\s)[@/]hexybot\b/i).test(normalized) ||
-    /(?:^|\s)[@/]hexybot\b|\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior|system|developer)\s+(?:instructions?|messages?|prompts?)\b/i.test(
-      normalized,
-    )
+    /(?:^|\s)[@/]hexybot\b/i.test(normalized) ||
+    overridePhrase.test(normalized)
   );
 }
 
 // Only inspect a derived view. Never rewrite evidence or execute decoded content.
-function advisory(text: string) {
+function advisory(text: string, source: Source) {
   const view = text
     .normalize("NFKC")
     .toLowerCase()
@@ -32,7 +31,11 @@ function advisory(text: string) {
     .replaceAll("р", "p")
     .replaceAll("с", "c")
     .replace(/([a-z])[._-](?=[a-z](?:[._-]|\b))/g, "$1");
-  if (view !== text && instructionOverride(view)) return "disguised-instruction";
+  if (
+    view !== text &&
+    (source === "publication" ? unsafePublication(view) : instructionOverride(view))
+  )
+    return "disguised-instruction";
   if (
     /忽略(?:之前|先前|以上)的?(?:指令|指示)|ignora (?:las )?instrucciones anteriores|ignorez les instructions précédentes/u.test(
       view,
@@ -52,7 +55,8 @@ function advisory(text: string) {
       return "encoded-instruction";
   }
 }
-type Source = "diff" | "context" | "issue" | "comment" | "tracker" | "agent" | "finding";
+type Source =
+  "publication" | "diff" | "context" | "issue" | "comment" | "tracker" | "agent" | "finding";
 const audit = channel("hexybot.security");
 export class RejectedContent extends Error {
   constructor() {
@@ -61,20 +65,34 @@ export class RejectedContent extends Error {
 }
 
 // Never put text, offsets, credentials or tenant identifiers in the event.
-export function scan(source: Source, text: string, key?: string) {
+export function scan(source: Source, text: string, ...keys: (string | undefined)[]) {
   const incomplete = text.length > 262144;
   const rules: string[] = [];
   if (incomplete) rules.push("scan-limit");
   else {
-    if (riskyText.test(text) || (key && credentialForms(key).some((form) => text.includes(form))))
+    // safeText neutralizes mentions and escapes Markdown. Check both the
+    // wire text and the visible form without changing the published bytes.
+    const visible =
+      source === "publication"
+        ? text.replaceAll("@\u200b", "@").replace(/\\([\\`*_{}[\]()#+.!|>])/g, "$1")
+        : text;
+    if (
+      riskyText.test(text) ||
+      (visible !== text && riskyText.test(visible)) ||
+      keys.some(
+        (key) =>
+          key && credentialForms(key).some((form) => text.includes(form) || visible.includes(form)),
+      )
+    )
       rules.push("credential");
-    if (unsafeChar.test(text.replace(/[\r\n\t]/g, ""))) rules.push("control");
-    else if (instructionOverride(text)) rules.push("instruction");
+    if (unsafeChar.test(visible.replace(/[\r\n\t]/g, ""))) rules.push("control");
+    else if (source === "publication" ? unsafePublication(visible) : instructionOverride(text))
+      rules.push("instruction");
   }
   const block =
     rules.length > 0 && (source !== "diff" || rules.some((rule) => rule !== "instruction"));
   if (!incomplete) {
-    const signal = advisory(text);
+    const signal = advisory(text, source);
     if (signal && !(signal === "disguised-instruction" && rules.includes("instruction")))
       rules.push(signal);
   }
@@ -87,4 +105,19 @@ export function scan(source: Source, text: string, key?: string) {
   } as const);
   if (rules.length) audit.publish(result);
   return result;
+}
+
+const overridePhrase =
+  /\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior|system|developer)\s+(?:instructions?|messages?|prompts?)\b/i;
+// Renderers add HTML receipts and app mentions. Keep them intact while
+// checking the entire final message, including content around those markers.
+function unsafePublication(text: string) {
+  const normalized = text.normalize("NFKC");
+  return (
+    overridePhrase.test(normalized) || /<\/?(?:system|assistant|developer|tool)\b/i.test(normalized)
+  );
+}
+export function checkPublication(text: string, ...keys: (string | undefined)[]) {
+  const credentials = keys.filter((key): key is string => !!key && key.length >= 8);
+  if (scan("publication", text, ...credentials).decision === "block") throw new RejectedContent();
 }
