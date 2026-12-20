@@ -1726,7 +1726,12 @@ test("source drafts use the operator's named Codex login without an API key and 
 for (const outcome of [
   "sent",
   "timeout",
+  "person",
+  "mismatch",
   "disabled",
+  "passive-github",
+  "passive-offline-github",
+  "late-github",
   "promote",
   "complete",
   "github",
@@ -1744,7 +1749,11 @@ for (const outcome of [
       sha = head,
       writes = 0;
     const native = outcome.endsWith("github");
-    const offline = outcome === "offline-github";
+    const offline = outcome.endsWith("offline-github");
+    const passive = outcome.startsWith("passive-") || outcome === "late-github";
+    const mention =
+      outcome === "person" ? 12 : ["sent", "timeout", "mismatch"].includes(outcome) ? 8 : undefined;
+    let changes = false;
     let localChecks = 0,
       hasRun = false,
       jobSkipped = false;
@@ -1773,7 +1782,7 @@ for (const outcome of [
           team: { id: "t", visibility: "private" },
           project: { id: "product" },
           state: { id: "ready", type: "backlog" },
-          labels: { nodes: [{ id: "bot" }], pageInfo },
+          labels: { nodes: row.labels.map((id) => ({ id })), pageInfo },
         };
         const note = { success: true, comment: { id: "note", issue: { id: row.id } } };
         if (String(init?.body).includes("issueUpdate")) {
@@ -1882,11 +1891,26 @@ for (const outcome of [
                 ]
               : [],
           };
-        if (reviewed && path.endsWith("/issues/8/comments") && init?.method === "POST") {
+        if (
+          path.endsWith("/issues/8/comments") &&
+          init?.method === "POST" &&
+          String(JSON.parse(String(init.body)).body).startsWith("HexyBot ")
+        ) {
           proof = JSON.parse(String(init.body)).body;
           return Response.json({ id: 50 }, { status: 201 });
         }
         if (path.endsWith("/graphql")) {
+          if (String(init?.body).includes("convertPullRequestToDraft")) {
+            assert(ready && changes);
+            ready = false;
+            return {
+              data: {
+                convertPullRequestToDraft: {
+                  pullRequest: { id: "P", headRefOid: sha, isDraft: true },
+                },
+              },
+            };
+          }
           if (String(init?.body).includes("mutation")) {
             assert.ok(proof);
             ready = true;
@@ -1925,11 +1949,19 @@ for (const outcome of [
         }
       }
       if (path.endsWith("/issues/8/comments") && init?.method === "POST") {
-        assert.deepEqual(JSON.parse(String(init.body)), { body: "/review" });
         requests++;
+        assert.deepEqual(JSON.parse(String(init.body)), {
+          body:
+            outcome === "person"
+              ? "@peer Please review this draft."
+              : "@review-bot Please review this draft.",
+        });
         if (outcome === "timeout") throw Error("lost response");
         return Response.json({ id: 33 }, { status: 201 });
       }
+      if (path.endsWith("/user/8"))
+        return { id: outcome === "mismatch" ? 99 : 8, type: "Bot", login: "review-bot[bot]" };
+      if (path.endsWith("/user/12")) return { id: 12, type: "User", login: "peer" };
       if (path.includes("/branches?")) return branch ? [{ name: branch, commit: { sha } }] : [];
       if (path.endsWith("/pulls/8"))
         return {
@@ -1959,6 +1991,26 @@ for (const outcome of [
             },
           ],
         };
+      if (passive && path.includes("/reviews?"))
+        return changes
+          ? [
+              {
+                state: "CHANGES_REQUESTED",
+                commit_id: sha,
+                user: { type: "Bot", id: 9 },
+                body: "Handle empty input.",
+              },
+            ]
+          : reviewed
+            ? [
+                {
+                  state: "COMMENTED",
+                  commit_id: sha,
+                  user: { type: "Bot", id: 8 },
+                  body: "Summary",
+                },
+              ]
+            : [];
       if (!reviewed && path.includes("/reviews?")) return [];
       if (path.includes("/reviews?"))
         return [
@@ -1988,13 +2040,14 @@ for (const outcome of [
                     labelActors: ["owner"],
                     doneState: "done",
                     ...(offline ? { offlineDraftCheck: true as const } : {}),
+                    ...(passive ? { reviewOnReady: true as const } : {}),
                     mergeController: native ? ("github" as const) : ("worker" as const),
                   },
                 },
               }
             : {}),
           installation: "9",
-          requestReview: outcome === "disabled" ? [] : ["qa"],
+          requestReview: outcome === "disabled" || passive ? [] : ["qa"],
           ...(promotion
             ? {
                 promoteDrafts: ["qa"],
@@ -2030,7 +2083,8 @@ for (const outcome of [
             qa: {
               author: 7,
               owners: [12],
-              reviewers: [8],
+              reviewers: passive ? [8, 9] : [8],
+              ...(mention ? { reviewMention: mention } : {}),
               checks: [{ app: 10, name: "CI" }],
               rounds: 1,
               workflow: 11,
@@ -2090,12 +2144,20 @@ for (const outcome of [
       assert.equal(requests, 0);
       return;
     }
-    assert.equal(requests, 1);
-    assert.equal(
-      initial[0]?.action,
-      outcome !== "timeout" ? "review-requested" : "review-uncertain",
-    );
+    if (outcome === "mismatch") {
+      assert.equal(initial[0]?.action, "repair-blocked");
+      assert.equal(requests, 0);
+      return;
+    }
+    assert.equal(requests, mention ? 1 : 0);
+    if (mention)
+      assert.equal(
+        initial[0]?.action,
+        outcome !== "timeout" ? "review-requested" : "review-uncertain",
+      );
     if (outcome === "timeout") assert.equal(repeat[0]?.action, "review-uncertain");
+    if (passive) assert.equal(initial[0]?.action, "promotion-waiting");
+    else assert.equal(ready, false);
     reviewed = true;
     if (promotion) {
       assert.equal((await run())[0]?.action, "promotion-waiting");
@@ -2117,9 +2179,28 @@ for (const outcome of [
         assert.equal(db.prepare("SELECT count(*) AS count FROM merge_intents").get()?.count, 0);
         hasRun = true;
       }
+      if (passive) {
+        changes = true;
+        const earlier = writes;
+        assert.equal((await run(1))[0]?.action, "repair-budget");
+        assert.equal(writes, earlier);
+        assert.equal(ready, false);
+        changes = false;
+      }
       assert.equal((await run())[0]?.action, "marked-ready");
       assert.ok(ready);
       if (native) {
+        if (passive) assert.equal(requests, 0);
+        if (outcome === "late-github") {
+          changes = true;
+          assert.equal((await run())[0]?.action, "redrafted");
+          assert.equal(ready, false);
+          assert.equal((await run())[0]?.action, "repair-executed");
+          assert.equal(writes, 2);
+          assert.equal(requests, 0);
+          assert.equal(done, 0);
+          return;
+        }
         if (outcome === "github") {
           await run();
           assert.equal(merges, 0);
@@ -2841,6 +2922,17 @@ test("completion rejects incomplete merge and verification policies before readi
     { repairs: { qa: { ...rule, checks: [] } } },
     { trackers: { qa: { ...binding, mergeController: undefined } } },
     { trackers: { qa: { ...binding, offlineDraftCheck: true } } },
+    { trackers: { qa: { ...binding, reviewOnReady: true } } },
+    {
+      trackers: { qa: { ...binding, reviewOnReady: true, mergeController: "worker" } },
+      requestReview: [],
+    },
+    {
+      trackers: { qa: { ...binding, reviewOnReady: true } },
+      requestReview: [],
+      repairs: { qa: { ...rule, reviewMention: 8 } },
+    },
+    { repairs: { qa: { ...rule, reviewMention: 99 } } },
     {
       trackers: { qa: { ...binding, offlineDraftCheck: true, mergeController: "worker" } },
       verification: [

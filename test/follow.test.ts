@@ -68,6 +68,41 @@ test("follow-up distinguishes reviewer, manager and approval decisions", () => {
   for (const [expected, pr, p] of cases) assert.equal(nextStep(pr, p), expected);
 });
 
+test("optional reviewers can request changes without holding a draft for votes or summaries", () => {
+  const rules = { ...external, reviewers: [], optionalReviewers: [20, 21] };
+  const draft = { ...normal, draft: true };
+  assert.equal(nextStep(draft, rules), "draft-ready");
+  assert.equal(nextStep({ ...draft, reviews: [] }, rules), "wait-owners");
+  for (const id of rules.optionalReviewers) {
+    const account = { ...bot, id };
+    const comment = { ...review, user: account, state: "COMMENTED" };
+    const block = { ...comment, state: "CHANGES_REQUESTED" };
+    assert.equal(nextStep({ ...draft, reviews: [review, comment] }, rules), "draft-ready");
+    assert.equal(nextStep({ ...draft, comments: [comment] }, rules), "inspect-feedback");
+    assert.equal(
+      nextStep({ ...draft, reviews: [review, block, comment] }, rules),
+      "changes-requested",
+    );
+    assert.equal(
+      nextStep({ ...draft, reviews: [review, block, { ...block, state: "APPROVED" }] }, rules),
+      "draft-ready",
+    );
+    assert.equal(
+      nextStep({ ...draft, reviews: [review, { ...block, commit_id: "b".repeat(40) }] }, rules),
+      "draft-ready",
+    );
+    assert.equal(
+      nextStep({ ...draft, reviews: [review, { ...block, user: { type: "User", id } }] }, rules),
+      "draft-ready",
+    );
+    assert.equal(
+      nextStep({ ...draft, reviews: [review, { ...block, user: { type: "Bot", id: 99 } }] }, rules),
+      "draft-ready",
+    );
+  }
+  assert.equal(nextStep(draft, { ...rules, reviewers: [20] }), "wait-review");
+});
+
 test("pending reviews cannot replace submitted votes or clear a change request", () => {
   const pending = { ...review, state: "PENDING" };
   const requested = { ...review, state: "CHANGES_REQUESTED" };

@@ -6,7 +6,7 @@ import { draft } from "../drafts/index.ts";
 import { verify } from "../drafts/sandbox.ts";
 import { type DraftOutcome, RepeatedCandidate, targetPasses } from "../drafts/workflow.ts";
 import { follow } from "../follow.ts";
-import { object, requireValue as ok, positiveId } from "../github/rest.ts";
+import { object, requireValue as ok, positiveId, Rest } from "../github/rest.ts";
 import { interruptible } from "../github/work.ts";
 import { repairPull, UncertainRepair } from "../inbox-repair.ts";
 import { chat, defaults, route } from "../review.ts";
@@ -53,6 +53,7 @@ export type Policy = Repository & {
       author: number;
       owners: number[];
       reviewers: number[];
+      reviewMention?: number;
       checks: { app: number; name: string }[];
       workflow?: number;
       rounds: number;
@@ -157,6 +158,20 @@ export async function reconcile(
   const limit = daily === "unlimited" ? Number.POSITIVE_INFINITY : daily;
   for (const [name, config] of Object.entries(c.trackers ?? {})) {
     ok(!reserved.includes(id(name)));
+    const rule = c.repairs?.[name];
+    const explicit = Array.isArray(c.requestReview) && c.requestReview.includes(name);
+    if (config.reviewOnReady !== undefined) {
+      ok(config.reviewOnReady === true && config.mergeController === "github" && !explicit);
+    }
+    if (rule?.reviewMention !== undefined) {
+      const id = rule.reviewMention;
+      ok(
+        explicit &&
+          positiveId(id) &&
+          id !== rule.author &&
+          (rule.reviewers.includes(id) || rule.owners.includes(id)),
+      );
+    }
     if (config.offlineDraftCheck !== undefined) {
       const gate = c.verification?.[0];
       ok(
@@ -169,15 +184,13 @@ export async function reconcile(
       );
     }
     if (config.doneState !== undefined || config.mergeController !== undefined) {
-      const rule = c.repairs?.[name];
       ok(
         config.doneState &&
           (config.mergeController === "github" || config.mergeController === "worker") &&
           repo.private &&
           c.verification?.length &&
           c.verification.every((s) => s.evidence === true) &&
-          Array.isArray(c.requestReview) &&
-          c.requestReview.includes(name) &&
+          (explicit || config.reviewOnReady === true) &&
           Array.isArray(c.promoteDrafts) &&
           c.promoteDrafts.includes(name) &&
           rule &&
@@ -839,14 +852,21 @@ export async function reconcile(
       );
       const requestReview =
         Array.isArray(c.requestReview) && c.requestReview.includes(source) && reviewers.length > 0;
-      const result = await follow(
-        c.repo,
-        pr,
-        readToken,
-        { owners, reviewers, checks, approvals: 0, draftReview: requestReview },
-        request,
-        { repoId, author, sha: head, branch },
-      );
+      const monitorDraft = requestReview || binding.reviewOnReady === true;
+      const reviewRules = {
+        owners,
+        checks,
+        approvals: 0,
+        draftReview: monitorDraft,
+        reviewers: binding.reviewOnReady ? [] : reviewers,
+        optionalReviewers: binding.reviewOnReady ? reviewers : [],
+      };
+      const result = await follow(c.repo, pr, readToken, reviewRules, request, {
+        repoId,
+        author,
+        sha: head,
+        branch,
+      });
       const step = result.draftReview ?? result.step;
       const rememberMerge = () => {
         ok(typeof base === "string" && current());
@@ -857,7 +877,7 @@ export async function reconcile(
       };
       if (binding.doneState && pull.draft === false) {
         ok(
-          requestReview &&
+          monitorDraft &&
             workflow &&
             c.verification &&
             base === repo.head &&
@@ -936,7 +956,7 @@ export async function reconcile(
         });
         return "merged-awaiting-confirmation" as const;
       }
-      if (step === "wait-review" && requestReview) {
+      if (step === "wait-review" && requestReview && rules.reviewMention !== undefined) {
         db.exec(
           "CREATE TABLE IF NOT EXISTS draft_reviews (id TEXT PRIMARY KEY, sent INTEGER NOT NULL)",
         );
@@ -947,6 +967,20 @@ export async function reconcile(
           return;
         }
         const token = secret(env, "HEXYBOT_SOURCE_WRITE");
+        const recipient = rules.reviewMention;
+        const account = object(
+          (await new Rest(readToken, request).json(`/user/${recipient}`)).data,
+        );
+        ok(
+          account.id === recipient &&
+            typeof account.login === "string" &&
+            ((account.type === "Bot" &&
+              reviewers.includes(recipient) &&
+              account.login.endsWith("[bot]")) ||
+              (account.type === "User" && owners.includes(recipient))),
+        );
+        const login = account.type === "Bot" ? account.login.slice(0, -5) : account.login;
+        ok(/^[a-z0-9][a-z0-9-]{0,38}$/i.test(login));
         await eligible();
         await ownership();
         const latest = object(await api.get(`/pulls/${pr}`));
@@ -973,7 +1007,7 @@ export async function reconcile(
             {
               method: "POST",
               headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-              body: JSON.stringify({ body: "/review" }),
+              body: JSON.stringify({ body: `@${login} Please review this draft.` }),
             },
           );
           ok(response.status === 201 && positiveId(object(await response.json()).id));
@@ -986,7 +1020,7 @@ export async function reconcile(
       }
       if (
         step === "draft-ready" &&
-        requestReview &&
+        monitorDraft &&
         Array.isArray(c.promoteDrafts) &&
         c.promoteDrafts.includes(source)
       ) {
@@ -1080,14 +1114,12 @@ export async function reconcile(
           token,
           request,
           authorize: async () => {
-            const latest = await follow(
-              c.repo,
-              pr,
-              readToken,
-              { owners, reviewers, checks, approvals: 0, draftReview: true },
-              request,
-              { repoId, author, sha: head, branch },
-            );
+            const latest = await follow(c.repo, pr, readToken, reviewRules, request, {
+              repoId,
+              author,
+              sha: head,
+              branch,
+            });
             ok((latest.draftReview ?? latest.step) === "draft-ready");
             if (skipped) {
               let confirmed = false;
