@@ -368,11 +368,14 @@ export async function workflowAdvance(
           if (reviewed && updated.has(name)) {
             if (
               old.has(name) &&
-              (name === "package.json" || /^\.github\/workflows\/[\w.-]+\.ya?ml$/.test(name))
+              (["package.json", "index.ts", "app.config.ts", "specs/api-app/openapi.yaml"].includes(
+                name,
+              ) ||
+                /^\.github\/workflows\/[\w.-]+\.ya?ml$/.test(name))
             )
               continue;
             if (
-              /^(?:(?:AGENTS|TESTING)\.md|docs\/[\w-]+\.md|scripts\/(?:__tests__\/)?[\w.-]+\.[cm]js|maestro\/subflows\/[\w-]+\.yaml)$/.test(
+              /^(?:(?:AGENTS|TESTING)\.md|docs\/(?:[\w-]+\/)*[\w-]+\.md|scripts\/(?:__tests__\/)?[\w.-]+\.[cm]js|maestro\/subflows\/[\w-]+\.yaml)$/.test(
                 name,
               )
             )

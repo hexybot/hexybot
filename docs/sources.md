@@ -960,8 +960,9 @@ When a disjoint commit also changes build tooling, add a `pnpmAdvance.tooling`
 entry with its exact `commit` and complete set of changed `paths`. Review the
 full diff, including gate behavior, before pinning. This permits updates to
 existing workflows except the pinned verification workflow, existing
-`package.json`, and additions or edits to AGENTS and TESTING markdown,
-top-level docs, CJS/MJS scripts and their `__tests__` files, and Maestro
+`package.json`, `index.ts`, `app.config.ts` and `specs/api-app/openapi.yaml`,
+and additions or edits to AGENTS and TESTING markdown,
+Markdown files under docs, CJS/MJS scripts and their `__tests__` files, and Maestro
 subflows. Missing or extra paths and new workflows block verification.
 A historical skipped draft run can only defer a gate. The ready PR still
 needs a successful run on the current base.
