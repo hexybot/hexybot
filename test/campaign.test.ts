@@ -248,3 +248,71 @@ test("release binds every verified tree before the first draft can be sent", asy
     }),
   );
 });
+
+test("staged integration checks every rollout prefix and reverse rollback before publishing", async () => {
+  const { digest } = await import("../src/core.ts");
+  const staged = { forward: ["advance"], rollback: ["rollback"] };
+  const plan = planFor({ ...config, integration: { ...config.integration, staged } });
+  const snapshot = (value: string) => {
+    const bytes = Buffer.from(value);
+    return new Map([
+      ["main.ts", { path: "main.ts", mode: "100644", sha: gitHash("blob", bytes), bytes }],
+    ]);
+  };
+  const tests: string[] = [],
+    sent: number[] = [];
+  let fail = true;
+  const run = () =>
+    campaign(
+      plan,
+      {
+        authorize: async () => {},
+        stage: async (item) => {
+          const files = snapshot("new");
+          const tree = treeHash(files.values());
+          return {
+            files,
+            tree,
+            baseline: snapshot("old"),
+            publish: async () => {
+              sent.push(item.id);
+              return { tree, url: "fixture" };
+            },
+          };
+        },
+        verify: async (root, _image, command) => {
+          const pair = await Promise.all(
+            [1, 2].map((id) => readFile(join(root, String(id), "main.ts"), "utf8")),
+          );
+          tests.push([command[0], ...pair].join("/"));
+          if (fail && command[0] === "rollback") throw Error("rollback blocked");
+        },
+      },
+      true,
+      AbortSignal.timeout(5000),
+      digest(
+        plan.repositories.map((item) => ({
+          repo: item.repo,
+          tree: treeHash(snapshot("new").values()),
+        })),
+      ),
+    );
+  await assert.rejects(run, /rollback blocked/);
+  assert.deepEqual(sent, []);
+  fail = false;
+  tests.length = 0;
+  await run();
+  assert.deepEqual(tests, [
+    "advance/new/old",
+    "combined/new/new",
+    "rollback/new/old",
+    "rollback/old/old",
+  ]);
+  assert.deepEqual(sent, [1, 2]);
+  assert.throws(() =>
+    planFor({
+      ...config,
+      integration: { ...config.integration, staged: { forward: ["attempt"] } },
+    }),
+  );
+});

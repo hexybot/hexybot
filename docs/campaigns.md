@@ -73,6 +73,23 @@ Size the worker for all staged trees. A run has a one-hour deadline.
 `maxCalls` must cover every group and configured retry, up to two retries
 per member. Keep operator policy and verifier commands inside trusted images.
 
+### Check intermediate versions
+
+For two or more repositories, add an optional `staged` object to
+`integration` in the approved plan. For example, use
+`"staged": {"forward": ["test-upgrade"], "rollback": ["test-downgrade"]}`.
+Both commands must exist in the pinned integration image.
+
+For a server followed by a client, the worker tests the changed server
+with the original client, runs the regular combined check on both changes,
+then tests rollback with the original client followed by both originals.
+Every step starts in a clean directory with the same selected files as
+each member's draft. The worker runs these checks again before publication.
+A failed step blocks all publication. Budget for twice as many integration
+runs as repositories. These checks exercise source compatibility. They
+cannot demonstrate that deployed data will survive a migration or perform
+a production rollback.
+
 ### Browser and screenshot checks
 
 Install [the browser runner](../runner/browser.mjs) with Node 24, Playwright,

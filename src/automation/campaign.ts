@@ -182,6 +182,12 @@ export function planFor(raw: unknown) {
     };
   });
   ok(calls <= maxCalls);
+  const policy = record(integration, "image check staged");
+  const steps = policy.staged === undefined ? undefined : record(policy.staged, "forward rollback");
+  const staged = steps
+    ? { forward: command(steps.forward), rollback: command(steps.rollback) }
+    : undefined;
+  if (staged) ok(members.length >= 2);
   return {
     owner,
     visibility,
@@ -190,13 +196,14 @@ export function planFor(raw: unknown) {
     actorId,
     maxCalls,
     goal: text(goal),
-    integration: suite(record(integration, "image check")),
+    integration: { ...suite(policy), staged },
     repositories: members,
   };
 }
 type Plan = ReturnType<typeof planFor>;
 type Member = Plan["repositories"][number];
-type Stage = Awaited<ReturnType<typeof prepareDraft>>;
+type Prepared = Awaited<ReturnType<typeof prepareDraft>>;
+type Stage = Omit<Prepared, "baseline"> & Partial<Pick<Prepared, "baseline">>;
 type Shared = { id: number; tree: string; files: { path: string; content: string }[] }[];
 type Adapters = {
   authorize: (item: Member) => Promise<void>;
@@ -242,16 +249,29 @@ export async function campaign(
     stages.set(item.id, await deps.stage(item, imports));
   }
   await fresh();
-  const dir = await mkdtemp(join(await realpath(tmpdir()), "hexy-campaign-"));
-  try {
-    const root = join(dir, "repos");
-    await mkdir(root);
-    for (const [id, stage] of stages)
-      await materialize(join(root, String(id)), stage.files.values());
-    await deps.verify(root, plan.integration.image, plan.integration.check, signal);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
+  const { image, check, staged } = plan.integration;
+  const count = plan.repositories.length;
+  async function verifyPrefix(size: number, command: string[]) {
+    signal.throwIfAborted();
+    const dir = await mkdtemp(join(await realpath(tmpdir()), "hexy-campaign-"));
+    try {
+      const root = join(dir, "repos");
+      await mkdir(root);
+      let index = 0;
+      for (const [id, stage] of stages) {
+        const files = index++ < size ? stage.files : stage.baseline;
+        ok(files);
+        await materialize(join(root, String(id)), files.values());
+      }
+      await deps.verify(root, image, command, signal);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   }
+  if (staged) for (let size = 1; size < count; size++) await verifyPrefix(size, staged.forward);
+  await verifyPrefix(count, check);
+  if (staged)
+    for (let size = count - 1; size >= 0; size--) await verifyPrefix(size, staged.rollback);
   await fresh();
   const receipt = plan.repositories.map((item) => ({
     repo: item.repo,

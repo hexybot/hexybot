@@ -1373,7 +1373,12 @@ export async function prepareDraft(
     if (report) report.publication = { url, tree, head: commit };
     return { url, tree };
   };
-  return { tree, files: candidate as ReadonlyMap<string, File>, publish };
+  return {
+    tree,
+    baseline: baseline as ReadonlyMap<string, File>,
+    files: candidate as ReadonlyMap<string, File>,
+    publish,
+  };
 }
 
 // Read only the pinned default tree. No model, patch or write credentials.
