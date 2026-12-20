@@ -759,6 +759,11 @@ Incomplete history (over 100 events) blocks the binding. Existing ownership,
 assignment, scope and cancellation checks still apply. Enable this on new
 work only, since policy changes invalidate existing draft receipts.
 
+For GitHub-managed merges, promotion keeps the draft evidence on the ticket
+and reports that checks are pending. The worker evaluates the gate on the
+next poll because GitHub may still show the skipped draft run immediately
+after promotion.
+
 After promotion the worker returns failed CI or requested changes to draft
 for bounded repair. Worker-managed merging still requires independent
 approval on the current head, all verification runs and required artifacts,

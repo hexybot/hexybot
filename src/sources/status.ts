@@ -16,7 +16,7 @@ const updates = {
   draft:
     "Draft ready for review\n\nThe local check passed. A maintainer should review the diff and confirm required CI before QA.",
   waiting:
-    "Waiting for checks\n\nThe draft is open. QA should wait for the configured workflow checks.",
+    "Waiting for checks\n\nThe pull request is open. QA should wait for the configured workflow checks.",
   failed: "Checks failed\n\nThe PR author should inspect the failed jobs before QA.",
   passed:
     "Ready for QA\n\nConfigured workflow checks passed. The QA team should retest the reported behavior.",
