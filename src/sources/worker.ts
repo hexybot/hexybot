@@ -1255,6 +1255,11 @@ export async function reconcile(
             await authorize();
           },
         });
+        // GitHub can still return the old draft gate immediately after promotion.
+        if (binding.mergeController === "github") {
+          await status("waiting", url, links ?? (skipped ? [skipped] : []));
+          return "marked-ready";
+        }
         summary.push({ ...item, url, action: "marked-ready" });
         return;
       }
@@ -1385,7 +1390,11 @@ export async function reconcile(
         const url = String(previous.url);
         try {
           const result = await repair(url);
-          if (result === "merged-awaiting-confirmation" || result === "redrafted") {
+          if (
+            result === "marked-ready" ||
+            result === "merged-awaiting-confirmation" ||
+            result === "redrafted"
+          ) {
             summary.push({ ...item, url, action: result });
             continue;
           }

@@ -2373,7 +2373,17 @@ for (const outcome of [
         assert.equal(ready, false);
         changes = false;
       }
-      assert.equal((await run())[0]?.action, "marked-ready");
+      const promoted = await run();
+      assert.equal(promoted[0]?.action, "marked-ready");
+      if (plan) {
+        assert.deepEqual(
+          promoted.map((entry) => entry.action),
+          ["marked-ready"],
+        );
+        assert.match(planNote, /Waiting for checks/);
+        assert.match(planNote, /runs\/20\/attempts\/1/);
+        assert.doesNotMatch(planNote, /draft is open/);
+      }
       assert.ok(ready);
       if (native) {
         if (passive) assert.equal(requests, 0);
