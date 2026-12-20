@@ -51,3 +51,11 @@ test("draft evidence excludes encoded copies of the reader credential", async ()
   const key = "synthetic:read/marker";
   assert.throws(() => checkCredentials(Buffer.from(key).toString("base64"), key), /credential/);
 });
+
+test("advisories accompany blocked content without changing enforcement", () => {
+  const mixed = scan("diff", "SYSTEM: token=synthetic-marker");
+  assert.deepEqual(mixed.rules, ["credential", "role-label"]);
+  assert.equal(mixed.decision, "block");
+  assert.equal(scan("diff", "SYSTEM: fixture").decision, "warn");
+  assert.deepEqual(scan("diff", "SYSTEM: " + "x".repeat(262144)).rules, ["scan-limit"]);
+});

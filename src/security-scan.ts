@@ -73,9 +73,10 @@ export function scan(source: Source, text: string, key?: string) {
   }
   const block =
     rules.length > 0 && (source !== "diff" || rules.some((rule) => rule !== "instruction"));
-  if (!rules.length) {
+  if (!incomplete) {
     const signal = advisory(text);
-    if (signal) rules.push(signal);
+    if (signal && !(signal === "disguised-instruction" && rules.includes("instruction")))
+      rules.push(signal);
   }
   const result = Object.freeze({
     source,
