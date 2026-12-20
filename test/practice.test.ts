@@ -5,7 +5,7 @@ import { type TestContext, test } from "node:test";
 import { fixture as synthetic } from "../scripts/practice-fixture.ts";
 import { digest } from "../src/core.ts";
 import { RegressionObserved } from "../src/drafts/sandbox.ts";
-import { practice, sandboxVerifier } from "../src/practice.ts";
+import { gradeFindings, practice, sandboxVerifier } from "../src/practice.ts";
 
 function fixture(t: TestContext) {
   const f = synthetic();
@@ -43,6 +43,7 @@ test("reject mixed scope, leakage and insufficient reservations before inference
 
 test("a certified challenger diagnoses the reverse patch, leaves controls clean and recovers", async (t) => {
   const { plan, operator } = fixture(t);
+  let inject = true;
   operator.matches = (id, f) => id === 13 && f.line === 1 && f.title === "Wrong value";
   operator.experiment = {
     kind: "specialist",
@@ -66,7 +67,7 @@ test("a certified challenger diagnoses the reverse patch, leaves controls clean 
       }
       assert.equal(input.revision, undefined);
       const text =
-        input.source.includes("14;") && !input.rejected
+        inject && input.source.includes("14;") && !input.rejected
           ? input.source
           : input.source.replace(/\d+/, (n: string) => String(Number(n) + 1));
       return { text, costMicros: 1 };
@@ -78,6 +79,16 @@ test("a certified challenger diagnoses the reverse patch, leaves controls clean 
   assert.equal(result.candidate.firstPass, 4);
   assert.equal(result.comparison.candidate.confirmed, 1);
   assert.equal(result.comparison.candidate.falsePositives, 0);
+  assert.equal(result.candidate.recovery, "untested");
+  inject = false;
+  const perfect = await practice(plan, { ...operator, recoveryTask: 15 });
+  assert.equal(perfect.candidate.firstPass, 5);
+  assert.equal(perfect.candidate.certified, true);
+  assert.equal(perfect.candidate.recovery, "passed");
+  assert.equal(perfect.baseline.recovery, "failed");
+  assert.equal(perfect.comparison.candidate.costMicros, 5);
+  assert.equal(perfect.spent, perfect.comparison.baseline.costMicros + 5 + 4 + 2);
+  await assert.rejects(practice(plan, { ...operator, recoveryTask: 13 }));
 });
 test("pruning a useful reminder fails the regression gate", async (t) => {
   const { plan, operator } = fixture(t);
@@ -126,4 +137,27 @@ test("sandbox only receives the candidate, distinguishes expected failures and c
   );
   assert.equal(await verify(7, "attempt"), false);
   assert.equal(existsSync(root), false);
+});
+
+test("grade distinct causes separately from duplicates and unmapped findings", () => {
+  const result = gradeFindings([1, 2], [1, 1, 2, false]);
+  assert.deepEqual(result, { confirmed: 2, missed: 0, duplicates: 1, unmatched: 1 });
+  assert.throws(() => gradeFindings([1, 2], [3]));
+  assert.throws(() => gradeFindings([1, 1], []));
+});
+test("reject overlapping task families before inference", async (t) => {
+  const { plan, operator } = fixture(t);
+  const mixed = { ...plan, tasks: plan.tasks.map((task) => ({ ...task, family: "increment" })) };
+  let calls = 0;
+  await assert.rejects(
+    practice(mixed, {
+      ...operator,
+      approvedPlanDigest: digest(mixed),
+      baseline: async () => {
+        calls++;
+        throw Error();
+      },
+    }),
+  );
+  assert.equal(calls, 0);
 });
