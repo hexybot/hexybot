@@ -202,7 +202,11 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
       );
     }
     if (!succeeded) {
-      states.push("failed");
+      states.push(
+        initial.draft === true && !suite.dispatch && run.conclusion === "skipped"
+          ? "waiting"
+          : "failed",
+      );
       continue;
     }
     ok(Array.isArray(jobs));

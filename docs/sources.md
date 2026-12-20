@@ -524,7 +524,7 @@ be a dispatch with evidence enabled, apply to the change and pass. Set
 posts verified links on the PR, checks the original ticket, base, head,
 bot identity, independent review and open discussions again, then marks
 the draft ready. Missing pages or a moved base stop promotion. Skipped
-draft checks can defer to ready CI but never count as passing CI.
+draft workflows and jobs can defer to ready CI but never count as passing CI.
 GitHub's ready mutation has no expected-head argument, so changes can
 race the final check. Require fresh approvals and CI for the merge head.
 

@@ -532,7 +532,14 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
   assert.equal(await verifyPull(suites, ctx), "failed");
   draft = true;
   assert.equal(await verifyPull(suites, ctx), "waiting");
+  run.conclusion = "skipped";
+  assert.equal(await verifyPull(suites, ctx), "waiting");
+  run.conclusion = "failure";
+  assert.equal(await verifyPull(suites, ctx), "failed");
   draft = false;
+  run.conclusion = "skipped";
+  assert.equal(await verifyPull(suites, ctx), "failed");
+  run.conclusion = "success";
   job.conclusion = "success";
   assert.equal(await verifyPull(suites, ctx), "passed");
   assert.deepEqual(links.flat(), []);
