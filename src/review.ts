@@ -238,7 +238,7 @@ export function chat(
   transport: typeof fetch = fetch,
   record?: Usage,
   env: NodeJS.ProcessEnv = process.env,
-  scope?: "hosted-review",
+  scope?: "hosted-review" | "second-opinion",
 ): Engine {
   const request: typeof fetch = (input, init) =>
     providerNetwork(config.provider, () => transport(input, init), env);
@@ -280,6 +280,8 @@ export function chat(
               }
             : {
                 max_completion_tokens: 4096,
+                ...(scope === "second-opinion" &&
+                  config.model === "gpt-6.3-astra" && { reasoning_effort: "medium" }),
                 store: false,
                 response_format: { type: "json_object" },
               }),

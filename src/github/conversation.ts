@@ -15,7 +15,7 @@ export function conversationPolicy(value: unknown) {
 export type ConversationPolicy = ReturnType<typeof conversationPolicy>;
 
 const reserved = appPattern(
-  /^@hexybot\s+(?:review|handle|triage|ask|plan|implement(?:-plan)?|fix|ci|dependencies|upstream-port|approve(?:-original)?|reject|answer|cancel|code-fix|security-update|takeover|merge|deploy)\b/i,
+  /^@hexybot\s+(?:secondopinion|review|handle|triage|ask|plan|implement(?:-plan)?|fix|ci|dependencies|upstream-port|approve(?:-original)?|reject|answer|cancel|code-fix|security-update|takeover|merge|deploy)\b/i,
 );
 const greeting = appPattern(
   /^(?:(?:hey|hi|hello|thanks|thank you)[,\s]+)?(@?hexybot)(?:\[bot\])?(?=[\s,:!?]|$)[\s,:-]*/i,
