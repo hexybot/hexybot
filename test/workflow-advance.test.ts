@@ -10,6 +10,12 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
     path = ".github/workflows/check.yml";
   const data = new Map<string, unknown>();
   const entryFiles = ["package.json", "index.ts", "app.config.ts", "specs/api-app/openapi.yaml"];
+  const seedFiles = [
+    "scripts/maestro-seed-preflight.sh",
+    "packages/expo-e2e/tests/fixtures/e2e-seed.cjs",
+    "packages/expo-e2e/tests/helpers/e2e-seed.test.cjs",
+  ];
+  const removed = "maestro/subflows/login.yaml";
   function tree(
     app: string,
     workflow: string,
@@ -21,8 +27,19 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
     extra = "src/new.ts",
     ci = "a",
     entry = "a",
+    seed = "a",
+    executable = true,
   ) {
     const files = [
+      ...seedFiles.map((path) => ({
+        path,
+        mode: path.endsWith(".sh") && executable ? ("100755" as const) : ("100644" as const),
+        sha: seed.repeat(40),
+        bytes: Buffer.alloc(0),
+      })),
+      ...(seed === "a"
+        ? [{ path: removed, mode: "100644" as const, sha: head, bytes: Buffer.alloc(0) }]
+        : []),
       ...entryFiles.map((path) => ({
         path,
         mode: "100644" as const,
@@ -64,6 +81,11 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
       tree: [
         ...[
           ...(add && extra.startsWith("assets/") ? ["assets", "assets/Home Images"] : []),
+          "scripts",
+          "maestro",
+          "maestro/subflows",
+          "packages/expo-e2e/tests/fixtures",
+          "packages/expo-e2e/tests/helpers",
           "specs",
           "specs/api-app",
           "docs",
@@ -314,8 +336,10 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
     ci = "a",
     entry = "a",
     lock = "7",
+    seed = "a",
+    executable = true,
   ) => {
-    const sha = tree("a", workflow, "8", lock, "7", true, "1", file, ci, entry);
+    const sha = tree("a", workflow, "8", lock, "7", true, "1", file, ci, entry, seed, executable);
     data.set("/git/commits/" + artwork, { sha: artwork, parents: [{ sha: deps }], tree: { sha } });
     return workflowAdvance(
       { head, next: last, path, via: [next] },
@@ -325,6 +349,17 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
     );
   };
   const manifest = ["src/other.ts", "TESTING.md"];
+  const seedPaths = [...manifest, ...seedFiles, removed];
+  const seedCheck = (paths: string[], executable = true) =>
+    tooling("TESTING.md", paths, artwork, "f", "a", "a", "7", "b", executable);
+  assert.deepEqual(await seedCheck(seedPaths), {
+    base: artwork,
+    tree: tree("c", "f", "8", "7", "7", true, "1", "TESTING.md", "a", "a", "b"),
+  });
+  await assert.rejects(seedCheck(seedPaths, false));
+  await assert.rejects(seedCheck(seedPaths.slice(0, -1)));
+  for (const file of ["scripts/maestro-other.sh", "packages/expo-e2e/tests/helpers/new.cjs"])
+    await assert.rejects(tooling(file, ["src/other.ts", file]));
   const note = "docs/api/sync.md";
   assert.deepEqual(await tooling(note, ["src/other.ts", note]), {
     base: artwork,

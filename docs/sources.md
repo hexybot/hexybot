@@ -974,11 +974,19 @@ existing workflows except the pinned verification workflow, existing
 `test-contracts/questionnaire-catalog-literals.json`,
 and additions or edits to AGENTS and TESTING markdown,
 Markdown files under docs, CJS/MJS scripts and their `__tests__` files, and Maestro
-subflows. A later commit may update the existing root `pnpm-lock.yaml`
+subflows. The same complete manifest may include removing a Maestro subflow
+or modifying existing Expo E2E `e2e-seed.cjs` and `e2e-seed.test.cjs` files
+under `tests/helpers` or `tests/fixtures`. The existing
+`scripts/maestro-seed-preflight.sh` may change with its file mode preserved,
+including executable mode. New shell scripts and mode changes remain blocked.
+A later commit may update the existing root `pnpm-lock.yaml`
 only alongside a change to the existing root `package.json`. Both paths
 must appear in that commit’s complete manifest. Check the dependency diff
 before pinning and require fresh verification against the new base.
 Missing or extra paths and new workflows block verification.
+Keep the pins and a compatible worker until both tracker completion and the
+local receipt are confirmed. If a rollback interrupts completion after merge,
+restore that worker and its pins and let it reconcile the existing merge.
 A historical skipped draft run can only defer a gate. The ready PR still
 needs a successful run on the current base.
 

@@ -281,6 +281,7 @@ export async function workflowAdvance(
       via.length <= 4 &&
       via.every((x) => typeof x === "string" && /^[a-f0-9]{40}$/.test(x)),
   );
+  const preflight = "scripts/maestro-seed-preflight.sh";
   const directions = new Map<string, "prefix" | "suffix">();
   const tooling = new Map<string, Set<string>>();
   const steps = [...via, next];
@@ -403,7 +404,17 @@ export async function workflowAdvance(
       if (shared) ok(paths.includes(shared.path));
       for (const name of paths) {
         if (disjoint) {
+          if (reviewed && !updated.has(name) && /^maestro\/subflows\/[\w-]+\.yaml$/.test(name))
+            continue;
           if (reviewed && updated.has(name)) {
+            if (
+              old.has(name) &&
+              (name === preflight ||
+                /^packages\/expo-e2e\/tests\/(?:helpers|fixtures)\/e2e-seed(?:\.test)?\.cjs$/.test(
+                  name,
+                ))
+            )
+              continue;
             if (
               old.has(name) &&
               ((name === "pnpm-lock.yaml" &&
@@ -477,7 +488,11 @@ export async function workflowAdvance(
         a &&
           b &&
           staged &&
-          a.mode === "100644" &&
+          (a.mode === "100644" ||
+            (disjoint &&
+              tooling.get(sha)?.has(name) &&
+              name === preflight &&
+              a.mode === "100755")) &&
           b.mode === a.mode &&
           a.sha !== b.sha &&
           staged.mode === a.mode,
