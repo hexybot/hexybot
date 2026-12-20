@@ -1,6 +1,6 @@
 # HexyBot roadmap
 
-**Current focus** — Prove that one approved issue can reach a verified draft and a clear human handoff, even when execution is interrupted. Start with GitHub Actions and a disposable repository. [Pilot procedure](docs/handoff.md)
+**Current focus** — Prove that one authorized Linear label can take a scoped issue through verification, independent review, repair, merge and confirmed tracker completion without manual intervention. Count each intervention and qualify interrupted runs. [Linear completion pilot](docs/sources.md#finish-a-linear-issue-after-merge) · [GitHub handoff pilot](docs/handoff.md)
 
 ## Implementation sequence
 

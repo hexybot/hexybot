@@ -93,3 +93,9 @@ test("promotion only defers the declared ready gate and requires independent ver
   assert.throws(() => promotionSuites([gate, devices], 12, ["iOS"]));
   assert.throws(() => promotionSuites([gate, devices, { ...gate, workflow: 13 }], 11, ["Gate"]));
 });
+
+test("completion can verify a single PR workflow before promotion when it already passed", () => {
+  const gate = { workflow: 11, jobs: ["Gate"], paths: ["**"], evidence: true };
+  assert.deepEqual(promotionSuites([gate], 11, ["Gate"], true), [gate]);
+  assert.throws(() => promotionSuites([{ ...gate, evidence: false }], 11, ["Gate"], true));
+});

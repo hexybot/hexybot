@@ -5,7 +5,9 @@ import { requireValue as ok } from "../github/rest.ts";
 // Only worker outcomes and scoped links belong in a ticket. Keep the same
 // wording for mutable comments, final reports and the private QA bridge.
 const updates = {
-  merging:"Checks passed\n\nI’m waiting for independent review and repository merge checks.",
+  repairing:
+    "Back in draft\n\nI’m checking whether I can repair the failed checks or requested changes.",
+  merging: "Checks passed\n\nI’m waiting for independent review and repository merge checks.",
   started: "Work started\n\nI’m preparing a draft and checking the reported behavior.",
   blocked:
     "Work blocked\n\nI couldn’t confirm a verified draft. The operator should check the worker summary and any existing PR before retrying.",

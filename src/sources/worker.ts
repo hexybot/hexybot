@@ -11,7 +11,7 @@ import { interruptible } from "../github/work.ts";
 import { repairPull, UncertainRepair } from "../inbox-repair.ts";
 import { chat, defaults, route } from "../review.ts";
 import { cancelBinding, cancellations } from "./cancellation.ts";
-import { confirmedMerge, mergeVerified } from "./completion.ts";
+import { confirmedMerge, mergeVerified, returnToDraft } from "./completion.ts";
 import { github, type Repository } from "./github.ts";
 import { type Mirror, mirrorClaims } from "./mirrors.ts";
 import { type Coordination, type Decision, guard, revokeMissing, setup } from "./ownership.ts";
@@ -155,6 +155,7 @@ export async function reconcile(
       ok(
         repo.private &&
           c.verification?.length &&
+          c.verification.every((s) => s.evidence === true) &&
           Array.isArray(c.requestReview) &&
           c.requestReview.includes(name) &&
           Array.isArray(c.promoteDrafts) &&
@@ -636,7 +637,7 @@ export async function reconcile(
         action: `verification-${result}`,
         ...(evidence.length ? { evidence } : {}),
       });
-      if (binding?.doneState && result === "passed")await status("merging",url,evidence);
+      if (binding?.doneState && result === "passed") await status("merging", url, evidence);
       else if (result === "passed") await deliver(url, true, evidence);
       else await status(result, url, evidence);
       if (result === "closed" || result === "merged")
@@ -746,7 +747,6 @@ export async function reconcile(
       );
       const step = result.draftReview ?? result.step;
       if (binding.doneState && pull.draft === false) {
-        if (step !== "ready-for-human") return;
         ok(
           requestReview &&
             workflow &&
@@ -758,6 +758,7 @@ export async function reconcile(
           c.verification,
           workflow,
           checks.map((check) => check.name),
+          !!binding.doneState,
         );
         const authorize = async () => {
           await ownership();
@@ -765,6 +766,25 @@ export async function reconcile(
           ok(fresh.private && fresh.head === base && fresh.branch === branch);
           await eligible();
         };
+        if (step === "fix-ci" || step === "changes-requested") {
+          ok(positiveId(pull.commits) && pull.commits <= rounds);
+          await returnToDraft({
+            repo: c.repo,
+            repoId,
+            pr,
+            sha: head,
+            base,
+            branch,
+            key,
+            author,
+            request,
+            token: secret(env, "HEXYBOT_SOURCE_WRITE"),
+            authorize,
+          });
+          await status("repairing", url);
+          return "redrafted" as const;
+        }
+        if (step !== "ready-for-human") return;
         let proof: string[] = [];
         const verified = await verifyPull(c.verification, {
           db,
@@ -881,6 +901,7 @@ export async function reconcile(
           c.verification,
           workflow,
           checks.map((check) => check.name),
+          !!binding.doneState,
         );
         const authorize = async () => {
           await eligible();
@@ -1077,8 +1098,8 @@ export async function reconcile(
         const url = String(previous.url);
         try {
           const result = await repair(url);
-          if(result==="merged-awaiting-confirmation"){
-            summary.push({...item,url,action:result});
+          if (result === "merged-awaiting-confirmation" || result === "redrafted") {
+            summary.push({ ...item, url, action: result });
             continue;
           }
           if (result) {

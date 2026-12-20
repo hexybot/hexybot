@@ -1685,7 +1685,7 @@ test("source drafts use the operator's named Codex login without an API key and 
   }
 });
 
-for (const outcome of ["sent", "timeout", "disabled", "promote"])
+for (const outcome of ["sent", "timeout", "disabled", "promote", "complete"])
   test(`only a current tracker receipt can advance a published draft after review (${outcome})`, async (t) => {
     const db = new DatabaseSync(":memory:");
     t.after(() => db.close());
@@ -1695,14 +1695,85 @@ for (const outcome of ["sent", "timeout", "disabled", "promote"])
     let branch = "",
       sha = head,
       writes = 0;
-    const promotion = outcome === "promote";
+    const complete = outcome === "complete";
+    const promotion = outcome === "promote" || complete;
+    let merged = false,
+      done = 0,
+      merges = 0;
+    const squash = "d".repeat(40);
     let proof = "",
       ready = false,
       artifact = false;
     let reviewed = false,
       requests = 0;
     const request = fake(row, true, (path, init) => {
+      if (complete && path === "https://api.linear.app/graphql") {
+        const pageInfo = { hasNextPage: false };
+        const ticket = {
+          ...row,
+          description: row.updatedAt,
+          archivedAt: null,
+          trashed: false,
+          team: { id: "t", visibility: "private" },
+          project: { id: "product" },
+          state: { id: "ready", type: "backlog" },
+          labels: { nodes: [{ id: "bot" }], pageInfo },
+        };
+        const note = { success: true, comment: { id: "note", issue: { id: row.id } } };
+        if (String(init?.body).includes("issueUpdate")) {
+          assert.ok(merged);
+          done++;
+        }
+        return {
+          data: {
+            organization: { id: "workspace" },
+            issues: { nodes: [ticket], pageInfo },
+            issue: {
+              id: row.id,
+              history: {
+                nodes: [
+                  { actorId: "owner", createdAt: "2026-01-01T00:00:00Z", addedLabelIds: ["bot"] },
+                ],
+                pageInfo,
+              },
+            },
+            workflowState: { id: "done", team: { id: "t" }, type: "completed" },
+            issueUpdate: { success: true, issue: { id: row.id, state: { id: "done" } } },
+            commentCreate: note,
+            commentUpdate: note,
+          },
+        };
+      }
       if (promotion) {
+        if (path.includes("/compare/"))
+          return { status: "ahead", merge_base_commit: { sha: squash } };
+        if (path.endsWith("/git/commits/" + squash))
+          return { sha: squash, tree: { sha }, parents: [{ sha: head }] };
+        const gate = {
+          id: 21,
+          workflow_id: 11,
+          repository: { id: 1 },
+          event: "pull_request",
+          head_sha: sha,
+          status: "completed",
+          conclusion: "success",
+          run_attempt: 1,
+          run_number: 1,
+          pull_requests: [{ number: 8, base: { sha: head } }],
+        };
+        if (ready && path.includes("/runs?")) return { workflow_runs: [gate] };
+        if (path.endsWith("/runs/21")) return gate;
+        if (path.includes("/runs/21/jobs?"))
+          return {
+            jobs: [
+              { name: "CI", run_id: 21, head_sha: sha, run_attempt: 1, conclusion: "success" },
+            ],
+          };
+        if (String(init?.body).includes("mergePullRequest")) {
+          merges++;
+          merged = true;
+          throw Error("lost response");
+        }
         if (path.includes("/files?")) return [{ filename: "lib.ts" }];
         if (path.includes("/runs?")) return { workflow_runs: [] };
         if (path.endsWith("/dispatches")) return { workflow_run_id: 20 };
@@ -1767,7 +1838,9 @@ for (const outcome of ["sent", "timeout", "disabled", "promote"])
                 isPrivate: true,
                 pullRequest: {
                   state: "OPEN",
-                  isDraft: true,
+                  isDraft: !ready,
+                  author: { databaseId: 7 },
+                  mergeStateStatus: "CLEAN",
                   id: "P",
                   headRefOid: sha,
                   baseRefOid: head,
@@ -1792,8 +1865,10 @@ for (const outcome of ["sent", "timeout", "disabled", "promote"])
       if (path.endsWith("/pulls/8"))
         return {
           number: 8,
-          state: "open",
-          draft: true,
+          state: merged ? "closed" : "open",
+          merged,
+          merge_commit_sha: merged ? squash : null,
+          draft: !ready,
           mergeable: true,
           commits: 1,
           changed_files: 1,
@@ -1811,7 +1886,7 @@ for (const outcome of ["sent", "timeout", "disabled", "promote"])
               name: "CI",
               head_sha: sha,
               status: "completed",
-              conclusion: reviewed && !promotion ? "success" : "skipped",
+              conclusion: reviewed && (!promotion || ready) ? "success" : "skipped",
             },
           ],
         };
@@ -1831,13 +1906,29 @@ for (const outcome of ["sent", "timeout", "disabled", "promote"])
       reconcile(
         {
           ...settings,
+          ...(complete
+            ? {
+                trackers: {
+                  qa: {
+                    ...config,
+                    kind: "linear" as const,
+                    scope: "t",
+                    cancelAuthor: 7,
+                    statusComment: true,
+                    writeEnv: "WRITE",
+                    labelActors: ["owner"],
+                    doneState: "done",
+                  },
+                },
+              }
+            : {}),
           installation: "9",
           requestReview: outcome === "disabled" ? [] : ["qa"],
           ...(promotion
             ? {
                 promoteDrafts: ["qa"],
                 verification: [
-                  { workflow: 11, paths: ["**"], jobs: ["CI"] },
+                  { workflow: 11, evidence: true, paths: ["**"], jobs: ["CI"] },
                   {
                     workflow: 12,
                     paths: ["**"],
@@ -1865,7 +1956,7 @@ for (const outcome of ["sent", "timeout", "disabled", "promote"])
         },
         db,
         {
-          env: { ...env, HEXYBOT_ACTIONS_WRITE: "dispatcher" },
+          env: { ...env, WRITE: "write", HEXYBOT_ACTIONS_WRITE: "dispatcher" },
           request,
           current: () => true,
           publish: async (o) => {
@@ -1918,6 +2009,15 @@ for (const outcome of ["sent", "timeout", "disabled", "promote"])
       artifact = true;
       assert.equal((await run())[0]?.action, "marked-ready");
       assert.ok(ready);
+      if (complete) {
+        assert.equal((await run())[0]?.action, "repair-blocked");
+        assert.equal(merges, 1);
+        assert.equal(done, 0);
+        assert.equal((await run())[0]?.action, "completed");
+        await run();
+        assert.equal(done, 1);
+        assert.equal(merges, 1);
+      }
       assert.deepEqual(proof.split("\n"), [
         `HexyBot verified draft commit \`${head}\`.`,
         "",

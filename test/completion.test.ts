@@ -115,3 +115,49 @@ test("completion requires the tested tree on the default branch after a squash",
   await assert.rejects(run(tree, base));
   assert.equal(await run(tree, merge), merge);
 });
+
+test("return a failing ready PR to draft only while its verified head is current", async () => {
+  const { returnToDraft } = await import("../src/sources/completion.ts");
+  let writes = 0;
+  const run = (current: string) =>
+    returnToDraft({
+      ...target,
+      token: "token",
+      authorize: async () => {},
+      request: async (_, init) => {
+        if (String(init?.body).includes("mutation")) {
+          writes++;
+          return Response.json({
+            data: {
+              convertPullRequestToDraft: {
+                pullRequest: { id: "P", headRefOid: sha, isDraft: true },
+              },
+            },
+          });
+        }
+        return Response.json({
+          data: {
+            repository: {
+              databaseId: 3,
+              isPrivate: true,
+              pullRequest: {
+                id: "P",
+                state: "OPEN",
+                isDraft: false,
+                headRefOid: current,
+                baseRefOid: base,
+                headRepository: { databaseId: 3 },
+                author: { databaseId: 4 },
+                headRefName: "hexybot/draft-" + target.key.slice(0, 32),
+                baseRefName: "main",
+              },
+            },
+          },
+        });
+      },
+    });
+  await assert.rejects(run(base));
+  assert.equal(writes, 0);
+  await run(sha);
+  assert.equal(writes, 1);
+});

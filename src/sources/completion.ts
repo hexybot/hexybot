@@ -44,9 +44,12 @@ type Target = {
   key: string;
   author: number;
 };
-export async function mergeVerified(
-  t: Target & { authorize: () => Promise<void>; token: string; request: typeof fetch },
-) {
+type WriteTarget = Target & {
+  authorize: () => Promise<void>;
+  token: string;
+  request: typeof fetch;
+};
+async function readyPull(t: WriteTarget) {
   const api = new Rest(t.token, t.request);
   const [owner, name] = t.repo.split("/");
   const response = object(
@@ -64,8 +67,7 @@ export async function mergeVerified(
   );
   ok(!response.errors);
   const repo = object(object(response.data).repository),
-    p = object(repo.pullRequest),
-    threads = object(p.reviewThreads);
+    p = object(repo.pullRequest);
   ok(
     repo.databaseId === t.repoId &&
       repo.isPrivate === true &&
@@ -79,8 +81,30 @@ export async function mergeVerified(
       p.headRefName === "hexybot/draft-" + t.key.slice(0, 32) &&
       object(p.headRepository).databaseId === t.repoId &&
       positiveId(t.author) &&
-      object(p.author).databaseId === t.author &&
-      (p.reviewDecision === null || p.reviewDecision === "APPROVED") &&
+      object(p.author).databaseId === t.author,
+  );
+  return { api, p };
+}
+export async function returnToDraft(t: WriteTarget) {
+  await t.authorize();
+  const { api, p } = await readyPull(t);
+  const result = object(
+    (
+      await api.json("/graphql", {
+        query: `mutation($id:ID!){convertPullRequestToDraft(input:{pullRequestId:$id}){pullRequest{id headRefOid isDraft}}}`,
+        variables: { id: p.id },
+      })
+    ).data,
+  );
+  ok(!result.errors);
+  const draft = object(object(object(result.data).convertPullRequestToDraft).pullRequest);
+  ok(draft.id === p.id && draft.headRefOid === t.sha && draft.isDraft === true);
+}
+export async function mergeVerified(t: WriteTarget) {
+  const { api, p } = await readyPull(t);
+  const threads = object(p.reviewThreads);
+  ok(
+    (p.reviewDecision === null || p.reviewDecision === "APPROVED") &&
       p.mergeStateStatus === "CLEAN" &&
       object(threads.pageInfo).hasNextPage === false &&
       Array.isArray(threads.nodes) &&

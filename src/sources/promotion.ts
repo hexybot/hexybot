@@ -71,7 +71,12 @@ export async function promote(target: Target) {
 }
 
 import type { Suite } from "./verification.ts";
-export function promotionSuites(suites: Suite[], workflow: number, checks: string[]) {
+export function promotionSuites(
+  suites: Suite[],
+  workflow: number,
+  checks: string[],
+  completion = false,
+) {
   const gates = suites.filter((s) => !s.dispatch);
   const gate = gates[0];
   const dispatched = suites.filter((s) => s.dispatch);
@@ -82,8 +87,8 @@ export function promotionSuites(suites: Suite[], workflow: number, checks: strin
       gate.jobs.length === checks.length &&
       new Set(gate.jobs).size === checks.length &&
       gate.jobs.every((j) => checks.includes(j)) &&
-      dispatched.length &&
+      (dispatched.length || (completion && gate.evidence === true)) &&
       dispatched.every((s) => s.evidence === true),
   );
-  return dispatched;
+  return dispatched.length ? dispatched : gates;
 }
