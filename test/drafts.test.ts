@@ -675,6 +675,8 @@ test("candidate regression retries from original inputs with the rejected patch"
   const engine = f.options.engine;
   let calls = 0;
   f.options.engine = async (...args) => {
+    if (calls) assert.match(args[0], /Preserve correct parts/);
+    else assert.doesNotMatch(args[0], /Preserve correct parts|unseen range/);
     if (calls++) assert.equal(JSON.parse(args[1]).rejected.edits[0].content, "broken\n");
     return engine(...args);
   };
@@ -958,7 +960,11 @@ test("independent candidate reviewers can request a bounded revision followed by
   f.options.revisions = 1;
   let reviews = 0;
   f.options.reviewers = [
-    async () => JSON.stringify({ concern: reviews++ ? "" : "Missing boundary case" }),
+    async (system) => {
+      assert.match(system, /reachable input or state/);
+      assert.match(system, /guards or fallbacks/);
+      return JSON.stringify({ concern: reviews++ ? "" : "Missing boundary case" });
+    },
     async () => JSON.stringify({ concern: "" }),
   ];
   const engine = f.options.engine;
@@ -1005,6 +1011,8 @@ test("approved exploration can search, inspect and retry failed builds with boun
     runs = 0;
   f.options.engine = async (...args) => {
     const data = JSON.parse(args[1]);
+    if (turns < 2) assert.match(args[0], /unseen range/);
+    if (turns === 2) assert.doesNotMatch(args[0], /unseen range/);
     if (++turns === 1) return JSON.stringify({ search: "widget" });
     if (turns === 2) {
       assert.deepEqual(data.observations[0].paths, []);
