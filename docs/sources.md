@@ -945,7 +945,7 @@ a unique seven-line window centered on the draft line and an unchanged suffix st
 three lines before the replacement. It computes the expected merged blob
 and tree independently. Any other overlap blocks promotion.
 
-For later reviewed commits, `pnpmAdvance.disjointCommits` accepts up to eight
+For later reviewed commits, `pnpmAdvance.disjointCommits` accepts up to 24
 exact SHAs in parent order after `sourceCommits`. Each may change up to 128
 regular files under the preceding source rules, including existing Maestro
 flows and README. These commits may also add, modify or remove PNG and JPG
