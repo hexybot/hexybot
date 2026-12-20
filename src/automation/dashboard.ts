@@ -342,7 +342,7 @@ export function dashboard(
     .all(q.p.tenant);
   const jobs = q.db
     .prepare(
-      `SELECT w.id,w.kind,w.status,w.attempt,w.created,w.revision,f.message AS failure,
+      `SELECT w.id,w.kind,w.status,w.attempt,w.created,w.revision,r.recoveredAt,f.message AS failure,
         json_type(w.payload,'$.actor')='object' AS actor,
         json_extract(w.payload,'$.number') AS number,
         json_extract(w.payload,'$.actor.comment') AS approvalComment,
@@ -356,6 +356,7 @@ export function dashboard(
         CASE WHEN w.kind='draft' THEN json_extract(w.payload,'$.draftOutcome') END AS draftOutcome,
         CASE WHEN w.kind='draft' AND w.status='running' THEN json_extract(w.payload,'$.stage') END AS stage
         FROM work w LEFT JOIN work_failures f ON w.status='failed' AND f.tenant=w.tenant AND f.id=w.id
+        LEFT JOIN work_recovery r ON r.tenant=w.tenant AND r.id=w.id
         WHERE w.tenant=? ORDER BY w.created DESC,w.rowid DESC LIMIT 50`,
     )
     .all(q.p.tenant);
@@ -424,6 +425,7 @@ export function dashboard(
     const message = j.failure ? `<div class="failure">${htmlText(j.failure)}</div>` : "";
     const summary = `<details class="job" id="job-${key}" data-status="${htmlText(j.status)}" data-search="${task} ${key} ${htmlText(j.stage ?? "")}"><summary>${line}</summary>${message}
     <div class="job-body"><p>Attempt ${htmlText(j.attempt)} · <code>${key}</code></p>
+    ${j.recoveredAt ? `<p>Requeued after interruption at ${new Date(Number(j.recoveredAt)).toISOString()}</p>` : ""}
     ${prior ? '<p class="tag warn">Previous policy</p>' : handoff(current.repo, j)}
     ${j.timeline ? `<p>${htmlText(trace(j.timeline))}</p>` : ""}
     ${j.draftOutcome ? `<pre>${htmlText(j.draftOutcome)}</pre>` : ""}

@@ -700,9 +700,10 @@ test("budget stays spent after a lease expires and retries cannot use an old lea
   assert.ok(job);
   q.reserve(job);
   q.db.prepare("UPDATE work SET until=0 WHERE id=?").run(job.id);
-  assert.equal(q.claim(), undefined);
-  q.retry(job.id);
   const next = q.claim();
+  assert.equal(next?.attempt, 2);
+  assert.ok(q.list()[0]?.recoveredAt);
+  assert.match(dashboard(q, "unused", githubAdmin) ?? "", /Requeued after interruption/);
   assert.ok(next);
   assert.throws(() => q.reserve(job));
   assert.equal(q.cost(), 1);
@@ -2088,5 +2089,57 @@ test("failed reaction removal preserves a gateway reply and the provider's retry
       assert.equal(q.get(id)?.status, "waiting");
       assert.equal(calls.messages.length, 1);
     }
+  }
+});
+
+test("redeploy recovers a saved draft once and fences the previous worker", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "hexy-resume-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const open = () => new Queue(join(dir, "state.sqlite"), policy(config), "x".repeat(40));
+  const old = open();
+  const id = old.enqueue("draft", { number: 42 }, "draft");
+  const first = old.claim();
+  assert.ok(first);
+  old.save(first, "input", "patch");
+  old.close();
+  const q = open();
+  t.after(() => q.close());
+  assert.equal(q.claim(), undefined);
+  const expire = () => q.db.prepare("UPDATE work SET until=0 WHERE id=?").run(id);
+  expire();
+  const resumed = q.claim();
+  assert.ok(resumed);
+  assert.equal(resumed.id, id);
+  assert.equal(q.restore(resumed, "input"), "patch");
+  assert.throws(() => q.finish(first, "done", {}));
+  expire();
+  assert.equal(q.claim(), undefined);
+  assert.equal(q.get(id)?.status, "failed");
+});
+
+test("an interrupted write or notification needs inspection before retry", (t) => {
+  const { q } = setup(t);
+  for (const kind of ["comment", "notify", "draft"]) {
+    const id = q.enqueue(kind, { number: 42 }, kind);
+    const job = q.claim();
+    assert.ok(job);
+    if (kind === "comment") q.writeAttempt(job);
+    if (kind === "draft") q.publishing(job);
+    q.db.prepare("UPDATE work SET until=0 WHERE id=?").run(id);
+    assert.equal(q.claim(), undefined);
+    assert.match(String(q.list().find((row) => row.id === id)?.failure), /interrupted/i);
+  }
+});
+
+test("expired work from a previous policy or untracked worker stays failed", (t) => {
+  const { q } = setup(t);
+  for (const scenario of ["policy", "legacy"]) {
+    const id = q.enqueue("triage", { number: 42 }, scenario);
+    assert.ok(q.claim());
+    if (scenario === "policy") q.db.prepare("UPDATE work SET revision='old' WHERE id=?").run(id);
+    else q.db.prepare("DELETE FROM work_recovery WHERE id=?").run(id);
+    q.db.prepare("UPDATE work SET until=0 WHERE id=?").run(id);
+    assert.equal(q.claim(), undefined);
+    assert.equal(q.get(id)?.status, "failed");
   }
 });
