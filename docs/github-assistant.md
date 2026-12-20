@@ -144,3 +144,41 @@ HexyBot can clear resolved inline comments and their empty summary reviews
 when GitHub returns complete thread data matching the PR head, base and
 comment IDs. Missing data keeps the reminder. Written review summaries
 and change requests remain independent. This report never authorizes a write.
+
+## Request a second opinion
+
+On an open, closed or merged PR, post `@hexybot secondopinion` as a new
+comment. On a PR or issue you can also add the `hexybot:secondopinion`
+label. The spelling `hexybot:secondopinon` is accepted too. The comment
+works on issues as well. To request another pass, post a new comment or
+remove and reapply the label. A human with current write or admin access
+must make the request.
+
+HexyBot posts one advisory comment. A PR pass uses GitHub’s recorded diff
+and checks for regressions earlier reviews missed. It covers same-repository
+PRs into the default branch under the existing review policy. An issue pass
+checks the description and discussion for unresolved requirements and
+verification gaps. It cannot verify a linked fix. Neither path reopens,
+approves, merges or drafts anything. Removing the label or editing the
+command before publication cancels that request.
+
+Install the [second opinion workflow](../.github/workflows/second-opinion.yml)
+alongside the review workflow. In another repository set the checkout
+anchor’s repository to `hexybot/hexybot` and replace its ref with a reviewed
+full commit SHA containing this feature. Use the same enrollment, protected
+prepare, reason and publish environments and organization policy as review.
+Issues require both `HEXYBOT_GITHUB_ISSUES` and `HEXYBOT_ISSUE_TRIAGE`.
+Create the label in GitHub before using it.
+
+The reason job prefers a `secondopinion` profile, then a profile using
+`gpt-6.3-astra`, then `deep`, the default and remaining profiles in order.
+Only profiles with a supplied key qualify. For Astra with medium effort,
+configure an OpenAI review profile with that model and an available API
+key such as `HEXYBOT_MODEL_KEY_DEEP`. A provider error stops the run.
+This selection does not probe quota or use a personal Codex session.
+
+Each request costs a model call and sends up to 12 screened discussion
+excerpts of 800 characters each alongside the review snapshot or issue
+text. Duplicate detection is best effort. Runs stop on more than 100 files
+or entries per discussion endpoint, no eligible patches, or a change to
+the selected evidence between preparation and publication.
