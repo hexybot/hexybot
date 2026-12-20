@@ -219,6 +219,23 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
   await assert.rejects(pinned(tree("a", "f", "8", "7", "7", true, "1", "assets/run.sh")));
   await assert.rejects(pinned(tree("a", "e", "8", "7")));
   await assert.rejects(pinned(swapped, candidate, [artwork, artwork]));
+  const extended = [artwork];
+  for (let i = 1; i <= 24; i++) {
+    const sha = i.toString(16).padStart(40, "0");
+    data.set("/git/commits/" + sha, {
+      sha,
+      parents: [{ sha: extended.at(-1) }],
+      tree: { sha: tree("a", "f", i % 2 ? "9" : "8", "7", "7", true, "1", art) },
+    });
+    extended.push(sha);
+  }
+  assert.deepEqual(await pinned(swapped, candidate, extended.slice(0, 24)), {
+    base: extended[23],
+    tree: tree("c", "f", "9", "7", "7", true, "1", art),
+  });
+  await assert.rejects(pinned(swapped, candidate, extended));
+  extended.splice(10, 1);
+  await assert.rejects(pinned(swapped, candidate, extended));
   const tooling = (
     file: string,
     paths: string[],

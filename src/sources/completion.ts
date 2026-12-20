@@ -292,7 +292,7 @@ export async function workflowAdvance(
     const tail = pnpm.disjointCommits === undefined ? [] : pnpm.disjointCommits;
     ok(
       Array.isArray(tail) &&
-        tail.length <= 8 &&
+        tail.length <= 24 &&
         tail.every((sha) => typeof sha === "string" && /^[a-f0-9]{40}$/.test(sha)),
     );
     if (pnpm.tooling !== undefined) {
