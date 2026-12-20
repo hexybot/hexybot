@@ -211,6 +211,8 @@ async function reviewerCoverage(
   return lines.join("\n");
 }
 
+export class IncompleteFollowEvidence extends Error {}
+
 export async function follow(
   repo: string,
   number: number,
@@ -223,7 +225,8 @@ export async function follow(
   const api = new Rest(token, request);
   const get = async (path: string) => {
     const page = await api.json(`/repos/${repo}/${path}`);
-    ok(!page.next);
+    if (page.next)
+      throw new IncompleteFollowEvidence("Inspect all pages of PR evidence in GitHub.");
     return page.data;
   };
   const path = `pulls/${number}`;
@@ -241,6 +244,12 @@ export async function follow(
   const comments = await get(`${path}/comments?per_page=100`);
   const page = object(await get(`commits/${sha}/check-runs?per_page=100&filter=latest`));
   const checks = page.check_runs;
+  if (
+    Array.isArray(checks) &&
+    typeof page.total_count === "number" &&
+    page.total_count > checks.length
+  )
+    throw new IncompleteFollowEvidence("Inspect all check runs in GitHub.");
   ok(
     Array.isArray(reviews) &&
       Array.isArray(comments) &&

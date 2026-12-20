@@ -167,3 +167,58 @@ fresh. For canceled runs or approvals older than 24 hours, get a fresh
 preview before approving again. Remove `draft` from the route to stop new
 gateway dispatches. Disable the workflow or revoke its publication App
 access to stop GitHub publication.
+
+## Follow bot pull requests from a private runner
+
+This optional read-only monitor reports a next step. It does not review
+code, grant approval, push repairs, change draft status or merge.
+
+1. Generate a different random 32-byte key for each enabled repository.
+   Put its 64 lowercase hex digits in the route’s `inboxKey` in the
+   `HEXYBOT_ROUTES` secret and in the matching runner’s
+   `HEXYBOT_INBOX_KEY`. Keep it separate from the webhook signing secret.
+   Omit the field to disable the inbox.
+2. Subscribe the App to pull requests, reviews, review comments, review
+   threads, issue comments and check runs or suites. Signed events are
+   hints. The receiver retains only a payload digest, PR number, receipt
+   time and acknowledgement flag for seven days, pruning on use.
+   Completed checks without one associated PR rely on polling.
+3. Set `HEXYBOT_SOURCE_READ` to a repository-scoped read token for PRs
+   and checks. Give the runner a trusted private JSON policy. Replace
+   the sample numeric IDs with your installation, repository, bot user,
+   owner, independent reviewer and check publisher IDs respectively.
+
+   ```json
+   {
+     "origin": "https://intake.example.org",
+     "installation": 123,
+     "repo": "example/product",
+     "repoId": 456,
+     "branch": "main",
+     "author": 101,
+     "owners": [102],
+     "approvals": 1,
+     "reviewers": [103],
+     "checks": [{ "app": 104, "name": "CI" }]
+   }
+   ```
+
+4. Schedule one non-overlapping `node scripts/pr-inbox.ts policy.json inbox.sqlite`
+   per repository with persistent private storage. It saves up to 50 event
+   hints locally before acknowledging them, then also scans open PRs to
+   recover missed notifications. Large repositories resume from the next
+   page after each ten-page scan. A failed scan does not block pending
+   reads. Unavailable results identify the operation and a safe category
+   such as `access` or `transient` without including response bodies.
+   It checks the configured bot, same-repo
+   branches and live head before reporting. An unavailable read exits
+   nonzero and retains pending work. Investigate persistent failures.
+   Each poll attempts at most 20 queued PRs in arrival order. Failed
+   reads move to the back. A transient error during a pending read stops
+   the batch. Discovery can enqueue more PRs for subsequent polls.
+
+A `wait-ci` result with `inspectChecks: true` asks the PR author to inspect
+a stopped check and decide whether to rerun it. For `inspect-evidence`,
+review all pages of reviews, inline comments and checks in GitHub. The
+runner has no complete decision for that head. These results are advisory
+snapshots. Never use them as merge credentials.
