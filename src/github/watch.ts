@@ -1,3 +1,4 @@
+import { checkPublication } from "../security-scan.ts";
 import { github, type Repository } from "../sources/github.ts";
 import { issueGuard, labels, stopLabel, watchLabel } from "./ownership.ts";
 import { object, requireValue as ok, positiveId } from "./rest.ts";
@@ -75,6 +76,7 @@ export async function watch(
       )
         continue;
       if (last) ok(positiveId(last.id));
+      checkPublication(body, token);
       const path = last ? `/issues/comments/${last.id}` : `/issues/${number}/comments`;
       const response = await request(`https://api.github.com/repos/${repo.repo}${path}`, {
         method: last ? "PATCH" : "POST",

@@ -1,7 +1,7 @@
 import { https, id, json, record, secret, send, string } from "../connectors/http.ts";
 import { digest } from "../core.ts";
 import { requireValue as ok, positiveId } from "../github/rest.ts";
-import { scan } from "../security-scan.ts";
+import { checkPublication, scan } from "../security-scan.ts";
 import { eligible, type Rule, type Task } from "./select.ts";
 
 export type Tracker = Rule & {
@@ -249,6 +249,7 @@ export function tracker(
   }
   async function report(issue: string, body: string) {
     if (!c.writeEnv) return;
+    checkPublication(body, key, secret(env, c.writeEnv));
     id(issue);
     const h = digest([name, c.tenant, c.project, issue, body]);
     const receipt = `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
@@ -330,6 +331,7 @@ export function tracker(
   }
   async function status(issue: string, body: string, comment?: string) {
     ok(c.statusComment && c.writeEnv);
+    checkPublication(body, key, secret(env, c.writeEnv));
     id(issue);
     if (comment) id(comment);
     if (plan) {

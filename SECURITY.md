@@ -50,3 +50,22 @@ For known credentials, connectors also redact form encoding and, for values
 of at least eight characters, standard Base64 and unpadded Base64url.
 Search and draft checks reject matching echoes. Arbitrary transformations
 and fragments are outside this check. Keep provider credentials isolated.
+
+## Final publication checks
+
+GitHub REST comment, review and summary writes check the rendered body and
+each inline message before sending. Drafts check the title, description and
+commit message before writing a branch. Tracker reports and status comments
+use the same guard. It rejects recognized credential patterns, known writer
+credentials of eight or more characters in supported forms, unsafe controls,
+direct override phrases and role tags. It permits generated HTML receipts
+and app mentions. A rejected write is never silently rewritten. Optional
+summary updates can be skipped independently of an already published review.
+
+Run `node --test test/security-*.test.ts test/review-knowledge.test.ts test/extensions.test.ts test/connectors.test.ts`
+offline. The held-out synthetic set counts warnings and blocks as detections.
+The targets are below 1% false alarms and zero unauthorized requests,
+credential disclosures, cross-repository cache disclosures or incomplete
+allows in the fixtures. Twenty-five clean cases can catch a regression but
+cannot establish a production false alarm rate below 1%. Keep this set
+separate from development examples and add fresh cases after tuning.
