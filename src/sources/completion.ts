@@ -406,13 +406,17 @@ export async function workflowAdvance(
           if (reviewed && updated.has(name)) {
             if (
               old.has(name) &&
-              ([
-                "package.json",
-                "index.ts",
-                "app.config.ts",
-                "specs/api-app/openapi.yaml",
-                "test-contracts/questionnaire-catalog-literals.json",
-              ].includes(name) ||
+              ((name === "pnpm-lock.yaml" &&
+                reviewed.has("package.json") &&
+                old.has("package.json") &&
+                updated.has("package.json")) ||
+                [
+                  "package.json",
+                  "index.ts",
+                  "app.config.ts",
+                  "specs/api-app/openapi.yaml",
+                  "test-contracts/questionnaire-catalog-literals.json",
+                ].includes(name) ||
                 /^\.github\/workflows\/[\w.-]+\.ya?ml$/.test(name))
             )
               continue;

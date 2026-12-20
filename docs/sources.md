@@ -974,7 +974,11 @@ existing workflows except the pinned verification workflow, existing
 `test-contracts/questionnaire-catalog-literals.json`,
 and additions or edits to AGENTS and TESTING markdown,
 Markdown files under docs, CJS/MJS scripts and their `__tests__` files, and Maestro
-subflows. Missing or extra paths and new workflows block verification.
+subflows. A later commit may update the existing root `pnpm-lock.yaml`
+only alongside a change to the existing root `package.json`. Both paths
+must appear in that commit’s complete manifest. Check the dependency diff
+before pinning and require fresh verification against the new base.
+Missing or extra paths and new workflows block verification.
 A historical skipped draft run can only defer a gate. The ready PR still
 needs a successful run on the current base.
 
