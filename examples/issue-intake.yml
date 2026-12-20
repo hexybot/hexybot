@@ -7,6 +7,12 @@ on:
 
 permissions: {}
 
+# Only an opened issue can launch an automatic repair. Hold the same issue
+# queue as approvals and dispatches while the draft job takes the repair lock.
+concurrency:
+  group: ${{ github.event_name == 'issues' && github.event.action == 'opened' && format('hexybot-draft-{0}-{1}', github.repository_id, github.event.issue.number) || format('hexybot-intake-run-{0}', github.run_id) }}
+  queue: max
+
 env:
   HEXYBOT_COMPLIANCE: ${{ vars.HEXYBOT_COMPLIANCE }}
 
@@ -60,7 +66,9 @@ jobs:
        (github.event_name == 'issue_comment' && github.event.comment.user.type == 'User' &&
         (github.event.comment.body == '@hexybot approve' || startsWith(github.event.comment.body, '@hexybot approve ')) &&
         contains(fromJSON(vars.HEXYBOT_DRAFT_POLICY).owners, github.event.comment.user.id)))
-    concurrency: hexybot-draft-${{ github.repository_id }}-${{ github.event_name == 'issues' && 'repair' || github.event.issue.number }}
+    concurrency:
+      queue: max
+      group: hexybot-draft-${{ github.repository_id }}-${{ github.event_name == 'issues' && 'repair' || github.event.issue.number }}
     permissions:
       contents: write
       issues: write
@@ -71,7 +79,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: 3b93114b9f62435e75040551021c196463e9a1a8
+          ref: 1cc53c389815ff368b534bd6785fb9fe12b1cb05
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:

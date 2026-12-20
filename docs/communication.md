@@ -207,6 +207,8 @@ A preview or an external tracker ticket never starts a progress comment.
 - Two optional review jobs use the publish environment. They add runner time
   and can require environment approvals. The reasoning job gets no App key.
   Triage and drafts update the note from the existing job.
+- Automatic repairs, owner approvals and manual drafts share one queue per
+  issue. Automatic repairs also run one at a time across the repository.
 - Progress is best effort. If permissions change, a run is forcibly cancelled,
   or the comment list is too long to verify, the last update may remain.
   Check the linked run for its current state.
