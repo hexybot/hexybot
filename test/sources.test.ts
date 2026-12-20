@@ -1280,7 +1280,7 @@ test("routing, trigger, ignore and disclosure always use separate label IDs", ()
   }
 });
 
-test("Linear replaces stale progress with a scoped handoff through failed, passing and unavailable checks", async (t) => {
+function linearHandoff(t: import("node:test").TestContext, loseCreate = false) {
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
   const pageInfo = { hasNextPage: false };
@@ -1295,10 +1295,10 @@ test("Linear replaces stale progress with a scoped handoff through failed, passi
   };
   const writes: string[] = [];
   const url = "https://github.com/org/product/pull/8";
-  let stage = "waiting";
-  let failEdit = false;
+  const scenario = { stage: "waiting", failEdit: false, creates: 0 };
   let moves = 0;
   const request = fake(item, true, (path, init) => {
+    const { stage, failEdit } = scenario;
     if (path === "https://api.linear.app/graphql") {
       const { query, variables } = JSON.parse(String(init?.body));
       if (query.includes("query Ready"))
@@ -1318,12 +1318,14 @@ test("Linear replaces stale progress with a scoped handoff through failed, passi
           data: { issueUpdate: { success: true, issue: { id: row.id, state: { id: "qa" } } } },
         };
       }
+      if (query.includes("commentCreate")) scenario.creates++;
       if (failEdit) throw Error("comment unavailable");
       const method = writes.length ? "commentUpdate" : "commentCreate";
       assert.ok(query.includes(method));
       if (writes.length) assert.equal(variables.comment, "receipt");
       else assert.equal(variables.issue, row.id);
       writes.push(variables.body);
+      if (loseCreate && method === "commentCreate") throw Error("lost acknowledgement");
       return {
         data: { [method]: { success: true, comment: { id: "receipt", issue: { id: row.id } } } },
       };
@@ -1387,6 +1389,45 @@ test("Linear replaces stale progress with a scoped handoff through failed, passi
         publish: async () => ({ url, tree: head }),
       },
     );
+  return { db, writes, url, row, run, scenario, moves: () => moves };
+}
+
+test("a lost first comment holds QA until the operator reconciles its receipt", async (t) => {
+  const { db, writes, run, scenario, moves } = linearHandoff(t, true);
+  scenario.stage = "success";
+  for (let poll = 0; poll < 2; poll++) {
+    const result = await run();
+    assert.ok(result.some((s) => s.action === "verification-passed"));
+    if (!poll) assert.ok(result.some((s) => s.reason === "missing-comment-receipt"));
+    assert.ok(
+      result.some(
+        (s) => s.action === "status-unconfirmed" && s.reason === "qa-held-missing-comment-receipt",
+      ),
+    );
+    assert.equal(moves(), 0);
+    assert.equal(writes.length, 1);
+    assert.doesNotMatch(JSON.stringify(result), /lost acknowledgement/);
+  }
+  // Simulate an operator restoring the verified original receipt in this test database.
+  assert.equal(
+    db.prepare("UPDATE source_comments SET comment='receipt' WHERE comment IS NULL").run().changes,
+    1,
+  );
+  scenario.stage = "failure";
+  await run();
+  assert.equal(moves(), 0);
+  assert.match(writes[1] ?? "", /Checks failed/);
+  scenario.stage = "success";
+  await run();
+  await run();
+  assert.equal(moves(), 1);
+  assert.equal(scenario.creates, 1);
+  assert.equal(writes.length, 3);
+  assert.match(writes[2] ?? "", /Ready for QA/);
+});
+
+test("Linear replaces stale progress with a scoped handoff through failed, passing and unavailable checks", async (t) => {
+  const { writes, url, row, run, scenario, moves } = linearHandoff(t);
   await run();
   assert.match(writes[0] ?? "", /Work started/);
   assert.match(writes[1] ?? "", /Waiting for checks/);
@@ -1400,12 +1441,14 @@ test("Linear replaces stale progress with a scoped handoff through failed, passi
     ["closed", /closed without merging[\s\S]*owner/i],
     ["merged", /PR merged[\s\S]*QA/i],
   ] as const) {
-    stage = state;
-    if (stage === "success") {
-      failEdit = true;
-      assert.ok((await run()).some((s) => s.action === "status-unconfirmed"));
-      assert.equal(moves, 0);
-      failEdit = false;
+    scenario.stage = state;
+    if (state === "success") {
+      scenario.failEdit = true;
+      assert.ok(
+        (await run()).some((s) => s.action === "status-unconfirmed" && s.reason === undefined),
+      );
+      assert.equal(moves(), 0);
+      scenario.failEdit = false;
     }
     await run();
     const body = writes.at(-1) ?? "";
@@ -1414,13 +1457,13 @@ test("Linear replaces stale progress with a scoped handoff through failed, passi
       body.split("\n").filter((line) => line.startsWith("Pull request")),
       [`Pull request · ${url}`],
     );
-    if (stage !== "success") assert.doesNotMatch(body, /ready for QA/i);
+    if (state !== "success") assert.doesNotMatch(body, /ready for QA/i);
   }
   assert.doesNotMatch(writes.join(""), /Incorrect result|private provider error|Expected three/);
-  assert.equal(moves, 1);
+  assert.equal(moves(), 1);
   const count = writes.length;
   row.description = "Different private request";
-  stage = "unavailable";
+  scenario.stage = "unavailable";
   await run();
   assert.equal(writes.length, count);
 });

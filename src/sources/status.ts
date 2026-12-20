@@ -41,6 +41,8 @@ export function trackerText(event: TrackerUpdate, url?: string, evidence: string
   return lines.join("\n\n");
 }
 
+export class MissingCommentReceipt extends Error {}
+
 // Never search ticket text for a marker: only edit a receipt we created.
 // Leave an ambiguous create reserved until an operator reconciles it.
 export async function updateStatus(
@@ -56,10 +58,11 @@ export async function updateStatus(
   );
   const fingerprint = digest(body);
   const row = db.prepare("SELECT * FROM source_comments WHERE key=?").get(key);
-  if (row?.fingerprint === fingerprint) return;
+  if (row?.fingerprint === fingerprint && typeof row.comment === "string") return;
   await authorize();
   // Once an edit starts the old wording may be gone, even if the reply is lost.
   const comment = row?.comment;
+  if (row && comment === null && Number(row.busy_until) <= now) throw new MissingCommentReceipt();
   if (row)
     ok(
       typeof comment === "string" &&
@@ -85,11 +88,12 @@ export async function updateStatus(
         .run(receipt, fingerprint, key, now + 60000).changes,
     );
   } catch (error) {
-    if (comment)
-      db.prepare("UPDATE source_comments SET busy_until=0 WHERE key=? AND busy_until=?").run(
-        key,
-        now + 60000,
-      );
+    // Release the lease, keeping the reservation even if creation was uncertain.
+    db.prepare("UPDATE source_comments SET busy_until=0 WHERE key=? AND busy_until=?").run(
+      key,
+      now + 60000,
+    );
+    if (comment === undefined) throw new MissingCommentReceipt();
     throw error;
   }
 }

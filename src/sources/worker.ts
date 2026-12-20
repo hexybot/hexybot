@@ -14,7 +14,7 @@ import { cancelBinding, cancellations } from "./cancellation.ts";
 import { github, type Repository } from "./github.ts";
 import { type Coordination, type Decision, guard, revokeMissing, setup } from "./ownership.ts";
 import type { CiRule, Task } from "./select.ts";
-import { type TrackerUpdate, trackerText, updateStatus } from "./status.ts";
+import { MissingCommentReceipt, type TrackerUpdate, trackerText, updateStatus } from "./status.ts";
 import { type Tracker, tracker } from "./trackers.ts";
 import { type Suite, suiteExecution, verifyPull } from "./verification.ts";
 
@@ -395,8 +395,14 @@ export async function reconcile(
           },
         );
         return true;
-      } catch {
-        summary.push({ ...item, action: "status-unconfirmed" });
+      } catch (error) {
+        const reason =
+          error instanceof MissingCommentReceipt
+            ? event === "passed" && binding.qaState
+              ? "qa-held-missing-comment-receipt"
+              : "missing-comment-receipt"
+            : undefined;
+        summary.push({ ...item, action: "status-unconfirmed", reason });
         return false;
       }
     }

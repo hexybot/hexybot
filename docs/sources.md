@@ -186,11 +186,19 @@ still send notifications for edits. Identical messages are skipped. With
 this option, timestamps alone do not invalidate work. Changes to content,
 labels, routing, state and assignment still trigger eligibility checks.
 
-If creation is uncertain, `status-unconfirmed` flags the missing receipt.
-Check the ticket and worker database before intervening. The worker never
-guesses which existing comment to edit or automatically posts a replacement.
-Failed edits can retry on a later poll. Reporting never grants permission
-to publish or merge.
+If the first comment loses its acknowledgement, the private summary shows
+`status-unconfirmed` with reason `missing-comment-receipt`. Once checks pass,
+`qa-held-missing-comment-receipt` means the configured QA move is waiting
+for operator intervention. Polling alone cannot lift this hold.
+
+Pause the worker and check the ticket and provider records. Reconcile the
+`source_comments` entry only with a verified receipt for the worker's own
+comment on that ticket. If you cannot verify it, keep the reservation and
+arrange a manual handoff with the ticket owner. Never guess from comment
+text, delete the reservation or rerun the draft to force a new post.
+After reconciliation, the next eligible poll rechecks verification and
+updates the original comment before moving the ticket. Reporting never
+grants permission to publish or merge.
 
 ## Authorize a bounded draft
 
