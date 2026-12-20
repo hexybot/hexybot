@@ -118,7 +118,7 @@ export function recordVerdict(q: Queue, job: Job, result: "verified" | "regressi
   ok(q.p.routing?.learn && job.kind === "draft" && !q.p.draftWorkers && !q.p.draftReviewers);
   // Older checkpoints have no attribution. Once labeled, a replay never changes the verdict.
   q.db
-    .prepare(`UPDATE inference SET result=? WHERE tenant=? AND id=? AND kind='draft' AND result='ok'
+    .prepare(`UPDATE inference SET result=? WHERE tenant=? AND id=? AND kind='draft' AND result IN ('ok','invalid-json','refused')
     AND response=(SELECT response FROM checkpoints WHERE tenant=? AND id=?)`)
     .run(result, q.p.tenant, job.id, q.p.tenant, job.id);
 }
@@ -139,7 +139,7 @@ function quality(q: Queue, job: Job, model: string) {
   const row = q.db
     .prepare(`SELECT count(*) n, sum(status='done') good FROM
  (SELECT DISTINCT w.id,w.status FROM inference i JOIN work w USING(tenant,id)
- WHERE i.tenant=? AND i.kind=? AND i.model=? AND i.result='ok' AND w.status IN ('done','failed')
+ WHERE i.tenant=? AND i.kind=? AND i.model=? AND i.result IN ('ok','invalid-json','refused') AND w.status IN ('done','failed')
  ORDER BY w.created DESC LIMIT 30)`)
     .get(q.p.tenant, job.kind, model);
   return row && Number(row.n) >= 5 ? (Number(row.good) + 4) / (Number(row.n) + 5) : 0.8;
@@ -367,6 +367,7 @@ export function dispatchEngine(
       };
       const started = performance.now();
       let result = "failed";
+      let capacityChanged = false;
       try {
         const scope = activeTools.getStore()?.restrict(data, v.profile);
         const answer = await activeTools.run(scope?.allowed, () =>
@@ -382,6 +383,7 @@ export function dispatchEngine(
           failures: 0,
           latencyMs: Math.round(0.8 * (h.latencyMs ?? elapsed) + 0.2 * elapsed),
         });
+        capacityChanged = true;
         return answer;
       } catch (error) {
         signal.throwIfAborted();
@@ -396,6 +398,7 @@ export function dispatchEngine(
           previous = error;
           continue;
         } else if (error instanceof TransientRequestError) {
+          capacityChanged = true;
           h.failures++;
           h.blocked =
             error.retryAt ??
@@ -408,7 +411,7 @@ export function dispatchEngine(
           .prepare("UPDATE inference SET result=? WHERE tenant=? AND response=?")
           .run(result, tenant, row);
         monitor?.(result, start, costMicros);
-        if (["ok", "unavailable", "transport", "timeout"].includes(result)) save(q, slot, model, h);
+        if (capacityChanged) save(q, slot, model, h);
       }
     }
   };

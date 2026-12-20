@@ -43,9 +43,9 @@ function setup(t: TestContext, routing: unknown = {}, maxCalls = base.maxCalls) 
   q.enqueue("triage", { number: 1 }, "one");
   const job = q.claim();
   assert.ok(job);
-  const run = (queue = q) =>
+  const run = (queue = q, system = "system") =>
     managedEngine(queue, job, p.routes.triage, env)(
-      "system",
+      system,
       "private",
       AbortSignal.timeout(3000),
       async () => {},
@@ -234,29 +234,30 @@ test("Codex subscription windows expire independently and reject invalid values"
     0,
   );
 });
-test("learning uses completed work of the same tenant and task kind", async (t) => {
-  const { q, run } = setup(t, {
-    fallbacks: { default: ["other"] },
-    allowPaidFallback: true,
-    learn: true,
+for (const outcome of ["ok", "invalid-json", "refused"])
+  test(`learning includes ${outcome} replies from failed jobs of the same tenant and task kind`, async (t) => {
+    const { q, run } = setup(t, {
+      fallbacks: { default: ["other"] },
+      allowPaidFallback: true,
+      learn: true,
+    });
+    for (let i = 0; i < 5; i++) {
+      const id = q.enqueue("triage", { number: 10 + i }, String(i));
+      q.db.prepare("UPDATE work SET status='failed' WHERE tenant=? AND id=?").run(q.p.tenant, id);
+      q.db
+        .prepare(
+          "INSERT INTO inference VALUES(?,?,'triage','command-code/two','other',?,10,1,1,0,?,NULL)",
+        )
+        .run(q.p.tenant, id, Date.now(), outcome);
+    }
+    let model = "";
+    t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+      model = JSON.parse(String(init.body)).model;
+      return reply();
+    });
+    await run();
+    assert.equal(model, "one");
   });
-  for (let i = 0; i < 5; i++) {
-    const id = q.enqueue("triage", { number: 10 + i }, String(i));
-    q.db.prepare("UPDATE work SET status='failed' WHERE tenant=? AND id=?").run(q.p.tenant, id);
-    q.db
-      .prepare(
-        "INSERT INTO inference VALUES(?,?,'triage','command-code/two','other',?,10,1,1,0,'ok',NULL)",
-      )
-      .run(q.p.tenant, id, Date.now());
-  }
-  let model = "";
-  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
-    model = JSON.parse(String(init.body)).model;
-    return reply();
-  });
-  await run();
-  assert.equal(model, "one");
-});
 
 test("confirmed exhaustion skips the same key's backup and rechecks before dispatch", async (t) => {
   const { q, job } = setup(t);
@@ -527,4 +528,44 @@ test("filtered and truncated replies stay distinct without spending a fallback",
   const panel = await import("../src/automation/dashboard.ts");
   const html = panel.dashboard(q, "x".repeat(40), panel.githubAdmin);
   assert.match(html ?? "", /Filtered.*Truncated/s);
+});
+
+for (const content of ['{"refusal":true}', "broken"])
+  test(`capacity survives a returned ${content} reply`, async (t) => {
+    const { q, run } = setup(t, { fallbacks: { default: ["other"] }, allowPaidFallback: true });
+    const models: string[] = [];
+    t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+      models.push(JSON.parse(String(init.body)).model);
+      return Response.json(
+        { choices: [{ finish_reason: "stop", message: { content } }] },
+        { headers: { "x-ratelimit-remaining-tokens": "2000", "x-ratelimit-reset-tokens": "1m" } },
+      );
+    });
+    await run(q, "Return JSON");
+    assert.deepEqual(models, ["one"]);
+    await run(q, "Return JSON");
+    assert.deepEqual(models, ["one", "two"]);
+  });
+
+test("only an attributed verification can supersede a draft response diagnostic", async (t) => {
+  const { q } = setup(t, { learn: true });
+  const { recordVerdict, draftCalibration } = await import("../src/automation/model-routing.ts");
+  q.enqueue("draft", { number: 2 }, "draft");
+  const job = q.claim();
+  assert.ok(job);
+  const insert = q.db.prepare(
+    "INSERT INTO inference VALUES(?,?,'draft','openai/one','default',?,1,1,1,0,?,?)",
+  );
+  for (const result of ["invalid-json", "refused"])
+    insert.run(q.p.tenant, job.id, Date.now(), result, result);
+  assert.equal(draftCalibration(q, "openai/one").samples, 0);
+  q.save(job, "key", "candidate", "invalid-json");
+  recordVerdict(q, job, "regression");
+  assert.deepEqual(
+    q.db
+      .prepare("SELECT result FROM inference ORDER BY rowid")
+      .all()
+      .map((row) => row.result),
+    ["regression", "refused"],
+  );
 });

@@ -197,6 +197,11 @@ test("provider diagnostics preserve refusal blocking and distinguish response fa
     () => checkCompletion("error", "incomplete.content_filter"),
     (e) => e instanceof ReviewBlocked && e.kind === "refused" && e.diagnostic === "filtered",
   );
+  assert.throws(
+    () => checkCompletion("content_filter"),
+    (e) => e instanceof ReviewBlocked && e.kind === "refused" && e.diagnostic === "filtered",
+  );
+  assert.equal(responseOutcome('"plain string"'), "ok");
   assert.throws(() => checkCompletion("length"), OutputLimitError);
   assert.equal(responseOutcome('{"refusal":true}'), "refused");
   assert.equal(responseOutcome('{"findings":[]}'), "ok");
