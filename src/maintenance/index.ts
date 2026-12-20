@@ -25,7 +25,12 @@ function parseConfig(value: unknown): Config {
   return c as Config;
 }
 
-async function get(path: string, token: string, request: typeof fetch) {
+export async function fetchGitHubJson(
+  path: string,
+  token: string,
+  request: typeof fetch = fetch,
+  maxBytes = 2_000_000,
+) {
   const response = await request(api + path, {
     headers: {
       Accept: "application/vnd.github+json",
@@ -45,7 +50,7 @@ async function get(path: string, token: string, request: typeof fetch) {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > 2_000_000) throw new Error("GitHub response exceeded limit.");
+      if (size > maxBytes) throw new Error("GitHub response exceeded limit.");
       chunks.push(decoder.decode(value, { stream: true }));
     }
     chunks.push(decoder.decode());
@@ -58,6 +63,7 @@ async function get(path: string, token: string, request: typeof fetch) {
     more: /;\s*rel\s*=\s*"next"/i.test(response.headers.get("link") ?? ""),
   };
 }
+const get = fetchGitHubJson;
 const enc = encodeURIComponent;
 function rows(data: unknown): Record<string, unknown>[] {
   return Array.isArray(data)
