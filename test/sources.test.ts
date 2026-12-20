@@ -1645,3 +1645,180 @@ test("untag interrupts an active verifier even between model calls", async (t) =
   assert.equal(aborted, true);
   assert.equal(result[0]?.action, "cancelled");
 });
+
+test("a private Plan ticket can use its own approved files without widening the project", async () => {
+  const policy = {
+    ...settings,
+    trackers: {
+      plan: {
+        ...config,
+        kind: "itsaplan" as const,
+        tenant: "APP",
+        project: "42",
+        state: "7",
+        label: "3",
+      },
+    },
+    drafts: { plan: scope },
+    ticketDrafts: {
+      plan: { "5": { ...scope, paths: ["view.tsx", "view.test.tsx"], largeTargets: true } },
+    },
+  };
+  for (const id of [5, 6]) {
+    const db = new DatabaseSync(":memory:");
+    const row = {
+      ...item,
+      id,
+      projectId: 42,
+      sequenceNumber: 13,
+      columnId: 7,
+      archivedAt: null,
+      shareToken: null,
+      labelIds: [3],
+      assigneeUserId: null,
+      delegateUserId: null,
+    };
+    let received: unknown;
+    const result = await reconcile(policy, db, {
+      env,
+      current: () => true,
+      request: fake(item, true, (url) =>
+        url.endsWith("/issues/" + id)
+          ? row
+          : url.includes("/projects/APP/issues?")
+            ? [{ id }]
+            : undefined,
+      ),
+      publish: async (options) => {
+        received = [options.paths, options.largeTargets];
+        return { url: "https://github.com/org/product/pull/1", tree: head };
+      },
+    });
+    db.close();
+    assert.equal(result[0]?.action, "published");
+    assert.deepEqual(
+      received,
+      id === 5 ? [["view.tsx", "view.test.tsx"], true] : [["lib.ts"], undefined],
+    );
+  }
+});
+
+test("a linked Plan copy defers to tagged or active Linear work and remembers the owner", async () => {
+  for (const state of ["tagged", "started", "unknown", "free", "prior", "activePlan"]) {
+    const db = new DatabaseSync(":memory:");
+    const linear = { ...config, kind: "linear" as const, scope: "team", project: "project" };
+    const plan = {
+      ...config,
+      kind: "itsaplan" as const,
+      tenant: "APP",
+      project: "42",
+      state: "7",
+      label: "3",
+      statusComment: true,
+      writeEnv: "READ",
+    };
+    const policy = {
+      ...settings,
+      coordination: { mode: "enforce" as const, graceMinutes: 0 },
+      trackers: { linear, plan },
+      drafts: { plan: scope, linear: scope },
+      mirrors: [{ plan: "plan", ticket: "5", linear: "linear", issue: "original" }],
+    };
+    let active = state === "activePlan" ? "tagged" : state === "prior" ? "free" : state,
+      posts = 0,
+      calls = 0;
+    const run = () =>
+      reconcile(policy, db, {
+        env,
+        current: () => true,
+        publish: async () => {
+          calls++;
+          return { url: "https://github.com/org/product/pull/1", tree: head };
+        },
+        request: fake(item, true, (url) => {
+          if (url.includes("api.linear.app")) {
+            const issue = {
+              id: "original",
+              team: { id: "team", visibility: "private" },
+              state: { type: active === "started" ? "started" : "backlog", id: "ready" },
+              assignee: null,
+              delegate: null,
+              archivedAt: null,
+              trashed: false,
+              labels: {
+                nodes: active === "tagged" ? [{ id: "bot" }] : [],
+                pageInfo: { hasNextPage: active === "unknown" },
+              },
+              project: { id: "project" },
+              title: "Synthetic",
+              description: "test",
+              updatedAt: "now",
+            };
+            return {
+              data: {
+                organization: { id: "workspace" },
+                issue,
+                issues: {
+                  nodes: active === "tagged" ? [issue] : [],
+                  pageInfo: { hasNextPage: false },
+                },
+              },
+            };
+          }
+          if (url.endsWith("/issues/5/comments")) {
+            posts++;
+            return { kind: "comment", issueId: 5, id: 9 };
+          }
+          if (url.endsWith("/comments/9")) return { kind: "comment", issueId: 5, id: 9 };
+          if (url.endsWith("/projects/APP"))
+            return {
+              project: { id: 42 },
+              columns: [
+                { id: 7, stateType: "unstarted" },
+                { id: 8, stateType: "started" },
+              ],
+            };
+          if (url.includes("/projects/APP/issues?"))
+            return state === "activePlan" ? [] : [{ id: 5 }];
+          if (url.endsWith("/issues/5"))
+            return {
+              ...item,
+              id: 5,
+              projectId: 42,
+              sequenceNumber: 13,
+              columnId: state === "activePlan" ? 8 : 7,
+              archivedAt: null,
+              shareToken: null,
+              labelIds: [3],
+              assigneeUserId: null,
+              delegateUserId: null,
+            };
+          return undefined;
+        }),
+      });
+    const first = await run();
+    if (state === "activePlan") {
+      assert.equal(first.find((x) => x.source === "linear")?.action, "duplicate");
+      assert.equal(calls, 0);
+      db.close();
+      continue;
+    }
+    if (state === "prior") db.exec("DELETE FROM mirror_claims");
+    assert.equal(
+      first.find((x) => x.source === "plan")?.action,
+      state === "free" || state === "prior"
+        ? "published"
+        : state === "unknown"
+          ? "ownership-unavailable"
+          : "duplicate",
+    );
+    if (state === "free" || state === "prior") active = "tagged";
+    else if (state !== "unknown") active = "free";
+    const next = await run();
+    if (state === "free" || state === "prior")
+      assert.equal(next.find((x) => x.source === "linear")?.action, "duplicate");
+    assert.equal(calls, state === "tagged" || state === "free" || state === "prior" ? 1 : 0);
+    assert.equal(posts, state === "unknown" ? 0 : 1);
+    db.close();
+  }
+});

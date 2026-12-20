@@ -65,7 +65,7 @@ The initial goal, target files and selected context together must fit 96 KiB.
 
 The worker reads GitHub trees and verifies blob and tree hashes. It supports up
 to 2,048 files, 4,096 tree entries, 2 MiB per blob, 32 MiB for the full tree,
-and up to 20 approved targets in approval mode (eight in automatic mode) up to 32 KiB each. The complete snapshot must fit
+and up to 20 approved targets in approval mode (eight in automatic mode) up to 32 KiB each by default. A [tracker scope](sources.md#approve-a-scope-for-one-tracker-ticket) can opt into 48 KiB per target. The complete snapshot must fit
 these limits. Only direct sibling symlinks to tracked regular files are allowed, and links cannot be edited. Other links, submodules, unsafe paths, case collisions and truncated
 trees are rejected. The verifier sees tracked file bytes directly, without
 checkout filters, Git metadata, or fetched dependencies.
