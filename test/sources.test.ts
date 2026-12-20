@@ -1728,6 +1728,7 @@ for (const outcome of [
   "timeout",
   "person",
   "mismatch",
+  "invalid-handle",
   "disabled",
   "passive-github",
   "passive-offline-github",
@@ -1756,7 +1757,11 @@ for (const outcome of [
     const offline = outcome.endsWith("offline-github");
     const passive = outcome.includes("passive-") || outcome === "late-github";
     const mention =
-      outcome === "person" ? 12 : ["sent", "timeout", "mismatch"].includes(outcome) ? 8 : undefined;
+      outcome === "person"
+        ? 12
+        : ["sent", "timeout", "mismatch", "invalid-handle"].includes(outcome)
+          ? 8
+          : undefined;
     let changes = false;
     let localChecks = 0,
       hasRun = false,
@@ -1998,13 +2003,17 @@ for (const outcome of [
           body:
             outcome === "person"
               ? "@peer Please review this draft."
-              : "@review-bot Please review this draft.",
+              : "@review-bot[bot] Please review this draft.",
         });
         if (outcome === "timeout") throw Error("lost response");
         return Response.json({ id: 33 }, { status: 201 });
       }
       if (path.endsWith("/user/8"))
-        return { id: outcome === "mismatch" ? 99 : 8, type: "Bot", login: "review-bot[bot]" };
+        return {
+          id: outcome === "mismatch" ? 99 : 8,
+          type: "Bot",
+          login: outcome === "invalid-handle" ? "other @review-bot[bot]" : "review-bot[bot]",
+        };
       if (path.endsWith("/user/12")) return { id: 12, type: "User", login: "peer" };
       if (path.includes("/branches?")) return branch ? [{ name: branch, commit: { sha } }] : [];
       if (path.endsWith("/pulls/8"))
@@ -2200,7 +2209,7 @@ for (const outcome of [
       assert.equal(requests, 0);
       return;
     }
-    if (outcome === "mismatch") {
+    if (outcome === "mismatch" || outcome === "invalid-handle") {
       assert.equal(initial[0]?.action, "repair-blocked");
       assert.equal(requests, 0);
       return;

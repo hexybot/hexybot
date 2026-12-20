@@ -971,16 +971,17 @@ export async function reconcile(
         const account = object(
           (await new Rest(readToken, request).json(`/user/${recipient}`)).data,
         );
+        const login = account.login;
         ok(
           account.id === recipient &&
-            typeof account.login === "string" &&
+            typeof login === "string" &&
             ((account.type === "Bot" &&
               reviewers.includes(recipient) &&
-              account.login.endsWith("[bot]")) ||
-              (account.type === "User" && owners.includes(recipient))),
+              /^[a-z0-9][a-z0-9-]{0,38}\[bot\]$/i.test(login)) ||
+              (account.type === "User" &&
+                owners.includes(recipient) &&
+                /^[a-z0-9][a-z0-9-]{0,38}$/i.test(login))),
         );
-        const login = account.type === "Bot" ? account.login.slice(0, -5) : account.login;
-        ok(/^[a-z0-9][a-z0-9-]{0,38}$/i.test(login));
         await eligible();
         await ownership();
         const latest = object(await api.get(`/pulls/${pr}`));

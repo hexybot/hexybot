@@ -550,7 +550,8 @@ For a specific recipient in draft review mode, set `reviewMention` on the
 repair rule to a configured reviewer bot or owner’s numeric GitHub ID.
 While waiting for bot approval the worker verifies the recipient, ticket,
 ownership and bot branch, then sends `@login Please review this draft.`
-once per head. The mention does not grant approval or repair rights.
+once per head. The login includes the full `[bot]` suffix for bot accounts.
+The mention does not grant approval or repair rights.
 The writer needs pull request comment access. Inspect GitHub before
 recovering a `review-uncertain` result. The worker never blindly repeats
 the message. Missing, pending and failed checks do not trigger mentions.
