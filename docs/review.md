@@ -332,13 +332,17 @@ incremental review based on full coverage. Small diffs, fixed routes, and
 reviews with scoped knowledge or applicable compliance policy keep their
 existing review path.
 
-Hosted Command Code reviews using `deepseek/deepseek-v4.1-flash` ask for
-[thinking mode](https://api-docs.deepseek.com/guides/thinking_mode/) to be
-disabled. This leaves the 8,192-token output budget for the review JSON
-when the provider honors the setting. This model has exhausted even that
-budget with the default settings. If every batch hits the output limit,
-check the workflow pin before retrying. A fresh review uses the same
-model settings unless the workflow or routing has changed.
+Hosted Command Code reviews using `deepseek/deepseek-v4.1-flash` send
+`reasoning_effort: "off"` so the model can use the 8,192-token output budget
+for review JSON. In a small live check with a synthetic prompt, the
+[Command Code endpoint](https://commandcode.ai/docs/provider) reported zero
+reasoning tokens with this setting. It still reported reasoning tokens with
+DeepSeek’s native `thinking` toggle. This check does not measure review
+quality or guarantee that every review fits.
+
+If every batch hits the output limit, check the workflow pin before retrying.
+A fresh review uses the same model settings unless the workflow or routing
+has changed.
 
 The initial adaptive solo request and each batch can run for up to 130 seconds
 on this route. The solo recovery call retains its 90-second limit. Batches

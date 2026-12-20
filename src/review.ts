@@ -225,7 +225,8 @@ export function chat(
           ...(cmd
             ? {
                 max_tokens: hostedFlash ? 8192 : 4096,
-                ...(hostedFlash && { thinking: { type: "disabled" } }),
+                // Command Code ignores DeepSeek’s native thinking toggle on this route.
+                ...(hostedFlash && { reasoning_effort: "off" }),
               }
             : {
                 max_completion_tokens: 4096,
