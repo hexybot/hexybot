@@ -17,10 +17,12 @@ function assess(issue: Report) {
     .replace(/^\[(bug|feature|enhancement)\]\s*/i, "")
     .trim()
     .replace(/\s+/g, " ");
-  const response = (heading: string) => {
-    const answer = body.split(`### ${heading}\n`)[1]?.split("\n### ")[0]?.trim();
-    return !!answer && answer.length >= 10 && answer !== "_No response_";
-  };
+  const supplied = (answer?: string) =>
+    !!answer && answer.length >= 10 && answer !== "_No response_";
+  // Only the original bug form can qualify a report for an automatic repair.
+  const response = (heading: string, source = body) =>
+    supplied(source.split(`### ${heading}\n`)[1]?.split("\n### ")[0]?.trim());
+  const featureBody = body.replace(/^## /gm, "### ");
   const classificationBody = body.replace(
     /### Smallest reproduction\n[\s\S]*?(?=\n### |$)/g,
     (section) =>
@@ -28,7 +30,7 @@ function assess(issue: Report) {
   );
   const feature =
     /^\[(feature|enhancement)\]/i.test(issue.title) ||
-    /### What would success look like\?|\b(?:add|introduce|support for|new (?:feature|option)|feature request)\b/i.test(
+    /###? What would success look like\?|\b(?:add|introduce|support for|new (?:feature|option)|feature request)\b/i.test(
       `${title}\n${classificationBody}`.replace(/\bgit[ \t]+add\b/gi, "git"),
     );
   const bug = /^\[bug\]/i.test(issue.title) || /### Smallest reproduction/i.test(body);
@@ -42,9 +44,9 @@ function assess(issue: Report) {
   const question = !valid
     ? "Could you give this issue a short, descriptive title of 10 to 150 characters?"
     : feature
-      ? !response("What are you trying to get done?")
+      ? !response("What are you trying to get done?", featureBody)
         ? "What are you trying to do, and where do you get stuck?"
-        : !response("What would success look like?")
+        : !response("What would success look like?", featureBody)
           ? "What would one successful result look like?"
           : undefined
       : bug
@@ -53,7 +55,9 @@ function assess(issue: Report) {
           : !response("Expected and actual behavior")
             ? "What did you expect to happen, and what happened instead?"
             : undefined
-        : "What would you like help with? A small example will help me understand the request.";
+        : supplied(body.replace(/<!--[\s\S]*?-->/g, "").trim())
+          ? undefined
+          : "What would you like help with? Please include a small example.";
   // The form prefix belongs to the repository. Strip it only for classification.
   const tidy = issue.title.trim().replace(/\s+/g, " ");
   return { title: valid ? tidy : issue.title, label, question };

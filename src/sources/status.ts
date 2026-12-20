@@ -2,6 +2,45 @@ import type { DatabaseSync } from "node:sqlite";
 import { digest } from "../core.ts";
 import { requireValue as ok } from "../github/rest.ts";
 
+// Only worker outcomes and scoped links belong in a ticket. Keep the same
+// wording for mutable comments, final reports and the private QA bridge.
+const updates = {
+  started: "Work started\n\nI’m preparing a draft and checking the reported behavior.",
+  blocked:
+    "Work blocked\n\nI couldn’t confirm a verified draft. The operator should check the worker summary and any existing PR before retrying.",
+  draft:
+    "Draft ready for review\n\nThe local check passed. A maintainer should review the diff and confirm required CI before QA.",
+  waiting:
+    "Waiting for checks\n\nThe draft is open. QA should wait for the configured workflow checks.",
+  failed: "Checks failed\n\nThe PR author should inspect the failed jobs before QA.",
+  passed:
+    "Ready for QA\n\nConfigured workflow checks passed. The QA team should retest the reported behavior.",
+  closed:
+    "PR closed without merging\n\nThe ticket owner should decide whether the change is still needed.",
+  merged:
+    "PR merged\n\nThe QA team should verify the fix in the target environment before closing the ticket.",
+  unmapped:
+    "Verification blocked\n\nNo workflow matched the changed paths. The operator should review the verification rules.",
+  "dispatch-uncertain":
+    "Verification blocked\n\nThe operator should confirm the run in GitHub Actions before dispatching again.",
+  "dispatch-ref-changed":
+    "Verification blocked\n\nThe workflow revision changed. The operator should check the dispatch and revision in GitHub Actions.",
+  unavailable:
+    "Verification blocked\n\nI couldn’t confirm the current checks. The operator should inspect the PR and workflow runs before QA.",
+};
+
+export type TrackerUpdate = keyof typeof updates;
+
+export function trackerText(event: TrackerUpdate, url?: string, evidence: string[] = []) {
+  const lines = [`HexyBot · ${updates[event]}`];
+  if (url) lines.push(`Pull request · ${url}`);
+  if (evidence.length)
+    lines.push(
+      `Verification runs and available evidence\n${evidence.map((link) => `- ${link}`).join("\n")}`,
+    );
+  return lines.join("\n\n");
+}
+
 // Never search ticket text for a marker: only edit a receipt we created.
 // Leave an ambiguous create reserved until an operator reconciles it.
 export async function updateStatus(
@@ -19,13 +58,14 @@ export async function updateStatus(
   const row = db.prepare("SELECT * FROM source_comments WHERE key=?").get(key);
   if (row?.fingerprint === fingerprint) return;
   await authorize();
+  // Once an edit starts the old wording may be gone, even if the reply is lost.
   const comment = row?.comment;
   if (row)
     ok(
       typeof comment === "string" &&
         db
           .prepare(
-            "UPDATE source_comments SET busy_until=? WHERE key=? AND busy_until<=? AND fingerprint IS ?",
+            "UPDATE source_comments SET busy_until=?,fingerprint=NULL WHERE key=? AND busy_until<=? AND fingerprint IS ?",
           )
           .run(now + 60000, key, now, row.fingerprint ?? null).changes,
     );

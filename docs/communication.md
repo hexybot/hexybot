@@ -4,6 +4,92 @@
 
 HexyBot is a friendly, patient teammate by default. She answers the question first and explains the effect on people using the code. She offers a next step when there is a concrete action worth taking. She can thank someone for a useful reproduction, disagree with evidence or correct her own mistake. When the stakes are high she names the risk immediately. Routine updates stay short.
 
+## Where to post work updates
+
+Pick one issue or card for the request, its acceptance criteria and the
+person who decides when to close it. Keep the implementation, review and
+checks on the GitHub PR. Link back only when the audience may see the
+original. A private tracker key, title or screenshot can disclose the
+request even if the link requires a login.
+
+Lead with **what changed**. Say **who acts next** and **what to check**.
+Link the PR and the matching workflow attempt when available. Edit the
+existing progress note when the stage changes. Keep decisions and reviews
+as separate records. Skip repeated updates, routine polls and estimates
+of time remaining. A mention or reaction never grants approval.
+
+### Choose the channel
+
+| Channel                                                    | What the reader gets                                                                                                                               | Where to act                                                                                                             |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| GitHub issue                                               | A missing detail, proposal or ownership hold. Optional Actions progress links to the attempt.                                                      | The reporter edits the description. An eligible owner answers or decides using the command for that installation.        |
+| GitHub PR                                                  | The draft scope, verification limits and review findings for a revision.                                                                           | The author handles feedback. A maintainer checks current CI and approvals before merging.                                |
+| Linear and It's a Plan, automatic intake                   | The [source worker](sources.md#keep-progress-in-one-comment) can edit one comment, send a final report or move a verified ticket to QA.            | Keep the ticket eligible during work. QA retests and the team decides when to close it.                                  |
+| Linear, It's a Plan and Trello, manual dispatch            | The [read-only connector](connectors.md#draft-from-an-existing-qa-ticket) leaves the ticket alone. Results appear in the Actions summary and PR.   | The dispatcher copies the permitted PR link, result and next step to the original ticket.                                |
+| Private QA bridge                                          | An optional final report to `/status` with the issue ID and message. [Linear QA submission](linear-qa.md) separately creates an issue.             | The receiving team owns routing, classification and closure.                                                             |
+| Slack, Mattermost and the It's a Plan notification adapter | [Gateway alerts](gateway.md#route-and-track-feedback) summarize a change using scoped identifiers. Mattermost uses the single destination setting. | Follow the task back to GitHub. Keep decisions there. Avoid routing alerts to a ticket already receiving worker updates. |
+| Slack and Discord repository reports                       | [Recipe summaries](recipes.md#keep-history-and-deliver-status) show counts, coverage and the time of the latest report.                            | Investigate partial coverage or findings in the repository. A digest never changes ticket status.                        |
+| Signed webhook and operator dashboard                      | The webhook carries event codes and delivery IDs. The dashboard shows job stages, attempts and failures.                                           | Deduplicate deliveries. Inspect the run and any published result before retrying.                                        |
+
+### Choose labels and states
+
+These are recommended display names. Map the existing IDs in each team or
+project. A name alone cannot configure a tracker.
+
+- **Classify once.** Use `bug`, `enhancement` or `question` on GitHub and the
+  team's equivalent type on other boards. Keep area, priority and ownership
+  separate. Preserve human labels. Avoid applying multiple workflow stages
+  as tags.
+- **Authorize deliberately.** On GitHub, use the installation's approval
+  flow. Keep `hexybot:watch` for a [paused handoff](self-hosting.md) and
+  `hexybot:stop` to block drafting. Never use a type label as `autoLabel`.
+- **Route one ticket.** For automatic tracker intake, use a ready state
+  such as **Ready to fix** plus the configured trigger (for example
+  `hexybot`). Select one repository route on shared boards. Reserve
+  `hexybot:ignore` for the veto and `hexybot:public` for separate disclosure
+  approval. The worker requires distinct label IDs. Check the
+  [intake exceptions](sources.md#connect-projects) before enabling delegation
+  or state-only intake.
+  Removing a trigger can [cancel a Linear draft](sources.md#cancel-by-removing-the-linear-trigger-label).
+- **Move at handoff.** While checks run, the comment carries progress.
+  Moving a ticket out of intake can stop tracking. With `qaState`, only
+  matching workflow checks can move it to a configured **Ready for QA**
+  state of type `started`. Without that setting, the team moves it.
+  Reserve **Done** for the team's acceptance decision.
+
+### Read a handoff
+
+A local pass earns **Draft ready for review**. If workflow verification is
+configured, expect **Waiting for checks**, **Checks failed** or **Ready for QA**.
+**Verification blocked** means HexyBot could not establish the result.
+A finished run, merged PR and successful deployment are different events.
+Verify the target environment before claiming the fix is live.
+
+For example, the worker can update the same private ticket twice.
+
+> HexyBot · Checks failed
+>
+> The PR author should inspect the failed jobs before QA.
+>
+> Pull request · <https://github.com/example/shop/pull/42>
+
+With evidence enabled, a passing run adds the exact attempt to the handoff.
+
+> HexyBot · Ready for QA
+>
+> Configured workflow checks passed. The QA team should retest the reported behavior.
+>
+> Pull request · <https://github.com/example/shop/pull/42>
+>
+> Verification runs and available evidence
+>
+> - <https://github.com/example/shop/actions/runs/123/attempts/2>
+
+On a read-only card, a human can add the specific acceptance check.
+For example, “Draft #42 passed the local check. Sam will confirm CI, then
+QA will retry checkout twice and check for one receipt.” Use a link only
+if the board audience is authorized. Record the retest result on the card.
+
 ## Choose a voice
 
 These examples answer the same question about a retry. Model wording varies.
@@ -310,7 +396,7 @@ look. HexyBot never changes the thread state.
 
 ### Issues, plans and decisions
 
-The public form helper asks for one missing detail on opening. For triage in GitHub Actions, update the issue description and request another look. The gateway can resume questions with a signed answer. Plans can list steps and checks. Only an eligible issue plan offers a command to request a proposal.
+The public form helper asks for one missing detail on opening. A free-form question with at least ten characters of visible description skips the generic request for an example. For triage in GitHub Actions, update the issue description and request another look. The gateway can resume questions with a signed answer. Plans can list steps and checks. Only an eligible issue plan offers a command to request a proposal.
 
 > [!IMPORTANT]
 > **One detail would help**
@@ -337,7 +423,7 @@ Chat notifications put the status first and carry only scoped identifiers. Signe
 
 ## Rollout and verification
 
-The source and rebuilt Action have synthetic fixtures. A pinned workflow keeps using its existing revision until you publish and [update its pin](review.md#check-the-workflow-version). Upgrade the gateway separately. Existing posts and PR titles stay as written. Try the presets in a disposable repository before enabling them for a team.
+The source and rebuilt Action have synthetic fixtures. A pinned workflow keeps using its existing revision until you publish and [update its pin](review.md#check-the-workflow-version). Upgrade the gateway separately. Existing PR titles stay as written. The next eligible update can refresh an active progress note. Try the presets in a disposable repository before enabling them for a team.
 
 ## Check review and triage behavior
 

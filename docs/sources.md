@@ -131,6 +131,11 @@ in a separate triage queue. Polling does not authenticate the last editor.
   `private: true`, `state`, a string array of `labels`, and nullable
   `assignee` and `delegate` IDs. Deduplicate mirrored tickets upstream.
 
+Use separate label IDs for the trigger, ignore, repository routes and public
+disclosure approval. Check existing configurations before upgrading.
+Conflicting IDs make the source unavailable. See the [label and status
+guide](communication.md#choose-labels-and-states).
+
 Require the configured ready state and trigger label. An optional `agent`
 ID accepts assignment or delegation in place of the trigger label.
 `readyOnly: true` allows the ready state alone. The ignore label always wins.
@@ -162,7 +167,20 @@ eligible. A verified `qaState` handoff can accompany the comment and ends
 tracking once the ticket leaves intake. Without `statusComment` the default
 remains a single final report or a configured state change.
 
-The message contains a short status and, when available, the PR link.
+The [handoff](communication.md#read-a-handoff) names the next person to act
+and links the PR when available. A retry shows its attempt and limit.
+If verification becomes unavailable while the revision, eligibility and
+ownership still match, the worker tries to replace stale progress with
+**Verification blocked**. If those checks also fail, inspect the worker
+summary and GitHub directly. A previous comment can be stale.
+
+With both `statusComment` and `qaState`, the worker must confirm the handoff
+comment before moving the ticket. A failed edit leaves it eligible for a
+later poll. If an edit loses its acknowledgement, the next poll reconfirms
+the current text even when it matches an earlier update. A failed move can
+leave a correct QA note in the intake column.
+Check `report-failed` and the actual ticket before intervening.
+
 No ticket text, model output, logs or mentions are copied. The tracker may
 still send notifications for edits. Identical messages are skipped. With
 this option, timestamps alone do not invalidate work. Changes to content,

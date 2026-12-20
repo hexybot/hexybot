@@ -173,7 +173,11 @@ Install the [issue intake workflow](../examples/issue-intake.yml) alongside draf
 `HEXYBOT_INTAKE=true` for human-authored issues. The workflow uses the GitHub
 workflow token and Node alone to classify form responses, add one missing
 `bug`, `enhancement` or `question` label and ask for missing details once on
-opening. It keeps human labels and title prefixes such as `[Bug]` and `[Feature]`. Set `HEXYBOT_TIDY_TITLES=false` to disable
+opening. The bundled forms request their type label directly. Intake checks
+the live issue for an existing type label, even if someone added it after
+the event. It keeps human labels and title prefixes such as `[Bug]` and
+`[Feature]`. See [labels and states](communication.md#choose-labels-and-states).
+Set `HEXYBOT_TIDY_TITLES=false` to disable
 whitespace cleanup. Keep the standard labels and English
 [issue forms](../.github/ISSUE_TEMPLATE/feature.yml) or adapt the rules for your project.
 Classification is heuristic. It never grants write access based on a label.

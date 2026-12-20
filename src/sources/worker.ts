@@ -14,7 +14,7 @@ import { cancelBinding, cancellations } from "./cancellation.ts";
 import { github, type Repository } from "./github.ts";
 import { type Coordination, type Decision, guard, revokeMissing, setup } from "./ownership.ts";
 import type { CiRule, Task } from "./select.ts";
-import { updateStatus } from "./status.ts";
+import { type TrackerUpdate, trackerText, updateStatus } from "./status.ts";
 import { type Tracker, tracker } from "./trackers.ts";
 import { type Suite, suiteExecution, verifyPull } from "./verification.ts";
 
@@ -70,17 +70,6 @@ type Options = {
   now?: () => number;
   scheduled?: boolean;
 };
-export function handoffText(url: string, verified: boolean) {
-  return verified
-    ? `Required checks passed. Ready for QA. ${url}`
-    : `The draft passed its configured check. Please confirm required CI before QA. ${url}`;
-}
-function verificationEvidence(urls: string[]) {
-  return urls.length
-    ? `\n\nVerification runs and available evidence\n${urls.map((url) => `- ${url}`).join("\n")}`
-    : "";
-}
-
 export async function reconcile(
   c: Policy,
   db: DatabaseSync,
@@ -379,14 +368,17 @@ export async function reconcile(
       summary.push({ ...item, action: "verification-blocked" });
       continue;
     }
-    async function status(message: string, url?: string, evidence: string[] = []) {
-      if (!binding?.statusComment || !owner) return;
+    let attempt = 0;
+    async function status(event: TrackerUpdate, url?: string, evidence: string[] = []) {
+      if (!binding?.statusComment || !owner) return false;
       try {
         if (url) {
           const prefix = `https://github.com/${c.repo}/pull/`;
           ok(url.startsWith(prefix) && /^[1-9]\d*$/.test(url.slice(prefix.length)));
         }
-        const body = `HexyBot · ${message}${url ? ` ${url}` : ""}${verificationEvidence(evidence)}`;
+        const body =
+          trackerText(event, url, evidence) +
+          (event === "started" && attempt > 1 ? `\n\nRetrying · Attempt ${attempt} of ${max}` : "");
         await updateStatus(
           db,
           digest([key, binding.kind]),
@@ -402,23 +394,21 @@ export async function reconcile(
             return tracker(source, binding, env, request).status(issue, body, comment);
           },
         );
+        return true;
       } catch {
         summary.push({ ...item, action: "status-unconfirmed" });
+        return false;
       }
     }
     async function deliver(url: string, verified: boolean, evidence: string[] = []) {
       if (!binding?.writeEnv || !feed?.report) return;
       const row = db.prepare("SELECT revision,reported FROM published_trees WHERE key=?").get(key);
+      const event = verified ? "passed" : "draft";
       if (binding.statusComment) {
         ok(row?.revision === task.revision);
-        await status(
-          verified
-            ? "Required checks passed. Ready for QA."
-            : "Draft ready. Confirm required CI before QA.",
-          url,
-          evidence,
-        );
-        if (!binding.qaState) return;
+        // Leaving intake stops comment retries. Confirm the requested note first.
+        const confirmed = await status(event, url, evidence);
+        if (!confirmed || !binding.qaState) return;
       }
       if (row?.reported) return;
       ok(row?.revision === task.revision);
@@ -440,8 +430,7 @@ export async function reconcile(
             await eligible();
             await ownership();
           });
-        } else
-          await feed.report(issue, handoffText(url, verified) + verificationEvidence(evidence));
+        } else await feed.report(issue, trackerText(event, url, evidence));
         db.prepare("UPDATE published_trees SET reported=1 WHERE key=?").run(key);
       } catch {
         db.prepare("UPDATE deliveries SET until_ms=? WHERE key=?").run(
@@ -487,6 +476,9 @@ export async function reconcile(
         onEvidence: (urls) => {
           evidence = urls;
         },
+      }).catch(async (error) => {
+        if (!decision) await status("unavailable", url);
+        throw error;
       });
       summary.push({
         ...item,
@@ -495,22 +487,7 @@ export async function reconcile(
         ...(evidence.length ? { evidence } : {}),
       });
       if (result === "passed") await deliver(url, true, evidence);
-      else
-        await status(
-          result === "waiting"
-            ? "Draft open. Waiting for required checks."
-            : result === "failed"
-              ? "Checks failed. Review the failed jobs."
-              : result === "closed"
-                ? "PR closed without merging."
-                : result === "merged"
-                  ? "PR merged. Confirm the fix in QA."
-                  : result === "dispatch-uncertain" || result === "dispatch-ref-changed"
-                    ? "Verification blocked. Inspect the dispatch receipt and workflow revision in GitHub Actions."
-                    : "Verification blocked. Check the workflow configuration.",
-          url,
-          evidence,
-        );
+      else await status(result, url, evidence);
       if (result === "closed" || result === "merged")
         db.prepare("DELETE FROM maintenance_watch WHERE key=?").run(key);
     }
@@ -785,7 +762,6 @@ export async function reconcile(
       continue;
     }
     db.exec("BEGIN IMMEDIATE");
-    let attempt = 0;
     try {
       const budget = db
         .prepare("SELECT count FROM source_budget WHERE repo=? AND day=?")
@@ -883,7 +859,7 @@ export async function reconcile(
       };
       await authorize();
       const engine = makeEngine();
-      await status("Started work. Reproducing the issue and checking the fix.");
+      await status("started");
       if (binding?.statusComment) await authorize();
       const { url, tree } = await runDraft({
         outcome: (report) => {
@@ -974,8 +950,7 @@ export async function reconcile(
         summary.push({ ...item, action: "cancelled", draftOutcome });
         continue;
       }
-      if (finish("failed").changes && ran && goal && scope)
-        await status("Work blocked. No verified draft is available. Review the worker summary.");
+      if (finish("failed").changes && ran && goal && scope) await status("blocked");
       const blocked =
         error instanceof RepeatedCandidate
           ? { action: "blocked", reason: "repeated-candidate" }

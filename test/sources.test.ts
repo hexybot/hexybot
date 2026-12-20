@@ -1068,9 +1068,11 @@ test("private QA delivery retries with a stable idempotency key without publishi
   const db = new DatabaseSync(":memory:");
   let writes = 0;
   const keys: string[] = [];
+  const reports: string[] = [];
   const request = fake(item, true, (url, init) => {
     if (url.endsWith("/status")) {
       keys.push(new Headers(init?.headers).get("idempotency-key") ?? "");
+      reports.push(JSON.parse(String(init?.body)).body);
       if (keys.length === 1) throw new Error("timeout");
       return {};
     }
@@ -1090,6 +1092,7 @@ test("private QA delivery retries with a stable idempotency key without publishi
   await run();
   assert.equal(keys.length, 2);
   assert.ok(keys[0] && keys[0] === keys[1]);
+  assert.match(reports[0] ?? "", /HexyBot · Draft ready for review[\s\S]*maintainer.*required CI/i);
   assert.equal(writes, 1);
   db.close();
 });
@@ -1264,12 +1267,167 @@ test("unscoped security alerts escalate privately and repeat only after the conf
   db.close();
 });
 
+test("routing, trigger, ignore and disclosure always use separate label IDs", () => {
+  for (const kind of ["linear", "itsaplan", "qa"] as const) {
+    for (const override of [
+      { label: config.ignore },
+      { route: config.label },
+      { route: config.ignore },
+      { route: "web", publicLabel: "web" },
+      { publicLabel: config.label },
+    ])
+      assert.throws(() => tracker("inbox", { ...config, kind, ...override }, env, fetch));
+  }
+});
+
+test("Linear replaces stale progress with a scoped handoff through failed, passing and unavailable checks", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const pageInfo = { hasNextPage: false };
+  const row = {
+    ...item,
+    archivedAt: null,
+    trashed: false,
+    team: { id: "team", visibility: "private" },
+    project: { id: "product" },
+    state: { id: "ready", type: "unstarted" },
+    labels: { nodes: [{ id: "bot" }], pageInfo },
+  };
+  const writes: string[] = [];
+  const url = "https://github.com/org/product/pull/8";
+  let stage = "waiting";
+  let failEdit = false;
+  let moves = 0;
+  const request = fake(item, true, (path, init) => {
+    if (path === "https://api.linear.app/graphql") {
+      const { query, variables } = JSON.parse(String(init?.body));
+      if (query.includes("query Ready"))
+        return {
+          data: { organization: { id: config.tenant }, issues: { nodes: [row], pageInfo } },
+        };
+      if (query.includes("query Target"))
+        return {
+          data: {
+            organization: { id: config.tenant },
+            workflowState: { id: "qa", type: "started", team: { id: "team" } },
+          },
+        };
+      if (query.includes("mutation Handoff")) {
+        moves++;
+        return {
+          data: { issueUpdate: { success: true, issue: { id: row.id, state: { id: "qa" } } } },
+        };
+      }
+      if (failEdit) throw Error("comment unavailable");
+      const method = writes.length ? "commentUpdate" : "commentCreate";
+      assert.ok(query.includes(method));
+      if (writes.length) assert.equal(variables.comment, "receipt");
+      else assert.equal(variables.issue, row.id);
+      writes.push(variables.body);
+      return {
+        data: { [method]: { success: true, comment: { id: "receipt", issue: { id: row.id } } } },
+      };
+    }
+    if (path.endsWith("/pulls/8")) {
+      if (stage === "unavailable") throw Error("private provider error");
+      if (stage === "closed" || stage === "merged")
+        return { state: "closed", merged: stage === "merged" };
+      return {
+        state: "open",
+        head: { repo: { id: 1 }, sha: head },
+        base: { sha: head },
+        changed_files: 1,
+      };
+    }
+    if (path.includes("/git/commits/")) return { tree: { sha: head } };
+    if (path.includes("/files?")) return [{ filename: stage === "unmapped" ? "other" : "lib.ts" }];
+    if (path.includes("/runs?"))
+      return {
+        workflow_runs:
+          stage === "waiting"
+            ? []
+            : [
+                {
+                  id: 9,
+                  workflow_id: 4,
+                  repository: { id: 1 },
+                  event: "pull_request",
+                  head_sha: head,
+                  pull_requests: [{ number: 8, base: { sha: head } }],
+                  run_number: 1,
+                  status: "completed",
+                  conclusion: stage,
+                },
+              ],
+      };
+    if (path.includes("/jobs?"))
+      return { jobs: [{ name: "unit", run_id: 9, head_sha: head, conclusion: "success" }] };
+  });
+  const run = () =>
+    reconcile(
+      {
+        ...settings,
+        trackers: {
+          qa: {
+            ...config,
+            kind: "linear",
+            scope: "team",
+            qaState: "qa",
+            statusComment: true,
+            writeEnv: "WRITE",
+          },
+        },
+        verification: [{ workflow: 4, paths: ["lib.ts"], jobs: ["unit"] }],
+      },
+      db,
+      {
+        request,
+        env: { ...env, WRITE: "writer" },
+        current: () => true,
+        publish: async () => ({ url, tree: head }),
+      },
+    );
+  await run();
+  assert.match(writes[0] ?? "", /Work started/);
+  assert.match(writes[1] ?? "", /Waiting for checks/);
+  await run();
+  assert.equal(writes.length, 2);
+  for (const [state, expected] of [
+    ["failure", /Checks failed[\s\S]*author.*job/i],
+    ["success", /Ready for QA[\s\S]*QA.*retest/i],
+    ["unavailable", /Verification blocked[\s\S]*operator/i],
+    ["unmapped", /Verification blocked[\s\S]*paths/i],
+    ["closed", /closed without merging[\s\S]*owner/i],
+    ["merged", /PR merged[\s\S]*QA/i],
+  ] as const) {
+    stage = state;
+    if (stage === "success") {
+      failEdit = true;
+      assert.ok((await run()).some((s) => s.action === "status-unconfirmed"));
+      assert.equal(moves, 0);
+      failEdit = false;
+    }
+    await run();
+    const body = writes.at(-1) ?? "";
+    assert.match(body, expected);
+    assert.ok(body.includes(url));
+    if (stage !== "success") assert.doesNotMatch(body, /ready for QA/i);
+  }
+  assert.doesNotMatch(writes.join(""), /Incorrect result|private provider error|Expected three/);
+  assert.equal(moves, 1);
+  const count = writes.length;
+  row.description = "Different private request";
+  stage = "unavailable";
+  await run();
+  assert.equal(writes.length, count);
+});
+
 test("only a verified workflow handoff claims QA readiness", async () => {
-  const { handoffText } = await import("../src/sources/worker.ts");
+  const { trackerText } = await import("../src/sources/status.ts");
   const url = "https://github.com/org/product/pull/3";
-  assert.match(handoffText(url, true), /Required checks passed.*Ready for QA/);
-  assert.doesNotMatch(handoffText(url, false), /ready for QA/i);
-  assert.match(handoffText(url, false), /confirm.*CI/i);
+  assert.match(trackerText("passed", url), /Ready for QA[\s\S]*Configured workflow checks passed/);
+  assert.doesNotMatch(trackerText("draft", url), /ready for QA/i);
+  assert.match(trackerText("draft", url), /confirm.*CI/i);
 });
 
 test("Plan keeps one status comment through retries, timestamp changes and replay", async () => {
@@ -1343,6 +1501,8 @@ test("Plan keeps one status comment through retries, timestamp changes and repla
   assert.equal(writes.length, 4);
   assert.match(writes[0] ?? "", /started/i);
   assert.match(writes[1] ?? "", /blocked/i);
+  assert.match(writes[2] ?? "", /Retrying.*2 of 3/i);
+  assert.match(writes[3] ?? "", /Draft ready for review[\s\S]*maintainer.*required CI/i);
   assert.match(writes[3] ?? "", /pull[/]12/);
   assert.doesNotMatch(writes.join(""), /Incorrect result|sensitive failure/);
   db.close();
@@ -1390,6 +1550,31 @@ test("Linear uses the returned comment receipt, skips identical checks and retri
   await post("Passed");
   assert.deepEqual(calls, ["commentCreate", "commentUpdate", "commentUpdate", "commentUpdate"]);
   db.close();
+});
+
+test("an unconfirmed edit cannot leave the previous handoff cached as current", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  let visible = "";
+  const post = (body: string, lost = false) =>
+    updateStatus(
+      db,
+      "ticket",
+      body,
+      123,
+      async () => {},
+      async (comment) => {
+        assert.equal(comment, visible ? "receipt" : undefined);
+        visible = body;
+        if (lost) throw Error("lost acknowledgement");
+        return "receipt";
+      },
+    );
+  await post("Ready for QA");
+  await assert.rejects(post("Checks failed", true));
+  assert.equal(visible, "Checks failed");
+  await post("Ready for QA");
+  assert.equal(visible, "Ready for QA");
 });
 
 test("a missing comment receipt cannot produce a duplicate after restart", async () => {
