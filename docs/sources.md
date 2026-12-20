@@ -586,8 +586,9 @@ Add these fields to the binding using your own IDs.
 ```
 
 Use the same bot ID for cancellation and repairs. Set `evidence: true` on
-every verification suite. A single PR suite must pass on the draft itself.
-For a ready-only gate, configure separate dispatched verification as above.
+every verification suite. By default a single PR suite must pass on the draft.
+For a ready-only gate, configure separate dispatched verification as above
+or the isolated check below.
 Before intake, the worker checks the repair workflow ID and check names
 against the PR suite. The Linear writer needs permission to comment and
 update issues. Omit `qaState`. Done means the verified change landed,
@@ -606,6 +607,18 @@ enables merging.
   writer merge permission. HexyBot refuses a direct merge if native
   auto-merge or a merge queue already owns the PR. It cannot detect a
   competing workflow that has yet to act.
+
+For GitHub-managed merges with a single ready-only PR workflow and no
+dispatched suites, the Linear binding can opt into `offlineDraftCheck: true`.
+Set `deferSkippedDraftRun: true` and `evidence: true` on that workflow.
+Include every editable path in the draft scope's explicit `buildPaths`.
+After independent approval, if all configured jobs were skipped on the
+current draft, HexyBot reruns the trusted check and any regression probe
+on that exact commit in the pinned offline sandbox. It records the skipped
+workflow and rechecks its attempt, review and refs before marking ready.
+A missing run or a failed job cannot use this path. A skipped workflow
+still cannot authorize Done. GitHub must run and enforce the real gate
+on promotion. Omit `offlineDraftCheck` when disabling completion.
 
 Route the issue and set its intake state before applying the trigger label.
 The last relevant history entry must show an allowed actor adding that label.
