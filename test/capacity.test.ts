@@ -491,3 +491,19 @@ test("each tool continuation reserves a separate inference and rechecks the dail
     ],
   );
 });
+
+test("refusals have a tenant-local outcome and never consume a fallback", async (t) => {
+  const { q, run } = setup(t, { fallbacks: { default: ["other"] }, allowPaidFallback: true });
+  const mock = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ choices: [{ finish_reason: "stop", message: { refusal: "sensitive" } }] }),
+  );
+  await assert.rejects(run(), /declined/);
+  assert.equal(mock.mock.callCount(), 1);
+  assert.deepEqual(
+    q.db
+      .prepare("SELECT result FROM inference")
+      .all()
+      .map((r) => r.result),
+    ["refused"],
+  );
+});

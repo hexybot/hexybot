@@ -5,7 +5,12 @@ const { builtinModels } = await import("@earendil-works/pi-ai/providers/all");
 
 import { recordModelUsage } from "./model-usage.ts";
 import type { Engine } from "./review.ts";
-import { OutputLimitError, ReviewFailure } from "./review-errors.ts";
+import {
+  OutputLimitError,
+  providerFailure,
+  ReviewBlocked,
+  ReviewFailure,
+} from "./review-errors.ts";
 import { checkTransientStatus, TransientStatusError } from "./transient.ts";
 
 const models = builtinModels();
@@ -69,7 +74,7 @@ export function piChat(
         if (status) {
           // A transport retry restarts the engine, including any completed tool turns.
           if (turn === 0) checkTransientStatus(status);
-          throw new ReviewFailure(`Model provider returned HTTP ${status}.`);
+          throw providerFailure(status);
         }
         if (response.stopReason === "length")
           throw new OutputLimitError("Model provider reached its output token limit.");
@@ -112,7 +117,7 @@ export function piChat(
         throw error;
       if ([deadline.reason, error].some((e) => e instanceof Error && e.name === "TimeoutError"))
         throw new DOMException("Pi model request timed out.", "TimeoutError");
-      throw new Error("Pi model request failed or returned incomplete output.");
+      throw new ReviewBlocked("unclassified");
     }
   };
 }

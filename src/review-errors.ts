@@ -5,3 +5,22 @@ export class ReviewFailure extends Error {
 }
 
 export class OutputLimitError extends ReviewFailure {}
+
+export class ReviewBlocked extends ReviewFailure {
+  constructor(kind: "refused" | "permission" | "unclassified", status?: number) {
+    super(
+      status
+        ? `Model provider returned HTTP ${status}.`
+        : {
+            refused: "Model provider declined the request.",
+            permission: "Model provider denied access.",
+            unclassified: "Model provider returned an unrecognized response.",
+          }[kind],
+    );
+    this.kind = kind;
+  }
+  readonly kind: "refused" | "permission" | "unclassified";
+}
+export function providerFailure(status: number) {
+  return new ReviewBlocked([401, 403].includes(status) ? "permission" : "unclassified", status);
+}

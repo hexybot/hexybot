@@ -9,6 +9,7 @@ import {
   type Route,
   review,
 } from "./review.ts";
+import { ReviewBlocked } from "./review-errors.ts";
 
 export const reviewBatchBytes = 12 * 1024;
 
@@ -96,6 +97,7 @@ export async function reviewBatches(
   }
 
   const gaps = new Set<ContextGap>(["batched-review"]);
+  let blocked: ReviewBlocked | undefined;
   let completed = 0;
   const findings: Awaited<ReturnType<typeof review>> = [];
   // Reserve all initial batches before spending spare calls on retries.
@@ -138,6 +140,10 @@ export async function reviewBatches(
         warn?.(result.reason);
         const batch = wave[index];
         const error = result.reason;
+        if (error instanceof ReviewBlocked) {
+          blocked = error;
+          gaps.add(error.kind);
+        }
         if (
           batch &&
           !batch.retry &&
@@ -151,7 +157,7 @@ export async function reviewBatches(
       }
     }
   }
-  if (!completed) throw new ReviewFailure("No bounded review batches completed.");
+  if (!completed) throw blocked ?? new ReviewFailure("No bounded review batches completed.");
   if (skipped) gaps.add("missing-batch");
   return { findings, gaps: [...gaps].sort() };
 }

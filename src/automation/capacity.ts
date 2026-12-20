@@ -120,6 +120,6 @@ export function routingPolicy(raw: unknown, profiles: Map<string, GatewayProfile
     task: limit(r.taskUsd),
     checkBalance: flag(r.checkBalance),
     learn: flag(r.learn),
-    ...(r.cards !== undefined ? { cards: cards(r.cards, profiles) } : {}),
+    ...(r.cards !== undefined ? { cards: cards(r.cards, profiles, false) } : {}),
   };
 }
