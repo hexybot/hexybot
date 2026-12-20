@@ -621,6 +621,11 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
     },
   };
   assert.equal(await verifyPull(evidenceSuite, advanced), "passed");
+  const dependencies = {
+    ...advanced,
+    verifiedAdvance: { ...advanced.verifiedAdvance, requireCurrentGate: true },
+  };
+  assert.equal(await verifyPull(evidenceSuite, dependencies), "waiting");
   gateMerged = true;
   const mergedCtx = { ...advanced, merged: { sha: head, base: next, commit: "merged" } };
   assert.equal(await verifyPull(evidenceSuite, mergedCtx), "passed");
