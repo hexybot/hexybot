@@ -35,8 +35,8 @@ const gapMessages = {
   refused: "A provider declined a request.",
   permission: "A provider denied access.",
   unclassified: "A provider response could not be classified.",
-  "missing-source": "Source required to verify the change was missing.",
-  "missing-caller": "A caller or consumer required to verify the change was missing.",
+  "missing-source": "HexyBot needed more source context to verify this change.",
+  "missing-caller": "HexyBot could not see how the changed code is called.",
   "batched-review": "The diff was reviewed in batches with limited cross-file context.",
   "missing-batch": "Some batches were skipped or failed.",
   "truncated-diff": "The supplied diff appeared incomplete.",
@@ -227,15 +227,29 @@ function reviewLinks(
   return links.join(" · ");
 }
 
-function coverage(snapshot: Snapshot, display: ReviewDisplay) {
+function coverage(snapshot: Snapshot, display: ReviewDisplay, rich: boolean) {
   const files = snapshot.files.length;
   const skipped = snapshot.skipped.length;
 
   const gaps = display.gaps ?? [];
+  const contextOnly =
+    !skipped &&
+    !display.insufficient &&
+    !display.failedReviewers &&
+    gaps.length > 0 &&
+    gaps.every((g) => g === "missing-source" || g === "missing-caller");
+  const partial =
+    rich && !display.runtimeOnly && files
+      ? skipped
+        ? `Partial review · ${count(skipped, "file")} skipped`
+        : contextOnly
+          ? "Partial review · More context needed"
+          : undefined
+      : undefined;
   const limits: string[] = [];
   const steps: string[] = [];
   if (skipped) {
-    limits.push(`${count(skipped, "file")} skipped.`);
+    if (!partial) limits.push(`${count(skipped, "file")} skipped.`);
     // Only print fixed template names. Other paths and raw reasons may contain private text.
     const workflows = [
       "hexybot",
@@ -253,7 +267,7 @@ function coverage(snapshot: Snapshot, display: ReviewDisplay) {
       );
     if (workflows.length)
       limits.push(
-        `HexyBot protects its own workflow${workflows.length === 1 ? "" : "s"} from model review (${workflows.map((path) => "`" + path + "`").join(", ")}).`,
+        `Skipped protected workflow${workflows.length === 1 ? "" : "s"} (${workflows.map((path) => "`" + path + "`").join(", ")}).`,
       );
     if (display.workflowComparison === "pins") {
       limits.push(
@@ -261,7 +275,6 @@ function coverage(snapshot: Snapshot, display: ReviewDisplay) {
       );
       steps.push("Verify the pinned code before merging.");
     } else if (display.workflowComparison === "other") {
-      limits.push("The workflow differs from a coordinated pin update.");
       steps.push("Inspect the workflow diff, including permissions and credentials.");
     } else if (display.workflowComparison === "unavailable") {
       limits.push("The base and proposed workflow could not be compared.");
@@ -281,11 +294,16 @@ function coverage(snapshot: Snapshot, display: ReviewDisplay) {
       ).length;
       if (total) limits.push(`${count(total, "file")} ${explanation}.`);
     }
-    steps.push("Check the skipped files separately.");
+    if (!steps.length || skipped > workflows.length)
+      steps.push("Check the skipped files separately.");
   }
-  for (const gap of gaps) limits.push(gapMessages[gap]);
-  if (gaps.includes("missing-source") || gaps.includes("missing-caller"))
-    steps.push("Compare the changed behavior with its definition and callers.");
+  for (const gap of gaps) {
+    if (contextOnly && partial) continue;
+    if (gap === "missing-caller" && gaps.includes("missing-source")) continue;
+    limits.push(gapMessages[gap]);
+  }
+  if (!steps.length && (gaps.includes("missing-source") || gaps.includes("missing-caller")))
+    steps.push("Check the implementation and its callers.");
   if (gaps.includes("batched-review"))
     steps.push("Check how changes in different batches interact.");
   if (gaps.includes("missing-batch")) steps.push("Inspect the unreviewed hunks separately.");
@@ -305,11 +323,13 @@ function coverage(snapshot: Snapshot, display: ReviewDisplay) {
   const lines = snapshot.files.reduce((total, file) => total + file.lines.length, 0);
   const scope = skipped ? `${files} of ${files + skipped} files` : count(files, "file");
   return {
-    incomplete: limits.length > 0,
+    partial,
+    incomplete: limits.length > 0 || steps.length > 0,
     description: `${gaps.includes("missing-batch") ? "Selected" : "Reviewed"} ${count(lines, "added line")} in ${scope}.`,
-    notice: limits.length
-      ? [limits.join(" "), `**Next step** · ${steps.join(" ")}`].join("\n\n")
-      : "",
+    notice:
+      limits.length || steps.length
+        ? [limits.join(" "), `**Next step** · ${steps.join(" ")}`].filter(Boolean).join("\n\n")
+        : "",
   };
 }
 
@@ -359,8 +379,8 @@ function formatReview(
       ? github
       : undefined;
   const commit = revision ? `Commit \`${revision.head.slice(0, 12)}\`` : "";
-  const { incomplete, description, notice: limits } = coverage(snapshot, display);
   const rich = !compact && revision;
+  const { incomplete, partial, description, notice: limits } = coverage(snapshot, display, !!rich);
   const fold = !!(rich && limits && snapshot.files.length && !display.runtimeOnly);
   const notice = fold ? "" : limits && rich ? githubAlert("WARNING", limits) : limits;
   if (!snapshot.files.length)
@@ -377,7 +397,7 @@ function formatReview(
   const heading = display.runtimeOnly
     ? "## Runtime check only"
     : incomplete
-      ? "## Review incomplete"
+      ? `## ${partial ?? "Review incomplete"}`
       : rich
         ? `## ${!findings.length && display.motion !== false ? jobPicture("flutter") : "⬡"} HexyBot advisory review`
         : "## HexyBot advisory review";
@@ -507,7 +527,7 @@ function formatReview(
       return n ? [`${n} ${level}`] : [];
     });
     if (inline?.length) breakdown.push(count(inline.length, "inline thread"));
-    if (combined) breakdown.push("**Review incomplete**");
+    if (combined) breakdown.push(`**${partial ?? "Review incomplete"}**`);
     out.unshift(`**${count(visible.length, "finding")}** · ${breakdown.join(" · ")}`);
   }
   if (!combined || !shown.length) out.unshift(heading);
@@ -519,7 +539,7 @@ function formatReview(
         details(
           "Coverage details",
           limits,
-          `${commit} · ${description} Tests weren’t run.`,
+          `${commit} · ${description}`,
           ...(display.reviewer?.lines ?? []),
         ),
       );

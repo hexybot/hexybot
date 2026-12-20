@@ -12,8 +12,10 @@ Diffs, tickets, reviewer messages, retrieved context, agent notes and model
 outputs are untrusted. Review snapshots exclude recognized HexyBot policy
 files, agent instructions (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and `QWEN.md`),
 CODEOWNERS and selected automation workflows
-on both sides of a rename. Review these changes separately. Their proposed
-contents never supply active policy. Other source code may contain malicious
+on both sides of a rename. Review these changes separately. PR reviews can inspect an unrenamed
+`.github/workflows/hexybot.yml` diff as untrusted text after the usual
+content and size checks. The proposed workflow cannot supply active policy,
+change permissions or authorize execution. Other source code may contain malicious
 instructions. Pattern checks can miss attacks and reject legitimate examples.
 
 The host chooses credentials, permissions, target paths, check commands and

@@ -449,20 +449,15 @@ revision and permissions. Follow the notice link to that workflow run.
 Use the reason job's sanitized diagnostic and request
 a fresh review if needed. A failure notice records no coverage.
 
-An incomplete review can still be a successful run. For example, HexyBot
-excludes its own `.github/workflows/hexybot.yml` from model review. The
-summary names known protected workflow templates and counts other omissions
-by recognized reason without printing their paths. Inspect those changes
-separately in **Files changed**. A failed review records no coverage.
+A successful review job can still have gaps. Check **Coverage details**
+for omitted files or missing context. CI test results are in **Checks**.
 
-For changes to `.github/workflows/hexybot.yml`, the publisher reads the
-workflow at the authorized base and head commits. It compares the file bytes
-without executing either file or sending the contents to the model. It
-recognizes a synchronized change to the six Action pins and two checkout
-references in the standard template or the four Action pins and two checkouts
-in earlier installations. Other edits and unavailable comparisons
-need manual inspection. This check does not verify the pinned code, grant
-approval or count as full coverage.
+GitHub PR reviews can read changes to `.github/workflows/hexybot.yml`
+as untrusted diff text. The trusted workflow on the default branch still
+controls the run. Proposed steps never run during review. Size limits,
+sensitive content checks and line validation still apply. Renames, other
+protected control files and draft editing permissions are unchanged.
+A comparison of skipped workflow pins never grants review coverage.
 
 For the optional status comment and animation controls, see [Job activity](communication.md#job-activity).
 
