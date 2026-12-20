@@ -175,3 +175,30 @@ test("hosted Flash batches request non-thinking output within the four-call budg
   assert.equal(calls, 4);
   assert.deepEqual(result, { findings: [], gaps: ["batched-review"] });
 });
+
+test("direct reviews challenge their own findings and preserve uncertainty", async () => {
+  await review(
+    input,
+    async (system) => {
+      assert.match(system, /candid senior engineer/);
+      assert.match(system, /try to disprove/i);
+      assert.match(system, /Distinguish observations from uncertainty/);
+      return '{"findings":[]}';
+    },
+    "direct",
+  );
+});
+
+test("provider diagnostics preserve refusal blocking and distinguish response failures", async () => {
+  const { checkCompletion, responseOutcome, OutputLimitError, ReviewBlocked } = await import(
+    "../src/review-errors.ts"
+  );
+  assert.throws(
+    () => checkCompletion("error", "incomplete.content_filter"),
+    (e) => e instanceof ReviewBlocked && e.kind === "refused" && e.diagnostic === "filtered",
+  );
+  assert.throws(() => checkCompletion("length"), OutputLimitError);
+  assert.equal(responseOutcome('{"refusal":true}'), "refused");
+  assert.equal(responseOutcome('{"findings":[]}'), "ok");
+  assert.equal(responseOutcome("bad response"), "invalid-json");
+});

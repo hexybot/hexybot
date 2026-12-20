@@ -6,7 +6,7 @@ import { requireValue as ok } from "../github/rest.ts";
 import { capacity, Exhausted } from "../provider-credentials.ts";
 import { providerNetwork } from "../proxy.ts";
 import type { Engine, Usage } from "../review.ts";
-import { ReviewBlocked } from "../review-errors.ts";
+import { failureOutcome, responseOutcome } from "../review-errors.ts";
 import { TransientRequestError } from "../transient.ts";
 import { Deferred, nextOpen } from "./capacity.ts";
 import type { GatewayProfile } from "./models.ts";
@@ -375,7 +375,7 @@ export function dispatchEngine(
           ),
         );
         signal.throwIfAborted();
-        result = "ok";
+        result = responseOutcome(answer, /\bJSON\b/i.test(system));
         onResponse?.(row);
         const elapsed = performance.now() - started;
         Object.assign(h, hints, {
@@ -385,7 +385,7 @@ export function dispatchEngine(
         return answer;
       } catch (error) {
         signal.throwIfAborted();
-        if (error instanceof ReviewBlocked) result = error.kind;
+        result = failureOutcome(error);
         if (error instanceof Exhausted) {
           result = "exhausted";
           for (const sibling of chosen.group) {
@@ -400,7 +400,7 @@ export function dispatchEngine(
           h.blocked =
             error.retryAt ??
             Date.now() + Math.min(300000, 15000 * 2 ** Math.min(h.failures - 1, 5));
-          result = "unavailable";
+          if (result === "failed") result = "unavailable";
         }
         throw error;
       } finally {
@@ -408,7 +408,7 @@ export function dispatchEngine(
           .prepare("UPDATE inference SET result=? WHERE tenant=? AND response=?")
           .run(result, tenant, row);
         monitor?.(result, start, costMicros);
-        if (result === "ok" || result === "unavailable") save(q, slot, model, h);
+        if (["ok", "unavailable", "transport", "timeout"].includes(result)) save(q, slot, model, h);
       }
     }
   };

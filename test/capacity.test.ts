@@ -507,3 +507,24 @@ test("refusals have a tenant-local outcome and never consume a fallback", async 
     ["refused"],
   );
 });
+
+test("filtered and truncated replies stay distinct without spending a fallback", async (t) => {
+  const { q, run } = setup(t, { fallbacks: { default: ["other"] }, allowPaidFallback: true });
+  const reasons = ["content_filter", "length"];
+  const mock = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ choices: [{ finish_reason: reasons.shift() }] }),
+  );
+  await assert.rejects(run(), /declined/);
+  await assert.rejects(run(), /output token limit/);
+  assert.equal(mock.mock.callCount(), 2);
+  assert.deepEqual(
+    q.db
+      .prepare("SELECT result FROM inference ORDER BY rowid")
+      .all()
+      .map((row) => row.result),
+    ["filtered", "truncated"],
+  );
+  const panel = await import("../src/automation/dashboard.ts");
+  const html = panel.dashboard(q, "x".repeat(40), panel.githubAdmin);
+  assert.match(html ?? "", /Filtered.*Truncated/s);
+});

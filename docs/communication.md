@@ -11,6 +11,7 @@ These examples answer the same question about a retry. Model wording varies.
 - **Friendly** (`friendly`, the default) — “The client tries once more after a timeout. I’d check whether the first request already went through.”
 - **Concise** (`concise`) — “One retry after a timeout. Check for duplicate requests.”
 - **Professional** (`professional`) — “The client retries once after a timeout. Verify whether the server processed the first request.”
+- **Direct** (`direct`) — “A timeout can hide a successful write. Check for duplicate records before retrying.”
 - **Mentor** (`mentor`) — “A timeout means the reply didn’t arrive in time. The server may still have saved the first request. Try delaying the response and check how many records are created.”
 
 Choose one lowercase value in the trusted configuration for each surface.
@@ -259,3 +260,11 @@ Chat notifications put the status first and carry only scoped identifiers. Signe
 ## Rollout and verification
 
 The source and rebuilt Action have synthetic fixtures. A pinned workflow keeps using its existing revision until you publish and [update its pin](review.md#check-the-workflow-version). Upgrade the gateway separately. Existing posts and PR titles stay as written. Try the presets in a disposable repository before enabling them for a team.
+
+## Check review and triage behavior
+
+Every voice asks the reviewer to look for counterevidence before reporting a regression. Both issue triage paths ask a question only when the answer changes implementation or acceptance criteria. A useful subset can receive a narrower recommendation. The host still checks authorization separately.
+
+Run `node scripts/bench-prompts.ts` for an offline harness check with scripted replies. With a [local Codex login](codex.md), run `HEXYBOT_PERSONALITY=direct node scripts/bench-prompts.ts --live` to spend seven subscription calls on synthetic cases using Astra at medium effort. GitHub requests stay local. Run the same script against each revision and keep the preset fixed to isolate changes to shared instructions.
+
+The summary counts matches by changed line and triage decision. Read each explanation to check for unsupported claims and actionable fixes. A matching line alone cannot prove the diagnosis. Compare tokens and elapsed time across repeated runs. The optional `codex/gpt-6.3-astra` entry in `HEXYBOT_TOKEN_RATES` supplies input and output prices per million tokens for an estimate per correct case. Without a rate the estimate is null. These cases do not establish production accuracy or subscription charges.

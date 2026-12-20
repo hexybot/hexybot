@@ -182,7 +182,7 @@ test("headless Pi refresh persists, quota advances and revoked credentials stop 
  return Response.json({error:{type:first?"usage_limit_reached":"invalid_token"}},{status:first?429:401});
  };
  const engine=gatewayEngine(p.routes.triage,p.tenant,{HEXYBOT_CODEX_SECRET:secret});
- await assert.rejects(engine("system","data",AbortSignal.timeout(4000),async()=>{calls.push("reserve")}),/Incomplete Codex response/);
+ await assert.rejects(engine("system","data",AbortSignal.timeout(4000),async()=>{calls.push("reserve")}),/HTTP 401/);
  assert.deepEqual(calls,["refresh","one","reserve","two"]);
  assert.equal(scopes[0].decrypt(readFileSync(dir+scopes[0].id+".json","utf8")).refresh,"rotated");
  assert.equal(await account("status",scopes[1]),"reauthentication required");

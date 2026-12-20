@@ -18,7 +18,7 @@ import { phase } from "./phases.ts";
 import { isHandle, reviewName } from "./profiles.ts";
 import { recipeAction } from "./recipes/action.ts";
 import { chat, retryReviewRequest, reviewFailureMessage, route } from "./review.ts";
-import { OutputLimitError, ReviewBlocked } from "./review-errors.ts";
+import { failureOutcome, responseOutcome } from "./review-errors.ts";
 import { setup } from "./teams.ts";
 
 function required(key: string) {
@@ -291,21 +291,11 @@ async function main() {
         let outcome = "response";
         try {
           const answer = await base(...args);
-          try {
-            if (JSON.parse(answer)?.refusal) outcome = "refused";
-          } catch {
-            outcome = "invalid-json";
-          }
+          const result = responseOutcome(answer);
+          outcome = result === "ok" ? "response" : result;
           return answer;
         } catch (error) {
-          outcome =
-            error instanceof ReviewBlocked
-              ? error.kind
-              : error instanceof OutputLimitError
-                ? "truncated"
-                : error instanceof Error && error.name === "TimeoutError"
-                  ? "timeout"
-                  : "failed";
+          outcome = failureOutcome(error);
           throw error;
         } finally {
           console.log(
