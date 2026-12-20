@@ -18,8 +18,15 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
     add = false,
     spec = "1",
     extra = "src/new.ts",
+    ci = "a",
   ) {
     const files = [
+      {
+        path: ".github/workflows/ci.yml",
+        mode: "100644" as const,
+        sha: ci.repeat(40),
+        bytes: Buffer.alloc(0),
+      },
       {
         path: "packages/expo-e2e/tests/example.spec.cjs",
         mode: "100644" as const,
@@ -200,6 +207,38 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
   await assert.rejects(pinned(tree("a", "f", "8", "7", "7", true, "1", "assets/run.sh")));
   await assert.rejects(pinned(tree("a", "e", "8", "7")));
   await assert.rejects(pinned(swapped, candidate, [artwork, artwork]));
+  const tooling = (file: string, paths: string[], commit = artwork, workflow = "f", ci = "a") => {
+    const sha = tree("a", workflow, "8", "7", "7", true, "1", file, ci);
+    data.set("/git/commits/" + artwork, { sha: artwork, parents: [{ sha: deps }], tree: { sha } });
+    return workflowAdvance(
+      { head, next: last, path, via: [next] },
+      { head, base, tree: candidate },
+      async (p) => data.get(p),
+      { head, next: deps, disjointCommits: [artwork], tooling: [{ commit, paths }] },
+    );
+  };
+  const manifest = ["src/other.ts", "TESTING.md"];
+  assert.deepEqual(await tooling("TESTING.md", manifest), {
+    base: artwork,
+    tree: tree("c", "f", "8", "7", "7", true, "1", "TESTING.md"),
+  });
+  await assert.rejects(tooling("TESTING.md", ["TESTING.md"]));
+  await assert.rejects(tooling("TESTING.md", [...manifest, path], artwork, "e"));
+  assert.deepEqual(
+    await tooling("TESTING.md", [...manifest, ".github/workflows/ci.yml"], artwork, "f", "c"),
+    {
+      base: artwork,
+      tree: tree("c", "f", "8", "7", "7", true, "1", "TESTING.md", "c"),
+    },
+  );
+  await assert.rejects(tooling("TESTING.md", [...manifest, "TESTING.md"]));
+  await assert.rejects(tooling("package.json", ["src/other.ts", "package.json"]));
+  await assert.rejects(tooling("TESTING.md", [...manifest, "README.md"]));
+  await assert.rejects(tooling("TESTING.md", manifest, deps));
+  await assert.rejects(tooling(".env", ["src/other.ts", ".env"]));
+  await assert.rejects(
+    tooling(".github/workflows/new.yml", ["src/other.ts", ".github/workflows/new.yml"]),
+  );
   await assert.rejects(follow(tree("c", "b", "9", "6", "6", true)));
   await assert.rejects(follow(tree("c", "b", "7")));
   appUpdate.tree.sha = tree("a", "f", "8", "7", "7", false, "2");
