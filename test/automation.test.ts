@@ -441,7 +441,13 @@ test("signed intake, one proposal, verified approval, one draft and metadata-onl
   await drain();
   assert.equal(q.get(id)?.status, "waiting");
   assert.equal(calls.messages.length, 1);
-  assert.ok(calls.messages[0]?.includes(q.sign(id)));
+  assert.ok(
+    calls.messages[0]?.includes(["```text", "@hexybot approve " + q.sign(id), "```"].join("\n")),
+  );
+  assert.match(
+    calls.messages[0] ?? "",
+    /<summary>Close this proposal<\/summary>[\s\S]*@hexybot reject/,
+  );
   assert.equal(calls.drafts, 0);
   comment.body = `@hexybot approve ${q.sign(id)}`;
   send(true);
@@ -1269,7 +1275,10 @@ test("only an explicit original-scope override can bypass advice to narrow or de
     const id = send();
     assert.ok(id);
     await drain();
-    assert.match(calls.messages[0] ?? "", /original request/i);
+    assert.match(
+      calls.messages[0] ?? "",
+      /> \[!CAUTION\]\n> .*original request[\s\S]*<summary>Override this recommendation<\/summary>/i,
+    );
     assert.ok(calls.messages[0]?.includes(`@hexybot approve-original ${q.sign(id)}`));
     comment.body = `@hexybot approve ${q.sign(id)}`;
     send(true);
@@ -1277,6 +1286,10 @@ test("only an explicit original-scope override can bypass advice to narrow or de
     assert.equal(calls.drafts, 0);
     assert.equal(q.get(id)?.status, "waiting");
     assert.match(calls.messages.at(-1) ?? "", /didn’t start a draft/);
+    assert.match(
+      calls.messages.at(-1) ?? "",
+      /> \[!CAUTION\][\s\S]*<summary>Override this recommendation/,
+    );
     comment.id++;
     comment.body = `@hexybot approve-original ${q.sign(id)}`;
     send(true);
@@ -1658,6 +1671,9 @@ test("owners pick a numbered clarification and the proposal binds the expanded t
   assert.ok(id);
   await drain();
   assert.match(calls.messages[0] ?? "", /1\. Return null/);
+  assert.ok(
+    calls.messages[0]?.includes(["```text", `@hexybot answer ${q.sign(id)}`, "```"].join("\n")),
+  );
   comment.body = "@hexybot answer " + q.sign(id) + " 2";
   calls.answer = "accept";
   calls.choices = undefined;

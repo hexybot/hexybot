@@ -1,5 +1,6 @@
 import { riskyText, unsafeChar } from "./core.ts";
 import { requireValue as ok } from "./github/rest.ts";
+import { githubAlert } from "./presentation.ts";
 
 type Report = { title: string; body: string | null };
 export type Repair = {
@@ -64,7 +65,8 @@ export function intake(issue: Report) {
 }
 
 export function intakeQuestion(issue: Report) {
-  return assess(issue).question;
+  const { question } = assess(issue);
+  return question && githubAlert("IMPORTANT", question);
 }
 
 export function confirmedBug(issue: Report, rule: Repair, actualBlob: string) {

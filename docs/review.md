@@ -191,9 +191,19 @@ In HexyBot’s repository, run **HexyBot App credentials** from the default bran
 Start with the severity counts and the reviewed commit. Each displayed
 finding has a title and a location. On GitHub, supported paths link to the
 line on that commit, even if the branch moves later. Other paths appear as
-escaped text. An **Inline** label means the explanation and fix are in the
-thread on that line. Several findings can share a thread. If the next
-explanation would make a thread too large, it stays in the review body.
+escaped text. The severity label accompanies each color marker. In a review
+with several findings, a table lists consecutive inline findings. **Inline
+thread** points to the explanation on that line. **Inline suggestion** means
+the thread also contains a proposed edit for that finding. Several findings
+can share a thread. If the next explanation would make a thread too large,
+it stays in the review body.
+
+**Reviewed commit** opens the exact revision. **Files changed** and **Checks**
+open the current PR and can reflect later pushes. For a complete review
+spanning multiple categories, expand **Change walkthrough** to see counts of
+files and added lines grouped by path. A test file in that table means its
+changes were reviewed. Check CI for test results. Coverage warnings stay
+visible above the findings.
 
 In the review body, the first explanation, high severity findings and possible
 recurrences stay open. Expand **Evidence and suggested fix** for other

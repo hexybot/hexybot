@@ -83,7 +83,7 @@ test("staging commands in a bug reproduction do not ask for a feature descriptio
 test("intake asks for just the first missing detail", async () => {
   const { intakeQuestion } = await import("../src/intake.ts");
   const question = intakeQuestion({ ...bug, body: bug.body.split("### Expected")[0] ?? "" });
-  assert.match(question ?? "", /expect/i);
+  assert.match(question ?? "", /^> \[!IMPORTANT\]\n> .*expect/i);
   assert.doesNotMatch(question ?? "", /reproduc/i);
   assert.equal(intakeQuestion(bug), undefined);
 });
