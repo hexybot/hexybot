@@ -33,6 +33,9 @@ outputs:
   stable-tag:
     description: Latest recorded stable release tag when stable tracking is enabled
     value: ${{ steps.plan.outputs.stable-tag }}
+  script-path:
+    description: Absolute path to scripts/upstream.ts for post-push publish-pr calls
+    value: ${{ steps.plan.outputs.script-path }}
 runs:
   using: composite
   steps:
@@ -52,4 +55,6 @@ runs:
         PREPARE_STABLE: ${{ inputs.prepare-stable }}
         UPSTREAM_DEPTH: ${{ inputs.upstream-depth }}
         DOWNSTREAM_DEPTH: ${{ inputs.downstream-depth }}
-      run: node "$GITHUB_ACTION_PATH/../scripts/upstream.ts"
+      run: |
+        echo "script-path=$GITHUB_ACTION_PATH/../scripts/upstream.ts" >> "$GITHUB_OUTPUT"
+        node "$GITHUB_ACTION_PATH/../scripts/upstream.ts"

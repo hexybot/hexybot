@@ -3261,3 +3261,41 @@ test("Plan rechecks the tag actor, handles untagging and confirms the completed 
   await assert.rejects(feed.confirmDone("5"));
   await assert.rejects(feed.untagged("5"));
 });
+
+test("concurrent tracker drafts reserve editable paths without charging waiting tickets", async () => {
+  const db = new DatabaseSync(":memory:");
+  const run = (
+    id: string,
+    path: string,
+    publish: NonNullable<Parameters<typeof reconcile>[2]["publish"]>,
+  ) =>
+    reconcile({ ...settings, drafts: { qa: { ...scope, paths: [path] } } }, db, {
+      request: fake({ ...item, id }),
+      env,
+      current: () => true,
+      publish,
+    });
+  const done = async () => ({ url: "https://github.com/org/product/pull/2", tree: head });
+  let blocked: string | undefined;
+  const first = await run("qa1", "lib.ts", async () => {
+    blocked = (await run("qa2", "lib.ts", done))[0]?.action;
+    assert.equal((await run("qa3", "other.ts", done))[0]?.action, "published");
+    return done();
+  });
+  assert.equal(first[0]?.action, "published");
+  assert.equal(blocked, "waiting-paths");
+  assert.equal(db.prepare("SELECT count FROM source_budget").get()?.count, 2);
+  assert.equal((await run("qa2", "lib.ts", done))[0]?.action, "published");
+  db.close();
+});
+
+test("unrelated open HexyBot drafts defer overlapping work until the change leaves the queue", async () => {
+  const { db, data, competing, run } = collision();
+  competing.head.ref = "hexybot/draft-" + "f".repeat(32);
+  assert.equal((await run())?.reason, "draft-overlap");
+  assert.equal(data.writes, 0);
+  assert.equal(db.prepare("SELECT * FROM source_budget").all().length, 0);
+  data.files = ["other.ts"];
+  assert.equal((await run())?.action, "published");
+  db.close();
+});

@@ -153,8 +153,8 @@ set `contents: write` and append this step to the same job after review.
 ```
 
 The publisher never force-pushes. After pushing the branch, optionally run
-`node "$GITHUB_ACTION_PATH/../scripts/upstream.ts" publish-pr` (with
-`PR_TOKEN` or `GH_TOKEN`, `PR_BASE`, `PR_HEAD`, and optional
+`node "$UPSTREAM_SCRIPT" publish-pr` (using `UPSTREAM_SCRIPT: ${{ steps.upstream.outputs.script-path }}`
+with `PR_TOKEN` or `GH_TOKEN`, `PR_BASE`, `PR_HEAD`, and optional
 `PR_FALLBACK=summary` for organizations that block Actions PR creation) to
 create or update one rolling review PR per branch (`hexybot/upstream` and, when
 `stableBranch` is configured with `prepare-stable: "true"`, the separate

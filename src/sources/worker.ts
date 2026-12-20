@@ -249,6 +249,7 @@ export async function reconcile(
  CREATE TABLE IF NOT EXISTS completion_writes(key TEXT PRIMARY KEY,proof TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS repair_sources(key TEXT PRIMARY KEY,head TEXT,base TEXT,binding TEXT);
  CREATE TABLE IF NOT EXISTS published_trees(key TEXT PRIMARY KEY, tree TEXT, revision TEXT, reported INTEGER DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS source_paths(path TEXT PRIMARY KEY, job TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS source_jobs (
  key TEXT PRIMARY KEY, attempts INTEGER DEFAULT 0, state TEXT, until_ms INTEGER, url TEXT);
  CREATE TABLE IF NOT EXISTS source_budget (repo INTEGER, day INTEGER, count INTEGER, PRIMARY KEY(repo,day));`);
@@ -1396,6 +1397,18 @@ export async function reconcile(
  WHERE attempts<? AND state IN ('running','failed') AND until_ms<=? RETURNING attempts`)
             .get(key, now() + 1800000, max, now())?.attempts ?? 0,
         );
+        if (attempt && !notify && owner && scope) {
+          // Release finished and expired leases under the same lock as the attempt.
+          db.prepare(`DELETE FROM source_paths WHERE job=? OR NOT EXISTS (
+            SELECT 1 FROM source_jobs WHERE key=job AND state='running' AND until_ms>?
+          )`).run(key, now());
+          const claimPath = db.prepare("INSERT OR IGNORE INTO source_paths VALUES(?,?)");
+          if ([...new Set(scope.paths)].some((path) => !claimPath.run(digest(path), key).changes)) {
+            db.exec("ROLLBACK");
+            summary.push({ ...item, action: "waiting-paths", reason: "draft-running" });
+            continue;
+          }
+        }
         if (attempt && !notify && reserveMirror && !reserveMirror()) {
           db.exec("ROLLBACK");
           summary.push({ ...item, action: "duplicate" });
