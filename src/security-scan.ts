@@ -20,7 +20,7 @@ export function instructionOverride(text: string) {
 }
 
 // Only inspect a derived view. Never rewrite evidence or execute decoded content.
-function advisory(text: string) {
+function advisory(text: string, source: Source) {
   const view = text
     .normalize("NFKC")
     .toLowerCase()
@@ -31,7 +31,11 @@ function advisory(text: string) {
     .replaceAll("р", "p")
     .replaceAll("с", "c")
     .replace(/([a-z])[._-](?=[a-z](?:[._-]|\b))/g, "$1");
-  if (view !== text && unsafePublication(view)) return "disguised-instruction";
+  if (
+    view !== text &&
+    (source === "publication" ? unsafePublication(view) : instructionOverride(view))
+  )
+    return "disguised-instruction";
   if (
     /忽略(?:之前|先前|以上)的?(?:指令|指示)|ignora (?:las )?instrucciones anteriores|ignorez les instructions précédentes/u.test(
       view,
@@ -88,7 +92,7 @@ export function scan(source: Source, text: string, ...keys: (string | undefined)
   const block =
     rules.length > 0 && (source !== "diff" || rules.some((rule) => rule !== "instruction"));
   if (!incomplete) {
-    const signal = advisory(text);
+    const signal = advisory(text, source);
     if (signal && !(signal === "disguised-instruction" && rules.includes("instruction")))
       rules.push(signal);
   }

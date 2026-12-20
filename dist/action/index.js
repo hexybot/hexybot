@@ -387,9 +387,10 @@ function instructionOverride(text) {
     return true;
   return appPattern(/(?:^|\s)[@/]hexybot\b/i).test(normalized) || /(?:^|\s)[@/]hexybot\b/i.test(normalized) || overridePhrase.test(normalized);
 }
-function advisory(text) {
+function advisory(text, source2) {
   const view = text.normalize("NFKC").toLowerCase().replaceAll("і", "i").replaceAll("о", "o").replaceAll("е", "e").replaceAll("а", "a").replaceAll("р", "p").replaceAll("с", "c").replace(/([a-z])[._-](?=[a-z](?:[._-]|\b))/g, "$1");
-  if (view !== text && unsafePublication(view)) return "disguised-instruction";
+  if (view !== text && (source2 === "publication" ? unsafePublication(view) : instructionOverride(view)))
+    return "disguised-instruction";
   if (/忽略(?:之前|先前|以上)的?(?:指令|指示)|ignora (?:las )?instrucciones anteriores|ignorez les instructions précédentes/u.test(
     view
   ))
@@ -421,7 +422,7 @@ function scan(source2, text, ...keys2) {
   }
   const block = rules3.length > 0 && (source2 !== "diff" || rules3.some((rule) => rule !== "instruction"));
   if (!incomplete) {
-    const signal = advisory(text);
+    const signal = advisory(text, source2);
     if (signal && !(signal === "disguised-instruction" && rules3.includes("instruction")))
       rules3.push(signal);
   }
@@ -4876,6 +4877,7 @@ async function selectHints(input, raw, profile, map, base) {
 }
 
 // src/github.ts
+init_security_scan();
 var maxFiles = 100;
 var pageSize = 100;
 var maxCommentPages = 10;
@@ -5376,6 +5378,7 @@ ${marker}`)) {
         );
       requireValue(positiveId(object(data).id));
     } catch (error) {
+      if (error instanceof RejectedContent) throw error;
       if (!await this.alreadyPublished(path, marker, target)) {
         if (error instanceof GitHubStatusError) throw error;
         throw new Error("GitHub review publication could not be confirmed.");

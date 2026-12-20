@@ -24,6 +24,7 @@ import { completeCoverage, reviewByteLimit, reviewFrame } from "./github/review-
 import { reviewName } from "./profiles.ts";
 import { context as graphScope } from "./quality/graph.ts";
 import { selectHints } from "./quality/hints.ts";
+import { RejectedContent } from "./security-scan.ts";
 
 export type Context = {
   prSummary?: boolean;
@@ -750,6 +751,7 @@ export class GitHub {
         );
       requireValue(positiveId(object(data).id));
     } catch (error) {
+      if (error instanceof RejectedContent) throw error;
       if (!(await this.alreadyPublished(path, marker, target))) {
         if (error instanceof GitHubStatusError) throw error;
         throw new Error("GitHub review publication could not be confirmed.");

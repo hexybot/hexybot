@@ -65,3 +65,12 @@ test("rendered mentions survive publication without concealing credentials or ot
   }
   assert.equal(sent.length, 1);
 });
+
+test("publication exceptions do not suppress incoming disguised mentions", async () => {
+  const { scan } = await import("../src/security-scan.ts");
+  for (const source of ["issue", "context", "tracker", "agent", "comment"] as const) {
+    for (const text of ["@hеxybot", "@h.e.x.y.b.o.t"]) {
+      assert.equal(scan(source, text).decision, "warn");
+    }
+  }
+});
