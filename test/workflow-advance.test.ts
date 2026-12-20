@@ -9,7 +9,7 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
     next = "3".repeat(40),
     path = ".github/workflows/check.yml";
   const data = new Map<string, unknown>();
-  const entryFiles = ["index.ts", "app.config.ts", "specs/api-app/openapi.yaml"];
+  const entryFiles = ["package.json", "index.ts", "app.config.ts", "specs/api-app/openapi.yaml"];
   function tree(
     app: string,
     workflow: string,
@@ -313,8 +313,9 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
     workflow = "f",
     ci = "a",
     entry = "a",
+    lock = "7",
   ) => {
-    const sha = tree("a", workflow, "8", "7", "7", true, "1", file, ci, entry);
+    const sha = tree("a", workflow, "8", lock, "7", true, "1", file, ci, entry);
     data.set("/git/commits/" + artwork, { sha: artwork, parents: [{ sha: deps }], tree: { sha } });
     return workflowAdvance(
       { head, next: last, path, via: [next] },
@@ -350,7 +351,19 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
     },
   );
   await assert.rejects(tooling("TESTING.md", [...manifest, "TESTING.md"]));
-  await assert.rejects(tooling("package.json", ["src/other.ts", "package.json"]));
+  await assert.rejects(tooling("new-package.json", ["src/other.ts", "new-package.json"]));
+  const paired = [...manifest, ...entryFiles, "pnpm-lock.yaml"];
+  assert.deepEqual(await tooling("TESTING.md", paired, artwork, "f", "a", "b", "8"), {
+    base: artwork,
+    tree: tree("c", "f", "8", "8", "7", true, "1", "TESTING.md", "a", "b"),
+  });
+  await assert.rejects(
+    tooling("TESTING.md", [...manifest, "pnpm-lock.yaml"], artwork, "f", "a", "a", "8"),
+  );
+  await assert.rejects(tooling("TESTING.md", paired, artwork, "f", "a", "a", "8"));
+  await assert.rejects(
+    tooling("TESTING.md", [...manifest, ...entryFiles], artwork, "f", "a", "b", "8"),
+  );
   await assert.rejects(tooling("TESTING.md", [...manifest, "README.md"]));
   await assert.rejects(tooling("TESTING.md", manifest, deps));
   await assert.rejects(tooling(".env", ["src/other.ts", ".env"]));
