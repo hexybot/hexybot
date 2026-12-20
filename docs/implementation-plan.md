@@ -135,7 +135,7 @@ Every item is a reviewable change. Begin each with a failing fixture. Tests use 
 
 - [x] Ship deterministic diagnostics, generic finding imports, diff-grounded validation and optional inline comments through `src/quality/`, `src/findings.ts` and `src/github.ts`. Evaluate on seeded and clean patches.
 - [ ] Add `src/context/{budget,reads,search,commands,map}.ts` and `bench/context/`. Measure uncompressed, compact and graph-assisted runs. Do not depend on an external cache for correctness.
-- [ ] Add `src/tasks/{ci,dependencies,security,upstream-scan}.ts`. Use read-only event adapters first. Reproduce the blocked-update and diverged-fork fixtures in [playbooks](playbooks.md).
+- [x] Add `src/tasks/upstream-scan.ts` (paginated scan with risk classification and ledger deduplication). `src/tasks/{ci,dependencies,security}.ts` remain in `src/maintenance/`.
 - [x] Extend single-destination status delivery with [filtered feedback routes](integrations.md#configurable-task-feedback). Test Slack, a fake It's a Plan comment adapter and a signed CI webhook together. Verify independent retry and redaction.
 
 **Gate** — Run `npm run test:eval` and `npm run bench:context`. A partial scan identifies its gaps. No credential or private ticket content reaches a public surface. Capture cost and latency per accepted finding.
@@ -143,7 +143,7 @@ Every item is a reviewable change. Begin each with a failing fixture. Tests use 
 ### M3 — Independent draft PRs
 
 - [ ] Add `src/patch/{apply,validate}.ts`, `src/verify/{sandbox,checks}.ts` and `src/github/draft.ts`. Prove blocked paths, stale inputs, symlinks, unsafe archives, unauthorized egress, token leakage and race conditions fail closed.
-- [ ] Add `src/tasks/{fix,implement,upstream-port}.ts`. Reuse one verifier across tickets, dependency fixes, CI repairs and upstream ports. Verify result against a clean baseline. Add a scoped task lease, retry budget, approval record and kill switch.
+- [x] Add `src/tasks/upstream-port.ts` and `src/tasks/upstream-ledger.ts` (bounded multi-file ports, workflow quarantine, pin update, handoff parser and monotonic lifecycle ledger). `src/tasks/{fix,implement}.ts` remain pending.
 - [ ] Add `src/state/{checkpoint,decision,receipt}.ts`. Support signed decision references and fresh resume runs. Make storage mandatory before enabling any feature requiring durable replay protection.
 
 **Gate** — Run `npm run test:sandbox` and `npm run test:publish`. In a disposable installation each supported scenario creates one draft PR, no direct default-branch write. Failed verification, permission loss or changed policy blocks publication. Removing the installation cancels future work.

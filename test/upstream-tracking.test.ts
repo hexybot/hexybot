@@ -4,7 +4,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { policy, prepare, stableReleases } from "../scripts/upstream.ts";
+import {
+  buildHandoff,
+  fetchReleases,
+  policy,
+  prepare,
+  publishReviewPr,
+  sanitizeGitError,
+  stableReleases,
+} from "../scripts/upstream.ts";
 
 const config = {
   ownerId: 11,
@@ -176,4 +184,106 @@ test("only a default-branch dispatch or schedule can prepare a public candidate"
   ] as const) {
     assert.throws(() => destination(config, repository, "org/demo", ref, event));
   }
+});
+
+test("policy validates optional fetch depths and stable branch", () => {
+  const extended = {
+    ...config,
+    stable: true,
+    stableBranch: "hexybot/stable",
+    upstreamDepth: 1024,
+    downstreamDepth: 128,
+  };
+  assert.deepEqual(policy(extended, "11", "22"), extended);
+  assert.throws(() => policy({ ...extended, upstreamDepth: 0 }, "11", "22"));
+  assert.throws(() => policy({ ...extended, downstreamDepth: 999999 }, "11", "22"));
+  assert.throws(() => policy({ ...extended, stableBranch: "../escape" }, "11", "22"));
+});
+
+test("sanitizeGitError keeps useful stderr while stripping credentials and control chars", () => {
+  const cleaned = sanitizeGitError(
+    "merge-tree",
+    "fatal: https://x-access-token:ghp_secret123@github.com/org/repo.git failed\r\nCONFLICT (content): Merge conflict in src/app.ts\u0007",
+  );
+  assert.match(cleaned, /CONFLICT \(content\): Merge conflict in src\/app\.ts/);
+  assert.doesNotMatch(cleaned, /ghp_secret123/);
+  assert.equal(cleaned.includes("\u0007"), false);
+});
+
+test("fetchReleases paginates past 100 entries up to maxPages", () => {
+  const seen: string[] = [];
+  const rows = fetchReleases(
+    (suffix) => {
+      seen.push(suffix);
+      if (suffix.endsWith("&page=1")) return Array.from({ length: 100 }, (_, i) => ({ id: i + 1 }));
+      return [{ id: 101 }];
+    },
+    { maxPages: 3 },
+  );
+  assert.deepEqual(seen, ["/releases?per_page=100&page=1", "/releases?per_page=100&page=2"]);
+  assert.equal(rows.length, 101);
+});
+
+test("publishReviewPr creates, updates and surfaces 403 org blocks clearly", async () => {
+  const requests: { method: string; url: string; body?: Record<string, unknown> }[] = [];
+  let existing: { number: number; html_url: string }[] = [];
+  const request: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    const body = init?.body
+      ? (JSON.parse(String(init.body)) as Record<string, unknown>)
+      : undefined;
+    requests.push({ method, url, body });
+    if (method === "GET") return Response.json(existing);
+    if (method === "POST") {
+      existing = [{ number: 12, html_url: "https://github.com/org/demo/pull/12" }];
+      return Response.json(existing[0], { status: 201 });
+    }
+    return Response.json(existing[0], { status: 200 });
+  };
+  const input = {
+    repo: "org/demo",
+    owner: "org",
+    base: "canary",
+    head: "hexybot/upstream",
+    title: "Track sample/editor at bbbbbbbbbbbb",
+    body: "Compare: https://github.com/sample/editor/compare/a...b",
+    token: "app-tok",
+    request,
+  };
+  const created = await publishReviewPr(input);
+  assert.deepEqual(created, {
+    number: 12,
+    url: "https://github.com/org/demo/pull/12",
+    action: "created",
+  });
+  const updated = await publishReviewPr({ ...input, title: "Track sample/editor at cccccccccccc" });
+  assert.deepEqual(updated, {
+    number: 12,
+    url: "https://github.com/org/demo/pull/12",
+    action: "updated",
+  });
+  assert.equal(requests[3]?.method, "PATCH");
+  await assert.rejects(
+    publishReviewPr({
+      ...input,
+      request: async () => new Response("blocked", { status: 403 }),
+    }),
+    /403|not permitted/i,
+  );
+});
+
+test("buildHandoff emits validated conflict payload matching downstream parser", () => {
+  const handoff = buildHandoff({
+    source: "sample/editor",
+    branch: "hexybot/upstream",
+    base: a,
+    head: b,
+    reason: "conflict",
+    conflicts: ["src/server.ts"],
+    protectedPaths: ["cloudflare/custom.ts"],
+  });
+  assert.equal(handoff.kind, "upstream-handoff");
+  assert.equal(handoff.compareUrl, `https://github.com/sample/editor/compare/${a}...${b}`);
+  assert.deepEqual(handoff.conflicts, ["src/server.ts"]);
 });

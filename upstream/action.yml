@@ -1,14 +1,38 @@
 name: HexyBot upstream tracking
-description: Inspect a registered public source and optionally build a local review commit
+description: Inspect a registered public source and optionally build local review commits for tracked and stable branches
 inputs:
   prepare:
     description: Set to true to prepare a local commit when changes are available
     required: false
     default: "false"
+  prepare-stable:
+    description: Set to true to prepare a separate stable branch commit when stableBranch is configured
+    required: false
+    default: "false"
+  upstream-depth:
+    description: Git fetch depth for the upstream source (1-10000)
+    required: false
+    default: ""
+  downstream-depth:
+    description: Git fetch depth for the existing review branch (1-10000)
+    required: false
+    default: ""
 outputs:
   commit:
     description: Local commit ID, empty for report-only runs or when already current
     value: ${{ steps.plan.outputs.commit }}
+  stable-commit:
+    description: Local commit ID for the stable review branch when prepare-stable is true
+    value: ${{ steps.plan.outputs.stable-commit }}
+  status:
+    description: Outcome (up-to-date, changes-available, prepared, conflict, blocked)
+    value: ${{ steps.plan.outputs.status }}
+  handoff:
+    description: JSON handoff payload when preparation stops on conflict or policy guard
+    value: ${{ steps.plan.outputs.handoff }}
+  stable-tag:
+    description: Latest recorded stable release tag when stable tracking is enabled
+    value: ${{ steps.plan.outputs.stable-tag }}
 runs:
   using: composite
   steps:
@@ -25,4 +49,7 @@ runs:
       env:
         GH_TOKEN: ${{ github.token }}
         PREPARE: ${{ inputs.prepare }}
+        PREPARE_STABLE: ${{ inputs.prepare-stable }}
+        UPSTREAM_DEPTH: ${{ inputs.upstream-depth }}
+        DOWNSTREAM_DEPTH: ${{ inputs.downstream-depth }}
       run: node "$GITHUB_ACTION_PATH/../scripts/upstream.ts"

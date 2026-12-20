@@ -152,19 +152,29 @@ set `contents: write` and append this step to the same job after review.
     git push origin "$COMMIT:refs/heads/hexybot/upstream"
 ```
 
-The publisher never force-pushes. Open one PR into the downstream default
-branch, run the actual service checks and use a merge commit. Delete the
-merged review branch. A scan or an unmerged candidate does not advance the
-adopted pin. The Action does not create PRs, run incoming scripts, call a
-model, publish releases or deploy. Test a harmless update, replay and conflict
-before enabling recurring writes. Disable the workflow to pause.
+The publisher never force-pushes. After pushing the branch, optionally run
+`node "$GITHUB_ACTION_PATH/../scripts/upstream.ts" publish-pr` (with
+`PR_TOKEN` or `GH_TOKEN`, `PR_BASE`, `PR_HEAD`, and optional
+`PR_FALLBACK=summary` for organizations that block Actions PR creation) to
+create or update one rolling review PR per branch (`hexybot/upstream` and, when
+`stableBranch` is configured with `prepare-stable: "true"`, the separate
+stable branch). Open one PR into the downstream default branch, run the actual
+service checks and use a merge commit. Delete the merged review branch. A scan
+or an unmerged candidate does not advance the adopted pin. The Action does not
+run incoming scripts, call a model, publish releases or deploy. When
+preparation stops on a conflict, protected path, license/submodule change or
+missing history, it emits `status` (`conflict` or `blocked`) and a JSON
+`handoff` output matching `parseUpstreamHandoff` in
+`src/tasks/upstream-port.ts`. Git failures report sanitized stderr (tokens and
+control characters stripped).
 
-The pilot requires one registered source. It stops for missing history,
-unexpected local edits, changes to root license or notice files, submodule
-configuration, or collisions with local policy, adapter or workflow paths.
-Review unresolved conflicts on a separate branch. Check for a moved tag or a
-gap beyond the latest 100 release entries, 512 source commits or 64 downstream
-commits before manually reconciling. Keep human edits and restore the adopted
-pin with the corresponding source when reverting. Run
-`node --test test/upstream-tracking.test.ts` in HexyBot to exercise the offline
-fixtures with two different downstream layouts.
+The Action paginates up to 500 releases (`per_page=100`, up to 5 pages) and
+accepts configurable fetch depths via `upstreamDepth`/`downstreamDepth` policy
+fields or `upstream-depth`/`downstream-depth` inputs (defaults `512` and `64`,
+capped at `10000`). For selective ports and duplicate prevention, use
+`src/tasks/upstream-scan.ts`, `src/tasks/upstream-port.ts` and
+`src/tasks/upstream-ledger.ts` (`discovered` -> `proposed` -> `verified` ->
+`merged` -> `released` -> `deployed`, plus `skipped`/`blocked`/`failed`).
+
+Run `node --test test/upstream-tracking.test.ts test/upstream-port.test.ts` in
+HexyBot to exercise the offline fixtures.
