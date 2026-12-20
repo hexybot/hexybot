@@ -107,9 +107,11 @@ verified one. The PR description lists changed paths, tested revisions and verif
 default branch. Normal draft creation never advances an existing ref. A retry can reverify an existing task
 branch, finish an interrupted publication, or return the existing pull request,
 including one a maintainer has since closed or promoted. A conflicting branch
-or unrelated pull request fails closed. On replay, a Sourcery summary appended
-after the complete current HexyBot description is ignored. The heading does
-not authenticate the author. Changes inside the generated description still
+or unrelated pull request fails closed. On replay, HexyBot ignores text starting with a
+recognized Sourcery, cubic or CodeRabbit summary prefix immediately after
+the complete current description. Several reviewers can append summaries in
+any order. These prefixes do not authenticate a reviewer or supply evidence.
+Changes inside the generated description still
 stop replay. Use a new task ID for a new decision.
 
 The worker checks the default branch before generation and again during
