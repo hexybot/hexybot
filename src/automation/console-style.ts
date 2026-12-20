@@ -112,6 +112,18 @@ main,.layout>*,.row>*,.between>*,.cards>*{min-width:0}
 .job[open]>summary{margin:0;background:var(--quiet)}
 .job[open]>summary>svg:last-child{transform:rotate(90deg)}
 .job time{text-align:right;font-size:.84rem;font-weight:400;color:var(--muted)}
+.activity{display:inline-flex;align-items:center;gap:3px;color:var(--accent)}
+.job .activity svg{color:inherit}
+@media(prefers-reduced-motion:no-preference){
+ .activity img{animation:flight 1.3s ease-in-out 2}
+ .activity.build svg{animation:stack-in .8s ease-out 3}
+ .activity.check svg,.activity.branch svg{animation:inspect 1.3s ease-in-out 2}
+ .activity.deliver img{animation:depart 1.5s ease-in-out}
+ @keyframes flight{50%{transform:translateY(-3px) rotate(-11deg)}}
+ @keyframes stack-in{0%{transform:translateY(-4px)}60%{transform:translateY(1px)}}
+ @keyframes inspect{50%{transform:translate(3px,-2px) rotate(15deg)}}
+ @keyframes depart{45%{transform:translate(5px,-4px) rotate(14deg)}}
+}
 .job-body{padding:1rem 1.3rem}
 .job-body p{margin-bottom:.55rem}
 .job-body form{margin:.5rem 0}
@@ -145,7 +157,9 @@ main,.layout>*,.row>*,.between>*,.cards>*{min-width:0}
  input,select{font-size:1rem}
  .top .descriptor,.nav a svg{display:none}
  .job>summary{grid-template-columns:minmax(0,1fr) auto auto;gap:.35rem .6rem;padding:.8rem}
- .job>summary>svg:first-child{display:none}
+ .job>summary>svg:first-child,.job .activity svg{display:none}
+ .job>summary:has(.activity){grid-template-columns:auto minmax(0,1fr) auto auto}
+ .job:has(.activity) time{grid-column:1/-1}
  .job time{grid-row:2;grid-column:1/4;text-align:left}
  .item{padding:.85rem;gap:.55rem;flex-wrap:wrap}
  .metrics{gap:.5rem}

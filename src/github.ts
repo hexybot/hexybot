@@ -1,4 +1,5 @@
 import { appSlug } from "./app-identity.ts";
+import { summaryMarkdown, withSummary } from "./change-summary.ts";
 import { repositoryPolicy } from "./compliance/github.ts";
 import {
   instructionOverride,
@@ -25,6 +26,7 @@ import { context as graphScope } from "./quality/graph.ts";
 import { selectHints } from "./quality/hints.ts";
 
 export type Context = {
+  prSummary?: boolean;
   peer?: PeerGrant;
   automatic?: boolean;
   reviewFailure?: boolean;
@@ -61,7 +63,7 @@ function human(user: Record<string, unknown>, login: string): boolean {
   return user.type === "User" && sameName(user.login, login) && positiveId(user.id);
 }
 
-function sameAuthorization(first: Authorization, second: Authorization): boolean {
+export function sameAuthorization(first: Authorization, second: Authorization): boolean {
   return (
     first.authority === second.authority &&
     first.number === second.number &&
@@ -234,7 +236,7 @@ export class GitHub {
 
   private async pull(ctx: Context, number: number) {
     requireValue(positiveId(number));
-    const { data } = await this.rest.json(`${repositoryPath(ctx.repo)}/pulls/${number}`);
+    const { data, etag } = await this.rest.json(`${repositoryPath(ctx.repo)}/pulls/${number}`);
     const pull = object(data);
     const head = object(pull.head);
     const base = object(pull.base);
@@ -256,7 +258,7 @@ export class GitHub {
         sha(base.sha) &&
         count(pull.changed_files),
     );
-    return { head: head.sha, base: base.sha, count: pull.changed_files, raw: pull };
+    return { head: head.sha, base: base.sha, count: pull.changed_files, raw: pull, etag };
   }
 
   async files(ctx: Context, auth: Authorization): Promise<RawFile[]> {
@@ -352,7 +354,7 @@ export class GitHub {
       if (
         typeof markdown !== "string" ||
         typeof bodyText !== "string" ||
-        /<!-- hexybot-(?:review|finding|topic|reply):/i.test(markdown) ||
+        /<!-- hexybot-(?:review|finding|topic|reply|progress):/i.test(markdown) ||
         riskyText.test(markdown) ||
         riskyText.test(bodyText)
       )
@@ -530,17 +532,23 @@ export class GitHub {
       const newSha = pin.exec(after)?.[1];
       if (!oldSha || !newSha || oldSha === newSha) return "other";
       let actions = 0,
-        refs = 0;
+        refs = 0,
+        mixed = false;
       const expected = before.replace(
         /^( {8}uses: hexybot\/hexybot@| {10}repository: hexybot\/hexybot\n {10}ref: )([0-9a-f]{40})$/gm,
         (line, prefix: string, value: string) => {
-          if (value !== oldSha) return line;
+          if (value !== oldSha) {
+            mixed = true;
+            return line;
+          }
           if (prefix.includes("uses:")) actions++;
           else refs++;
           return prefix + newSha;
         },
       );
-      return actions === 4 && refs === 2 && expected === after ? "pins" : "other";
+      return !mixed && (actions === 4 || actions === 6) && refs === 2 && expected === after
+        ? "pins"
+        : "other";
     } catch {
       return "unavailable";
     }
@@ -683,6 +691,7 @@ export class GitHub {
     body: string,
     comments?: InlineComment[],
     fullCoverage = false,
+    changes?: unknown,
   ): Promise<void> {
     requireValue(sameAuthorization(await this.authorize(ctx), auth));
     let target: { bot: number; head: string } | undefined;
@@ -744,6 +753,35 @@ export class GitHub {
       if (!(await this.alreadyPublished(path, marker, target))) {
         if (error instanceof GitHubStatusError) throw error;
         throw new Error("GitHub review publication could not be confirmed.");
+      }
+    }
+
+    // Only automatic reviews of the whole PR may update its description.
+    // Keep the published review even if this optional follow-up fails.
+    if (this.app && ctx.prSummary && ctx.automatic && !ctx.since) {
+      const summary = summaryMarkdown(changes);
+      if (!summary) return;
+      try {
+        const original = (await this.pull(ctx, auth.number)).raw.body;
+        const updated = withSummary(original, summary, ctx.repo, auth.head, fullCoverage);
+        if (!updated || !sameAuthorization(await this.authorize(ctx), auth)) return;
+        const live = await this.pull(ctx, auth.number);
+        if (
+          live.head !== auth.head ||
+          live.base !== auth.base ||
+          live.raw.draft !== false ||
+          live.raw.body !== original
+        )
+          return;
+        await writer.json(
+          repositoryPath(ctx.repo) + "/pulls/" + auth.number,
+          { body: updated },
+          AbortSignal.timeout(5000),
+          "PATCH",
+          live.etag,
+        );
+      } catch {
+        console.warn("Could not update the optional PR description summary.");
       }
     }
   }

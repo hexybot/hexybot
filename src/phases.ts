@@ -1,4 +1,5 @@
 import { appName, appSlug } from "./app-identity.ts";
+import { summaryMarkdown } from "./change-summary.ts";
 import { feedback, inspectPatch, reviewScope, validateScope } from "./compliance/index.ts";
 import { type CallerHint, digest, type RawFile, type Snapshot, snapshot } from "./core.ts";
 import { collect, summarize } from "./council.ts";
@@ -23,7 +24,7 @@ import {
 } from "./knowledge/index.ts";
 import type { Personality } from "./personality.ts";
 import { type Adaptive, choose } from "./planner.ts";
-import { details, githubAlert } from "./presentation.ts";
+import { githubAlert } from "./presentation.ts";
 import type { Profile } from "./profiles.ts";
 import { analyze } from "./quality/index.ts";
 import {
@@ -77,6 +78,7 @@ function compatibility(input: Snapshot, node: unknown): Finding | undefined {
   };
 }
 type Action = {
+  motion?: boolean;
   knowledge?: KnowledgePlan;
   hostedRecovery?: boolean;
   compliance?: boolean;
@@ -115,7 +117,11 @@ type Action = {
 );
 
 function encode(value: unknown) {
-  const data = Buffer.from(JSON.stringify(value)).toString("base64");
+  let data = Buffer.from(JSON.stringify(value)).toString("base64");
+  if (data.length > 96000 && value && typeof value === "object" && "changes" in value) {
+    const { changes: _optional, ...required } = value;
+    data = Buffer.from(JSON.stringify(required)).toString("base64");
+  }
   if (data.length > 96000) throw new Error("Action output too large.");
   return data;
 }
@@ -123,6 +129,11 @@ function encode(value: unknown) {
 function decode(value: string) {
   if (!value || value.length > 96000) throw new Error("Invalid action input.");
   return JSON.parse(Buffer.from(value, "base64").toString("utf8"));
+}
+
+export function preparedReview(value: string): Authorization | undefined {
+  const { auth, files } = decode(value);
+  return Array.isArray(files) && files.length ? auth : undefined;
 }
 
 const maxFeedbackBytes = 8 * 1024;
@@ -227,7 +238,9 @@ async function execute(task: Action): Promise<string> {
     }
     const usage = input.knowledge?.usage;
     const gaps = new Set<ContextGap>();
-    const reportGaps = (values: ContextGap[]) => {
+    const changes: string[] = [];
+    const reportGaps = (values: ContextGap[], summary?: string) => {
+      if (summary) changes.push(summary);
       for (const gap of values) gaps.add(gap);
     };
     async function checked(groups: Finding[][], getEngine: () => Engine, unavailable = false) {
@@ -249,6 +262,7 @@ async function execute(task: Action): Promise<string> {
       return encode({
         hash,
         usage,
+        changes,
         gaps: [...gaps].sort(),
         findings,
         ...(await checked([findings], () => task.engine)),
@@ -324,6 +338,7 @@ async function execute(task: Action): Promise<string> {
       return encode({
         hash,
         usage,
+        changes,
         gaps: [...gaps].sort(),
         scenario,
         votes,
@@ -385,6 +400,7 @@ async function execute(task: Action): Promise<string> {
     return encode({
       hash,
       usage,
+      changes,
       gaps: [...gaps].sort(),
       scenario: activeScenario,
       findings,
@@ -449,7 +465,7 @@ async function execute(task: Action): Promise<string> {
     return encoded;
   }
 
-  // Reconstruct the line map from GitHub. Only the findings cross the model boundary.
+  // Reconstruct the line map from GitHub. Validate model-supplied text again before publication.
   const report = decode(task.report);
   if (hash !== report.hash) throw new Error("Stale review.");
   if (task.failure) {
@@ -538,6 +554,9 @@ async function execute(task: Action): Promise<string> {
     head: auth.head,
     maxBytes: reviewBudget(ctx, auth),
   };
+  const changeSummary =
+    !expected && input.files.length ? summaryMarkdown(report.changes) : undefined;
+  const motion = task.motion !== false && !ctx.since && !checks;
   const attribution = selected ? `${task.router?.mode} → ${selected.name}` : "";
   if (members && !expected && (selected ? selected.mode === "council" : !task.team)) {
     if (!Array.isArray(report.votes) || report.votes.length !== members.length)
@@ -574,6 +593,8 @@ async function execute(task: Action): Promise<string> {
       {
         style,
         insufficient,
+        motion,
+        changeSummary,
         workflowComparison,
         failedReviewers: failed.length,
         gaps,
@@ -582,7 +603,14 @@ async function execute(task: Action): Promise<string> {
         trace: [attribution, summary].filter(Boolean).join("\n\n"),
       },
     );
-    await task.api.publish(ctx, auth, body, inline, !failed.length && complete(insufficient));
+    await task.api.publish(
+      ctx,
+      auth,
+      body,
+      inline,
+      !failed.length && complete(insufficient),
+      changeSummary ? report.changes : undefined,
+    );
     return "published";
   }
   const findings = validateFindings({ findings: report.findings }, input);
@@ -596,23 +624,29 @@ async function execute(task: Action): Promise<string> {
     : team
       ? `Team ${team} · ${members?.map((m) => `${m.profile} (${m.provider}/${m.model})`).join(" · ")}`
       : `${lead.provider} · \`${lead.model}\``;
-  const reviewDetails = input.files.length
-    ? details(
-        "Review details",
-        [by, attribution].filter(Boolean).join(" · "),
-        ...(summary ? [summary] : []),
-      )
-    : "";
   const body = renderComment(input, kept[0] ?? [], undefined, inline, history, {
     style,
     github,
     workflowComparison,
+    motion,
+    changeSummary,
     runtimeOnly: !!expected,
     insufficient,
     gaps,
-    footer: [checks, reviewDetails].filter(Boolean).join("\n\n"),
+    footer: checks,
+    reviewer: {
+      label: "Review details",
+      lines: [[by, attribution].filter(Boolean).join(" · "), ...(summary ? [summary] : [])],
+    },
   });
-  await task.api.publish(ctx, auth, body, inline, complete(insufficient));
+  await task.api.publish(
+    ctx,
+    auth,
+    body,
+    inline,
+    complete(insufficient),
+    changeSummary ? report.changes : undefined,
+  );
   return "published";
 }
 
@@ -621,5 +655,6 @@ async function localChecks(input: Snapshot) {
   const counts = new Map<string, number>();
   for (const { rule } of findings) if (rule) counts.set(rule, (counts.get(rule) ?? 0) + 1);
   const summary = [...counts].map(([id, n]) => `${id} × ${n}`).join(", ");
+  if (!summary && !coverage.diagnosticsOmitted) return "";
   return `Offline checks on selected JS/TS additions · ${summary || "No rule matches"}${coverage.diagnosticsOmitted ? " (additional matches omitted)" : ""}. These checks cannot establish complete coverage.`;
 }

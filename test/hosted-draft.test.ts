@@ -14,6 +14,7 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
     commentEdited: false,
     commentCreated: new Date().toISOString(),
     second: false,
+    notes: [] as unknown[],
     goal: "",
     style: undefined as string | undefined,
     subject: undefined as string | undefined,
@@ -22,6 +23,7 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
     body: "Fix minimum",
     author: owner,
     base,
+    starts: 0,
     writes: 0,
     private: true,
     beforeWrite: () => {},
@@ -58,16 +60,22 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
     const other = { ...owner, id: 10, login: "another" };
     if (path.endsWith("/another/permission"))
       return Response.json({ permission: "write", user: other });
-    if (path.endsWith("/issues/5/comments"))
+    if (path.endsWith("/issues/5/comments")) {
+      const votes = [owner, state.second ? other : owner].map((user, i) => ({
+        id: 22 + i,
+        body: state.vote,
+        user,
+        created_at: "now",
+        updated_at: "now",
+      }));
+      const all = [...state.notes, ...votes];
+      const offset = new URL(String(url)).searchParams.get("page") === "2" ? 100 : 0;
+      const more = all.length > offset + 100;
       return Response.json(
-        [owner, state.second ? other : owner].map((user, i) => ({
-          id: 22 + i,
-          body: state.vote,
-          user,
-          created_at: "now",
-          updated_at: "now",
-        })),
+        all.slice(offset, offset + 100),
+        more ? { headers: { link: '<https://api.github.com/next>; rel="next"' } } : {},
       );
+    }
     if (path.endsWith("/issues/comments/22"))
       return Response.json({
         id: 22,
@@ -112,6 +120,7 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
     gateway?: { base: string; comment: number; actor: string; rerun?: string },
   ) =>
     hostedDraft({
+      appId: 42,
       repo: "example/repo",
       repoId: 7,
       ref: "refs/heads/main",
@@ -131,6 +140,10 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
       token: async () => {
         state.writes++;
         return "write";
+      },
+      started: async (authorize) => {
+        await authorize();
+        state.starts++;
       },
       prepareImage: async () => {},
       engine: async () => assert.fail("mock publisher decides when to call engine"),
@@ -152,13 +165,16 @@ test("preview cannot mint a write token and stale approvals stop before any writ
   assert.equal(preview.base, base);
   assert.ok(preview.approval);
   assert.equal(state.writes, 0);
+  assert.equal(state.starts, 0);
   assert.equal((await run(preview.approval)).url, "https://github.com/example/repo/pull/9");
+  assert.equal(state.starts, 1);
   for (const change of ["body", "base", "permission"] as const) {
     const f = fixture();
     const proposal = await f.run();
     f.state[change] = change === "permission" ? "read" : "d".repeat(40);
     await assert.rejects(f.run(proposal.approval));
     assert.equal(f.state.writes, 0);
+    assert.equal(f.state.starts, 0);
   }
 });
 
@@ -580,4 +596,33 @@ test("gateway dispatch checks the live approval digest, comment and human owner"
     (await run("test-intake[bot]", "another")).url,
     "https://github.com/example/repo/pull/9",
   );
+});
+
+test("progress cannot push a valid quorum outside the comment budget or grant another vote", async () => {
+  const f = fixture(2);
+  const preview = await f.run();
+  const decision = { base, title: "Update minimum", body: "Fix minimum", comment: 22 };
+  f.state.vote = `@hexybot approve ${preview.approval}`;
+  f.state.second = true;
+  f.state.notes = Array.from({ length: 98 }, (_, i) => ({ id: 100 + i, body: "Discussion" }));
+  const note = {
+    id: 99,
+    body: "<!-- hexybot-progress:draft:91:1:active -->\n\nWorking",
+    user: { type: "Bot", id: 85 },
+    performed_via_github_app: { id: 42 },
+  };
+  f.state.notes.push({ ...note, performed_via_github_app: { id: 11 } });
+  await assert.rejects(f.run(undefined, decision));
+  assert.equal(f.state.writes, 0);
+  f.state.notes[98] = note;
+  f.state.notes.push({ ...note, id: 12 });
+  await assert.rejects(f.run(undefined, decision)); // A duplicate kind has no extra allowance.
+  const triage = { ...note, body: note.body.replace(":draft:", ":triage:") };
+  f.state.notes[99] = { ...triage, id: 23 };
+  await assert.rejects(f.run(undefined, decision)); // An overlapping page is incomplete.
+  f.state.notes[99] = { ...triage, id: 12 };
+  f.state.second = false;
+  assert.equal((await f.run(undefined, decision)).url, undefined);
+  f.state.second = true;
+  assert.ok((await f.run(undefined, decision)).url);
 });

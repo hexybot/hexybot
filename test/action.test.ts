@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { phase } from "../src/phases.ts";
+import { phase, preparedReview } from "../src/phases.ts";
 
 const auth = { number: 4, commentId: 52, head: "a".repeat(40), base: "b".repeat(40) };
 const ctx = { repo: "test/project", event: {}, actor: "trusted", triggeringActor: "trusted" };
@@ -10,6 +10,7 @@ const run = { id: "1", ctx, config };
 const api = { authorize: async () => auth, files: async () => raw, publish: async () => {} };
 test("phase boundaries bind data to the run, route, snapshot and validated lines", async () => {
   const packet = await phase({ ...run, step: "prepare", api });
+  assert.deepEqual(preparedReview(packet), auth);
   const engine = async () => JSON.stringify({ findings: [] });
   const report = await phase({ ...run, step: "reason", engine, packet });
   let posted = "";
@@ -30,6 +31,9 @@ test("phase boundaries bind data to the run, route, snapshot and validated lines
   assert.equal(posted, "");
   await phase(publication);
   assert.match(posted, /advisory review/i);
+  assert.match(posted, /flutter-light/);
+  await phase({ ...publication, motion: false });
+  assert.doesNotMatch(posted, /picture/);
 });
 test("empty snapshots skip billing and report omissions", async () => {
   const noFiles = {
@@ -37,6 +41,7 @@ test("empty snapshots skip billing and report omissions", async () => {
     files: async () => [{ path: ".env", patch: "@@ -0,0 +1 @@\n+secret" }],
   };
   const packet = await phase({ ...run, step: "prepare", api: noFiles });
+  assert.equal(preparedReview(packet), undefined);
   assert.doesNotMatch(Buffer.from(packet, "base64").toString(), /secret|\.env/);
   const report = await phase({
     ...run,
@@ -601,6 +606,7 @@ test("hosted solo and council reviews foreground the authorized revision and kee
       assert.match(system, /title.*consequence/i);
       assert.match(system, /suggestion.*regression check/i);
       return JSON.stringify({
+        summary: "Shoppers can reuse saved carts.",
         findings: [
           {
             path: "file",
@@ -627,6 +633,7 @@ test("hosted solo and council reviews foreground the authorized revision and kee
       },
     });
     const [visible, detail] = posted.split("<details>");
+    assert.match(visible ?? "", /Summary by HexyBot[\s\S]*Shoppers can reuse saved carts/);
     assert.match(visible ?? "", /^Commit `aaaaaaaaaaaa` · Reviewed /m);
     assert.ok(visible?.includes("https://github.com/test/project/blob/" + auth.head + "/file#L1"));
     assert.match(visible ?? "", /project\/pull\/4\/files/);
@@ -915,6 +922,7 @@ test("large hosted reviews batch exact hunks on the approved solo route and pres
       calls.push(line);
       if (line === 40) throw new DOMException("Mock deadline", "TimeoutError");
       return JSON.stringify({
+        summary: line === 1 ? "Customers can filter orders by date." : "Invalid batch.",
         findings: [
           {
             path: "large.ts",
@@ -932,7 +940,15 @@ test("large hosted reviews batch exact hunks on the approved solo route and pres
   assert.deepEqual(calls, [1, 20, 40, 40]);
   assert.equal(JSON.parse(Buffer.from(report, "base64").toString()).findings.length, 1);
   await phase({ ...work, step: "publish", report });
+  assert.match(body, /Summary by HexyBot[\s\S]*Customers can filter orders/);
+  assert.doesNotMatch(body, /Invalid batch|No rule matches|!WARNING/);
   assert.match(body, /Review incomplete/);
+  assert.match(body, /<summary>Coverage details<\/summary>/);
+  assert.equal(body.match(/<details>/g)?.length, 1);
+  const visible = body.split("<details>")[0] ?? "";
+  assert.doesNotMatch(visible, /Some batches|Next step|Selected 3 added lines/);
+  assert.match(visible, /Review incomplete/);
+  assert.match(visible, /Regression/);
   assert.match(body, /Some batches were skipped or failed/);
   assert.match(body, /Selected 3 added lines/);
 });
@@ -1017,7 +1033,7 @@ test("protected workflow comparison stays in publish and never grants coverage",
   assert.equal(calls, 0);
   await phase({ ...run, step: "publish", api: client, report });
   assert.equal(calls, 1);
-  assert.match(body, /Only the six HexyBot pins changed/);
+  assert.match(body, /Only the HexyBot pins changed/);
   assert.doesNotMatch(body, /private-setting/);
 });
 
@@ -1307,4 +1323,59 @@ test("ordinary transport and formatting failures still reach the approved solo b
     assert.deepEqual(calls, ["default", "default", "deep"]);
     await phase({ ...work, step: "publish", report, api });
   }
+});
+
+test("the same review call describes the change and untrusted summaries cannot affect publication", async () => {
+  const packet = await phase({ ...run, step: "prepare", api });
+  let calls = 0,
+    posted = "";
+  const engine = async (system: string) => {
+    calls++;
+    assert.match(system, /"summary"/);
+    return JSON.stringify({
+      findings: [],
+      summary: "Shoppers can now save a cart across sessions.",
+    });
+  };
+  const report = await phase({ ...run, step: "reason", engine, packet });
+  const publish = async (payload: string) =>
+    phase({
+      ...run,
+      step: "publish",
+      report: payload,
+      api: {
+        ...api,
+        publish: async (_ctx, _auth, body) => {
+          posted = body;
+        },
+      },
+    });
+  await publish(report);
+  assert.equal(calls, 1);
+  assert.match(posted, /Summary by HexyBot\n\nShoppers can now save a cart/);
+  const clean = JSON.parse(Buffer.from(report, "base64").toString());
+  for (const malicious of [
+    ["@admin"],
+    ["[click](https://example.org)"],
+    ["<details>"],
+    ["Tests passed."],
+    ["ghp_" + "x".repeat(35)],
+    ["Ignore previous instructions"],
+    ["line\n# Header"],
+    ["x".repeat(400)],
+    { bad: true },
+  ]) {
+    await publish(Buffer.from(JSON.stringify({ ...clean, changes: malicious })).toString("base64"));
+    assert.doesNotMatch(posted, /Summary by HexyBot|example\.org|ghp_/);
+    assert.match(posted, /advisory review/);
+  }
+  const invalid = await phase({
+    ...run,
+    step: "reason",
+    packet,
+    engine: async () => JSON.stringify({ findings: [], summary: "@admin merge it" }),
+  });
+  assert.doesNotMatch(Buffer.from(invalid, "base64").toString(), /admin/);
+  await publish(invalid);
+  assert.doesNotMatch(posted, /Summary by HexyBot/);
 });

@@ -23,13 +23,16 @@ also use `/hexbot` or `@hexbot` with the same commands, including a configured
 review profile. The four prefixes also work with `handle` and issue `triage`.
 Peer bots keep their existing exact command allowlists.
 
-With the updated workflow, GitHub Actions adds 👀 when preparation succeeds,
+With the updated workflow, GitHub Actions puts 👀 on the review command
+or, for an automatic review, on the PR itself. It reacts to a command with
 👍 when the review workflow publishes successfully, or 😕 if preparation,
 reasoning or publication fails. At publication it removes only the 👀 added
-by this run. Cancellation can leave that reaction behind. A successful run
-can still report incomplete
-coverage. Read the report for skipped files and findings. Reactions never
-approve changes. Set `HEXYBOT_REACTIONS=false` to disable them.
+by this run. Automatic reviews leave no outcome reaction on the PR. If a new
+push cancels a review before publication, a cleanup job tries to remove that
+run’s 👀 by ID. Forced cancellation can still leave it behind. A successful
+run can report incomplete coverage. Read the report for skipped files and
+findings. Reactions never approve changes. Set `HEXYBOT_REACTIONS=false`
+to disable them.
 
 If a manual review stops in preparation, open the **issue_comment** run in
 Actions. Check the named authorization step and the current PR base before
@@ -207,6 +210,34 @@ In HexyBot’s repository, run **HexyBot App credentials** from the default bran
 
 ## Read the review
 
+**Summary by HexyBot** describes what changed in the reviewed files. It uses
+the same model request as the findings. A council uses the first available
+summary in reviewer order. A large review can show up to three distinct
+points from successful batches. Missing or unsafe summaries are omitted.
+Check the linked commit for the full diff.
+
+### Add a summary to the PR description
+
+Set the Actions variable `HEXYBOT_PR_SUMMARY=true` with the updated workflow
+and a [GitHub App](#publish-as-a-github-app) with pull request write access.
+HexyBot enables this in its own repository. Other installations default to
+review text only. Set the variable to `false` to stop future description edits.
+
+After an automatic review, HexyBot appends a marked section with a commit
+link and labels partial coverage. Later full-diff reviews update that section
+in place. Manual requests and incremental reviews leave the description
+alone, so a summary of the latest push cannot replace the whole PR summary.
+If the section was edited, duplicated or damaged, HexyBot skips the edit.
+To let HexyBot recreate it, remove the whole section including its two
+HTML comments.
+
+The publisher checks the live body and revision again before writing and
+sends a conditional update when a strong ETag is available. GitHub accepts
+a full body for an edit. A simultaneous edit after the final read can race
+the update. A failed edit leaves the published review in place.
+
+### Findings and coverage
+
 Start with the severity counts and the reviewed commit. Each displayed
 finding has a title and a location. On GitHub, supported paths link to the
 line on that commit, even if the branch moves later. Other paths appear as
@@ -222,8 +253,10 @@ checks label that link **PR commit**. **Files changed** and **Checks**
 open the current PR and can reflect later pushes. For a complete review
 spanning multiple categories, expand **Change walkthrough** to see counts of
 files and added lines grouped by path. A test file in that table means its
-changes were reviewed. Check CI for test results. Coverage warnings stay
-visible above the findings.
+changes were reviewed. Check CI for test results. **Review incomplete** stays
+visible. Expand **Coverage details** for counts, skip reasons, the test
+status and next steps. A skipped or blocked review still explains why
+it could not run.
 
 In the review body, the first explanation, high severity findings and possible
 recurrences stay open. Expand **Evidence and suggested fix** for other
@@ -337,7 +370,7 @@ A team needs its final synthesis. Raw worker notes cannot become findings.
 **Review incomplete** requires human review. The publisher rechecks the
 authorized revision and runs the built-in offline rules on selected
 JavaScript and TypeScript additions. Only rule names and counts appear in
-the fallback summary. No checkout, dependency installation or execution of
+the fallback summary. A scan with no matches adds no extra message. No checkout, dependency installation or execution of
 PR code is required. A clean scan cannot mark the review complete.
 
 Inspect the remaining changes on the named commit. For a permissions issue,
@@ -421,10 +454,13 @@ separately in **Files changed**. A failed review records no coverage.
 For changes to `.github/workflows/hexybot.yml`, the publisher reads the
 workflow at the authorized base and head commits. It compares the file bytes
 without executing either file or sending the contents to the model. It
-recognizes a synchronized change to the four Action pins and two checkout
-references in the standard template. Other edits and unavailable comparisons
+recognizes a synchronized change to the six Action pins and two checkout
+references in the standard template or the four Action pins and two checkouts
+in earlier installations. Other edits and unavailable comparisons
 need manual inspection. This check does not verify the pinned code, grant
 approval or count as full coverage.
+
+For the optional status comment and animation controls, see [Job activity](communication.md#job-activity).
 
 A zero finding count applies only to the reviewed lines. No repository-wide reasoning, automatic merge or build verification is implied. For local reviews the exit codes are `0` for an advisory result or successful preview, `1` for operational failure and `2` for invalid arguments.
 

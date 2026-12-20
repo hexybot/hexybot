@@ -11,6 +11,7 @@ import { draftProgress } from "../src/drafts/presentation.ts";
 import { type Recovery, resume } from "../src/drafts/recovery.ts";
 import { shaPattern } from "../src/drafts/tree.ts";
 import { AppInstallationAccessError, mintAppToken, revokeAppToken } from "../src/github/app.ts";
+import { jobProgress } from "../src/github/job-progress.ts";
 import { OwnershipHold } from "../src/github/ownership.ts";
 import { acknowledge } from "../src/github/reactions.ts";
 import { hostedDraft, QaEvidenceGoalLimit } from "../src/hosted-draft.ts";
@@ -75,7 +76,23 @@ async function main() {
   let recovery: Recovery | undefined;
   let token: string | undefined;
   let feedback: string | undefined;
-  let finish: (() => Promise<void>) | undefined;
+  let finish: Awaited<ReturnType<typeof acknowledge>> | undefined;
+  const source = draftSource(
+    required("HEXYBOT_ISSUE"),
+    kind === "workflow_dispatch" ? process.env : {},
+  );
+  const feedbackToken = async () =>
+    (feedback ??= await mintAppToken(
+      Number(required("HEXYBOT_APP_ID")),
+      p.installation,
+      p.repoId,
+      required("HEXYBOT_APP_PRIVATE_KEY"),
+      { issues: "write" },
+    ));
+  const update =
+    typeof source === "number" ? jobProgress("draft", source, feedbackToken) : undefined;
+  let recheck: (() => Promise<void>) | undefined;
+  let completed = false;
 
   const quorum = Number(process.env.HEXYBOT_APPROVALS || 1);
   const { stdout } = await promisify(execFile)("git", ["rev-parse", "HEAD"], { timeout: 5000 });
@@ -87,12 +104,14 @@ async function main() {
   );
   try {
     const result = await hostedDraft({
-      progress: (stage, tree) => {
+      appId: Number(process.env.HEXYBOT_APP_ID),
+      progress: async (stage, tree) => {
         try {
           appendFileSync(required("GITHUB_STEP_SUMMARY"), draftProgress(stage, tree));
         } catch {
           console.warn("Draft progress could not be recorded.");
         }
+        if (recheck) await update?.(stage, recheck);
       },
       outcome: (report) =>
         appendFileSync(
@@ -122,17 +141,12 @@ async function main() {
             }
           : undefined,
       team,
-      started: async () => {
-        if (!comment || process.env.HEXYBOT_REACTIONS === "false") return;
+      started: async (authorize) => {
+        recheck = authorize;
+        if (typeof source !== "number" || process.env.HEXYBOT_REACTIONS === "false") return;
         try {
-          feedback = await mintAppToken(
-            Number(required("HEXYBOT_APP_ID")),
-            p.installation,
-            p.repoId,
-            required("HEXYBOT_APP_PRIVATE_KEY"),
-            { issues: "write" },
-          );
-          finish = await acknowledge(p.repo, event.comment.id, feedback);
+          const target = comment ? event.comment.id : (gateway?.comment ?? { issue: source });
+          finish = await acknowledge(p.repo, target, await feedbackToken());
         } catch (error) {
           console.warn(
             error instanceof AppInstallationAccessError
@@ -146,10 +160,7 @@ async function main() {
       ref: required("GITHUB_REF"),
       actor: required("GITHUB_ACTOR"),
       triggeringActor: required("GITHUB_TRIGGERING_ACTOR"),
-      issue: draftSource(
-        required("HEXYBOT_ISSUE"),
-        kind === "workflow_dispatch" ? process.env : {},
-      ),
+      issue: source,
       approval: process.env.HEXYBOT_APPROVAL || undefined,
       gateway,
       qaEvidence: kind === "workflow_dispatch" ? event.inputs?.qa_evidence || undefined : undefined,
@@ -193,6 +204,7 @@ async function main() {
       },
     });
 
+    completed = !!result.url;
     const next = result.url
       ? `[Review the draft](${result.url}). The configured checks passed. Please confirm required CI before merging.`
       : quorum > 1
@@ -229,7 +241,8 @@ async function main() {
       ].join("\n\n")}\n`,
     );
   } finally {
-    await finish?.();
+    if (recheck) await update?.(completed ? "finished" : "stopped", recheck);
+    await finish?.(completed);
     if (feedback)
       await revokeAppToken(feedback).catch(() =>
         console.warn("Feedback token revocation unconfirmed."),

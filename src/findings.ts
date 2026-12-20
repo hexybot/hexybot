@@ -11,6 +11,7 @@ import {
 } from "./core.ts";
 import { shaPattern } from "./drafts/tree.ts";
 import { reviewByteLimit } from "./github/review-body.ts";
+import { jobPicture } from "./job-art.ts";
 import { usageText } from "./knowledge/index.ts";
 import type { Personality } from "./personality.ts";
 import { count, details, githubAlert, noFindings, safeText } from "./presentation.ts";
@@ -146,6 +147,9 @@ export function validateFindings(value: unknown, snapshot: Snapshot): Finding[] 
 
 export type InlineComment = { path: string; line: number; side: "RIGHT"; body: string };
 export type ReviewDisplay = {
+  changeSummary?: string;
+  reviewer?: { label: string; lines: string[] };
+  motion?: boolean;
   workflowComparison?: "pins" | "other" | "unavailable";
   style?: Personality;
   runtimeOnly?: boolean;
@@ -250,11 +254,11 @@ function coverage(snapshot: Snapshot, display: ReviewDisplay) {
       );
     if (display.workflowComparison === "pins") {
       limits.push(
-        "Compared with the base workflow. Only the six HexyBot pins changed, all to the same commit ID.",
+        "Compared with the base workflow. Only the HexyBot pins changed, all to the same commit ID.",
       );
       steps.push("Verify the pinned code before merging.");
     } else if (display.workflowComparison === "other") {
-      limits.push("The workflow differs from a coordinated six-pin update.");
+      limits.push("The workflow differs from a coordinated pin update.");
       steps.push("Inspect the workflow diff, including permissions and credentials.");
     } else if (display.workflowComparison === "unavailable") {
       limits.push("The base and proposed workflow could not be compared.");
@@ -354,7 +358,8 @@ function formatReview(
   const commit = revision ? `Commit \`${revision.head.slice(0, 12)}\`` : "";
   const { incomplete, description, notice: limits } = coverage(snapshot, display);
   const rich = !compact && revision;
-  const notice = limits && rich ? githubAlert("WARNING", limits) : limits;
+  const fold = !!(rich && limits && snapshot.files.length && !display.runtimeOnly);
+  const notice = fold ? "" : limits && rich ? githubAlert("WARNING", limits) : limits;
   if (!snapshot.files.length)
     return [
       "## Review skipped",
@@ -365,12 +370,13 @@ function formatReview(
     ]
       .filter(Boolean)
       .join("\n\n");
+  const combined = fold && display.changeSummary && findings.length > 0;
   const heading = display.runtimeOnly
     ? "## Runtime check only"
     : incomplete
       ? "## Review incomplete"
       : rich
-        ? "## ⬡ HexyBot advisory review"
+        ? `## ${!findings.length && display.motion !== false ? jobPicture("flutter") : "⬡"} HexyBot advisory review`
         : "## HexyBot advisory review";
   const anchors = new Set<string>();
   const key = (f: Finding) => JSON.stringify([f.path, f.line]);
@@ -413,7 +419,9 @@ function formatReview(
     const clean = !findings.length && !incomplete;
     if (clean) out.push(noFindings(display.style ?? "friendly"));
     out.push(
-      [commit, description + (clean ? "" : " Tests weren’t run.")].filter(Boolean).join(" · "),
+      fold
+        ? ""
+        : [commit, description + (clean ? "" : " Tests weren’t run.")].filter(Boolean).join(" · "),
       incomplete || compact || rich ? "" : additionsByPath(snapshot.files, false),
       notice,
     );
@@ -496,13 +504,26 @@ function formatReview(
       return n ? [`${n} ${level}`] : [];
     });
     if (inline?.length) breakdown.push(count(inline.length, "inline thread"));
+    if (combined) breakdown.push("**Review incomplete**");
     out.unshift(`**${count(visible.length, "finding")}** · ${breakdown.join(" · ")}`);
   }
-  out.unshift(heading);
+  if (!combined || !shown.length) out.unshift(heading);
   if (rich) {
+    if (display.changeSummary && !display.runtimeOnly) out.unshift(display.changeSummary);
     out.push(reviewLinks(rich, display.runtimeOnly ? "PR commit" : "Reviewed commit"));
+    if (fold)
+      out.push(
+        details(
+          "Coverage details",
+          limits,
+          `${commit} · ${description} Tests weren’t run.`,
+          ...(display.reviewer?.lines ?? []),
+        ),
+      );
     if (!incomplete && !display.runtimeOnly) out.push(additionsByPath(snapshot.files, true));
   }
+  if (display.reviewer && !fold)
+    out.push(details(display.reviewer.label, ...display.reviewer.lines));
   if (snapshot.knowledge?.usage.length) out.push(usageText(snapshot.knowledge.usage));
   return out.filter(Boolean).join("\n\n");
 }

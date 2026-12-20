@@ -14,6 +14,7 @@ import {
   invitation,
   topicVersion,
 } from "./github/conversation.ts";
+import { issueComments } from "./github/issue-comments.ts";
 import { object, requireValue as ok, positiveId, type Rest, sameName } from "./github/rest.ts";
 import { type Personality, personality } from "./personality.ts";
 import type { Engine } from "./review.ts";
@@ -78,6 +79,7 @@ export async function respond(turn: ConversationRequest, options: Options) {
   };
   const read = async (url: string, client = api) => object((await client.json(url)).data);
   async function list(url: string, client = api) {
+    if (url === issuePath + "/comments") return issueComments(client, issuePath, appId);
     const page = await client.json(url + "?per_page=100");
     ok(!page.next && Array.isArray(page.data) && page.data.length <= 100);
     return page.data.map(object);

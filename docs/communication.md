@@ -55,7 +55,8 @@ Only new, unedited comments from humans with current write access qualify.
 PRs must be open, in the same repository and target the default branch.
 HexyBot checks the request, permissions, thread and revisions again before
 posting. A newer comment in the same thread stops the answer. The lookup
-requires a complete page of at most 100 comments per list. An excerpt must
+requires a complete list of at most 100 comments. Verified App progress notes
+on the issue or PR have a separate allowance. An excerpt must
 match at least eight characters. Follow-up cues are primarily English.
 
 A conversation can post one advisory comment. It cannot authorize work,
@@ -135,6 +136,7 @@ jobs:
           HEXYBOT_BOT_ID: ${{ vars.HEXYBOT_BOT_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
           HEXYBOT_PERSONALITY: ${{ vars.HEXYBOT_PERSONALITY }}
+          HEXYBOT_REACTIONS: ${{ vars.HEXYBOT_REACTIONS }}
         with:
           phase: conversation
           github-token: ${{ github.token }}
@@ -174,12 +176,81 @@ Use `plain`, `lowercase`, `conventional` or `bracketed`. For a feature, the last
 
 ## What a contributor sees
 
+### Job activity
+
+Hexy sorts messages during issue triage, writes code while implementing or
+revising a change, scans files during checks, gathers changes during review
+and sends a paper plane while preparing a draft PR. In the operator dashboard,
+a small local animation marks running jobs. The text gives the actual stage.
+The motion plays briefly and never measures progress.
+
+The [review workflow](../examples/review.yml) uses a small wing flutter in
+the heading of a complete GitHub review with no findings. Findings, skipped
+work, partial reviews and warnings stay static. Set the Actions variable
+`HEXYBOT_MOTION=false` to keep GitHub messages text-only. The artwork uses
+fixed, public URLs with no request data. Clients that honor reduced-motion
+media queries can select a still frame.
+
+#### Optional GitHub progress comments
+
+Set the repository Actions variable `HEXYBOT_PROGRESS=true` to publish
+progress on the original issue or PR. Configure the GitHub App credentials
+and set `HEXYBOT_BOT_ID` to the App bot’s **numeric user ID**. The App needs
+issue write access for triage and [hosted drafts](drafts.md) or pull request
+write access for reviews. Install the updated templates, including
+[issue intake](../examples/issue-intake.yml) for issue approvals and
+[hosted draft](../examples/hosted-draft.yml) for manual dispatch.
+A preview or an external tracker ticket never starts a progress comment.
+
+- HexyBot edits one App-owned comment per job type. It links to the workflow
+  attempt and switches to text when the run ends. The actual review or
+  draft remains separate. Only the underlying job can report a result.
+- Two optional review jobs use the publish environment. They add runner time
+  and can require environment approvals. Both jobs share a queue per PR.
+  A delayed update cannot close a newer run’s note. The reasoning job gets
+  no App key. Triage and drafts update the note from the existing job.
+- Automatic repairs, owner approvals and manual drafts share one queue per
+  issue. Automatic repairs also run one at a time across the repository.
+- A new push, an edited request or a changed base can stop a job. Cleanup
+  can still replace that attempt’s own active note with a static run link.
+  It cannot start a note, close a later attempt or publish a result.
+- Triage, approval checks, conversation replies and progress updates can
+  read a second page for up to two distinct progress notes from the configured
+  App. Ordinary comments still have a limit of 100. An incomplete list or
+  duplicate comment IDs across pages stop the lookup.
+- Progress is best effort. If permissions change, a run is forcibly cancelled,
+  or the comment list is too long to verify, the last update may remain.
+  Check the linked run for its current state.
+- Remove `HEXYBOT_PROGRESS` to stop updates from new runs. To stop writes
+  immediately, also cancel queued and running workflows that picked up the
+  old setting. Existing comments remain. Reaction settings are independent.
+
+### Reactions
+
+👀 marks work in progress. An explicit request gets the reaction on the
+message that triggered the job. Automatic reviews use the PR and issue
+work without a command uses the issue. For conversation replies, 👀 stays
+until the reply is posted or the attempt ends. Only a newly created 👀 is
+removed. Superseded reviews attempt cleanup even when publication is skipped.
+Forced cancellation or a failed API request can leave the reaction behind.
+
+In GitHub Actions, review, triage and draft commands get 👍 when the job
+finishes successfully or 😕 when it fails. The result describes the job.
+Read the review for findings and coverage. Questions, automatic PRs and
+issues only get the temporary reaction. Set `HEXYBOT_REACTIONS=false`
+to turn off Actions reactions independently of progress comments.
+
+The App gateway can opt into temporary reactions with `HEXYBOT_REACTIONS=true`
+in the worker environment. This includes inline replies, where the reaction
+goes on the follow-up itself. These API calls count against the installation’s
+write budget. HexyBot skips them when the remaining budget is too low.
+
 ### Reviews and replies
 
 Lead with the most serious concrete problem. “An empty cart makes checkout divide by zero. Return zero before calculating the average and test an empty cart.” For a serious risk, skip the greeting. “This retry can charge a customer twice. Reuse the payment key and test a delayed response.”
 
 - Each finding names the consequence, the trigger and a practical correction. A focused regression check can show whether the fix works. Only an eligible inline suggestion can be applied on GitHub.
-- The summary lists concerns in severity order with their locations. The commit, scope and test status stay visible. Expand the review details for the provider or council and any second-pass counts.
+- The [change summary](review.md#read-the-review) explains the effect on users or maintainers. Findings follow in severity order. Expand the details for the scope, provider or council and any second-pass counts.
 - An incomplete review identifies gaps and suggests what to check. A skipped review makes no claim about regressions. A Node runtime warning says when only that check ran.
 - A formal documentation approval only comes from the [separate policy workflow](governance.md). Advisory reviews and reactions grant no approval.
 - Answers lead with the result and cite the available evidence. When context is missing, name the smallest check that could settle the question. “I can see the retry in the client. I’d check the server handler for deduplication.”
@@ -191,6 +262,10 @@ In this synthetic example two concerns need attention. The first has an inline
 thread. The other stays in the conversation so the author can see the fix
 without opening a second thread.
 
+> **Summary by HexyBot**
+>
+> Checkout retries payments after a timeout and shows the payment date on receipts.
+>
 > **⬡ HexyBot advisory review**
 >
 > **2 findings** · 1 high · 1 low · 1 inline thread
@@ -216,13 +291,16 @@ The thread at line 42 gives the author the trigger and a way to check the fix.
 > **Suggested fix** · Reuse the original payment key. Delay the first response and verify that only one charge is saved.
 
 The [review links](review.md#read-the-review) let you switch between the
-reviewed commit and the latest PR. Incomplete reviews call out the missing
-coverage. For example, a review with one oversized patch might say the following.
+reviewed commit and the latest PR. A partial review keeps **Review incomplete**
+visible. Expand **Coverage details** to see what needs manual inspection.
 
-> [!WARNING]
+> **Coverage details**
+>
 > 1 file skipped. 1 file exceeded the size limit.
 >
 > **Next step** · Check the skipped files separately.
+>
+> Commit `a1b2c3d4e5f6` · Reviewed 24 added lines in 2 of 3 files. Tests weren’t run.
 
 On a later push, “No new findings to post” can appear alongside a count of
 matching open findings. Check those threads before deciding the issue is fixed.
