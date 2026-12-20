@@ -7,6 +7,8 @@ test("only the approved draft with matching live refs and no open discussions ca
     base = "b".repeat(40);
   for (const change of [
     "none",
+    "deferred",
+    "required",
     "thread",
     "stale",
     "new-base",
@@ -45,7 +47,11 @@ test("only the approved draft with matching live refs and no open discussions ca
               baseRefName: change === "retarget" ? "other" : "main",
               headRefName: "hexybot/draft-" + "c".repeat(32),
               headRepository: { databaseId: change === "foreign" ? 2 : 1 },
-              reviewDecision: change === "review" ? "CHANGES_REQUESTED" : "APPROVED",
+              reviewDecision: ["deferred", "required"].includes(change)
+                ? "REVIEW_REQUIRED"
+                : change === "review"
+                  ? "CHANGES_REQUESTED"
+                  : "APPROVED",
               reviewThreads: {
                 pageInfo: { hasNextPage: change === "pages" },
                 nodes: [{ isResolved: change !== "thread" }],
@@ -57,6 +63,7 @@ test("only the approved draft with matching live refs and no open discussions ca
     };
     const run = () =>
       promote({
+        reviewOnReady: change === "deferred" || change === "review",
         repo: "org/project",
         repoId: 1,
         pr: 2,
@@ -70,9 +77,9 @@ test("only the approved draft with matching live refs and no open discussions ca
           if (change === "removed") throw Error("withdrawn");
         },
       });
-    if (change === "none") await run();
+    if (change === "none" || change === "deferred") await run();
     else await assert.rejects(run);
-    assert.equal(writes, change === "none" ? 1 : 0);
+    assert.equal(writes, change === "none" || change === "deferred" ? 1 : 0);
   }
 });
 
