@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { syncPulls } from "../src/pr-inbox.ts";
@@ -19,19 +20,29 @@ test("inbox retries failed reads locally and discovers missed bot drafts without
   let queued = true,
     fail = true,
     missed = false;
+  let pages = 1,
+    discoveryStatus = 200,
+    inboxStatus = 200;
   const request: typeof fetch = async (url, init) => {
     const u = new URL(String(url));
     if (u.hostname === "inbox.test") {
       assert.equal(init?.redirect, "error");
       assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${"d".repeat(64)}`);
+      if (inboxStatus !== 200) return new Response("private", { status: inboxStatus });
       if (JSON.parse(String(init?.body)).ack.length) queued = false;
       return Response.json(queued ? [{ pr: 7, hash: "f".repeat(64) }] : []);
     }
     assert.equal(u.hostname, "api.github.com");
     assert.equal(new Headers(init?.headers).get("authorization"), "Bearer read");
-    if (u.pathname.endsWith("/pulls")) return Response.json(missed ? [pull] : []);
+    if (u.pathname.endsWith("/pulls")) {
+      if (discoveryStatus !== 200) return new Response("private", { status: discoveryStatus });
+      const page = Number(u.searchParams.get("page"));
+      return page < pages
+        ? Response.json([], { headers: { link: '<https://api.github.com/next>; rel="next"' } })
+        : Response.json(missed ? [pull] : []);
+    }
     if (u.pathname.endsWith("/pulls/7")) return Response.json(pull);
-    if (fail) throw Error("private");
+    if (fail) return new Response("private", { status: 403 });
     if (u.pathname.endsWith("/check-runs"))
       return Response.json({
         total_count: 1,
@@ -66,7 +77,9 @@ test("inbox retries failed reads locally and discovers missed bot drafts without
       "read",
       request,
     );
-  assert.deepEqual(await run(), [{ pr: 7, step: "unavailable" }]);
+  assert.deepEqual(await run(), [
+    { pr: 7, step: "unavailable", operation: "follow", reason: "access" },
+  ]);
   assert.equal(queued, false);
   fail = false;
   assert.deepEqual(await run(), [{ pr: 7, sha, step: "fix-ci" }]);
@@ -76,4 +89,38 @@ test("inbox retries failed reads locally and discovers missed bot drafts without
   assert.deepEqual(await run(), []);
   pull.head.repo.id = 2;
   assert.deepEqual(await run(), [{ pr: 7, sha, step: "fix-ci" }]);
+
+  pages = 11;
+  queued = true;
+  assert.deepEqual(await run(), [{ pr: 7, sha, step: "fix-ci" }]);
+  assert.deepEqual(await run(), [{ pr: 7, sha, step: "fix-ci" }]);
+  queued = true;
+  discoveryStatus = 503;
+  assert.deepEqual(await run(), [
+    { step: "unavailable", operation: "discovery", reason: "transient" },
+    { pr: 7, sha, step: "fix-ci" },
+  ]);
+  assert.equal(queued, false);
+  inboxStatus = 401;
+  discoveryStatus = 200;
+  pages = 1;
+  assert.deepEqual(await run(), [
+    { step: "unavailable", operation: "inbox", reason: "access" },
+    { pr: 7, sha, step: "fix-ci" },
+  ]);
+});
+
+test("CLI distinguishes storage and configuration errors without printing private paths", () => {
+  for (const [file, stage] of [
+    ["private-missing-file", "configuration"],
+    ["package.json", "storage"],
+  ] as const) {
+    const result = spawnSync(
+      process.execPath,
+      ["scripts/pr-inbox.ts", file, "private-missing-directory/db"],
+      { encoding: "utf8" },
+    );
+    assert.equal(result.status, 1);
+    assert.equal(result.stderr.trim(), `PR inbox unavailable during ${stage}.`);
+  }
 });

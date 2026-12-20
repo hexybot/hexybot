@@ -206,7 +206,11 @@ code, grant approval, push repairs, change draft status or merge.
 4. Schedule one non-overlapping `node scripts/pr-inbox.ts policy.json inbox.sqlite`
    per repository with persistent private storage. It saves up to 50 event
    hints locally before acknowledging them, then also scans open PRs to
-   recover missed notifications. It checks the configured bot, same-repo
+   recover missed notifications. Large repositories resume from the next
+   page after each ten-page scan. A failed scan does not block pending
+   reads. Unavailable results identify the operation and a safe category
+   such as `access` or `transient` without including response bodies.
+   It checks the configured bot, same-repo
    branches and live head before reporting. An unavailable read exits
    nonzero and retains pending work. Investigate persistent failures.
    Decisions are advisory snapshots. Never use them as merge credentials.
