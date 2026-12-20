@@ -126,6 +126,57 @@ export function renderMattermostAttachments(card: StatusCard, root: string, acti
   return [attachment];
 }
 
+function fitHomeSection(text: string, max = 2800) {
+  if (text.length <= max) return text;
+  const lines = text.split("\n");
+  const kept: string[] = [];
+  let used = 0;
+  let omitted = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const reserve = 24;
+    if (used + line.length + 1 > max - reserve) {
+      omitted = lines.length - i;
+      break;
+    }
+    kept.push(line);
+    used += line.length + 1;
+  }
+  if (!kept.length) return `${text.slice(0, max - 24)}…`;
+  return omitted > 0 ? `${kept.join("\n")}\n… (+${omitted} more)` : kept.join("\n");
+}
+
+export function renderSlackHomeView(input: {
+  role: string;
+  needsMe: string;
+  blocked: string;
+  active: string;
+}) {
+  return {
+    type: "home",
+    blocks: [
+      {
+        type: "header",
+        text: { type: "plain_text", text: `HexyBot · ${input.role}` },
+      },
+      {
+        type: "section",
+        text: { type: "mrkdwn", text: `*Waiting on you*\n${fitHomeSection(input.needsMe)}` },
+      },
+      { type: "divider" },
+      {
+        type: "section",
+        text: { type: "mrkdwn", text: `*Blocked*\n${fitHomeSection(input.blocked)}` },
+      },
+      { type: "divider" },
+      {
+        type: "section",
+        text: { type: "mrkdwn", text: `*Active work*\n${fitHomeSection(input.active)}` },
+      },
+    ],
+  };
+}
+
 export function parseSlackInteraction(
   raw: string,
   headers: IncomingHttpHeaders,

@@ -24,9 +24,11 @@ import {
   parseSlackSlashCommand,
   renderMattermostAttachments,
   renderSlackBlocks,
+  renderSlackHomeView,
   type StatusCard,
 } from "./team-chat-transports.ts";
 import { type LinearIssueInfo, linearDesk, parseLinearRef } from "./team-linear.ts";
+import { parsePlanRef, planDesk } from "./team-plan.ts";
 
 const key = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 const envName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/);
@@ -45,8 +47,16 @@ const common = {
   contacts: z.partialRecord(role, key).optional(),
   audience: z.enum(["private", "restricted"]).optional(),
   editableCard: z.boolean().optional(),
+  reactions: z.boolean().optional(),
   signingEnv: envName.optional(),
   tokenEnv: envName.optional(),
+  scheduledDigest: z
+    .strictObject({
+      hourUtc: z.number().int().min(0).max(23),
+      daysOfWeek: z.array(z.number().int().min(0).max(6)).min(1).max(7).optional(),
+      channel: key.optional(),
+    })
+    .optional(),
   nudges: z
     .strictObject({
       staleHours: z.number().min(1).max(720),
@@ -62,16 +72,31 @@ const common = {
       naturalLanguage: z.boolean().default(true),
     })
     .optional(),
-  linear: z.strictObject({
-    organization: key,
-    team: key,
-    project: key,
-    create: z.boolean().default(false),
-    authorize: z.boolean().default(false),
-    executeLabel: key.optional(),
-    commentSync: z.boolean().default(false),
-    linearEnv: envName.optional(),
-  }),
+  linear: z
+    .strictObject({
+      organization: key,
+      team: key,
+      project: key,
+      create: z.boolean().default(false),
+      authorize: z.boolean().default(false),
+      executeLabel: key.optional(),
+      commentSync: z.boolean().default(false),
+      linearEnv: envName.optional(),
+    })
+    .optional(),
+  plan: z
+    .strictObject({
+      endpoint: z.string(),
+      tenant: key,
+      project: key,
+      defaultColumn: key.optional(),
+      create: z.boolean().default(false),
+      authorize: z.boolean().default(false),
+      executeLabel: key.optional(),
+      commentSync: z.boolean().default(false),
+      tokenEnv: envName.optional(),
+    })
+    .optional(),
 };
 
 const channelSettings = z.discriminatedUnion("provider", [
@@ -98,6 +123,19 @@ const channelSettings = z.discriminatedUnion("provider", [
 
 const hubSettings = z.strictObject({
   channels: z.array(channelSettings).min(1).max(32),
+  github: z.strictObject({ tokenEnv: envName.optional() }).optional(),
+  repos: z
+    .array(
+      z.strictObject({
+        name: key,
+        path: z.string().min(1).max(512),
+        ref: z.string().min(1).max(128).optional(),
+        commit: z.string().optional(),
+        areas: z.unknown(),
+      }),
+    )
+    .max(16)
+    .optional(),
 });
 
 export type ChannelConfig = z.infer<typeof channelSettings>;
@@ -171,6 +209,7 @@ type Discussion = {
   proposal?: ScopingProposal;
   cardPostId?: string;
   channelId?: string;
+  trackerKey?: string;
   scopeVersion?: number;
   updatedAt?: number;
   lastNudgeAt?: number;
@@ -185,7 +224,7 @@ type Message = {
   post: string;
   command: string;
   natural?: boolean;
-  source?: "webhook" | "ws" | "action" | "slash";
+  source?: "webhook" | "ws" | "action" | "slash" | "home";
   rootResolved?: boolean;
   attachments?: { id: string; name: string; mimetype?: string; url?: string }[];
 };
@@ -201,6 +240,12 @@ export type TeamChatHooks = {
   ) => Promise<{ state?: string; checks?: string; reviewFindings?: number } | undefined>;
   resolveBuild?: (label: string) => string | undefined;
   now?: () => number;
+  homeSections?: (user: string) => {
+    role: string;
+    needsMe: string;
+    blocked: string;
+    active: string;
+  };
 };
 
 const knownVerbs = new Set([
@@ -330,14 +375,14 @@ function phaseOf(d: Discussion) {
                 : "Needs acceptance criteria";
 }
 
-function summary(d: Discussion, restricted = false) {
+function summary(d: Discussion, restricted = false, trackerName = "Linear", linkedCount = 0) {
   const count = d.criteria.length;
   const passed = d.passed?.length ?? 0;
   const phase = phaseOf(d);
   const linearLabel = d.stateName
-    ? `Linear ${d.stateName}`
+    ? `${trackerName} ${d.stateName}`
     : d.state
-      ? `Linear ${d.state}`
+      ? `${trackerName} ${d.state}`
       : undefined;
   const buildText = d.buildLabel
     ? `Build ${d.buildLabel} (${d.build?.slice(0, 7)})`
@@ -361,6 +406,7 @@ function summary(d: Discussion, restricted = false) {
     phase,
     d.assigned && `Next: ${d.assigned}`,
     d.claims?.length ? `Claimed: ${d.claims.map((cl) => cl.scope).join(", ")}` : undefined,
+    linkedCount > 0 ? `Linked threads: ${linkedCount}` : undefined,
     `${passed}/${count} criteria verified`,
     `${d.notes.length} notes`,
   ]
@@ -371,19 +417,43 @@ function summary(d: Discussion, restricted = false) {
 const help =
   "Use hexy scope <title>, criterion <expected result>, edit criterion <n> <text>, remove criterion <n>, note <detail>, plan, assign <role>, create, attach <ID|URL|UUID>, authorize, split <title>, resync, status, pause, resume, build <label|sha> [sha], pass <n> [build], fail <n> [build] [reason], design <decision> [url], design-pass, design-fail, asset request|deliver <detail>, claim [scope], release, pr <url>, apply-proposal, blocked, needs-me or digest.";
 
+function trackerScope(c: ChannelConfig) {
+  ok(Boolean(c.linear) !== Boolean(c.plan));
+  if (c.plan) {
+    const endpoint = https(c.plan.endpoint);
+    return {
+      kind: "plan" as const,
+      organization: endpoint.origin,
+      team: c.plan.tenant,
+      project: c.plan.project,
+    };
+  }
+  const lin = c.linear!;
+  return {
+    kind: "linear" as const,
+    organization: lin.organization,
+    team: lin.team,
+    project: lin.project,
+  };
+}
+
 function chatTenant(c: ChannelConfig) {
   const origin = c.provider === "mattermost" ? https(c.origin).origin : "https://slack.com";
-  return digest([
-    c.provider,
-    origin,
-    c.workspace,
-    c.channel,
-    c.bot,
-    c.provider === "slack" ? c.app : null,
-    c.linear.organization,
-    c.linear.team,
-    c.linear.project,
-  ]);
+  const scope = trackerScope(c);
+  return digest(
+    [
+      c.provider,
+      origin,
+      c.workspace,
+      c.channel,
+      c.bot,
+      c.provider === "slack" ? c.app : null,
+      scope.kind === "plan" ? "plan" : undefined,
+      scope.organization,
+      scope.team,
+      scope.project,
+    ].filter((v) => v !== undefined),
+  );
 }
 
 function allowedChannels(c: ChannelConfig): Set<string> {
@@ -478,10 +548,11 @@ export type Acceptance = {
 };
 
 function chatAcceptedSingle(db: DatabaseSync, c: ChannelConfig, ticket: Acceptance): boolean {
+  const scope = trackerScope(c);
   if (
-    c.linear.organization !== ticket.organization ||
-    c.linear.team !== ticket.team ||
-    c.linear.project !== ticket.project
+    scope.organization !== ticket.organization ||
+    scope.team !== ticket.team ||
+    scope.project !== ticket.project
   )
     return false;
   const tenant = chatTenant(c);
@@ -536,7 +607,9 @@ function initSchema(db: DatabaseSync) {
   db.exec(`CREATE TABLE IF NOT EXISTS team_events (
  seq INTEGER PRIMARY KEY, tenant TEXT, receipt TEXT, payload TEXT, response TEXT, retries INTEGER DEFAULT 0, UNIQUE(tenant,receipt));
  CREATE TABLE IF NOT EXISTS team_threads (tenant TEXT, root TEXT, data TEXT, checked INTEGER DEFAULT 0, PRIMARY KEY(tenant,root));
- CREATE TABLE IF NOT EXISTS team_builds (tenant TEXT, label TEXT, sha TEXT, created_at INTEGER, PRIMARY KEY(tenant,label));`);
+ CREATE TABLE IF NOT EXISTS team_builds (tenant TEXT, label TEXT, sha TEXT, created_at INTEGER, PRIMARY KEY(tenant,label));
+ CREATE TABLE IF NOT EXISTS team_digests (tenant TEXT, slot TEXT, sent_at INTEGER, PRIMARY KEY(tenant,slot));
+ CREATE TABLE IF NOT EXISTS team_qa_notified (tracker_key TEXT, issue TEXT, build TEXT, tenant TEXT, notified_at INTEGER, PRIMARY KEY(tracker_key,issue,build));`);
 }
 
 export function teamChat(
@@ -548,18 +621,27 @@ export function teamChat(
   hooks?: TeamChatHooks,
 ) {
   const c = channelSettings.parse(input);
+  const scope = trackerScope(c);
+  const trackerCfg = c.plan ?? c.linear!;
+  const trackerName = c.plan ? "Plan" : "Linear";
   const signing = secret(env, c.signingEnv ?? "CHAT_SIGNING");
   const token = secret(env, c.tokenEnv ?? "CHAT_TOKEN");
-  const linearEnvKey = c.linear.linearEnv ?? "CHAT_LINEAR";
-  const linearSecret = env[linearEnvKey];
+  const trackerEnvKey = c.plan
+    ? (c.plan.tokenEnv ?? "CHAT_PLAN")
+    : (c.linear!.linearEnv ?? "CHAT_LINEAR");
+  const trackerSecret = env[trackerEnvKey];
   const origin = c.provider === "mattermost" ? https(c.origin).origin : "https://slack.com";
   if (c.provider === "mattermost") ok(c.origin === origin);
-  const desk = linearDesk(
-    c.linear,
-    linearEnvKey === "CHAT_LINEAR" ? env : { ...env, CHAT_LINEAR: env[linearEnvKey] },
-    request,
-  );
+  const desk = c.plan
+    ? planDesk(c.plan, env, request)
+    : linearDesk(
+        c.linear!,
+        trackerEnvKey === "CHAT_LINEAR" ? env : { ...env, CHAT_LINEAR: env[trackerEnvKey] },
+        request,
+      );
+  const planOrigin = c.plan ? https(c.plan.endpoint).origin : undefined;
   const tenant = chatTenant(c);
+  const trackerKey = digest([scope.kind, scope.organization, scope.team, scope.project]);
   const channels = allowedChannels(c);
   const restricted = c.audience === "restricted";
   const now = hooks?.now ?? (() => Date.now());
@@ -570,9 +652,29 @@ export function teamChat(
     return role.parse(c.members[user]);
   };
   const grant = (user: string) =>
-    digest([member(user), c.linear.create, c.linear.authorize, c.linear.executeLabel ?? null]);
+    digest([
+      member(user),
+      trackerCfg.create,
+      trackerCfg.authorize,
+      trackerCfg.executeLabel ?? null,
+    ]);
 
   initSchema(db);
+
+  function linkedThreadCount(issueId?: string) {
+    if (!issueId) return 0;
+    return Number(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM team_threads WHERE tenant!=? AND json_extract(data,'$.issue')=? AND json_extract(data,'$.trackerKey')=?",
+        )
+        .get(tenant, issueId, trackerKey)?.n ?? 0,
+    );
+  }
+
+  function formatSummary(d: Discussion) {
+    return summary(d, restricted, trackerName, linkedThreadCount(d.issue));
+  }
 
   function registerBuild(label: string, sha: string) {
     ok(buildLabelPattern.test(label) && sha40.test(sha));
@@ -597,7 +699,7 @@ export function teamChat(
     if (msg.command.length === 0 || msg.command.length > 1200 || hasUnsafeControl(msg.command)) {
       return false;
     }
-    checkPublication(msg.command, signing, token, linearSecret);
+    checkPublication(msg.command, signing, token, trackerSecret);
     const full: Message = { ...msg, grant: grant(msg.user) };
     db.prepare("INSERT OR IGNORE INTO team_events(tenant,receipt,payload) VALUES(?,?,?)").run(
       tenant,
@@ -635,6 +737,28 @@ export function teamChat(
           body.is_ext_shared_channel !== true,
       );
       const e = record(body.event);
+      if (e.type === "app_home_opened") {
+        const tab = typeof e.tab === "string" ? e.tab : "home";
+        if (tab !== "home") return {};
+        const homeUser = id(e.user);
+        if (!isMember(homeUser)) return {};
+        const evtId = id(
+          String(body.event_id ?? `${homeUser}_${now()}`).replace(/[^a-zA-Z0-9_-]/g, "_"),
+        );
+        enqueue(
+          {
+            user: homeUser,
+            channel: c.channel,
+            root: `home_${homeUser}`,
+            post: `home_${homeUser}`,
+            command: "__home__",
+            source: "home",
+            rootResolved: true,
+          },
+          `home:${evtId}`,
+        );
+        return {};
+      }
       channel = id(e.channel);
       if (!channels.has(channel)) return {};
       const subtype = typeof e.subtype === "string" ? e.subtype : undefined;
@@ -834,7 +958,7 @@ export function teamChat(
     );
   }
 
-  async function api(path: string, body?: object, method?: "GET" | "POST" | "PUT") {
+  async function api(path: string, body?: object, method?: "GET" | "POST" | "PUT" | "DELETE") {
     const httpMethod = method ?? (body ? "POST" : "GET");
     return record(
       await json(
@@ -847,6 +971,29 @@ export function teamChat(
     );
   }
 
+  async function react(channelId: string, postId: string, emoji: string, remove = false) {
+    if (!c.reactions || postId.startsWith("slash_") || postId.startsWith("home_")) return;
+    try {
+      if (c.provider === "slack") {
+        await api(remove ? "/api/reactions.remove" : "/api/reactions.add", {
+          channel: channelId,
+          timestamp: postId,
+          name: emoji,
+        });
+      } else if (remove) {
+        await api(`/api/v4/users/${c.bot}/posts/${postId}/reactions/${emoji}`, undefined, "DELETE");
+      } else {
+        await api("/api/v4/reactions", {
+          user_id: c.bot,
+          post_id: postId,
+          emoji_name: emoji,
+        });
+      }
+    } catch {
+      // Reactions are best-effort; never fail command delivery if reaction scopes are absent.
+    }
+  }
+
   async function reply(
     root: string,
     message: string,
@@ -854,7 +1001,7 @@ export function teamChat(
     channelId = c.channel,
     card?: { discussion: Discussion; updateExisting?: boolean },
   ) {
-    checkPublication(message, signing, token, linearSecret);
+    checkPublication(message, signing, token, trackerSecret);
     const contact = route && c.contacts?.[route];
     let mention = "";
     if (
@@ -946,6 +1093,7 @@ export function teamChat(
   }
 
   function save(root: string, d: Discussion) {
+    d.trackerKey = trackerKey;
     d.updatedAt = now();
     db.prepare(
       "INSERT INTO team_threads(tenant,root,data) VALUES(?,?,?) ON CONFLICT(tenant,root) DO UPDATE SET data=excluded.data",
@@ -980,12 +1128,29 @@ export function teamChat(
         )
       : active;
     if (!filtered.length) return `Nothing currently waiting on ${filterRole}.`;
-    const lines = filtered.slice(0, 15).map(({ d }) => `- ${d.title}: ${summary(d, restricted)}`);
+    const lines = filtered.slice(0, 15).map(({ d }) => `- ${d.title}: ${formatSummary(d)}`);
     return `${filterRole ? `Items needing ${filterRole}` : "Active channel digest"} (${filtered.length}):\n${lines.join("\n")}`;
   }
 
+  function blockedReport(): string {
+    const blocked = listThreads().filter(
+      ({ d: item }) =>
+        item.state !== "completed" &&
+        item.state !== "canceled" &&
+        (item.paused ||
+          item.failed ||
+          !item.criteria.length ||
+          item.assets?.some((a) => a.status === "requested")),
+    );
+    if (!blocked.length) return "No blocked threads in this channel.";
+    return `Blocked items (${blocked.length}):\n${blocked
+      .slice(0, 15)
+      .map(({ d: item }) => `- ${item.title}: ${formatSummary(item)}`)
+      .join("\n")}`;
+  }
+
   async function syncLinearDescription(d: Discussion) {
-    if (!d.issue || !c.linear.create) return;
+    if (!d.issue || !trackerCfg.create) return;
     const updated = await desk.update(d.issue, { title: d.title, description: description(d) });
     applyLinearInfo(d, updated);
     d.scopeVersion = (d.scopeVersion ?? 1) + 1;
@@ -1037,7 +1202,7 @@ export function teamChat(
       repoPlans,
       style: c.ai?.personality as Personality | undefined,
       engine: hooks?.engine,
-      secrets: [signing, token, linearSecret],
+      secrets: [signing, token, trackerSecret],
     });
     const draft: Discussion = d ?? {
       title: proposal.proposedTitle ?? m.command.slice(0, 120),
@@ -1073,22 +1238,7 @@ export function teamChat(
     const arg = match?.[2]?.trim() ?? "";
 
     // Channel-wide queries work even outside an existing thread.
-    if (verb === "blocked" && !arg) {
-      const blocked = listThreads().filter(
-        ({ d: item }) =>
-          item.state !== "completed" &&
-          item.state !== "canceled" &&
-          (item.paused ||
-            item.failed ||
-            !item.criteria.length ||
-            item.assets?.some((a) => a.status === "requested")),
-      );
-      if (!blocked.length) return "No blocked threads in this channel.";
-      return `Blocked items (${blocked.length}):\n${blocked
-        .slice(0, 15)
-        .map(({ d: item }) => `- ${item.title}: ${summary(item, restricted)}`)
-        .join("\n")}`;
-    }
+    if (verb === "blocked" && !arg) return blockedReport();
     if (verb === "needs-me" && !arg) return digestReport(who);
     if (verb === "digest") {
       const targetRole = arg && role.safeParse(arg).success ? role.parse(arg) : undefined;
@@ -1117,9 +1267,11 @@ export function teamChat(
     }
 
     if (verb === "attach" && !d && admin && arg) {
-      const parsedRef = parseLinearRef(arg);
+      const parsedRef = c.plan ? parsePlanRef(arg, planOrigin) : parseLinearRef(arg);
       if (!parsedRef)
-        return "Provide a Linear identifier (e.g. DEV-42), Linear URL, or issue UUID.";
+        return c.plan
+          ? "Provide an It's a Plan issue number, slug (e.g. TEAM-42), or issue URL."
+          : "Provide a Linear identifier (e.g. DEV-42), Linear URL, or issue UUID.";
       const issue = await desk.lookup(arg);
       if (!issue) return "No matching issue in this project.";
       const importedCriteria = extractNumberedCriteria(issue.description);
@@ -1132,7 +1284,7 @@ export function teamChat(
       };
       applyLinearInfo(d, issue);
       save(m.root, d);
-      return `${summary(d, restricted)}${d.url ? `\n${d.url}` : ""}`;
+      return `${formatSummary(d)}${d.url ? `\n${d.url}` : ""}`;
     }
 
     if (!d) return help;
@@ -1145,9 +1297,9 @@ export function teamChat(
       }
       if (d.proposal.nextRole && admin) d.assigned = d.proposal.nextRole;
       d.proposal = undefined;
-      if (d.issue && admin && c.linear.create) await syncLinearDescription(d);
+      if (d.issue && admin && trackerCfg.create) await syncLinearDescription(d);
       save(m.root, d);
-      return `Adopted proposal.\n${summary(d, restricted)}`;
+      return `Adopted proposal.\n${formatSummary(d)}`;
     }
 
     if (verb === "plan" && !arg) {
@@ -1170,7 +1322,7 @@ export function teamChat(
         .join("\n")
         .replace(/https?:\/\/\S+/gi, "[link]")
         .replace(/[^\p{L}\p{N} ,.!?\n—#[\]-]/gu, " ");
-      return `${summary(d, restricted)}\n${Array.from(preview).slice(0, 3000).join("")}`;
+      return `${formatSummary(d)}\n${Array.from(preview).slice(0, 3000).join("")}`;
     }
 
     if (verb === "status" && !arg) {
@@ -1187,7 +1339,7 @@ export function teamChat(
       const found = await desk.lookup(d.issue);
       if (!found) return "Issue unavailable in this project.";
       applyLinearInfo(d, found);
-      if (c.linear.create && d.criteria.length) {
+      if (trackerCfg.create && d.criteria.length) {
         await syncLinearDescription(d);
       } else if (found.title) {
         d.title = found.title;
@@ -1197,7 +1349,7 @@ export function teamChat(
       d.passed = [];
       d.reviewers = {};
       save(m.root, d);
-      return `Scope resynced with Linear.\n${summary(d, restricted)}`;
+      return `Scope resynced with ${trackerName}.\n${formatSummary(d)}`;
     } else if (verb === "criterion" && arg && d.criteria.length < 20 && (!d.issue || admin)) {
       if (
         d.criteria.join("").length + d.notes.map((n) => n.text).join("").length + arg.length >
@@ -1210,7 +1362,7 @@ export function teamChat(
       d.buildLabel = undefined;
       d.passed = [];
       d.reviewers = {};
-      if (d.issue && admin && c.linear.create) await syncLinearDescription(d);
+      if (d.issue && admin && trackerCfg.create) await syncLinearDescription(d);
     } else if (verb === "edit" && admin) {
       const em = /^criterion\s+(\d+)\s+([\s\S]+)$/i.exec(arg);
       if (!em) return "Use hexy edit criterion <number> <new text>.";
@@ -1222,7 +1374,7 @@ export function teamChat(
       d.criteria[idx] = nextText;
       d.passed = [];
       d.reviewers = {};
-      if (d.issue && c.linear.create) await syncLinearDescription(d);
+      if (d.issue && trackerCfg.create) await syncLinearDescription(d);
     } else if (verb === "remove" && admin) {
       const rm = /^criterion\s+(\d+)$/i.exec(arg);
       if (!rm) return "Use hexy remove criterion <number>.";
@@ -1233,7 +1385,7 @@ export function teamChat(
       d.criteria.splice(idx, 1);
       d.passed = [];
       d.reviewers = {};
-      if (d.issue && c.linear.create) await syncLinearDescription(d);
+      if (d.issue && trackerCfg.create) await syncLinearDescription(d);
     } else if (
       verb === "note" &&
       arg &&
@@ -1253,7 +1405,7 @@ export function teamChat(
       const cleaned = arg.replace(/\s+/g, " ").trim();
       if (!d.notes.some((n) => n.role === who && n.text === cleaned)) {
         d.notes.push({ role: who, text: cleaned });
-        if (d.issue && c.linear.create) await syncLinearDescription(d);
+        if (d.issue && trackerCfg.create) await syncLinearDescription(d);
       }
     } else if (verb === "assign" && admin && role.safeParse(arg).success) {
       d.assigned = role.parse(arg);
@@ -1265,7 +1417,7 @@ export function teamChat(
       verb === "create" &&
       !arg &&
       admin &&
-      c.linear.create &&
+      trackerCfg.create &&
       !d.paused &&
       d.criteria.length
     ) {
@@ -1273,32 +1425,37 @@ export function teamChat(
         d.issue = randomUUID();
         save(m.root, d);
       }
-      const issue =
-        (await desk.lookup(d.issue)) ?? (await desk.create(d.issue, d.title, description(d)));
+      const desc = description(d);
+      let issue = await desk.lookup(d.issue);
+      if (!issue && c.plan) {
+        const candidates = await desk.search(d.title, 5);
+        issue = candidates.find((cand) => cand.title === d.title && cand.description === desc);
+      }
+      if (!issue) issue = await desk.create(d.issue, d.title, desc);
       applyLinearInfo(d, issue);
       d.scopeVersion = 1;
     } else if (
       verb === "authorize" &&
       !arg &&
       admin &&
-      c.linear.authorize &&
-      c.linear.executeLabel &&
+      trackerCfg.authorize &&
+      trackerCfg.executeLabel &&
       d.issue &&
       d.identifier &&
       d.criteria.length &&
       !d.paused
     ) {
-      const updated = await desk.addLabel(d.issue, c.linear.executeLabel);
+      const updated = await desk.addLabel(d.issue, trackerCfg.executeLabel);
       applyLinearInfo(d, updated);
       d.authorized = true;
       save(m.root, d);
-      return `HexyBot execution authorized on ${d.identifier}.\n${summary(d, restricted)}`;
+      return `HexyBot execution authorized on ${d.identifier}.\n${formatSummary(d)}`;
     } else if (
       verb === "split" &&
       arg &&
       arg.length <= 180 &&
       admin &&
-      c.linear.create &&
+      trackerCfg.create &&
       d.issue &&
       !d.paused
     ) {
@@ -1313,7 +1470,7 @@ export function teamChat(
       );
       d.children = [...new Set([...(d.children ?? []), child.identifier])];
       save(m.root, d);
-      return `Created child issue ${child.identifier}${child.url ? ` (${child.url})` : ""} under ${d.identifier}.\n${summary(d, restricted)}`;
+      return `Created child issue ${child.identifier}${child.url ? ` (${child.url})` : ""} under ${d.identifier}.\n${formatSummary(d)}`;
     } else if (verb === "design" && arg && (who === "designer" || admin)) {
       const urlMatch = /(https:\/\/\S+)/.exec(arg);
       let safeRef: string | undefined;
@@ -1326,9 +1483,9 @@ export function teamChat(
       }
       const textOnly = arg.replace(/https:\/\/\S+/g, "").trim() || "Design reference updated";
       d.design = { decision: textOnly.slice(0, 400), ref: safeRef, by: m.user, at: now() };
-      if (d.issue && c.linear.create) await syncLinearDescription(d);
+      if (d.issue && trackerCfg.create) await syncLinearDescription(d);
       save(m.root, d);
-      return `Design decision recorded.\n${summary(d, restricted)}`;
+      return `Design decision recorded.\n${formatSummary(d)}`;
     } else if (
       (verb === "design-pass" || verb === "design-fail") &&
       (who === "designer" || admin)
@@ -1342,11 +1499,11 @@ export function teamChat(
         d.assigned = "developer";
         if (arg) d.notes.push({ role: who, text: `Design rejected: ${arg.slice(0, 400)}` });
       }
-      if (d.issue && c.linear.create) await syncLinearDescription(d);
+      if (d.issue && trackerCfg.create) await syncLinearDescription(d);
       save(m.root, d);
       return verb === "design-fail"
-        ? `Handoff to developer. Design review requested changes${arg ? `: ${arg}` : ""}.\n${summary(d, restricted)}`
-        : `Design sign-off recorded.\n${summary(d, restricted)}`;
+        ? `Handoff to developer. Design review requested changes${arg ? `: ${arg}` : ""}.\n${formatSummary(d)}`
+        : `Design sign-off recorded.\n${formatSummary(d)}`;
     } else if (verb === "asset" && arg) {
       const am = /^(request|deliver)\s+([\s\S]+)$/i.exec(arg);
       if (!am) return "Use hexy asset request <spec> or hexy asset deliver <ref>.";
@@ -1360,9 +1517,9 @@ export function teamChat(
         const nextId = d.assets.length + 1;
         d.assets.push({ id: nextId, spec: detail, status: "requested", by: m.user });
         d.assigned = "graphics";
-        if (d.issue && c.linear.create) await syncLinearDescription(d);
+        if (d.issue && trackerCfg.create) await syncLinearDescription(d);
         save(m.root, d);
-        return `Handoff to graphics. Asset #${nextId} requested: ${detail}\n${summary(d, restricted)}`;
+        return `Handoff to graphics. Asset #${nextId} requested: ${detail}\n${formatSummary(d)}`;
       }
       if (sub === "deliver" && (who === "graphics" || admin)) {
         const pending = d.assets.find((a) => a.status === "requested");
@@ -1381,9 +1538,9 @@ export function teamChat(
           });
         }
         d.assigned = "developer";
-        if (d.issue && c.linear.create) await syncLinearDescription(d);
+        if (d.issue && trackerCfg.create) await syncLinearDescription(d);
         save(m.root, d);
-        return `Handoff to developer. Graphics asset delivered (${detail}).\n${summary(d, restricted)}`;
+        return `Handoff to developer. Graphics asset delivered (${detail}).\n${formatSummary(d)}`;
       }
       return `Unavailable for this role or stage. ${help}`;
     } else if (verb === "claim" && (who === "developer" || admin)) {
@@ -1470,7 +1627,7 @@ export function teamChat(
         d.passed = [];
         d.reviewers = {};
         d.assigned = "developer";
-        if (d.issue && c.linear.commentSync && c.linear.create) {
+        if (d.issue && trackerCfg.commentSync && trackerCfg.create) {
           await desk
             .comment(
               d.issue,
@@ -1484,8 +1641,8 @@ export function teamChat(
         if (
           d.passed.length === d.criteria.length &&
           d.issue &&
-          c.linear.commentSync &&
-          c.linear.create
+          trackerCfg.commentSync &&
+          trackerCfg.create
         ) {
           await desk
             .comment(
@@ -1500,11 +1657,11 @@ export function teamChat(
     save(m.root, d);
     if (verb === "fail") {
       const failNum = Number(arg.split(/\s+/)[0]);
-      return `Handoff to developer. Criterion ${failNum} failed${d.failReason ? ` (${d.failReason})` : ""}. Investigate before submitting a new build.\n${summary(d, restricted)}`;
+      return `Handoff to developer. Criterion ${failNum} failed${d.failReason ? ` (${d.failReason})` : ""}. Investigate before submitting a new build.\n${formatSummary(d)}`;
     }
     return verb === "assign"
-      ? `Handoff to ${d.assigned}. Review hexy plan in this thread.\n${summary(d, restricted)}`
-      : summary(d, restricted);
+      ? `Handoff to ${d.assigned}. Review hexy plan in this thread.\n${formatSummary(d)}`
+      : formatSummary(d);
   }
 
   let busy = false;
@@ -1531,6 +1688,25 @@ export function teamChat(
             console.warn("Team chat grant changed. Request cancelled.", Number(row.seq));
             continue;
           }
+          if (m.source === "home" && c.provider === "slack") {
+            const who = member(m.user);
+            const sections = hooks?.homeSections
+              ? hooks.homeSections(m.user)
+              : {
+                  role: who,
+                  needsMe: digestReport(who),
+                  blocked: blockedReport(),
+                  active: digestReport(),
+                };
+            const view = renderSlackHomeView(sections);
+            checkPublication(JSON.stringify(view), signing, token, trackerSecret);
+            const published = await api("/api/views.publish", { user_id: m.user, view });
+            ok(published.ok === true);
+            db.prepare("UPDATE team_events SET payload=NULL,response=NULL WHERE seq=?").run(
+              Number(row.seq),
+            );
+            continue;
+          }
           if (c.provider === "mattermost" && m.source !== "ws" && m.source !== "action") {
             const p = await api(`/api/v4/posts/${m.post}`);
             const validPost =
@@ -1555,6 +1731,7 @@ export function teamChat(
             m.root = p.root_id ? id(p.root_id) : m.post;
             m.rootResolved = true;
           }
+          await react(m.channel, m.post, "eyes");
           const existing = read(m.root);
           const response = row.response === null ? await act(m, existing) : string(row.response);
           db.prepare("UPDATE team_events SET response=? WHERE seq=?").run(
@@ -1584,10 +1761,13 @@ export function teamChat(
             updatedDiscussion.cardPostId = postedId;
             save(m.root, updatedDiscussion);
           }
+          await react(m.channel, m.post, "eyes", true);
+          await react(m.channel, m.post, "white_check_mark");
           db.prepare("UPDATE team_events SET payload=NULL,response=NULL WHERE seq=?").run(
             Number(row.seq),
           );
         } catch {
+          await react(m.channel, m.post, "eyes", true);
           db.prepare("UPDATE team_events SET retries=retries+1 WHERE seq=?").run(Number(row.seq));
           blockedRoots.add(m.root);
           if (Number(row.retries) >= 4) {
@@ -1629,7 +1809,7 @@ export function teamChat(
             (found.state !== d.state || (found.stateName && found.stateName !== d.stateName))
           ) {
             applyLinearInfo(d, found);
-            await reply(root, summary(d, restricted), undefined, threadChannel, {
+            await reply(root, formatSummary(d), undefined, threadChannel, {
               discussion: d,
               updateExisting: true,
             });
@@ -1642,7 +1822,7 @@ export function teamChat(
               const alertRole = prState.checks === "failed" ? "developer" : undefined;
               await reply(
                 root,
-                `PR #${d.pr.number} update: ${prState.state ?? "open"}${prState.checks ? ` · CI ${prState.checks}` : ""}${prState.reviewFindings ? ` · ${prState.reviewFindings} review findings` : ""}.\n${summary(d, restricted)}`,
+                `PR #${d.pr.number} update: ${prState.state ?? "open"}${prState.checks ? ` · CI ${prState.checks}` : ""}${prState.reviewFindings ? ` · ${prState.reviewFindings} review findings` : ""}.\n${formatSummary(d)}`,
                 alertRole,
                 threadChannel,
               );
@@ -1657,9 +1837,9 @@ export function teamChat(
             found.state !== "canceled"
           ) {
             const qaResult = requestQA({
-              organization: c.linear.organization,
-              team: c.linear.team,
-              project: c.linear.project,
+              organization: scope.organization,
+              team: scope.team,
+              project: scope.project,
               issue: d.issue,
               scopeHash: digest([d.title, description(d)]),
             });
@@ -1681,16 +1861,32 @@ export function teamChat(
                   save(root, d);
                 }
               } else if (normalized.sha !== d.requested) {
-                if (normalized.buildLabel) registerBuild(normalized.buildLabel, normalized.sha);
-                const buildHint = normalized.buildLabel
-                  ? `build ${normalized.buildLabel} (${normalized.sha})`
-                  : `merged commit ${normalized.sha}`;
-                await reply(
-                  root,
-                  `QA requested for ${buildHint}. Confirm an installable build contains it, then use hexy build ${normalized.buildLabel ? `${normalized.buildLabel} ${normalized.sha}` : normalized.sha} and retest each criterion in hexy plan.`,
-                  "qa",
-                  threadChannel,
-                );
+                // Cross-provider dedup scoped to tracker deployment; release claim if delivery fails.
+                const claimed =
+                  db
+                    .prepare(
+                      "INSERT OR IGNORE INTO team_qa_notified(tracker_key,issue,build,tenant,notified_at) VALUES(?,?,?,?,?)",
+                    )
+                    .run(trackerKey, d.issue, normalized.sha, tenant, lastPollAt).changes === 1;
+                if (claimed) {
+                  try {
+                    if (normalized.buildLabel) registerBuild(normalized.buildLabel, normalized.sha);
+                    const buildHint = normalized.buildLabel
+                      ? `build ${normalized.buildLabel} (${normalized.sha})`
+                      : `merged commit ${normalized.sha}`;
+                    await reply(
+                      root,
+                      `QA requested for ${buildHint}. Confirm an installable build contains it, then use hexy build ${normalized.buildLabel ? `${normalized.buildLabel} ${normalized.sha}` : normalized.sha} and retest each criterion in hexy plan.`,
+                      "qa",
+                      threadChannel,
+                    );
+                  } catch (err) {
+                    db.prepare(
+                      "DELETE FROM team_qa_notified WHERE tracker_key=? AND issue=? AND build=? AND tenant=?",
+                    ).run(trackerKey, d.issue, normalized.sha, tenant);
+                    throw err;
+                  }
+                }
                 d.requested = normalized.sha;
                 d.requestedPendingBuild = undefined;
                 save(root, d);
@@ -1715,7 +1911,7 @@ export function teamChat(
             ) {
               await reply(
                 root,
-                `Reminder: ${d.identifier ?? d.title} is still waiting on ${d.assigned}.\n${summary(d, restricted)}`,
+                `Reminder: ${d.identifier ?? d.title} is still waiting on ${d.assigned}.\n${formatSummary(d)}`,
                 d.assigned,
                 threadChannel,
               );
@@ -1726,6 +1922,52 @@ export function teamChat(
           }
         } catch {
           console.error("Team chat could not refresh a linked issue.");
+        }
+      }
+      // Scheduled daily/weekly risk digest (deduplicated per UTC date+hour slot).
+      if (c.scheduledDigest) {
+        const dt = new Date(lastPollAt);
+        const dayOfWeek = dt.getUTCDay();
+        const hour = dt.getUTCHours();
+        const daysAllowed =
+          !c.scheduledDigest.daysOfWeek || c.scheduledDigest.daysOfWeek.includes(dayOfWeek);
+        if (daysAllowed && hour === c.scheduledDigest.hourUtc) {
+          const slot = `${dt.toISOString().slice(0, 10)}-${String(hour).padStart(2, "0")}`;
+          const reserved =
+            db
+              .prepare("INSERT OR IGNORE INTO team_digests(tenant,slot,sent_at) VALUES(?,?,?)")
+              .run(tenant, slot, lastPollAt).changes === 1;
+          if (reserved) {
+            const active = listThreads().filter(
+              ({ d: item }) => item.state !== "completed" && item.state !== "canceled",
+            );
+            if (active.length) {
+              const targetChannel = c.scheduledDigest.channel ?? c.channel;
+              const text = `${digestReport()}\n\n${blockedReport()}`;
+              try {
+                checkPublication(text, signing, token, trackerSecret);
+                if (c.provider === "slack") {
+                  const res = await api("/api/chat.postMessage", {
+                    channel: targetChannel,
+                    text,
+                    mrkdwn: false,
+                    unfurl_links: false,
+                    unfurl_media: false,
+                  });
+                  ok(res.ok === true && res.channel === targetChannel && timestamp(res.ts));
+                } else {
+                  const res = await api("/api/v4/posts", {
+                    channel_id: targetChannel,
+                    message: text,
+                  });
+                  ok(res.channel_id === targetChannel && id(res.id));
+                }
+              } catch {
+                db.prepare("DELETE FROM team_digests WHERE tenant=? AND slot=?").run(tenant, slot);
+                console.error("Team chat could not deliver scheduled digest.");
+              }
+            }
+          }
         }
       }
     } finally {
@@ -1770,6 +2012,7 @@ export function teamChat(
     drain,
     poll,
     digest: digestReport,
+    blocked: blockedReport,
     health,
     registerBuild,
   };
@@ -1784,7 +2027,45 @@ export function teamChatHub(
   hooks?: TeamChatHooks,
 ) {
   const configs = parseChannelsInput(input);
-  const instances = configs.map((cfg) => teamChat(db, cfg, env, request, requestQA, hooks));
+  const instances: ReturnType<typeof teamChat>[] = [];
+  for (const cfg of configs) {
+    const instHooks: TeamChatHooks = {
+      ...hooks,
+      ...(cfg.provider === "slack"
+        ? {
+            homeSections: (user: string) => {
+              const matching = instances.filter(
+                (other) =>
+                  other.config.provider === "slack" &&
+                  other.config.workspace === cfg.workspace &&
+                  other.config.app === cfg.app &&
+                  Object.hasOwn(other.config.members, user),
+              );
+              const roles = [...new Set(matching.map((m) => m.config.members[user]!))];
+              if (matching.length <= 1) {
+                const single = matching[0]!;
+                const r = single.config.members[user]!;
+                return {
+                  role: r,
+                  needsMe: single.digest(r),
+                  blocked: single.blocked(),
+                  active: single.digest(),
+                };
+              }
+              return {
+                role: roles.join(" / "),
+                needsMe: matching
+                  .map((m) => `#${m.config.channel}: ${m.digest(m.config.members[user]!)}`)
+                  .join("\n"),
+                blocked: matching.map((m) => `#${m.config.channel}: ${m.blocked()}`).join("\n"),
+                active: matching.map((m) => `#${m.config.channel}: ${m.digest()}`).join("\n"),
+              };
+            },
+          }
+        : {}),
+    };
+    instances.push(teamChat(db, cfg, env, request, requestQA, instHooks));
+  }
 
   function byProvider(provider: "slack" | "mattermost") {
     return instances.filter((inst) => inst.config.provider === provider);
@@ -1793,12 +2074,29 @@ export function teamChatHub(
   function receive(provider: "slack" | "mattermost", raw: string, headers: IncomingHttpHeaders) {
     const list = byProvider(provider);
     ok(list.length > 0);
+    let isSlackHome = false;
+    if (provider === "slack") {
+      try {
+        const parsed = JSON.parse(raw) as { event?: { type?: unknown } };
+        isSlackHome = parsed?.event?.type === "app_home_opened";
+      } catch {
+        // Let individual instance validation reject malformed JSON.
+      }
+    }
     let lastError: unknown;
     let matchedAny = false;
+    const homeAppsHandled = new Set<string>();
     for (const inst of list) {
+      if (isSlackHome && inst.config.provider === "slack") {
+        const appKey = `${inst.config.workspace}:${inst.config.app}`;
+        if (homeAppsHandled.has(appKey)) continue;
+      }
       try {
         const res = inst.receive(raw, headers);
         matchedAny = true;
+        if (isSlackHome && inst.config.provider === "slack") {
+          homeAppsHandled.add(`${inst.config.workspace}:${inst.config.app}`);
+        }
         if (res && "challenge" in res) return res;
       } catch (err) {
         lastError = err;

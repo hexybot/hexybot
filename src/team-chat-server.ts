@@ -1,15 +1,19 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { limit, secret } from "./connectors/http.ts";
+import { shaPattern } from "./drafts/tree.ts";
 import { requireValue as ok } from "./github/rest.ts";
 import { chat as modelChat, route as modelRoute } from "./review.ts";
 import { type QARequestResult, type TeamChatHooks, teamChatHub } from "./team-chat.ts";
+import type { RepoTarget } from "./team-chat-ai.ts";
 import {
   connectMattermostWebSocket,
   connectSlackSocketMode,
   type WebSocketFactory,
 } from "./team-chat-transports.ts";
+import { createGitHubPRInspector } from "./team-github.ts";
 
 export type ServerOptions = {
   configPath: string;
@@ -63,6 +67,65 @@ function makeOptionalEngine(env: NodeJS.ProcessEnv, request: typeof fetch) {
   return modelChat(r, key, request, undefined, env);
 }
 
+function makeOptionalGitHubInspector(
+  config: Record<string, unknown>,
+  env: NodeJS.ProcessEnv,
+  request: typeof fetch,
+) {
+  const ghCfg =
+    config.github && typeof config.github === "object" && !Array.isArray(config.github)
+      ? (config.github as Record<string, unknown>)
+      : undefined;
+  const tokenEnv =
+    typeof ghCfg?.tokenEnv === "string" && /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(ghCfg.tokenEnv)
+      ? ghCfg.tokenEnv
+      : "CHAT_GITHUB_TOKEN";
+  const token = Object.hasOwn(env, tokenEnv) ? env[tokenEnv] : undefined;
+  if (!token?.trim()) return undefined;
+  return createGitHubPRInspector(token, request);
+}
+
+function resolveConfiguredRepos(config: Record<string, unknown>): RepoTarget[] | undefined {
+  if (!Array.isArray(config.repos) || !config.repos.length) return undefined;
+  const resolved: RepoTarget[] = [];
+  for (const entry of config.repos.slice(0, 16)) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const item = entry as Record<string, unknown>;
+    if (typeof item.name !== "string" || typeof item.path !== "string" || !item.areas) continue;
+    const ref = typeof item.ref === "string" && item.ref.trim() ? item.ref.trim() : "HEAD";
+    if (!/^[A-Za-z0-9._/@^~-]{1,128}$/.test(ref) || ref.startsWith("-")) continue;
+    let commit = typeof item.commit === "string" ? item.commit.trim() : "";
+    if (!shaPattern.test(commit)) {
+      try {
+        commit = execFileSync(
+          "git",
+          [
+            "--no-lazy-fetch",
+            "--no-replace-objects",
+            "-C",
+            item.path,
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            `${ref}^{commit}`,
+          ],
+          {
+            stdio: ["pipe", "pipe", "pipe"],
+          },
+        )
+          .toString()
+          .trim();
+      } catch {
+        continue;
+      }
+    }
+    if (shaPattern.test(commit)) {
+      resolved.push({ name: item.name, path: item.path, commit, areas: item.areas });
+    }
+  }
+  return resolved.length ? resolved : undefined;
+}
+
 export async function startTeamChatServer(options: ServerOptions) {
   const env = options.env ?? process.env;
   const request = options.request ?? fetch;
@@ -70,15 +133,22 @@ export async function startTeamChatServer(options: ServerOptions) {
   const host = options.host ?? "127.0.0.1";
   ok(options.configPath && options.dbPath && Number.isInteger(port) && port >= 0 && port <= 65535);
   const db = new DatabaseSync(options.dbPath, { timeout: 5000 });
-  const config = JSON.parse(readFileSync(options.configPath, "utf8"));
+  const rawConfig = JSON.parse(readFileSync(options.configPath, "utf8")) as Record<string, unknown>;
   const hooks: TeamChatHooks = {
     engine: options.hooks?.engine ?? makeOptionalEngine(env, request),
-    repos: options.hooks?.repos,
-    inspectPR: options.hooks?.inspectPR,
+    repos: options.hooks?.repos ?? resolveConfiguredRepos(rawConfig),
+    inspectPR: options.hooks?.inspectPR ?? makeOptionalGitHubInspector(rawConfig, env, request),
     resolveBuild: options.hooks?.resolveBuild,
     now: options.hooks?.now,
   };
-  const hub = teamChatHub(db, config, env, request, makeSourceQALookup(env.CHAT_SOURCE_DB), hooks);
+  const hub = teamChatHub(
+    db,
+    rawConfig,
+    env,
+    request,
+    makeSourceQALookup(env.CHAT_SOURCE_DB),
+    hooks,
+  );
 
   const run = async (poll = false) => {
     try {
