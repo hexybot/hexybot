@@ -184,6 +184,7 @@ export type PnpmAdvance = {
   head: string;
   next: string;
   sourceCommits?: string[];
+  disjointCommits?: string[];
   sharedLine?: { commit: string; path: string; line: number };
 };
 
@@ -286,7 +287,13 @@ export async function workflowAdvance(
           /^src\/(?:[\w-]+\/)*[\w.-]+\.[jt]sx?$/.test(pin.path),
       );
     }
-    steps.push(pnpm.next, ...commits);
+    const tail = pnpm.disjointCommits === undefined ? [] : pnpm.disjointCommits;
+    ok(
+      Array.isArray(tail) &&
+        tail.length <= 8 &&
+        tail.every((sha) => typeof sha === "string" && /^[a-f0-9]{40}$/.test(sha)),
+    );
+    steps.push(pnpm.next, ...commits, ...tail);
   }
   ok(new Set([original.base, ...steps]).size === steps.length + 1);
   const changes = new Map<string, string[]>();
@@ -326,16 +333,39 @@ export async function workflowAdvance(
         typeof after === "string" &&
         /^[a-f0-9]{40}$/.test(after),
     );
-    const source = pnpm?.sourceCommits?.includes(sha);
+    const disjoint = pnpm?.disjointCommits?.includes(sha);
+    const source = disjoint || pnpm?.sourceCommits?.includes(sha);
     let paths = changes.get(sha) ?? [path];
     const updated = await loadTree(get, after, paths);
     const shared = pnpm?.sharedLine?.commit === sha ? pnpm.sharedLine : undefined;
     if (source) {
       paths = [...updated.keys()].filter((name) => updated.get(name)?.sha !== old.get(name)?.sha);
+      if (disjoint) for (const name of old.keys()) if (!updated.has(name)) paths.push(name);
       ok(paths.length > 0 && paths.length <= 128);
       if (shared) ok(paths.includes(shared.path));
       for (const name of paths) {
-        if (shared && old.has(name) && /^maestro\/(?:README\.md|[\w-]+\.yaml)$/.test(name))
+        if (disjoint) {
+          if (/^assets\/(?:[\w -]+\/)*[\w .-]+\.(?:png|jpg)$/.test(name)) continue;
+          if (!updated.has(name)) {
+            ok(/^src\/(?:[\w-]+\/)*[\w.-]+\.[jt]sx?$/.test(name));
+            continue;
+          }
+          if (
+            old.has(name) &&
+            [
+              "docs/open-source-attributions.md",
+              "test-contracts/e2e-selectors.json",
+              "src/features/attributions/generatedAttributions.json",
+              "src/features/attributions/generatedAttributions.sha256",
+            ].includes(name)
+          )
+            continue;
+        }
+        if (
+          (shared || disjoint) &&
+          old.has(name) &&
+          /^maestro\/(?:README\.md|[\w-]+\.yaml)$/.test(name)
+        )
           continue;
         if (old.has(name) && /^packages\/expo-e2e\/tests\/[\w-]+\.spec\.cjs$/.test(name)) continue;
         ok(
@@ -349,6 +379,12 @@ export async function workflowAdvance(
       const a = old.get(name),
         b = updated.get(name),
         staged = candidate.get(name);
+      if (disjoint && !b) {
+        ok(a && a.mode === "100644" && staged?.mode === a.mode && staged.sha === a.sha);
+        old.delete(name);
+        candidate.delete(name);
+        continue;
+      }
       if (source && !a && name !== shared?.path) {
         ok(!staged && b?.mode === "100644");
         old.set(name, b);

@@ -945,6 +945,17 @@ a unique seven-line window centered on the draft line and an unchanged suffix st
 three lines before the replacement. It computes the expected merged blob
 and tree independently. Any other overlap blocks promotion.
 
+For later reviewed commits, `pnpmAdvance.disjointCommits` accepts up to eight
+exact SHAs in parent order after `sourceCommits`. Each may change up to 128
+regular files under the preceding source rules, including existing Maestro
+flows and README. These commits may also add, modify or remove PNG and JPG
+files under `assets/`, remove JS or TS source under `src/`, and update existing
+`docs/open-source-attributions.md` and `test-contracts/e2e-selectors.json`, plus
+the existing `generatedAttributions.json` and `generatedAttributions.sha256`
+under `src/features/attributions/`.
+Every change must be disjoint from the draft, including any shared line file.
+Verify independence before pinning. The last SHA becomes the verification base.
+
 Verification dispatches use the new base. Historical skipped draft checks
 can defer a ready-only gate, but a successful gate must use the new base.
 Use only with a required PR gate that tests the merge result. Checks on the draft cover its original source tree.

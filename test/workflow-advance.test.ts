@@ -48,6 +48,7 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
       truncated: false,
       tree: [
         ...[
+          ...(add && extra.startsWith("assets/") ? ["assets", "assets/Home Images"] : []),
           "packages",
           "packages/expo-e2e",
           "packages/expo-e2e/tests",
@@ -171,6 +172,34 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
       { head, next: deps, sourceCommits: [later] },
     );
   assert.deepEqual(await follow(), { base: later, tree: tree("c", "f", "8", "7", "7", true) });
+  const artwork = "7".repeat(40);
+  const pinned = (target: string, source = candidate, commits = [artwork]) => {
+    data.set("/git/commits/" + artwork, {
+      sha: artwork,
+      parents: [{ sha: later }],
+      tree: { sha: target },
+    });
+    return workflowAdvance(
+      { head, next: last, path, via: [next] },
+      { head, base, tree: source },
+      async (p) => data.get(p),
+      { head, next: deps, sourceCommits: [later], disjointCommits: commits },
+    );
+  };
+  const art = "assets/Home Images/banner.png";
+  const swapped = tree("a", "f", "8", "7", "7", true, "1", art);
+  assert.deepEqual(await pinned(swapped), {
+    base: artwork,
+    tree: tree("c", "f", "8", "7", "7", true, "1", art),
+  });
+  assert.deepEqual(await pinned(tree("a", "f", "8", "7")), {
+    base: artwork,
+    tree: tree("c", "f", "8", "7"),
+  });
+  await assert.rejects(pinned(swapped, tree("c", "b", "9", "6", "6", true, "1", art)));
+  await assert.rejects(pinned(tree("a", "f", "8", "7", "7", true, "1", "assets/run.sh")));
+  await assert.rejects(pinned(tree("a", "e", "8", "7")));
+  await assert.rejects(pinned(swapped, candidate, [artwork, artwork]));
   await assert.rejects(follow(tree("c", "b", "9", "6", "6", true)));
   await assert.rejects(follow(tree("c", "b", "7")));
   appUpdate.tree.sha = tree("a", "f", "8", "7", "7", false, "2");
