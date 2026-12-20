@@ -981,6 +981,13 @@ export async function reconcile(
         Array.isArray(c.requestReview) && c.requestReview.includes(source) && reviewers.length > 0;
       const monitorDraft = requestReview || binding.reviewOnReady === true;
       const reviewRules = {
+        deferredWorkflow:
+          binding.mergeController === "github" &&
+          c.verification?.some(
+            (s) => s.workflow === workflow && s.deferSkippedDraftRun && !s.dispatch,
+          )
+            ? workflow
+            : undefined,
         owners,
         checks,
         approvals: 0,

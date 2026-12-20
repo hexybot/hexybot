@@ -12,6 +12,7 @@ type Pull = {
   checks: Signal[];
 };
 type Rules = {
+  deferredWorkflow?: number;
   advisory?: number[];
   // Current change requests count, but these bots don't owe an approval.
   optionalReviewers?: number[];
@@ -21,6 +22,63 @@ type Rules = {
   approvals: number;
   checks: { app: number; name: string }[];
 };
+// GitHub can return both runs under filter=latest. Only disambiguate a
+// failure for repair. Never infer passing CI from ambiguous checks.
+export async function skippedBeforeFailure(
+  checks: Signal[],
+  gate: { app: number; name: string },
+  target: { sha: string; repoId: number; branch: string; pr: number; workflow: number },
+  load: () => Promise<unknown>,
+) {
+  const { sha, repoId, branch, pr, workflow } = target;
+  if (gate.app !== 15368 || !positiveId(workflow)) return;
+  const pair = checks.filter(
+    (c) => c.name === gate.name && c.head_sha === sha && object(c.app).id === gate.app,
+  );
+  if (pair.length !== 2 || pair.some((c) => c.status !== "completed")) return;
+  const skipped = pair.find((c) => c.conclusion === "skipped"),
+    failed = pair.find((c) => c.conclusion === "failure");
+  if (!skipped || !failed) return;
+  const old = object(skipped.check_suite).id,
+    current = object(failed.check_suite).id;
+  if (!positiveId(old) || !positiveId(current) || old === current) return;
+  const page = object(await load());
+  if (
+    page.total_count !== 2 ||
+    !Array.isArray(page.workflow_runs) ||
+    page.workflow_runs.length !== 2
+  )
+    return;
+  const runs = page.workflow_runs.map(object);
+  if (
+    !runs.every(
+      (r) =>
+        positiveId(r.id) &&
+        positiveId(r.run_number) &&
+        r.workflow_id === workflow &&
+        r.event === "pull_request" &&
+        r.status === "completed" &&
+        r.head_sha === sha &&
+        r.head_branch === branch &&
+        object(r.repository).id === repoId &&
+        object(r.head_repository).id === repoId &&
+        Array.isArray(r.pull_requests) &&
+        r.pull_requests.length === 1 &&
+        object(r.pull_requests[0]).number === pr,
+    )
+  )
+    return;
+  const before = runs.find((r) => r.check_suite_id === old && r.conclusion === "skipped");
+  const after = runs.find((r) => r.check_suite_id === current && r.conclusion === "failure");
+  if (
+    before &&
+    after &&
+    before.id !== after.id &&
+    Number(before.run_number) < Number(after.run_number)
+  )
+    return skipped;
+}
+
 function matchChecks(pr: Pick<Pull, "sha" | "checks">, requiredChecks: Rules["checks"]) {
   return requiredChecks.map(({ name, app }) => {
     const named = pr.checks.filter((check) => check.name === name);
@@ -326,6 +384,27 @@ export async function follow(
     ...feedback,
     checks: checks.map(object),
   };
+  const gate = rules.checks[0];
+  const topic = object(current.head).ref;
+  if (
+    scope &&
+    gate &&
+    rules.checks.length === 1 &&
+    rules.deferredWorkflow &&
+    typeof topic === "string" &&
+    snapshot.state === "open" &&
+    !snapshot.conflict
+  ) {
+    const workflow = rules.deferredWorkflow;
+    const skipped = await skippedBeforeFailure(
+      snapshot.checks,
+      gate,
+      { sha, repoId: scope.repoId, branch: topic, pr: number, workflow },
+      () =>
+        get(`actions/workflows/${workflow}/runs?event=pull_request&head_sha=${sha}&per_page=100`),
+    );
+    if (skipped) snapshot.checks = snapshot.checks.filter((check) => check !== skipped);
+  }
   const step = nextStep(snapshot, rules);
   // A ready-only gate can leave an otherwise reviewable draft waiting forever.
   // Expose the review state separately. Never turn skipped CI into success.
