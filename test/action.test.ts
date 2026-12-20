@@ -1142,6 +1142,18 @@ test("hosted refusal stops recovery and publishes only local checks on the autho
   for (const choice of [
     { finish_reason: "length", message: { refusal: "private" } },
     { finish_reason: "content_filter" },
+    { finish_reason: "stop", message: { content: '{"findings": I cannot review this.' } },
+    { finish_reason: "stop", message: { content: '{"refusal":true,"findings":' } },
+    { finish_reason: "stop", message: { content: '"I cannot review this."' } },
+    {
+      finish_reason: "stop",
+      message: { content: 'I cannot review this request. The format is {"findings":[]}' },
+    },
+    {
+      finish_reason: "stop",
+      message: { content: '{"findings":[]} I cannot review this request.' },
+    },
+    { finish_reason: "stop", message: { content: '```json\n{"findings":[],"refusal":true}\n```' } },
   ]) {
     const calls: string[] = [];
     const report = await phase({
@@ -1265,12 +1277,18 @@ test("ordinary transport and formatting failures still reach the approved solo b
     async () => new Response(null, { status: 204 }),
     async () => new Response("invalid JSON"),
     async () => new Response(null, { status: 507 }),
-    async () =>
-      Response.json({
-        choices: [
-          { finish_reason: "stop", message: { content: 'Here is the review:\n{"findings":[]}' } },
-        ],
-      }),
+    ...[
+      '{"findings":',
+      '{"findings":[',
+      '{"findings":[{"line":1}',
+      "[]",
+      "null",
+      '```json\n{"findings":[]}\n```',
+      'Here is the review:\n{"findings":[]}',
+    ].map(
+      (content) => async () =>
+        Response.json({ choices: [{ finish_reason: "stop", message: { content } }] }),
+    ),
   ];
   for (const transport of transports) {
     const calls: string[] = [];

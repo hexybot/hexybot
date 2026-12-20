@@ -161,8 +161,13 @@ recovery scenario if it differs from the failed scenario, its credentials and
 input limits allow the review, and the router budget has room. Use a separately
 approved provider and credential for recovery from a provider-wide outage.
 Network failures, empty or malformed provider envelopes and incorrectly
-formatted findings can use the backup. Unrecognized prose, explicit refusals
-and access denials stop automatic recovery.
+formatted findings can use the backup. This includes arrays, null, numbers,
+booleans and a bare findings object missing its array or closing delimiters.
+HexyBot never publishes reconstructed data. JSON strings receive the same
+human handoff as unrecognized prose. A Markdown code fence or the exact
+prefix “Here is the review” followed by a colon must enclose or precede
+a complete findings object. Other prose, including a refusal quoting the
+findings format, stops recovery. Access denials and explicit refusals also stop.
 A transient HTTP server failure or HTTP timeout allows one transport retry
 within the original request deadline. HTTP 429 does not retry on the same
 request. The router call budget counts model steps, including the recovery

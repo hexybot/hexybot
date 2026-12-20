@@ -119,6 +119,20 @@ export function extendedHostedReview(route: Route) {
   return route.provider === "command-code" && route.model === "deepseek/deepseek-v4.1-flash";
 }
 
+// Recognize missing structural endings only. Never use repaired data as findings.
+function truncatedFindings(text: string) {
+  if (!/^\{\s*"findings"\s*:/.test(text)) return false;
+  for (const end of ["[]}", "}", "]}", "}]}"]) {
+    try {
+      const candidate = object(JSON.parse(text + end));
+      return Object.keys(candidate).length === 1 && Array.isArray(candidate.findings);
+    } catch {
+      // The whole response must parse with one of the bounded endings.
+    }
+  }
+  return false;
+}
+
 export async function review(
   input: Snapshot,
   engine: Engine,
@@ -161,16 +175,35 @@ export async function review(
   signal.throwIfAborted();
   if (Buffer.byteLength(content) > 48 * 1024)
     throw new ReviewFailure("Model response exceeded the review limit.");
-  // A fenced or prefixed findings object is a formatting failure. Never infer
-  // that arbitrary prose is safe to resend.
-  if (!content.trimStart().startsWith("{")) {
-    if (/\{\s*"findings"\s*:/.test(content) && !/"refusal"\s*:/.test(content))
-      throw new ReviewFailure("The model returned incorrectly formatted findings.");
+  // Only unwrap known formatting to classify the failure. Never extract
+  // example JSON from arbitrary prose or publish a wrapped response.
+  const text = content.trim();
+  const prefix = "Here is the review:";
+  const wrapped = text.startsWith(prefix)
+    ? text.slice(prefix.length).trim()
+    : /^```(?:json)?\r?\n([\s\S]*)\r?\n```$/.exec(text)?.[1];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(wrapped ?? text);
+  } catch {
+    if (wrapped === undefined && truncatedFindings(text))
+      throw new ReviewFailure("The model returned incomplete findings.");
     throw new ReviewBlocked("unclassified");
   }
+  if (typeof parsed === "string") throw new ReviewBlocked("unclassified");
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+    throw new ReviewFailure("The model returned an invalid review structure.");
+  const result = object(parsed);
+  if (result.refusal) throw new ReviewBlocked("refused");
+  if (wrapped !== undefined) {
+    if (
+      !Array.isArray(result.findings) ||
+      Object.keys(result).some((key) => key !== "findings" && key !== "contextGaps")
+    )
+      throw new ReviewBlocked("unclassified");
+    throw new ReviewFailure("The model returned incorrectly formatted findings.");
+  }
   try {
-    const result = object(JSON.parse(content));
-    if (result.refusal) throw new ReviewBlocked("refused");
     // Patch completeness is established by the snapshot parser and its skipped-file records.
     const gaps = reportGaps
       ? contextGaps(result.contextGaps).filter(
@@ -185,8 +218,7 @@ export async function review(
     if (findings.length > findingLimit) throw new Error("Too many findings.");
     reportGaps?.(gaps);
     return findings;
-  } catch (error) {
-    if (error instanceof ReviewBlocked) throw error;
+  } catch {
     throw new ReviewFailure("The model returned invalid or ungrounded findings.");
   }
 }
