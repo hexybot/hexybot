@@ -524,7 +524,11 @@ be a dispatch with evidence enabled, apply to the change and pass. Set
 posts verified links on the PR, checks the original ticket, base, head,
 bot identity, independent review and open discussions again, then marks
 the draft ready. Missing pages or a moved base stop promotion. Skipped
-draft workflows and jobs can defer to ready CI but never count as passing CI.
+draft jobs never count as passing CI. A skipped workflow fails by default.
+Set `deferSkippedDraftRun: true` only on a pull request suite whose workflow
+intentionally skips drafts and runs on `ready_for_review`. The worker waits
+only when every required job was skipped on the matching draft run. A
+missing job, a failed job or a skipped run on a ready PR still fails.
 GitHub's ready mutation has no expected-head argument, so changes can
 race the final check. Require fresh approvals and CI for the merge head.
 

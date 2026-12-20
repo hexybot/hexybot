@@ -11,9 +11,15 @@ export type Suite = {
   jobs: string[];
   evidence?: boolean;
   capture?: boolean;
+  deferSkippedDraftRun?: boolean;
   dispatch?: { inputs: Record<string, string> };
 };
-export function suiteExecution({ evidence: _evidence, capture: _capture, ...execution }: Suite) {
+export function suiteExecution({
+  evidence: _evidence,
+  capture: _capture,
+  deferSkippedDraftRun: _defer,
+  ...execution
+}: Suite) {
   return execution;
 }
 
@@ -23,6 +29,8 @@ export function choose(suites: Suite[], files: Record<string, unknown>[]) {
   return suites.filter((s) => {
     ok(
       positiveId(s.workflow) &&
+        (s.deferSkippedDraftRun === undefined ||
+          (typeof s.deferSkippedDraftRun === "boolean" && !s.dispatch)) &&
         (s.evidence === undefined || typeof s.evidence === "boolean") &&
         (s.capture === undefined ||
           s.capture === false ||
@@ -178,9 +186,15 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
       continue;
     }
     const succeeded = run.conclusion === "success";
-    const jobs = succeeded
-      ? object(await api.get(`/actions/runs/${run.id}/jobs?filter=latest&per_page=100`)).jobs
-      : [];
+    const deferred =
+      initial.draft === true &&
+      !suite.dispatch &&
+      suite.deferSkippedDraftRun === true &&
+      run.conclusion === "skipped";
+    const jobs =
+      succeeded || deferred
+        ? object(await api.get(`/actions/runs/${run.id}/jobs?filter=latest&per_page=100`)).jobs
+        : [];
     const capture =
       suite.capture && succeeded ? await captureLink(ctx, run, snapshot.sha) : undefined;
     if (suite.evidence) {
@@ -201,14 +215,6 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
         `https://github.com/${repo.repo}/actions/runs/${run.id}/attempts/${run.run_attempt}`,
       );
     }
-    if (!succeeded) {
-      states.push(
-        initial.draft === true && !suite.dispatch && run.conclusion === "skipped"
-          ? "waiting"
-          : "failed",
-      );
-      continue;
-    }
     ok(Array.isArray(jobs));
     if (
       initial.draft === true &&
@@ -225,6 +231,10 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
       })
     ) {
       states.push("waiting");
+      continue;
+    }
+    if (!succeeded) {
+      states.push("failed");
       continue;
     }
     const passed = suite.jobs.every((name) => {

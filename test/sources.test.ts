@@ -533,12 +533,22 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
   draft = true;
   assert.equal(await verifyPull(suites, ctx), "waiting");
   run.conclusion = "skipped";
-  assert.equal(await verifyPull(suites, ctx), "waiting");
-  run.conclusion = "failure";
   assert.equal(await verifyPull(suites, ctx), "failed");
+  assert.ok(suites[0]);
+  const readyGate = [{ ...suites[0], deferSkippedDraftRun: true }];
+  assert.equal(await verifyPull(readyGate, ctx), "waiting");
+  assert.equal(
+    await verifyPull([{ ...suites[0], jobs: ["absent"], deferSkippedDraftRun: true }], ctx),
+    "failed",
+  );
+  job.conclusion = "failure";
+  assert.equal(await verifyPull(readyGate, ctx), "failed");
+  job.conclusion = "skipped";
+  run.conclusion = "failure";
+  assert.equal(await verifyPull(readyGate, ctx), "failed");
   draft = false;
   run.conclusion = "skipped";
-  assert.equal(await verifyPull(suites, ctx), "failed");
+  assert.equal(await verifyPull(readyGate, ctx), "failed");
   run.conclusion = "success";
   job.conclusion = "success";
   assert.equal(await verifyPull(suites, ctx), "passed");
