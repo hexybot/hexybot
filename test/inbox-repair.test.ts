@@ -18,7 +18,10 @@ for (const ci of [false, true])
       author: 15,
       reviewers: [23],
       approvals: 1,
-      checks: [{ app: 15368, name: "CI" }],
+      checks: [
+        { app: 15368, name: "Lint" },
+        { app: 15368, name: "CI" },
+      ],
     };
     const pull = {
       number: 5,
@@ -57,8 +60,16 @@ for (const ci of [false, true])
       if (path.endsWith("/comments")) return Response.json([]);
       if (path.endsWith("/check-runs"))
         return Response.json({
-          total_count: 1,
+          total_count: 2,
           check_runs: [
+            {
+              app: { id: 15368 },
+              head_sha: sha,
+              status: "completed",
+              conclusion: ci ? "failure" : "success",
+              name: "Lint",
+              check_suite: { id: 31 },
+            },
             {
               app: { id: 15368 },
               head_sha: sha,

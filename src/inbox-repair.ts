@@ -28,7 +28,7 @@ export async function repairPull(
     Input,
     "repo" | "repoId" | "branch" | "author" | "reviewers" | "pr" | "head" | "readToken" | "request"
   > & { installation: number },
-  suite?: number,
+  suites?: number[],
 ) {
   const { repo, repoId, installation, pr, head } = scope;
   const { tenant } = policy(hook.policy);
@@ -40,23 +40,27 @@ export async function repairPull(
   if (db.prepare("SELECT 1 FROM pull_repairs WHERE tenant=? AND pr=? AND head=?").get(...key))
     return "held";
   let ci: Input["ci"];
-  if (suite !== undefined) {
+  if (suites !== undefined) {
     const workflow = hook.workflow;
-    if (!positiveId(workflow) || !positiveId(suite)) return "skipped";
+    if (!positiveId(workflow) || !suites.length) return "skipped";
     const api = new Rest(scope.readToken, scope.request ?? fetch);
     const page = await api.json(
-      `/repos/${repo}/actions/workflows/${workflow}/runs?event=pull_request&head_sha=${head}&check_suite_id=${suite}`,
+      `/repos/${repo}/actions/workflows/${workflow}/runs?event=pull_request&head_sha=${head}&per_page=100`,
     );
     const data = object(page.data),
       runs = data.workflow_runs;
     if (page.next || !Array.isArray(runs) || data.total_count !== runs.length) return "ambiguous";
-    const matches = runs.map(object).filter((run) => run.check_suite_id === suite);
+    const matches = runs
+      .map(object)
+      .filter((run) => positiveId(run.check_suite_id) && suites.includes(run.check_suite_id));
     if (!matches.length) return "skipped";
     const id = matches[0]?.id;
-    if (!positiveId(id)) return "ambiguous";
+    const suite = matches[0]?.check_suite_id;
+    if (!positiveId(suite) || !positiveId(id)) return "ambiguous";
     let attempt = 0;
     for (const run of matches) {
-      if (run.id !== id || !positiveId(run.run_attempt)) return "ambiguous";
+      if (run.check_suite_id !== suite || run.id !== id || !positiveId(run.run_attempt))
+        return "ambiguous";
       attempt = Math.max(attempt, run.run_attempt);
     }
     // remedy rechecks the latest attempt and its conclusion directly on GitHub.

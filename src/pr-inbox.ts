@@ -253,7 +253,7 @@ export async function syncPulls(
                 readToken: token,
                 request,
               },
-              result.step === "fix-ci" ? (result.failedSuite ?? 0) : undefined,
+              result.step === "fix-ci" ? (result.failedSuites ?? []) : undefined,
             );
           }
           missing = result.missingCheck === true;

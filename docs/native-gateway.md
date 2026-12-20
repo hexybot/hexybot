@@ -281,8 +281,9 @@ must pass the supplied options, including authorization, into `draft`
 with a scoped credential and trusted verifier. Revoke credentials after use.
 Never delegate either callback to the model.
 
-For CI, the runner selects the highest attempt for the matching suite
-and confirms it against the live run. Multiple run IDs for one suite
+For CI, the runner matches the configured workflow against all failed
+required Actions checks. It selects the latest attempt for one matching suite
+and confirms it against the live run. Multiple matching suites, conflicting run IDs
 or an incomplete listing return `ambiguous` and require inspection.
 
 A repair result of `skipped` means no eligible execution. `executed`
