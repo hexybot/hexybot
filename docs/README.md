@@ -23,6 +23,8 @@ GitHub automation is in preview. Read [pilot evidence and remaining checks](read
 
 ## Review code
 
+- [Practice on repository history](practice.md) compares review, repair and reconstruction on held-out tasks.
+
 - [Design review and browser evidence](design-review.md) runs a private, opt-in comparison with screenshots and an advisory PR summary.
 - [Goal-driven checkout QA](goal-qa.md) discovers and replays a synthetic regression on GitHub-hosted runners.
 - [Codex login and recovery](codex.md) covers local accounts, unattended use and a synthetic test. [ACP](acp.md) connects a separately installed review agent.
