@@ -265,6 +265,7 @@ export async function workflowAdvance(
       paths = [...updated.keys()].filter((name) => updated.get(name)?.sha !== old.get(name)?.sha);
       ok(paths.length > 0 && paths.length <= 128);
       for (const name of paths) {
+        if (old.has(name) && /^packages\/expo-e2e\/tests\/[\w-]+\.spec\.cjs$/.test(name)) continue;
         ok(
           /^(?:src\/(?:[\w-]+\/)*[\w.-]+\.[jt]sx?|src\/i18n\/[\w-]+\.json|fastlane\/metadata\/[\w-]+\/[\w-]+\.txt)$/.test(
             name,

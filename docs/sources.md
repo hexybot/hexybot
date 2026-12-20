@@ -929,9 +929,11 @@ must change both existing root files `pnpm-lock.yaml` and
 `pnpm-workspace.yaml` and nothing else. The draft must leave both intact.
 For subsequent reviewed application commits, optionally include
 `sourceCommits` in `pnpmAdvance`, in parent order (up to four exact SHAs).
-Each may add or modify up to 128 regular TypeScript or JavaScript files in
+Each commit may change up to 128 files. It can add or modify regular TypeScript or JavaScript files in
 `src/`, translation JSON in `src/i18n/` or store text in
-`fastlane/metadata/<locale>/`. Review independence before pinning. Each tree
+`fastlane/metadata/<locale>/`. It can also modify existing
+`packages/expo-e2e/tests/<name>.spec.cjs` files directly in that directory.
+Review independence before pinning. Each tree
 must reconstruct exactly without deletions, mode changes or draft overlap.
 Verification dispatches use the new base. Historical skipped draft checks
 can defer a ready-only gate, but a successful gate must use the new base.

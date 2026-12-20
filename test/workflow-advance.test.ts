@@ -16,11 +16,17 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
     dep = "6",
     workspace = dep,
     add = false,
+    spec = "1",
+    extra = "src/new.ts",
   ) {
     const files = [
-      ...(add
-        ? [{ path: "src/new.ts", mode: "100644" as const, sha: base, bytes: Buffer.alloc(0) }]
-        : []),
+      {
+        path: "packages/expo-e2e/tests/example.spec.cjs",
+        mode: "100644" as const,
+        sha: spec.repeat(40),
+        bytes: Buffer.alloc(0),
+      },
+      ...(add ? [{ path: extra, mode: "100644" as const, sha: base, bytes: Buffer.alloc(0) }] : []),
       ...["pnpm-lock.yaml", "pnpm-workspace.yaml"].map((path, i) => ({
         path,
         mode: "100644" as const,
@@ -41,7 +47,14 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
       sha,
       truncated: false,
       tree: [
-        ...["src", ".github", ".github/workflows"].map((path) => ({
+        ...[
+          "packages",
+          "packages/expo-e2e",
+          "packages/expo-e2e/tests",
+          "src",
+          ".github",
+          ".github/workflows",
+        ].map((path) => ({
           path,
           type: "tree",
           mode: "040000",
@@ -107,6 +120,25 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
   assert.deepEqual(await follow(), { base: later, tree: tree("c", "f", "8", "7", "7", true) });
   await assert.rejects(follow(tree("c", "b", "9", "6", "6", true)));
   await assert.rejects(follow(tree("c", "b", "7")));
+  appUpdate.tree.sha = tree("a", "f", "8", "7", "7", false, "2");
+  assert.deepEqual(await follow(), {
+    base: later,
+    tree: tree("c", "f", "8", "7", "7", false, "2"),
+  });
+  await assert.rejects(follow(tree("c", "b", "9", "6", "6", false, "3")));
+  for (const extra of ["new.spec.cjs", "helper.cjs", "nested/example.spec.cjs"]) {
+    appUpdate.tree.sha = tree(
+      "a",
+      "f",
+      "8",
+      "7",
+      "7",
+      true,
+      "1",
+      "packages/expo-e2e/tests/" + extra,
+    );
+    await assert.rejects(follow());
+  }
   appUpdate.tree.sha = tree("a", "f", "8", "8");
   await assert.rejects(follow());
   appUpdate.tree.sha = tree("a", "d", "8", "7");
