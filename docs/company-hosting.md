@@ -105,7 +105,13 @@ repository. The operator must check for existing work and serialize runs.
    node scripts/linear-draft.ts /srv/hex/linear-draft.json
    ```
 
-5. Review the live ticket, evidence, base, model, files and check before
+5. Check the preview’s `recoveryBranch` for an existing branch and PR.
+   With identical ticket revision, base and settings, another enrolled
+   maintainer sees the same branch. To resume an interrupted run, inspect
+   that branch and use your own fresh approval. Never reuse another
+   operator’s approval. If upgrading from an earlier pilot, reconcile old
+   branches first because their names depended on the operator.
+6. Review the live ticket, evidence, base, model, files and check before
    sharing the title, description, evidence and selected code with the
    provider. For the approved run, also inject `HEXYBOT_APP_ID`,
    `HEXYBOT_APP_PRIVATE_KEY` and `HEXYBOT_DRAFT_MODEL_KEY`. Set

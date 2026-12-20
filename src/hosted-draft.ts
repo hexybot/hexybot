@@ -251,13 +251,13 @@ export async function hostedDraft(input: Request) {
       ok(trusted);
       goal = trusted;
     }
-    const approval = digest([
+    const task = digest([
       quorum > 1
         ? ["quorum-v1", quorum]
         : input.decision
           ? "hexybot-comment-draft-v1"
           : "hexybot-hosted-draft-v1",
-      ...(operator ? [["local-operator-v1", operator.id, buildPaths ?? null]] : []),
+      ...(operator ? [["local-draft-v1", buildPaths ?? null]] : []),
       config.tenant,
       config.revision,
       ...(input.team ? [input.team] : []),
@@ -269,6 +269,7 @@ export async function hostedDraft(input: Request) {
       ...(spec ? [spec.authorId, digest(issue.body)] : []),
       ...(evidence ? [["qa-evidence-v1", digest(evidence)]] : []),
     ]);
+    const approval = operator ? digest(["local-operator-v2", operator.id, task]) : task;
     if (gateway) ok(base === gateway.base && gatewayCommand === `@hexybot approve ${approval}`);
     if (quorum > 1 && (input.decision || gateway)) {
       if (gateway) command = gatewayCommand;
@@ -301,6 +302,7 @@ export async function hostedDraft(input: Request) {
           raw: "raw" in issue ? issue.raw : undefined,
           goal,
           approval,
+          task,
           waiting: true,
         };
       for (const [id, login] of [...votes].slice(0, quorum)) {
@@ -319,11 +321,14 @@ export async function hostedDraft(input: Request) {
       raw: "raw" in issue ? issue.raw : undefined,
       goal,
       approval,
+      task,
       waiting: false,
     };
   };
   const approved = await live();
+  const taskId = approved.task.slice(0, 32);
   const preview = {
+    ...(operator ? { recoveryBranch: `hexybot/draft-${taskId}` } : {}),
     approval: approved.approval,
     base: approved.base,
     issue: label,
@@ -342,7 +347,6 @@ export async function hostedDraft(input: Request) {
   if (approved.waiting || (!input.approval && !input.decision && !input.repair && !gateway))
     return { ...preview, url: undefined };
   if (!input.decision && !input.repair && !gateway) ok(input.approval === approved.approval);
-  const taskId = approved.approval.slice(0, 32);
   const ownership = issueGuard(
     config,
     input.readToken,

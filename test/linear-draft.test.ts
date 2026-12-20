@@ -38,6 +38,8 @@ function fixture() {
     revokeStatus: 204,
     reads: 0,
     userId: 9,
+    collaboratorId: 9,
+    taskId: "",
     private: true,
     visibility: "public",
     beforeWrite: () => {},
@@ -81,7 +83,7 @@ function fixture() {
     assert.equal(new Headers(init?.headers).get("authorization"), "Bearer operator-secret");
     if (path === "/user") return Response.json({ ...owner, id: state.userId });
     if (path === "/repos/example/repo/collaborators/owner/permission")
-      return Response.json({ permission: "write", user: owner });
+      return Response.json({ permission: "write", user: { ...owner, id: state.collaboratorId } });
     if (path === "/repos/example/repo")
       return Response.json({
         id: 7,
@@ -104,6 +106,7 @@ function fixture() {
       request,
 
       publish: async (opts) => {
+        state.taskId = opts.taskId;
         assert.deepEqual(opts.buildPaths, ["src/min.js", "src/values.js"]);
         assert.deepEqual(opts.paths, ["src/min.js"]);
         state.beforeWrite();
@@ -190,4 +193,19 @@ test("operator diagnostics distinguish failures without exposing private error t
   const labels = errors.map(linearDraftDiagnostic);
   assert.equal(new Set(labels).size, errors.length);
   assert.doesNotMatch(labels.join(" "), /secret/);
+});
+
+test("enrolled operators share a recovery branch but cannot reuse approvals", async () => {
+  const { state, run, config } = fixture();
+  const first = await run();
+  state.userId = state.collaboratorId = 10;
+  const second = await run();
+  assert.notEqual(first.approval, second.approval);
+  await assert.rejects(run(first.approval));
+  assert.equal(state.writes, 0);
+  await run(second.approval);
+  assert.equal(first.recoveryBranch, "hexybot/draft-" + state.taskId);
+  assert.equal(second.recoveryBranch, first.recoveryBranch);
+  config.selectedFilesOnly = false;
+  assert.notEqual((await run()).recoveryBranch, first.recoveryBranch);
 });

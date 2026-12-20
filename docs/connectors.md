@@ -238,6 +238,13 @@ The GitHub repository must still be private. Review who can edit the ticket
 and what the model may receive. The [local operator command](company-hosting.md#draft-from-one-linear-issue)
 uses the same checks.
 
+Before setting `teamVisibility` to `public`, upgrade every reader of that
+configuration, including pinned Actions and gateways. Test both visibility
+values with synthetic tickets. Older readers ignore the setting and can
+still accept private tickets. Before rolling any reader back, disable
+that Linear entry or isolate it from the older reader. Removing the
+setting alone selects private teams.
+
 To check a synthetic ticket using the authenticated Linear CLI, supply a
 private JSON file with tenant (workspace UUID), scope (team UUID), project,
 issue (ticket UUID) and states (allowed active state UUIDs). The title
