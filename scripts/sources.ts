@@ -38,6 +38,7 @@ async function run(scheduled = false) {
       summary.some((x) =>
         [
           "ownership-unavailable",
+          "mirror-conflict",
           "owner-notification-uncertain",
           "verification-blocked",
           "verification-dispatch-uncertain",

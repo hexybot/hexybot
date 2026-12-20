@@ -67,7 +67,7 @@ export function mirrorClaims(
     for (const [key, side] of jobs.get(rule.group) ?? []) {
       if (db.prepare("SELECT 1 FROM source_jobs WHERE key=?").get(key)) prior.add(side);
     }
-    ok(prior.size <= 1);
+    if (prior.size > 1) return "conflict" as const;
     const other = rule.side === "linear" ? "itsaplan" : "linear";
     const preferred =
       prior.values().next().value ?? ((await occupied(rule.pair)) ? other : rule.side);

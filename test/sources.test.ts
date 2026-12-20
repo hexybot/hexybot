@@ -1885,3 +1885,68 @@ test("a linked Plan copy defers to tagged or active Linear work and remembers th
     db.close();
   }
 });
+
+test("conflicting prior jobs block only their linked pair and never erase receipts", async () => {
+  const { mirrorClaims } = await import("../src/sources/mirrors.ts");
+  const db = new DatabaseSync(":memory:");
+  db.exec(
+    "CREATE TABLE source_jobs(key TEXT PRIMARY KEY); INSERT INTO source_jobs VALUES('plan:5'),('linear:first')",
+  );
+  const trackers = {
+    plan: { ...config, kind: "itsaplan" as const },
+    linear: { ...config, kind: "linear" as const, scope: "team" },
+  };
+  const first = { plan: "plan", ticket: "5", linear: "linear", issue: "first" };
+  const key = (s: string, i: string) => [s, i].join(":");
+  assert.throws(() => mirrorClaims(db, trackers, [{ ...first, linear: "missing" }], key));
+  const claim = mirrorClaims(
+    db,
+    trackers,
+    [first, { ...first, ticket: "6", issue: "second" }],
+    key,
+  );
+  const run = (source: string, id: string) =>
+    claim(
+      source,
+      id,
+      async () => false,
+      () => true,
+      true,
+    );
+  assert.equal(await run("plan", "5"), "conflict");
+  assert.equal(await run("linear", "first"), "conflict");
+  assert.equal(await run("plan", "6"), true);
+  assert.equal(await run("linear", "second"), false);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM source_jobs").get()?.n, 2);
+  db.close();
+});
+
+test("missing ownership fields cannot permanently assign a linked pair", async () => {
+  const linear = tracker("linear", { ...config, kind: "linear", scope: "team" }, env, async () =>
+    Response.json({
+      data: {
+        organization: { id: "workspace" },
+        issue: {
+          id: "original",
+          team: { id: "team", visibility: "private" },
+          state: { type: "backlog" },
+          archivedAt: null,
+          trashed: false,
+          delegate: null,
+          labels: { nodes: [], pageInfo: { hasNextPage: false } },
+        },
+      },
+    }),
+  );
+  await assert.rejects(linear.occupied("original"));
+  const plan = tracker("plan", { ...config, kind: "itsaplan", project: "42" }, env, async () =>
+    Response.json({
+      id: 5,
+      projectId: 42,
+      archivedAt: null,
+      assigneeUserId: null,
+      delegateUserId: null,
+    }),
+  );
+  await assert.rejects(plan.occupied("5"));
+});

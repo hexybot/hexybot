@@ -561,8 +561,9 @@ Use the configured source names, numeric Plan API ID and Linear issue UUID.
 Titles, display numbers and links in issue descriptions cannot establish a
 match. The Linear binding supplies the organization, team and read credential.
 The worker checks the original even outside the ready queue. Existing job
-records take precedence. If both sides already have jobs, reconcile them
-manually. An assigned, delegated, tagged, ignored, started or closed Linear
+records take precedence. If both sides already have jobs, the worker reports
+`mirror-conflict` for that pair and continues checking other tickets. Pause
+the pair and reconcile both jobs manually. Preserve both receipts. An assigned, delegated, tagged, ignored, started or closed Linear
 issue prevents a new Plan draft. In the other direction, a Plan assignment,
 delegation, active or completed column prevents a new Linear draft. A
 canceled Plan copy releases that initial hold. Linear wins simultaneous

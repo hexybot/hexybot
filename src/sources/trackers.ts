@@ -415,7 +415,12 @@ export function tracker(
       ok(positiveId(Number(issue)));
       const row = record(await call(`/issues/${id(issue)}`));
       ok(
-        row.id === Number(issue) && row.projectId === Number(c.project) && row.shareToken === null,
+        row.id === Number(issue) &&
+          row.projectId === Number(c.project) &&
+          row.shareToken === null &&
+          row.archivedAt !== undefined &&
+          row.assigneeUserId !== undefined &&
+          row.delegateUserId !== undefined,
       );
       const board = record(await call(`/projects/${c.tenant}`));
       ok(record(board.project).id === Number(c.project) && Array.isArray(board.columns));
@@ -443,6 +448,10 @@ export function tracker(
       labels = record(row.labels);
     ok(
       row.id === issue &&
+        row.archivedAt !== undefined &&
+        row.trashed !== undefined &&
+        row.assignee !== undefined &&
+        row.delegate !== undefined &&
         team.id === id(c.scope) &&
         team.visibility === (c.teamVisibility ?? "private") &&
         record(labels.pageInfo).hasNextPage === false &&

@@ -307,7 +307,7 @@ export async function reconcile(
     };
     const assigned = action === "assigned-elsewhere";
     if (external && binding && c.mirrors?.length) {
-      let owns: boolean;
+      let owns: boolean | "conflict";
       try {
         ok(coordination.mode === "observe" || coordination.mode === "enforce");
         owns = await claim(
@@ -326,6 +326,10 @@ export async function reconcile(
         );
       } catch {
         summary.push({ ...item, action: "ownership-unavailable" });
+        continue;
+      }
+      if (owns === "conflict") {
+        summary.push({ ...item, action: "mirror-conflict" });
         continue;
       }
       if (!owns) {
