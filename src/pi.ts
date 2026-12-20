@@ -5,6 +5,8 @@ const { builtinModels } = await import("@earendil-works/pi-ai/providers/all");
 
 import { recordModelUsage } from "./model-usage.ts";
 import type { Engine } from "./review.ts";
+import { OutputLimitError, ReviewFailure } from "./review-errors.ts";
+import { checkTransientStatus, TransientStatusError } from "./transient.ts";
 
 const models = builtinModels();
 
@@ -34,6 +36,7 @@ export function piChat(
       ];
       for (let turn = 0; ; turn++) {
         deadline.throwIfAborted();
+        let status = 0;
         const response = await models.completeSimple(
           model,
           {
@@ -42,7 +45,15 @@ export function piChat(
             ...(gateway ? { tools } : {}),
           },
           {
-            fetch: request,
+            // Pi can fold HTTP failures into a generic stop reason. Keep only the
+            // status and prevent the SDK from consuming provider error bodies.
+            fetch: async (input, init) => {
+              const result = await request(input, init);
+              if (result.ok) return result;
+              status = result.status;
+              void result.body?.cancel().catch(() => {});
+              return Response.json({}, { status });
+            },
             apiKey: key,
             signal: deadline,
             maxTokens: 4096,
@@ -55,6 +66,13 @@ export function piChat(
 
         const u = response.usage;
         report?.(u.input + u.cacheRead + u.cacheWrite, u.output);
+        if (status) {
+          // A transport retry restarts the engine, including any completed tool turns.
+          if (turn === 0) checkTransientStatus(status);
+          throw new ReviewFailure(`Model provider returned HTTP ${status}.`);
+        }
+        if (response.stopReason === "length")
+          throw new OutputLimitError("Model provider reached its output token limit.");
         if (gateway && response.stopReason === "toolUse" && turn < 4) {
           const calls = response.content.filter((c) => c.type === "toolCall");
           if (
@@ -90,7 +108,8 @@ export function piChat(
         return answer;
       }
     } catch (error) {
-      if (reserving) throw error;
+      if (reserving || error instanceof ReviewFailure || error instanceof TransientStatusError)
+        throw error;
       if ([deadline.reason, error].some((e) => e instanceof Error && e.name === "TimeoutError"))
         throw new DOMException("Pi model request timed out.", "TimeoutError");
       throw new Error("Pi model request failed or returned incomplete output.");

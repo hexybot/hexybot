@@ -8,15 +8,10 @@ import { object, requireValue as ok } from "./github/rest.ts";
 import { type Personality, personality } from "./personality.ts";
 import { priorities, sweep } from "./perspectives.ts";
 import { providerNetwork } from "./proxy.ts";
+import { OutputLimitError, ReviewFailure } from "./review-errors.ts";
 import { checkTransientStatus, TransientRequestError, TransientStatusError } from "./transient.ts";
 
-export class ReviewFailure extends Error {
-  constructor(message: string) {
-    super(message);
-  }
-}
-
-export class OutputLimitError extends ReviewFailure {}
+export { OutputLimitError, ReviewFailure };
 
 export type Engine = (
   system: string,
@@ -31,15 +26,15 @@ export function retryReviewRequest(
   pause: (signal: AbortSignal) => Promise<void> = (signal) =>
     setTimeout(1000, undefined, { signal }),
 ): Engine {
-  return async (system, data, signal) => {
+  return async (system, data, signal, reserve) => {
     try {
-      return await engine(system, data, signal);
+      return await engine(system, data, signal, reserve);
     } catch (error) {
       if (!(error instanceof TransientStatusError) || error.status === 429) throw error;
       signal.throwIfAborted();
       await pause(signal);
       signal.throwIfAborted();
-      return engine(system, data, signal);
+      return engine(system, data, signal, reserve);
     }
   };
 }
