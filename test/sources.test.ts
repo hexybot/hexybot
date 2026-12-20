@@ -1767,7 +1767,16 @@ test("a private Plan ticket can use its own approved files without widening the 
 });
 
 test("a linked Plan copy defers to tagged or active Linear work and remembers the owner", async () => {
-  for (const state of ["tagged", "started", "unknown", "free", "prior", "activePlan"]) {
+  for (const state of [
+    "tagged",
+    "started",
+    "unknown",
+    "free",
+    "prior",
+    "activePlan",
+    "unscoped",
+    "stale",
+  ]) {
     const db = new DatabaseSync(":memory:");
     const linear = { ...config, kind: "linear" as const, scope: "team", project: "project" };
     const plan = {
@@ -1787,6 +1796,7 @@ test("a linked Plan copy defers to tagged or active Linear work and remembers th
       drafts: { plan: scope, linear: scope },
       mirrors: [{ plan: "plan", ticket: "5", linear: "linear", issue: "original" }],
     };
+    let planReads = 0;
     let active = state === "activePlan" ? "tagged" : state === "prior" ? "free" : state,
       posts = 0,
       calls = 0;
@@ -1842,7 +1852,9 @@ test("a linked Plan copy defers to tagged or active Linear work and remembers th
               ],
             };
           if (url.includes("/projects/APP/issues?"))
-            return state === "activePlan" ? [] : [{ id: 5 }];
+            return state === "activePlan" || (active === "stale" && ++planReads > 1)
+              ? []
+              : [{ id: 5 }];
           if (url.endsWith("/issues/5"))
             return {
               ...item,
@@ -1859,7 +1871,16 @@ test("a linked Plan copy defers to tagged or active Linear work and remembers th
           return undefined;
         }),
       });
+    if (state === "unscoped") Reflect.deleteProperty(policy.drafts, "plan");
     const first = await run();
+    if (state === "unscoped" || state === "stale") {
+      assert.equal(db.prepare("SELECT count(*) AS n FROM mirror_claims").get()?.n, 0);
+      active = "tagged";
+      await run();
+      assert.equal(calls, 1);
+      db.close();
+      continue;
+    }
     if (state === "activePlan") {
       assert.equal(first.find((x) => x.source === "linear")?.action, "duplicate");
       assert.equal(calls, 0);
@@ -1876,7 +1897,7 @@ test("a linked Plan copy defers to tagged or active Linear work and remembers th
           : "duplicate",
     );
     if (state === "free" || state === "prior") active = "tagged";
-    else if (state !== "unknown") active = "free";
+    else if (state === "tagged") active = "free";
     const next = await run();
     if (state === "free" || state === "prior")
       assert.equal(next.find((x) => x.source === "linear")?.action, "duplicate");
@@ -1911,11 +1932,12 @@ test("conflicting prior jobs block only their linked pair and never erase receip
       id,
       async () => false,
       () => true,
-      true,
     );
   assert.equal(await run("plan", "5"), "conflict");
   assert.equal(await run("linear", "first"), "conflict");
-  assert.equal(await run("plan", "6"), true);
+  const reserve = await run("plan", "6");
+  assert(typeof reserve === "function");
+  assert.equal(reserve(), true);
   assert.equal(await run("linear", "second"), false);
   assert.equal(db.prepare("SELECT count(*) AS n FROM source_jobs").get()?.n, 2);
   db.close();

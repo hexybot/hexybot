@@ -568,7 +568,9 @@ issue prevents a new Plan draft. In the other direction, a Plan assignment,
 delegation, active or completed column prevents a new Linear draft. A
 canceled Plan copy releases that initial hold. Linear wins simultaneous
 tags on otherwise idle tickets. An incomplete lookup blocks intake and is
-retried. Otherwise the first eligible side claims the pair in SQLite.
+retried. External activity holds the copy while that activity continues.
+The worker rechecks eligibility and claims the pair in the same SQLite
+transaction as the job and budget. Discovery alone never claims a pair.
 
 A second tag does not transfer work, including after restart or completion.
 With status comments enabled, an eligible duplicate gets one notice and the

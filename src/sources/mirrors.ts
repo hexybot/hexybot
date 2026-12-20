@@ -54,7 +54,6 @@ export function mirrorClaims(
     issue: string,
     occupied: (pair: Mirror) => Promise<boolean>,
     current: () => boolean,
-    write: boolean,
   ) => {
     const rule = rules.get(JSON.stringify([source, issue]));
     if (!rule) return true;
@@ -72,8 +71,12 @@ export function mirrorClaims(
     const preferred =
       prior.values().next().value ?? ((await occupied(rule.pair)) ? other : rule.side);
     ok(current());
-    if (!write) return preferred === rule.side;
-    db.prepare("INSERT OR IGNORE INTO mirror_claims VALUES(?,?)").run(rule.group, preferred);
-    return read() === rule.side;
+    if (preferred !== rule.side) return false;
+    // The caller reserves ownership in the same transaction as the job and budget.
+    return () => {
+      ok(current());
+      db.prepare("INSERT OR IGNORE INTO mirror_claims VALUES(?,?)").run(rule.group, preferred);
+      return read() === rule.side;
+    };
   };
 }

@@ -306,8 +306,9 @@ export async function reconcile(
       ok(matches.length === 1 && digest(matches[0]) === digest(task) && current());
     };
     const assigned = action === "assigned-elsewhere";
+    let reserveMirror: (() => boolean) | undefined;
     if (external && binding && c.mirrors?.length) {
-      let owns: boolean | "conflict";
+      let owns: boolean | "conflict" | (() => boolean);
       try {
         ok(coordination.mode === "observe" || coordination.mode === "enforce");
         owns = await claim(
@@ -322,12 +323,12 @@ export async function reconcile(
             );
           },
           current,
-          coordination.mode === "enforce",
         );
       } catch {
         summary.push({ ...item, action: "ownership-unavailable" });
         continue;
       }
+      if (typeof owns === "function") reserveMirror = owns;
       if (owns === "conflict") {
         summary.push({ ...item, action: "mirror-conflict" });
         continue;
@@ -848,6 +849,14 @@ export async function reconcile(
       });
       continue;
     }
+    if (reserveMirror && !notify) {
+      try {
+        await eligible();
+      } catch {
+        summary.push({ ...item, action: "ownership-unavailable" });
+        continue;
+      }
+    }
     db.exec("BEGIN IMMEDIATE");
     let attempt = 0;
     try {
@@ -862,6 +871,11 @@ export async function reconcile(
  WHERE attempts<? AND state IN ('running','failed') AND until_ms<=? RETURNING attempts`)
             .get(key, now() + 1800000, max, now())?.attempts ?? 0,
         );
+        if (attempt && !notify && reserveMirror && !reserveMirror()) {
+          db.exec("ROLLBACK");
+          summary.push({ ...item, action: "duplicate" });
+          continue;
+        }
         if (attempt && !notify)
           db.prepare(
             "INSERT INTO source_budget VALUES(?,?,1) ON CONFLICT(repo,day) DO UPDATE SET count=count+1",
