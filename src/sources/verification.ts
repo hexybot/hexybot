@@ -206,6 +206,23 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
       continue;
     }
     ok(Array.isArray(jobs));
+    if (
+      initial.draft === true &&
+      !suite.dispatch &&
+      suite.jobs.every((name) => {
+        const matches = jobs.filter((j) => j.name === name);
+        return (
+          matches.length === 1 &&
+          matches[0].run_id === run.id &&
+          matches[0].head_sha === snapshot.sha &&
+          matches[0].conclusion === "skipped" &&
+          (!suite.evidence || matches[0].run_attempt === run.run_attempt)
+        );
+      })
+    ) {
+      states.push("waiting");
+      continue;
+    }
     const passed = suite.jobs.every((name) => {
       const matches = jobs.filter((j) => j.name === name);
       return (
