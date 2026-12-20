@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { nextStep } from "../src/follow.ts";
 
@@ -403,4 +404,13 @@ test("follow-up identifies who can move the current revision forward", async () 
   });
   assert.match(summary, /Next responsible role.*PR author/);
   assert.match(summary, new RegExp(sha.slice(0, 12)));
+});
+
+test("optional recovery runs one read-only batch and obsolete automatic reviews cancel per PR", () => {
+  const scan = readFileSync("examples/follow-recovery.yml", "utf8");
+  assert.match(scan, /HEXYBOT_FOLLOW_RECOVERY/);
+  assert.match(scan, /isTracked/);
+  assert.doesNotMatch(scan, /write|sleep |pull_request_target/);
+  const review = readFileSync(".github/workflows/hexybot.yml", "utf8");
+  assert.match(review, /group: hexybot-review-.*github.event.pull_request.number.*github.run_id/);
 });

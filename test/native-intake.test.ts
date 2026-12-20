@@ -330,7 +330,15 @@ test("opt-in PR inbox isolates tenants and retains unacknowledged events across 
       return { rowsWritten: Number(stmt.run(...args).changes), toArray: () => [] };
     },
   };
-  const store = new ReceiptStore({ storage: { sql } });
+  let alarm = 0;
+  const store = new ReceiptStore({
+    storage: {
+      sql,
+      async setAlarm(time: number) {
+        alarm = time;
+      },
+    },
+  });
   const key = "a".repeat(64);
   const route = { installation: 123, repoId: 456, repo: "test/example" };
   const env = {
@@ -345,12 +353,12 @@ test("opt-in PR inbox isolates tenants and retains unacknowledged events across 
   };
   const send = (event: string, data: unknown) =>
     nativeIntake(signedBody(JSON.stringify(data), secret, event), env);
-  const read = (token = key, ack: string[] = []) =>
+  const read = (token = key, ack: string[] = [], timers: number[][] = []) =>
     nativeIntake(
       new Request("https://fixture.example/inbox/123/456", {
         method: "POST",
         headers: { authorization: `Bearer ${token}` },
-        body: JSON.stringify({ ack }),
+        body: JSON.stringify({ ack, timers }),
       }),
       env,
     );
@@ -395,6 +403,28 @@ test("opt-in PR inbox isolates tenants and retains unacknowledged events across 
       await read(
         key,
         pending.map((x) => x.hash),
+      )
+    ).json(),
+    [],
+  );
+  assert.equal((await read(key, [], [[7, -1]])).status, 400);
+  assert.deepEqual(await (await read(key, [], [[7, Date.now() + 60000]])).json(), []);
+  assert.ok(alarm > Date.now());
+  db.prepare("UPDATE pr_timers SET due=?").run(Date.now() - 1);
+  await store.alarm();
+  assert.equal(db.prepare("SELECT * FROM pr_timers").get(), undefined);
+  const due = (await (await read()).json()) as {
+    pr: number;
+    hash: string;
+  }[];
+  assert.equal(due.length, 1);
+  assert.equal(due[0]?.pr, 7);
+  assert.deepEqual(await (await read()).json(), due);
+  assert.deepEqual(
+    await (
+      await read(
+        key,
+        due.map((x) => x.hash),
       )
     ).json(),
     [],

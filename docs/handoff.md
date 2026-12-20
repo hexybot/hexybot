@@ -109,3 +109,33 @@ exclude other apps and runner queue time from the minute estimate. The
 command closes the draft and issue and removes the temporary branch.
 After a hard interruption inspect the printed issue and branch before
 cleaning up. Never merge the synthetic draft.
+
+## Recover missed PR events and measure usage
+
+Prefer the [persistent inbox](native-gateway.md#recheck-waiting-prs-without-holding-a-runner)
+for managed drafts. For Actions-only installations, keep event-driven
+follow-up and dispatch it manually for a missed event. For automatic
+recovery copy [the optional workflow](../examples/follow-recovery.yml)
+into the default branch's workflows directory and set
+`HEXYBOT_FOLLOW_RECOVERY=true` alongside the existing follow-up settings.
+One read-only job inspects up to 20 eligible PRs among at most 100 open
+PRs twice an hour. Larger installations should use the inbox. This costs
+up to 48 scheduled job starts a day even when idle. Leave it disabled
+when the inbox is available. No job sleeps awaiting a review.
+
+Automatic reviews in `all` mode cancel superseded runs for the same PR.
+Manual requests remain separate. Reuse successful current-revision
+checks and inspect failed jobs before rerunning. Keep automatic repairs
+within the configured round cap. On engine revisions with repeat detection,
+automatic updates stop when every requesting bot already made the same
+request on an earlier head. Inspect the remaining concerns manually.
+Installed remediation workflows need an updated reviewed engine pin.
+
+With a repository-scoped `GH_TOKEN` that can read Actions and PRs, run
+`node scripts/pr-usage.ts owner/repo 42` after jobs settle. The report
+separates elapsed PR seconds from summed runner seconds, rounded job
+minutes, reruns and HexyBot review attempts. It covers head-branch runs
+explicitly associated by GitHub, including parallel jobs. Unlinked runs,
+default-branch follow-ups and deleted history can be missing. This is
+an estimate before allowances. Elapsed time includes human waits and
+overlapping jobs, so subtracting runner seconds cannot measure idle time.

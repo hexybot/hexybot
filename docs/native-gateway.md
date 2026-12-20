@@ -222,3 +222,44 @@ a stopped check and decide whether to rerun it. For `inspect-evidence`,
 review all pages of reviews, inline comments and checks in GitHub. The
 runner has no complete decision for that head. These results are advisory
 snapshots. Never use them as merge credentials.
+
+### Recheck waiting PRs without holding a runner
+
+Set `"timers": true` in the private inbox policy above. Run the same
+non-overlapping command every 30 seconds on the operator host, outside
+Actions. Keep the SQLite file between invocations. Without this option
+the original discovery schedule is unchanged.
+
+Each installation and repository gets its own deadlines. A webhook can
+wake a PR early. Multiple events for one PR in a batch cost one evaluation.
+Every 15 minutes discovery also looks for new drafts and changed heads.
+A scheduled read checks live eligibility again. Closed and untracked PRs
+lose their timers. A changed head or reason starts a new observation period.
+
+| Observation                              | Next read without an event |
+| ---------------------------------------- | -------------------------- |
+| GitHub still calculating mergeability    | 30 seconds                 |
+| Missing or ambiguous check               | 5 minutes                  |
+| Pending CI                               | 10 minutes                 |
+| Required reviewer                        | 15 minutes                 |
+| Owner decision, stopped check or handoff | 1 hour                     |
+| Transient PR read failure                | 1, 2, 5, then 15 minutes   |
+| Other unavailable PR evidence            | 15 minutes                 |
+
+The runner honors GitHub read rate limits across the repository. The
+Cloudflare Durable Object mirrors deadlines up to two hours away and
+queues a hint at expiry. It stores the PR number and due time until
+delivery or cancellation. The alarm does no GitHub work. The next
+operator poll consumes the hint. Local timers still run if intake is
+offline. Stop polling to pause observation. A pending hint may still
+arrive after disabling timers.
+
+Read `actor`, `reason`, `since`, `due` (Unix milliseconds), and `attempt`
+on each timed decision. Route `escalate: true` to the operator. It flags
+the same blocker observed for at least 30 minutes on a subsequent read
+and slows frequent retries to 15 minutes. Owner waits and ready handoffs
+do not escalate. Check runner availability for queued jobs and workflow
+filters or publisher identity for missing checks. Inspect stopped checks
+before rerunning. Treat optional reviews as advisory and follow the
+[reviewer availability rules](../CONTRIBUTING.md#reviewer-availability).
+No timer approves, repairs, retries a write, or merges a PR.
