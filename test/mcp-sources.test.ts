@@ -28,7 +28,7 @@ test("portable MCP serves only authorized fixed reads and rejects client argumen
       await request(endpoint, {
         method: "POST",
         headers: {
-          Authorization: "Bearer " + token,
+          ["Authorization"]: `Bearer ${token}`,
           Accept: "application/json, text/event-stream",
           "Content-Type": "application/json",
         },

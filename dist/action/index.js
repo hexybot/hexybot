@@ -4367,10 +4367,13 @@ function select(profiles, name = "default") {
   requireValue(entry);
   return entry;
 }
+function isHandle(body) {
+  return typeof body === "string" && /^[/@]hexy?bot handle$/.test(body);
+}
 function reviewName(body) {
   requireValue(typeof body === "string");
-  if (body === "@hexybot handle") return "default";
-  const match = /^[/@]hexybot review(?: ([a-z][a-z0-9-]{0,30}))?$/.exec(body);
+  if (isHandle(body)) return "default";
+  const match = /^[/@]hexy?bot review(?: ([a-z][a-z0-9-]{0,30}))?$/.exec(body);
   requireValue(match && match[0] === body);
   return match[1] ?? "default";
 }
@@ -4530,6 +4533,11 @@ function rawFile(value) {
     ...file.patch !== void 0 && { patch: file.patch }
   };
 }
+var ReviewAuthorizationError = class extends Error {
+  constructor(check) {
+    super(`GitHub review request is not authorized. Check ${check}.`);
+  }
+};
 var GitHub = class {
   rest;
   request;
@@ -4542,6 +4550,7 @@ var GitHub = class {
     this.rest = new Rest(token, privateRequest);
   }
   async authorize(ctx) {
+    let check = "event identity";
     try {
       const path = repositoryPath(ctx.repo);
       const event = object(ctx.event);
@@ -4551,6 +4560,7 @@ var GitHub = class {
       requireValue(
         (peer || human(sender, ctx.actor)) && sameName(repo.full_name, ctx.repo) && positiveId(repo.id)
       );
+      check = "requester permission";
       if (peer) {
         const command = object(event.comment).body;
         requireValue(
@@ -4567,15 +4577,18 @@ var GitHub = class {
           );
         }
       }
+      check = "automatic event";
       if (ctx.automatic) {
         const pr = object(event.pull_request);
         requireValue(
           ["opened", "ready_for_review", "synchronize"].includes(String(event.action)) && positiveId(pr.number) && pr.draft === false
         );
+        check = "pull request revision";
         const pull2 = await this.pull(ctx, pr.number);
         requireValue(
           pull2.raw.draft === false && pull2.head === object(pr.head).sha && pull2.base === object(pr.base).sha
         );
+        check = "repository policy and workflow revision";
         return {
           number: pr.number,
           commentId: 0,
@@ -4584,6 +4597,7 @@ var GitHub = class {
           ...ctx.access ? { authority: await ctx.access(pull2.raw) } : {}
         };
       }
+      check = "command event";
       const issue = object(event.issue);
       const comment = object(event.comment);
       const author = object(comment.user);
@@ -4591,13 +4605,16 @@ var GitHub = class {
       requireValue(
         event.action === "created" && sameName(repo.full_name, ctx.repo) && positiveId(repo.id) && positiveId(issue.number) && object(issue.pull_request) && positiveId(comment.id) && reviewName(comment.body) === (ctx.profile ?? "default") && matches3(author) && typeof comment.created_at === "string" && comment.created_at.length > 0 && comment.created_at === comment.updated_at
       );
+      check = "live command";
       const { data } = await this.rest.json(`${path}/issues/comments/${comment.id}`);
       const current = object(data);
       const currentAuthor = object(current.user);
       requireValue(
         current.id === comment.id && current.body === comment.body && current.created_at === comment.created_at && current.updated_at === comment.created_at && matches3(currentAuthor) && sameName(current.issue_url, `https://api.github.com${path}/issues/${issue.number}`)
       );
+      check = "pull request revision";
       const pull = await this.pull(ctx, issue.number);
+      check = "repository policy and workflow revision";
       return {
         number: issue.number,
         commentId: comment.id,
@@ -4608,7 +4625,7 @@ var GitHub = class {
     } catch (error) {
       if (error instanceof GitHubStatusError)
         throw new GitHubStatusError(error.status, "authorization read");
-      throw new Error("GitHub review request is not authorized.");
+      throw new ReviewAuthorizationError(check);
     }
   }
   async pull(ctx, number) {
@@ -4999,7 +5016,7 @@ async function hostedTriage(input) {
   const peer = permittedPeer(user, actor, input.peer);
   const number = issue.number, commentId = command.id;
   requireValue(
-    eventName === "issue_comment" && event.action === "created" && positiveId(repoId) && repoEvent.id === repoId && sameName(repoEvent.full_name, repo) && /^[\w-]+\/[\w.-]+$/.test(repo) && !repo.endsWith("/.") && !repo.endsWith("/..") && positiveId(number) && positiveId(commentId) && !issue.pull_request && issue.state === "open" && positiveId(user.id) && (peer ? permittedPeer(sender, actor, input.peer) && command.body === "@hexybot triage" : user.type === "User" && sender.type === "User" && /^[\w-]+$/.test(actor)) && sameName(user.login, actor) && sender.id === user.id && ["@hexybot triage", "@hexybot handle"].includes(String(command.body)) && typeof command.created_at === "string" && command.created_at === command.updated_at
+    eventName === "issue_comment" && event.action === "created" && positiveId(repoId) && repoEvent.id === repoId && sameName(repoEvent.full_name, repo) && /^[\w-]+\/[\w.-]+$/.test(repo) && !repo.endsWith("/.") && !repo.endsWith("/..") && positiveId(number) && positiveId(commentId) && !issue.pull_request && issue.state === "open" && positiveId(user.id) && (peer ? permittedPeer(sender, actor, input.peer) && command.body === "@hexybot triage" : user.type === "User" && sender.type === "User" && /^[\w-]+$/.test(actor)) && sameName(user.login, actor) && sender.id === user.id && typeof command.body === "string" && /^[/@]hexy?bot (?:triage|handle)$/.test(command.body) && typeof command.created_at === "string" && command.created_at === command.updated_at
   );
   const api = new Rest(input.readToken, request), root = `/repos/${repo}`, path = `${root}/issues/${number}`;
   const version2 = (item) => digest([item.id, item.title, item.body]);
@@ -7493,7 +7510,7 @@ async function main() {
     HEXYBOT_PROVIDER: required("INPUT_PROVIDER"),
     HEXYBOT_MODEL: process.env.INPUT_MODEL
   }).resolve(
-    body === "@hexybot handle" ? "handle" : "review",
+    isHandle(body) ? "handle" : "review",
     String(body).split(" ").length === 3 ? profile : void 0
   );
   const members = plan2.mode === "solo" ? void 0 : plan2.members;
@@ -7541,7 +7558,7 @@ async function main() {
     inlineBotId,
     profile,
     automatic,
-    handle: body === "@hexybot handle",
+    handle: isHandle(body),
     repo: required("GITHUB_REPOSITORY"),
     actor: required("GITHUB_ACTOR"),
     triggeringActor: required("GITHUB_TRIGGERING_ACTOR"),
@@ -7681,7 +7698,8 @@ function peerGrant(raw) {
 try {
   await main();
 } catch (error) {
-  if (error instanceof GitHubStatusError) console.error(`::error::${error.message}`);
+  if (error instanceof GitHubStatusError || error instanceof ReviewAuthorizationError)
+    console.error(`::error::${error.message}`);
   else if (process.env.INPUT_PHASE === "reason")
     console.error(`::error::${reviewFailureMessage(error)}`);
   console.error(

@@ -40,10 +40,13 @@ export function select<T extends object>(profiles: Map<string, T>, name: unknown
   ok(entry);
   return entry;
 }
+export function isHandle(body: unknown) {
+  return typeof body === "string" && /^[/@]hexy?bot handle$/.test(body);
+}
 export function reviewName(body: unknown) {
   ok(typeof body === "string");
-  if (body === "@hexybot handle") return "default";
-  const match = /^[/@]hexybot review(?: ([a-z][a-z0-9-]{0,30}))?$/.exec(body);
+  if (isHandle(body)) return "default";
+  const match = /^[/@]hexy?bot review(?: ([a-z][a-z0-9-]{0,30}))?$/.exec(body);
   ok(match && match[0] === body);
   return match[1] ?? "default";
 }

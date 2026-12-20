@@ -958,3 +958,22 @@ test("publisher compares pinned workflow text at authorized revisions without tr
     );
   }
 });
+
+test("manual review failures identify the rejected check without echoing content", async () => {
+  const { state, client } = fixture();
+  state.edit = { ...command, body: "private changed text" };
+  await assert.rejects(
+    client.authorize(ctx),
+    /^Error: GitHub review request is not authorized\. Check live command\.$/,
+  );
+  state.edit = command;
+  await assert.rejects(
+    client.authorize({
+      ...ctx,
+      access: async () => {
+        throw Error("private detail");
+      },
+    }),
+    /Check repository policy and workflow revision\.$/,
+  );
+});
