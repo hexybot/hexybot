@@ -524,6 +524,18 @@ held or uncertain attempts before manual recovery. Never clear an attempt
 to retry a possibly successful push. Remove the rule to disable repairs.
 This option does not mark drafts ready, approve or merge them.
 
+### Request draft review
+
+For a private tracker with repairs enabled, add its source name to
+`"requestReview": ["qa"]` in the trusted source policy. Enable this only
+when the configured reviewer accepts a literal `/review` PR comment from
+the draft writer. The worker checks the ticket, ownership and bot branch
+before commenting once per published head. A draft-only skipped check
+allows a review request or feedback repair, but does not pass verification.
+Missing, pending and failed checks do not trigger requests. The writer
+needs pull request comment access. Inspect GitHub before recovering a
+`review-uncertain` result. The worker never blindly repeats that comment.
+
 ## Cancel by removing the Linear trigger label
 
 For label-only Linear intake in a private repository, set `cancelAuthor`
