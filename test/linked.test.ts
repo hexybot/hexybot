@@ -949,3 +949,15 @@ test("workflow completion only wakes a tracked revision, including job payloads 
     assert.equal(hint(q, name, payload(sha)), true);
   }
 });
+
+test("chat and mapped tickets name the next actor and distinguish a step from the plan", async () => {
+  const { statusText } = await import("../src/automation/notifications.ts");
+  assert.match(statusText("draft"), /draft ready for review.*maintainer.*required CI/i);
+  assert.match(statusText("checks_failed"), /checks failed.*author.*job/i);
+  assert.match(statusText("changes_requested"), /author.*review/i);
+  assert.match(statusText("blocked"), /owner.*prerequisite/i);
+  assert.match(statusText("merged"), /plan.*merged|merged.*plan/i);
+  assert.doesNotMatch(statusText("step_merged"), /plan complete/i);
+  assert.doesNotMatch(statusText("done"), /merged|ready for QA|issue closed/i);
+  assert.throws(() => statusText("unknown"));
+});

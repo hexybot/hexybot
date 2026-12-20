@@ -134,7 +134,7 @@ Keep test execution and reporting in your QA system. An authorized maintainer
 can use the [draft workflow in GitHub Actions](drafts.md#run-a-draft-entirely-on-github-actions)
 to work directly from an existing ticket. HexyBot checks the proposed fix with
 the repository verifier. It leaves ticket creation, updates and closure to your
-team. The separate [Linear submission workflow](linear-qa.md) is optional.
+team. The dispatcher can use the [manual handoff example](communication.md#read-a-handoff). The separate [Linear submission workflow](linear-qa.md) is optional.
 
 ### Include reviewed QA evidence
 

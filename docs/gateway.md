@@ -387,7 +387,7 @@ Merge these settings into your policy, substituting your actual image digest, ex
 }
 ```
 
-`approval` requires a signed owner decision. `automatic` also requires `autoLabel`, for example `"small-fix"`. Only an accepted issue with that label and an authorized owner as reporter can proceed automatically. Maintenance requests always require approval. A changed base or issue invalidates an existing approval. Owners can reject an obsolete proposal on an open issue. Refresh with a new owner command. Repeated approvals for identical work share one draft identity. If that draft was cancelled, update the request and obtain fresh approval. The failed decision appears in operator status.
+`approval` requires a signed owner decision. `automatic` also requires `autoLabel`, for example `"small-fix"`. Before upgrading, choose a dedicated trigger label. Automatic policies reject `bug`, `enhancement`, `question`, `hexybot:watch` and `hexybot:stop` as triggers. Only an accepted issue with that label and an authorized owner as reporter can proceed automatically. Maintenance requests always require approval. A changed base or issue invalidates an existing approval. Owners can reject an obsolete proposal on an open issue. Refresh with a new owner command. Repeated approvals for identical work share one draft identity. If that draft was cancelled, update the request and obtain fresh approval. The failed decision appears in operator status.
 
 With `codeOwners` enabled, the owner must also own every allowed target under `.github/CODEOWNERS` at the pinned base. The supported subset is `*`, exact paths like `/src/search.js` and rooted directory prefixes like `/src/` with direct `@user` handles. Last match wins. Unsupported patterns, teams, missing files and unmatched paths fail closed. Without this setting, the numeric allowlist and live GitHub permission still apply.
 
@@ -870,6 +870,10 @@ exists, use a new step ID after verifying the original request failed.
 Deleting state also deletes duplicate protection.
 
 ## Route and track feedback
+
+Choose [where to post updates](communication.md#where-to-post-work-updates)
+before routing events. For a low-volume chat channel, start with owner
+decisions, blockers and failures. Keep routine progress on the ticket.
 
 Use `notifications` with up to eight routes by default and omit the legacy `notify`
 setting. Each route can filter by root GitHub issue number. The It's a Plan

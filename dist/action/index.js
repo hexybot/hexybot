@@ -3737,6 +3737,11 @@ var labels = {
   finished: "run finished",
   stopped: "run stopped"
 };
+var completionGuidance = {
+  draft: "Maintainers can find the draft in the run summary and check required CI before merging.",
+  review: "PR authors can check the review for findings and gaps in coverage.",
+  triage: "The issue owner can check the recommendation and respond on this issue."
+};
 function jobProgress(kind2, number, token, env = process.env, request = fetch) {
   let attemptedCreation = false;
   const job = { review: "Review", draft: "Draft", triage: "Triage" }[kind2];
@@ -3781,7 +3786,8 @@ function jobProgress(kind2, number, token, env = process.env, request = fetch) {
       const art = end || env.HEXYBOT_MOTION === "false" ? "" : jobPicture(scenes[stage]);
       const commit = revision3 && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(revision3) ? ` · \`${revision3.slice(0, 12)}\`` : "";
       const title = end ? `${job} ${labels[stage]}` : labels[stage];
-      const body = [marker, art, `**${title}**${commit} · ${link}`].filter(Boolean).join("\n\n");
+      const handoff = stage === "finished" ? completionGuidance[kind2] : stage === "stopped" ? "Check the workflow run and any existing results before retrying." : "";
+      const body = [marker, art, `**HexyBot · ${title}**${commit} · ${link}`, handoff].filter(Boolean).join("\n\n");
       if (note2?.body === body) return;
       if (!end) await authorize();
       if (!note2) attemptedCreation = true;
@@ -6086,23 +6092,25 @@ init_presentation();
 function assess(issue) {
   const body = (issue.body ?? "").replaceAll("\r\n", "\n");
   const title = issue.title.replace(/^\[(bug|feature|enhancement)\]\s*/i, "").trim().replace(/\s+/g, " ");
-  const response = (heading) => {
-    const answer = body.split(`### ${heading}
-`)[1]?.split("\n### ")[0]?.trim();
-    return !!answer && answer.length >= 10 && answer !== "_No response_";
-  };
+  const supplied = (answer) => !!answer && answer.length >= 10 && answer !== "_No response_";
+  const hasDescription = () => supplied(
+    body.split(/<!--[\s\S]*?(?:-->|$)/).join("").split("\n").map((line) => line.trim()).filter((line) => line && line !== "_No response_" && !/^#{1,6}(?:\s|$)/.test(line)).join(" ")
+  );
+  const response = (heading, source2 = body) => supplied(source2.split(`### ${heading}
+`)[1]?.split("\n### ")[0]?.trim());
+  const featureBody = body.replace(/^## /gm, "### ");
   const classificationBody = body.replace(
     /### Smallest reproduction\n[\s\S]*?(?=\n### |$)/g,
     (section) => section.replace(/\b(click|tap|press)[ \t]+(?:on[ \t]+)?["‘“']?add[ \t]+item\b/gi, "$1 item")
   );
-  const feature = /^\[(feature|enhancement)\]/i.test(issue.title) || /### What would success look like\?|\b(?:add|introduce|support for|new (?:feature|option)|feature request)\b/i.test(
+  const feature = /^\[(feature|enhancement)\]/i.test(issue.title) || /###? What would success look like\?|\b(?:add|introduce|support for|new (?:feature|option)|feature request)\b/i.test(
     `${title}
 ${classificationBody}`.replace(/\bgit[ \t]+add\b/gi, "git")
   );
   const bug = /^\[bug\]/i.test(issue.title) || /### Smallest reproduction/i.test(body);
   const label2 = feature ? "enhancement" : bug ? "bug" : "question";
   const valid = title.length >= 10 && title.length <= 150 && !unsafeChar.test(title) && !riskyText.test(title) && !/[<>@]/.test(title);
-  const question = !valid ? "Could you give this issue a short, descriptive title of 10 to 150 characters?" : feature ? !response("What are you trying to get done?") ? "What are you trying to do, and where do you get stuck?" : !response("What would success look like?") ? "What would one successful result look like?" : void 0 : bug ? !response("Smallest reproduction") ? "What’s the smallest example that reproduces the problem?" : !response("Expected and actual behavior") ? "What did you expect to happen, and what happened instead?" : void 0 : "What would you like help with? A small example will help me understand the request.";
+  const question = !valid ? "Could you give this issue a short, descriptive title of 10 to 150 characters?" : feature ? !response("What are you trying to get done?", featureBody) ? "What are you trying to do, and where do you get stuck?" : !response("What would success look like?", featureBody) ? "What would one successful result look like?" : void 0 : bug ? !response("Smallest reproduction") ? "What’s the smallest example that reproduces the problem?" : !response("Expected and actual behavior") ? "What did you expect to happen, and what happened instead?" : void 0 : hasDescription() ? void 0 : "What would you like help with? Please include a small example.";
   const tidy = issue.title.trim().replace(/\s+/g, " ");
   return { title: valid ? tidy : issue.title, label: label2, question };
 }

@@ -70,7 +70,8 @@ export function tracker(
   if (c.cancelAuthor !== undefined)
     ok(linear && positiveId(c.cancelAuthor) && !c.readyOnly && c.agent === undefined);
   if (c.agent !== undefined) id(c.agent);
-  if (c.route !== undefined) id(c.route);
+  ok(c.label !== c.ignore);
+  if (c.route !== undefined) ok(![c.label, c.ignore].includes(id(c.route)));
   if (c.routes !== undefined) {
     ok(
       Array.isArray(c.routes) &&

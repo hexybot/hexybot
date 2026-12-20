@@ -18,6 +18,7 @@ test("the required fields in each GitHub issue form are enough for intake", () =
   for (const [name, label] of Object.entries({ bug: "bug", feature: "enhancement" })) {
     const path = new URL(`../.github/ISSUE_TEMPLATE/${name}.yml`, import.meta.url);
     const form = parse(readFileSync(path, "utf8"));
+    assert.deepEqual(form.labels, [label]);
     const answers = [];
     for (const field of form.body) {
       if (!field.validations?.required) continue;
@@ -104,4 +105,59 @@ test("a reported click on Add item is not a request to add a feature", () => {
       undefined,
     );
   }
+});
+
+test("a detailed free-form issue does not get a generic request to repeat itself", async () => {
+  const { intakeQuestion } = await import("../src/intake.ts");
+  const title = "Explain how runner minutes are rounded";
+  const report = {
+    title,
+    body: "Outcome: document rounding per job. Verify with two 15-second jobs.",
+  };
+  assert.equal(intakeQuestion(report), undefined);
+  assert.equal(confirmedBug(report, rule, rule.blob), undefined);
+  assert.equal(
+    intakeQuestion({ title, body: "Which<!-- hint --> jobs run?<!-- hidden" }),
+    undefined,
+  );
+  for (const body of [
+    null,
+    "",
+    "help",
+    "_No response_",
+    "<!-- form hint goes here -->",
+    "help<!-- unclosed form hint",
+    "<!-- hint -->".repeat(20) + "help",
+    "<!-- hint -->_No response_<!-- template -->",
+  ])
+    assert.match(intakeQuestion({ title, body }) ?? "", /example/i);
+  assert.equal(
+    intakeQuestion({
+      title: "[Feature] Compare runner estimates",
+      body: "## What are you trying to get done?\nCompare old and new estimates.\n\n## What would success look like?\nShow the difference in minutes.",
+    }),
+    undefined,
+  );
+  assert.ok(intakeQuestion({ ...bug, body: bug.body.replaceAll("### ", "## ") }));
+});
+
+test("free-form intake counts the answer below the heading and ignores template comments", async () => {
+  const { intakeQuestion } = await import("../src/intake.ts");
+  const title = "Explain how job totals work";
+  const ask = (body: string) => intakeQuestion({ title, body });
+  for (const body of [
+    "### Additional details",
+    "<!-- Describe the problem here -->",
+    "<!-- No closing marker at EOF",
+    "  ## Question details\r\n\r\n<!-- Describe the problem here -->\r\n_No response_",
+    "# More information\nHelp<!-- Still typing",
+    "### Question details\n\n## Environment and versions",
+    "12345<!-- editor hint -->6789",
+  ])
+    assert.match(ask(body) ?? "", /example/i, body);
+  assert.equal(
+    ask("### Question details\nHow are seconds rounded?<!-- unfinished hint"),
+    undefined,
+  );
+  assert.equal(ask("## Question\n#153 gives zero minutes for two jobs."), undefined);
 });
