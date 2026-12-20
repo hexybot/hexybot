@@ -21,6 +21,7 @@ import { cancelBinding, cancellations } from "./cancellation.ts";
 import {
   confirmedMerge,
   mergeVerified,
+  type PnpmAdvance,
   returnToDraft,
   type WorkflowAdvance,
   workflowAdvance,
@@ -62,7 +63,7 @@ type Scope = {
 };
 export type Policy = Repository & {
   workflowAdvance?: WorkflowAdvance;
-  pnpmAdvance?: { head: string; next: string; sourceCommits?: string[] };
+  pnpmAdvance?: PnpmAdvance;
   promoteDrafts?: string[];
   requestReview?: string[];
   planReviewCommand?: string;

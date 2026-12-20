@@ -178,7 +178,64 @@ export async function confirmedMerge(
   return sha;
 }
 
-import { loadTree, treeHash } from "../drafts/tree.ts";
+import { gitHash, loadTree, maxFile, sourceText, treeHash } from "../drafts/tree.ts";
+
+export type PnpmAdvance = {
+  head: string;
+  next: string;
+  sourceCommits?: string[];
+  sharedLine?: { commit: string; path: string; line: number };
+};
+
+async function sharedBlob(
+  get: (path: string) => Promise<unknown>,
+  line: number,
+  before: string,
+  draft: string,
+  after: string,
+) {
+  const [original, candidate, updated] = await Promise.all(
+    [before, draft, after].map(async (sha) => {
+      const blob = object(await get("/git/blobs/" + sha));
+      ok(
+        blob.sha === sha &&
+          blob.encoding === "base64" &&
+          typeof blob.content === "string" &&
+          blob.content.length <= maxFile * 2,
+      );
+      const bytes = Buffer.from(blob.content, "base64");
+      ok(bytes.length <= maxFile && gitHash("blob", bytes) === sha);
+      return sourceText(bytes).split("\n");
+    }),
+  );
+  ok(original && candidate && updated);
+  const index = line - 1;
+  const replacement = candidate[index];
+  ok(typeof replacement === "string");
+  ok(
+    index >= 3 &&
+      index + 3 < original.length &&
+      candidate.length === original.length &&
+      candidate[index] !== original[index] &&
+      candidate.every((v, i) => i === index || v === original[i]),
+  );
+  // Only the prefix above the draft hunk can change upstream.
+  const offset = updated.length - original.length;
+  ok(
+    index + offset >= 3 &&
+      original.slice(index - 3).every((v, i) => updated[index + offset - 3 + i] === v),
+  );
+  const context = original.slice(index - 3, index + 4).join("\n");
+  for (const lines of [original, updated]) {
+    const text = "\n" + lines.join("\n") + "\n",
+      needle = "\n" + context + "\n";
+    ok(text.indexOf(needle) === text.lastIndexOf(needle));
+  }
+  updated[index + offset] = replacement;
+  const merged = Buffer.from(updated.join("\n"));
+  ok(merged.length <= maxFile);
+  return gitHash("blob", merged);
+}
 
 export type WorkflowAdvance = {
   formatRepair?: Formatter;
@@ -195,7 +252,7 @@ export async function workflowAdvance(
   pin: WorkflowAdvance,
   original: { head: string; base: string; tree: string },
   get: (path: string) => Promise<unknown>,
-  pnpm?: { head: string; next: string; sourceCommits?: string[] },
+  pnpm?: PnpmAdvance,
 ) {
   const { head, next, path } = pin;
   ok(
@@ -215,9 +272,20 @@ export async function workflowAdvance(
     const commits = pnpm.sourceCommits === undefined ? [] : pnpm.sourceCommits;
     ok(
       Array.isArray(commits) &&
-        commits.length <= 4 &&
+        commits.length <= (pnpm.sharedLine ? 5 : 4) &&
         commits.every((sha) => typeof sha === "string" && /^[a-f0-9]{40}$/.test(sha)),
     );
+    if (pnpm.sharedLine !== undefined) {
+      const pin = pnpm.sharedLine;
+      ok(
+        pin &&
+          commits.length > 0 &&
+          pin.commit === commits.at(-1) &&
+          Number.isSafeInteger(pin.line) &&
+          typeof pin.path === "string" &&
+          /^src\/(?:[\w-]+\/)*[\w.-]+\.[jt]sx?$/.test(pin.path),
+      );
+    }
     steps.push(pnpm.next, ...commits);
   }
   ok(new Set([original.base, ...steps]).size === steps.length + 1);
@@ -261,10 +329,14 @@ export async function workflowAdvance(
     const source = pnpm?.sourceCommits?.includes(sha);
     let paths = changes.get(sha) ?? [path];
     const updated = await loadTree(get, after, paths);
+    const shared = pnpm?.sharedLine?.commit === sha ? pnpm.sharedLine : undefined;
     if (source) {
       paths = [...updated.keys()].filter((name) => updated.get(name)?.sha !== old.get(name)?.sha);
       ok(paths.length > 0 && paths.length <= 128);
+      if (shared) ok(paths.includes(shared.path));
       for (const name of paths) {
+        if (shared && old.has(name) && /^maestro\/(?:README\.md|[\w-]+\.yaml)$/.test(name))
+          continue;
         if (old.has(name) && /^packages\/expo-e2e\/tests\/[\w-]+\.spec\.cjs$/.test(name)) continue;
         ok(
           /^(?:src\/(?:[\w-]+\/)*[\w.-]+\.[jt]sx?|src\/i18n\/[\w-]+\.json|fastlane\/metadata\/[\w-]+\/[\w-]+\.txt)$/.test(
@@ -277,7 +349,7 @@ export async function workflowAdvance(
       const a = old.get(name),
         b = updated.get(name),
         staged = candidate.get(name);
-      if (source && !a) {
+      if (source && !a && name !== shared?.path) {
         ok(!staged && b?.mode === "100644");
         old.set(name, b);
         candidate.set(name, b);
@@ -290,11 +362,18 @@ export async function workflowAdvance(
           a.mode === "100644" &&
           b.mode === a.mode &&
           a.sha !== b.sha &&
-          staged.mode === a.mode &&
-          staged.sha === a.sha,
+          staged.mode === a.mode,
       );
       old.set(name, b);
-      candidate.set(name, b);
+      if (shared && name === shared.path) {
+        candidate.set(name, {
+          ...b,
+          sha: await sharedBlob(get, shared.line, a.sha, staged.sha, b.sha),
+        });
+      } else {
+        ok(staged.sha === a.sha);
+        candidate.set(name, b);
+      }
     }
     ok(treeHash(old.values()) === after);
     parent = sha;
