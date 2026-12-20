@@ -910,4 +910,19 @@ The PR head and original receipts stay intact. GitHub may record the
 original or an intermediate base on PR runs for an unchanged gate workflow. The worker accepts
 those verified bases only for a different workflow path and still selects the
 latest matching run. Dispatches must use the new base. Keep the pin until tracker
-completion is confirmed. Automatic repair onto a changed base is disabled.
+completion is confirmed. Automatic repairs are disabled by default on a changed base.
+
+### Repair formatting on a pinned draft
+
+For a GitHub-managed draft, an operator may add `formatRepair` to
+`workflowAdvance`. Pin one existing target in `path` and a trusted formatter
+`image` by digest. This permits one formatting repair of the pinned head
+after a verified CI failure. A review request alone cannot trigger it.
+The sandbox runs `/check/format` with the path and only that file mounted.
+The image must reject syntax or semantic changes and emit the equivalent
+formatted file as canonical base64 without a newline. The worker requires
+a reproducible difference, stable second pass and unchanged content apart
+from whitespace and optional trailing commas. The original behavioral and
+regression checks must pass on both versions. Only the recorded repair
+commit inherits the pin. Review, verification and evidence are evaluated
+again for its new head.
