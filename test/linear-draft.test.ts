@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import test from "node:test";
+import { RegressionObserved } from "../src/drafts/sandbox.ts";
+import { AppInstallationAccessError } from "../src/github/app.ts";
 import { linearDraft } from "../src/linear-draft.ts";
+import { OutputLimitError } from "../src/review.ts";
 
 const pem = generateKeyPairSync("rsa", { modulusLength: 2048 })
   .privateKey.export({ format: "pem", type: "pkcs8" })
@@ -32,6 +35,7 @@ function fixture() {
   const state = {
     writes: 0,
     revoked: 0,
+    revokeStatus: 204,
     reads: 0,
     userId: 9,
     private: true,
@@ -72,7 +76,7 @@ function fixture() {
       assert.equal(init?.method, "DELETE");
       assert.equal(new Headers(init?.headers).get("authorization"), "Bearer publisher");
       state.revoked++;
-      return new Response(null, { status: 204 });
+      return new Response(null, { status: state.revokeStatus });
     }
     assert.equal(new Headers(init?.headers).get("authorization"), "Bearer operator-secret");
     if (path === "/user") return Response.json({ ...owner, id: state.userId });
@@ -151,4 +155,39 @@ test("local Linear draft rejects mismatched operator, public repo and unsafe sco
     assert.equal(state.reads, 0);
     assert.equal(state.writes, 0);
   }
+});
+
+test("failed revocation warns without masking the published tree or the original failure", async (t) => {
+  const { state, run } = fixture();
+  const warnings: string[] = [];
+  t.mock.method(console, "warn", (message: string) => warnings.push(message));
+  const { approval } = await run();
+  state.revokeStatus = 503;
+  const result = await run(approval);
+  assert.equal(result.url, "https://github.com/example/repo/pull/1");
+  assert.equal(result.tree, "f".repeat(40));
+  const original = new Error("private failure");
+  state.beforeWrite = () => {
+    throw original;
+  };
+  await assert.rejects(run(approval), (e) => e === original);
+  assert.equal(state.revoked, 2);
+  assert.equal(warnings.length, 2);
+  for (const message of warnings) {
+    assert.match(message, /revocation unconfirmed/);
+    assert.doesNotMatch(message, /publisher|secret|private failure/);
+  }
+});
+
+test("operator diagnostics distinguish failures without exposing private error text", async () => {
+  const { linearDraftDiagnostic } = await import("../src/linear-draft.ts");
+  const errors = [
+    new AppInstallationAccessError(403, {}),
+    new OutputLimitError("secret"),
+    new RegressionObserved("secret"),
+    new Error("secret"),
+  ];
+  const labels = errors.map(linearDraftDiagnostic);
+  assert.equal(new Set(labels).size, errors.length);
+  assert.doesNotMatch(labels.join(" "), /secret/);
 });

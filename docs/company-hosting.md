@@ -117,6 +117,11 @@ repository. The operator must check for existing work and serialize runs.
 
 The preview sends no model request and mints no write token. The approved
 run uses a repository-scoped App token and attempts to revoke it on exit.
+If revocation cannot be confirmed, the command warns on stderr and preserves
+the draft result on stdout or the original failure. Check installation access
+immediately. A successful draft does not confirm token revocation.
+Failure messages identify the stage and known error category without
+printing private response text.
 It rechecks access, ticket revision and base before publication. A stopped
 run can leave a branch or draft. Check GitHub before retrying the same
 approval. A changed input needs a new preview. Keep review and merge with
