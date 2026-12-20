@@ -6,13 +6,14 @@ import {
 } from "./automation/spec-handoff.ts";
 import { guidance } from "./compliance/catalog.ts";
 import { repositoryPolicy } from "./compliance/github.ts";
-import { digest, instructionOverride, riskyText, unsafeChar, unsafeGuidance } from "./core.ts";
+import { digest, riskyText, unsafeChar, unsafeGuidance } from "./core.ts";
 import { issueComments } from "./github/issue-comments.ts";
 import { type PeerGrant, permittedPeer } from "./github/peers.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "./github/rest.ts";
 import { type Personality, personality } from "./personality.ts";
 import { recommendationText } from "./presentation.ts";
 import type { Engine } from "./review.ts";
+import { scan } from "./security-scan.ts";
 
 type Input = {
   peer?: PeerGrant;
@@ -133,13 +134,7 @@ export async function hostedTriage(input: Input) {
   await recheck();
   if (await published()) return;
   const goal = [issue.title, spec?.visibleBody ?? issue.body].filter(Boolean).join("\n");
-  ok(
-    goal.length > 0 &&
-      goal.length < 4000 &&
-      !riskyText.test(goal) &&
-      !instructionOverride(goal) &&
-      !unsafeChar.test(goal.replace(/[\r\n\t]/g, "")),
-  );
+  ok(goal.length > 0 && goal.length < 4000 && scan("issue", goal).decision !== "block");
   policyRevision = input.compliance ? await defaultRevision() : undefined;
   const settings = policyRevision ? await repositoryPolicy(read, policyRevision) : undefined;
   const criteria = settings?.review.featureRequests ? " " + guidance(settings.frameworks) : "";

@@ -1,12 +1,5 @@
 import { appPattern } from "./app-identity.ts";
-import {
-  digest,
-  escapeMessage,
-  instructionOverride,
-  riskyText,
-  unsafeChar,
-  unsafeGuidance,
-} from "./core.ts";
+import { digest, escapeMessage, riskyText, unsafeChar, unsafeGuidance } from "./core.ts";
 import { verifyCodeOwner } from "./github/codeowners.ts";
 import {
   type ConversationPolicy,
@@ -18,6 +11,7 @@ import { issueComments } from "./github/issue-comments.ts";
 import { object, requireValue as ok, positiveId, type Rest, sameName } from "./github/rest.ts";
 import { type Personality, personality } from "./personality.ts";
 import type { Engine } from "./review.ts";
+import { scan } from "./security-scan.ts";
 
 type Options = {
   repo: string;
@@ -49,7 +43,7 @@ function visible(body: string) {
 function excerpt(value: unknown) {
   if (typeof value !== "string" || riskyText.test(value)) return "";
   const text = visible(value.replace(appPattern(/^.*(?:@|\/)hexybot\b.*$/gim), ""));
-  return instructionOverride(text) ? "" : text.slice(0, 1200);
+  return scan("comment", text).decision === "block" ? "" : text.slice(0, 1200);
 }
 
 export async function respond(turn: ConversationRequest, options: Options) {

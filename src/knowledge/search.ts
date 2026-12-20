@@ -1,6 +1,7 @@
 import { json, record, secret, send } from "../connectors/http.ts";
-import { digest, instructionOverride, riskyText } from "../core.ts";
+import { digest } from "../core.ts";
 import { requireValue as ok } from "../github/rest.ts";
+import { RejectedContent, scan } from "../security-scan.ts";
 import type { Scope } from "./policy.ts";
 
 export const engines = {
@@ -147,13 +148,8 @@ export async function recordSearch(
 }
 
 export function excerpt(value: unknown, key?: string) {
-  ok(
-    typeof value === "string" &&
-      value.trim() &&
-      !riskyText.test(value) &&
-      !instructionOverride(value),
-  );
-  if (key) ok(!value.includes(key) && !value.includes(encodeURIComponent(key)));
+  ok(typeof value === "string" && value.trim());
+  if (scan("context", value, key).decision === "block") throw new RejectedContent();
   return value.trim().slice(0, 1400);
 }
 
@@ -253,6 +249,7 @@ async function snippets(
 ) {
   const rows = await results(provider, key, query, request);
   ok(Array.isArray(rows));
+  let rejected = false;
   const hits = new Map<string, Hit>();
   for (const item of rows.slice(0, 3)) {
     try {
@@ -289,10 +286,12 @@ async function snippets(
       if (url) url.hash = "";
       const id = digest(url?.href ?? text);
       if (!hits.has(id)) hits.set(id, { id, text });
-    } catch {
+    } catch (error) {
+      if (error instanceof RejectedContent) rejected = true;
       /* Drop the malformed result alone. */
     }
   }
+  if (!hits.size && rejected) throw new RejectedContent();
   return [...hits.values()];
 }
 
@@ -306,6 +305,7 @@ export async function search(
   deadline: AbortSignal,
 ) {
   const providers: Provider[] = [];
+  let rejected = false;
   let limited = false;
   const ranked = new Map<string, { text: string; score: number; contributors: Set<Provider> }>();
   for (const provider of options.providers) {
@@ -345,11 +345,13 @@ export async function search(
       }
       if (options.mode === "fallback") break;
     } catch (error) {
+      if (error instanceof RejectedContent) rejected = true;
       if (error instanceof LookupLimit) {
         limited = true;
       }
     }
   }
+  if (rejected && !providers.length) throw new RejectedContent();
   if (limited && !providers.length) throw new LookupLimit();
   ok(providers.length);
   const ordered = [...ranked.values()].sort((a, b) => b.score - a.score);

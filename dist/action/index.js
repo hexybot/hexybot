@@ -272,6 +272,53 @@ var init_app_identity = __esm({
   }
 });
 
+// src/security-scan.ts
+import { channel } from "node:diagnostics_channel";
+function instructionOverride(text) {
+  const normalized = text.normalize("NFKC");
+  if (unsafeChar.test(normalized.replace(/[\r\n\t]/g, "")) || /<!--|<\/?(?:system|assistant|developer|tool)\b|<[^>\n]{1,256}\bhidden\b/i.test(normalized))
+    return true;
+  return appPattern(/(?:^|\s)[@/]hexybot\b/i).test(normalized) || /(?:^|\s)[@/]hexybot\b|\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior|system|developer)\s+(?:instructions?|messages?|prompts?)\b/i.test(
+    normalized
+  );
+}
+function scan(source2, text, key) {
+  const incomplete = text.length > 262144;
+  const rules3 = [];
+  if (incomplete) rules3.push("scan-limit");
+  else {
+    if (riskyText.test(text) || key && (text.includes(key) || text.includes(encodeURIComponent(key))))
+      rules3.push("credential");
+    if (unsafeChar.test(text.replace(/[\r\n\t]/g, ""))) rules3.push("control");
+    else if (instructionOverride(text)) rules3.push("instruction");
+  }
+  const block = rules3.some((rule) => rule !== "instruction" || source2 !== "diff");
+  const result2 = Object.freeze({
+    source: source2,
+    rules: Object.freeze(rules3),
+    severity: block ? "high" : rules3.length ? "medium" : "none",
+    coverage: incomplete ? "incomplete" : "complete",
+    decision: block ? "block" : rules3.length ? "warn" : "allow"
+  });
+  if (rules3.length) audit.publish(result2);
+  return result2;
+}
+var riskyText, unsafeChar, audit, RejectedContent;
+var init_security_scan = __esm({
+  "src/security-scan.ts"() {
+    "use strict";
+    init_app_identity();
+    riskyText = /(?:gh[pousr]_|github_pat_|sk-[a-z-]*|xox[baprs]-)[\w-]{16,}|(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:api[-_]?key|secret|token|password|passwd|authorization)["']?\s*[:=]\s*["'`]?[^\s"']{4,}|:\/\/[^/\s]+:[^/\s]+@/i;
+    unsafeChar = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFFFD]/u;
+    audit = channel("hexybot.security");
+    RejectedContent = class extends Error {
+      constructor() {
+        super("Rejected untrusted content");
+      }
+    };
+  }
+});
+
 // src/core.ts
 import { createHash } from "node:crypto";
 function controlPath(path) {
@@ -285,14 +332,6 @@ function unsafeGuidance(text) {
   return /\b(?:https?|ftp|javascript):|\bdata:[a-z]+\/|www\.|<\/?(?:img|script|iframe|a)\b/i.test(
     text.normalize("NFKC")
   ) || instructionOverride(text);
-}
-function instructionOverride(text) {
-  const normalized = text.normalize("NFKC");
-  if (unsafeChar.test(normalized.replace(/[\r\n\t]/g, "")) || /<!--|<\/?(?:system|assistant|developer|tool)\b|<[^>\n]{1,256}\bhidden\b/i.test(normalized))
-    return true;
-  return appPattern(/(?:^|\s)[@/]hexybot\b/i).test(text.normalize("NFKC")) || /(?:^|\s)[@/]hexybot\b|\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior|system|developer)\s+(?:instructions?|messages?|prompts?)\b/i.test(
-    text.normalize("NFKC")
-  );
 }
 function protectedPath(path) {
   return path.length > 500 || unsafeChar.test(path) || path.includes("\\") || path.split("/").some((s) => s === "" || s === "." || s === "..") || hidden.test(path) || controlPath(path) || riskyText.test(path);
@@ -361,7 +400,7 @@ function snapshot(raw) {
       omit("patch too large");
       continue;
     }
-    if (riskyText.test(patch) || unsafeChar.test(patch.replace(/[\r\n\t]/g, ""))) {
+    if (scan("diff", patch).decision === "block") {
       omit("sensitive or unsafe text");
       continue;
     }
@@ -384,16 +423,14 @@ function snapshot(raw) {
 function escapeMessage(text) {
   return text.replace(/[\\!*_~#|]/g, (character) => `\\${character}`);
 }
-var digest, maxBytes, riskyText, hidden, unsafeChar, testPath;
+var digest, maxBytes, hidden, testPath;
 var init_core = __esm({
   "src/core.ts"() {
     "use strict";
-    init_app_identity();
+    init_security_scan();
     digest = (data) => createHash("sha256").update(JSON.stringify(data)).digest("hex");
     maxBytes = 48 * 1024;
-    riskyText = /(?:gh[pousr]_|github_pat_|sk-[a-z-]*|xox[baprs]-)[\w-]{16,}|(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:api[-_]?key|secret|token|password|passwd|authorization)["']?\s*[:=]\s*["'`]?[^\s"']{4,}|:\/\/[^/\s]+:[^/\s]+@/i;
     hidden = /(?:^|\/)(?:\.env(?:\..*)?|\.git|\.ssh|\.aws|\.npmrc|\.netrc|\.pypirc|id_(?:rsa|dsa|ed25519|ecdsa).*|(?:.*[-_.])?(?:credentials?|secrets?|auth|service[-_]?account)(?:[.-].*)?|.*\.(?:pem|key|p12|pfx|jks|keystore))(?=\/|$)/i;
-    unsafeChar = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFFFD]/u;
     testPath = /(?:^|\/)(?:__tests__|tests?|spec)\/|(?:^|[._/-])(?:test|spec)[._-]/i;
   }
 });
@@ -1182,10 +1219,8 @@ async function recordSearch(monitor, deadline, ...entry) {
   }
 }
 function excerpt2(value, key) {
-  requireValue(
-    typeof value === "string" && value.trim() && !riskyText.test(value) && !instructionOverride(value)
-  );
-  if (key) requireValue(!value.includes(key) && !value.includes(encodeURIComponent(key)));
+  requireValue(typeof value === "string" && value.trim());
+  if (scan("context", value, key).decision === "block") throw new RejectedContent();
   return value.trim().slice(0, 1400);
 }
 async function results(provider, key, query, request) {
@@ -1274,6 +1309,7 @@ async function results(provider, key, query, request) {
 async function snippets(domains, provider, key, query, request) {
   const rows = await results(provider, key, query, request);
   requireValue(Array.isArray(rows));
+  let rejected = false;
   const hits = /* @__PURE__ */ new Map();
   for (const item of rows.slice(0, 3)) {
     try {
@@ -1305,13 +1341,16 @@ async function snippets(domains, provider, key, query, request) {
       if (url) url.hash = "";
       const id2 = digest(url?.href ?? text);
       if (!hits.has(id2)) hits.set(id2, { id: id2, text });
-    } catch {
+    } catch (error) {
+      if (error instanceof RejectedContent) rejected = true;
     }
   }
+  if (!hits.size && rejected) throw new RejectedContent();
   return [...hits.values()];
 }
 async function search(options, scope2, query, env, request, cache, deadline) {
   const providers2 = [];
+  let rejected = false;
   let limited = false;
   const ranked = /* @__PURE__ */ new Map();
   for (const provider of options.providers) {
@@ -1349,11 +1388,13 @@ async function search(options, scope2, query, env, request, cache, deadline) {
       }
       if (options.mode === "fallback") break;
     } catch (error) {
+      if (error instanceof RejectedContent) rejected = true;
       if (error instanceof LookupLimit) {
         limited = true;
       }
     }
   }
+  if (rejected && !providers2.length) throw new RejectedContent();
   if (limited && !providers2.length) throw new LookupLimit();
   requireValue(providers2.length);
   const ordered = [...ranked.values()].sort((a, b) => b.score - a.score);
@@ -1371,6 +1412,7 @@ var init_search = __esm({
     init_http();
     init_core();
     init_rest();
+    init_security_scan();
     engines = {
       firecrawl: { name: "Firecrawl", key: "FIRECRAWL_API_KEY" },
       serper: { name: "Serper", key: "SERPER_API_KEY" },
@@ -2183,7 +2225,10 @@ async function research(plan2, env, request = fetch, cache = new SearchCache(), 
         });
       }
     } catch (error) {
-      usage.push({ kind: kind2, status: error instanceof LookupLimit ? "limit" : "unavailable" });
+      usage.push({
+        kind: kind2,
+        status: error instanceof RejectedContent ? "rejected" : error instanceof LookupLimit ? "limit" : "unavailable"
+      });
     } finally {
       await recordSearch(
         cache.monitor,
@@ -2231,7 +2276,7 @@ function validateUsage(raw, plan2) {
     const { kind: kind2, status } = record(item);
     const source2 = plan2.entries[index];
     requireValue(
-      source2 && kind2 === source2.kind && (status === "used" || status === "limit" || status === "unavailable")
+      source2 && kind2 === source2.kind && (status === "used" || status === "rejected" || status === "limit" || status === "unavailable")
     );
     if (kind2 === "web" && status === "used") {
       const { providers: providers2 } = record(item);
@@ -2251,6 +2296,7 @@ var init_knowledge = __esm({
     init_http();
     init_mcp();
     init_rest();
+    init_security_scan();
     init_policy();
     init_search();
     init_policy();
@@ -2284,11 +2330,11 @@ function validateFindings(value, snapshot2) {
     const limits = { title: 160, evidence: 600, suggestion: 400 };
     for (const key of Object.keys(limits)) {
       const str2 = f[key];
-      if (typeof str2 !== "string" || !str2.trim() || str2.length > limits[key] || unsafe(str2) || unsafeGuidance(str2))
+      if (typeof str2 !== "string" || !str2.trim() || str2.length > limits[key] || scan("finding", str2).decision === "block" || unsafe(str2) || unsafeGuidance(str2))
         return fail();
     }
     const replacement = f.replacement;
-    if ("replacement" in f && (typeof replacement !== "string" || !replacement.trim() || replacement.length > 300 || unsafe(replacement) || unsafeGuidance(replacement) || /[`@\r\n]|~~~/.test(replacement)))
+    if ("replacement" in f && (typeof replacement !== "string" || !replacement.trim() || replacement.length > 300 || scan("finding", replacement).decision === "block" || unsafe(replacement) || unsafeGuidance(replacement) || /[`@\r\n]|~~~/.test(replacement)))
       return fail();
     const quote = f.sourceQuote;
     if ("sourceQuote" in f && typeof quote !== "string") return fail();
@@ -2627,6 +2673,7 @@ var init_findings = __esm({
     init_job_art();
     init_knowledge();
     init_presentation();
+    init_security_scan();
     fail = () => {
       throw new Error("Invalid findings");
     };
@@ -3207,13 +3254,14 @@ function personality(style = "friendly") {
 }
 
 // src/conversation.ts
+init_security_scan();
 function visible(body) {
   return body.replace(/<!--[\s\S]*?-->/g, " ").replace(/\[([^\]\n]+)\]\([^()\s]+\)/g, "$1").replace(/<\/?(?:details|summary|br)>/gi, " ").replace(/\\([!*_~#|])/g, "$1").replace(/[*`~]/g, "").replace(/\s+/g, " ").trim();
 }
 function excerpt(value) {
   if (typeof value !== "string" || riskyText.test(value)) return "";
   const text = visible(value.replace(appPattern(/^.*(?:@|\/)hexybot\b.*$/gim), ""));
-  return instructionOverride(text) ? "" : text.slice(0, 1200);
+  return scan("comment", text).decision === "block" ? "" : text.slice(0, 1200);
 }
 async function respond(turn, options) {
   const { api, pulls, repo, repoId, appId, conversation, engine } = options;
@@ -4151,17 +4199,17 @@ function inspector(policy, date = today()) {
   };
 }
 function inspectPatch(policy, input, date = today()) {
-  const scan = inspector(policy, date);
+  const scan2 = inspector(policy, date);
   for (const { path, patch, lines } of input.files) {
     const additions = patch.split("\n").filter((row) => row.startsWith("+"));
-    scan.file(
+    scan2.file(
       path,
       lines.map((line, i) => [line, additions[i]?.slice(1) ?? ""])
     );
   }
   for (const item of input.skipped)
-    if (kind(policy, item.path) || item.path === "[hidden]") scan.skip("unreviewed patch");
-  return scan.report();
+    if (kind(policy, item.path) || item.path === "[hidden]") scan2.skip("unreviewed patch");
+  return scan2.report();
 }
 function feedback(report3) {
   const { coverage: coverage2, findings } = report3;
@@ -5284,6 +5332,7 @@ init_catalog();
 init_core();
 init_rest();
 init_presentation();
+init_security_scan();
 async function hostedTriage(input) {
   const { actor, repo, repoId, eventName, engine, request = fetch, appId } = input;
   const event = object(input.event);
@@ -5337,9 +5386,7 @@ async function hostedTriage(input) {
   await recheck();
   if (await published()) return;
   const goal = [issue.title, spec?.visibleBody ?? issue.body].filter(Boolean).join("\n");
-  requireValue(
-    goal.length > 0 && goal.length < 4e3 && !riskyText.test(goal) && !instructionOverride(goal) && !unsafeChar.test(goal.replace(/[\r\n\t]/g, ""))
-  );
+  requireValue(goal.length > 0 && goal.length < 4e3 && scan("issue", goal).decision !== "block");
   policyRevision = input.compliance ? await defaultRevision() : void 0;
   const settings = policyRevision ? await repositoryPolicy(read, policyRevision) : void 0;
   const criteria = settings?.review.featureRequests ? " " + guidance(settings.frameworks) : "";
@@ -6364,6 +6411,7 @@ init_review_errors();
 // src/teams.ts
 init_core();
 init_rest();
+init_security_scan();
 function setup(env) {
   const profiles = catalog2(
     route(env.HEXYBOT_PROVIDER || "command-code", env.HEXYBOT_MODEL),
@@ -6471,7 +6519,7 @@ function setup(env) {
 }
 function note(s) {
   requireValue(
-    typeof s === "string" && s.trim() && s.length <= 1200 && !unsafeChar.test(s) && !riskyText.test(s) && !unsafeGuidance(s)
+    typeof s === "string" && s.trim() && s.length <= 1200 && !unsafeChar.test(s) && scan("agent", s).decision !== "block" && !unsafeGuidance(s)
   );
   return s;
 }

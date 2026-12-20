@@ -3,6 +3,7 @@ import { chunks, https, id, json, record, secret, send } from "../connectors/htt
 import { deepWiki, mcp } from "../connectors/mcp.ts";
 import type { Snapshot } from "../core.ts";
 import { requireValue as ok } from "../github/rest.ts";
+import { RejectedContent } from "../security-scan.ts";
 import { type Kind, labels, type Plan } from "./policy.ts";
 import {
   engines,
@@ -24,7 +25,11 @@ export {
 } from "./policy.ts";
 
 type Entry = Plan["entries"][number];
-type Usage = { kind: Kind; providers?: Provider[]; status: "used" | "unavailable" | "limit" };
+type Usage = {
+  kind: Kind;
+  providers?: Provider[];
+  status: "used" | "rejected" | "unavailable" | "limit";
+};
 export type Knowledge = {
   evidence: { kind: Kind; text: string; package?: string; requestedVersion?: string }[];
   usage: Usage[];
@@ -226,7 +231,15 @@ export async function research(
         });
       }
     } catch (error) {
-      usage.push({ kind, status: error instanceof LookupLimit ? "limit" : "unavailable" });
+      usage.push({
+        kind,
+        status:
+          error instanceof RejectedContent
+            ? "rejected"
+            : error instanceof LookupLimit
+              ? "limit"
+              : "unavailable",
+      });
     } finally {
       await recordSearch(
         cache.monitor,
@@ -286,7 +299,10 @@ export function validateUsage(raw: unknown, plan?: Plan): Usage[] {
     ok(
       source &&
         kind === source.kind &&
-        (status === "used" || status === "limit" || status === "unavailable"),
+        (status === "used" ||
+          status === "rejected" ||
+          status === "limit" ||
+          status === "unavailable"),
     );
     if (kind === "web" && status === "used") {
       const { providers } = record(item);

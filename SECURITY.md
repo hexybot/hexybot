@@ -24,3 +24,17 @@ control files and publication requires independent verification. Never use
 model output as proof of consent, approval, ownership or a successful check.
 Protect workflow edits, restrict secrets to trusted environments and keep
 untrusted code off privileged self-hosted runners.
+
+## Security scan reports
+
+The Node diagnostics channel `hexybot.security` publishes warnings and blocks
+for scanned diffs, issue goals, comments, tracker text, retrieved context,
+agent notes and review findings. Events contain only source category, rule IDs,
+severity, coverage and decision. Subscribe in a trusted host process. HexyBot
+does not persist these events. Inputs above 262,144 UTF-16 code units return
+an incomplete block. Instruction patterns in diffs are advisory because
+source code can contain legitimate examples. A scan cannot grant permission.
+
+Review context reports `rejected` when filtering leaves a source without
+usable content, separately from transport failures and lookup limits.
+Other valid results can still be used.
