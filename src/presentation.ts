@@ -10,6 +10,11 @@ export function details(label: string, ...lines: string[]) {
   return `<details><summary>${label}</summary>\n\n${lines.join("\n\n")}\n\n</details>`;
 }
 
+// Callers supply trusted Markdown, including any escaping of model text.
+export function githubAlert(kind: "IMPORTANT" | "WARNING" | "CAUTION", body: string) {
+  return [`> [!${kind}]`, ...body.split("\n").map((line) => (line ? `> ${line}` : ">"))].join("\n");
+}
+
 export function noFindings(style: Personality) {
   switch (style) {
     case "concise":
@@ -45,7 +50,8 @@ export function recommendationText(
           : short
             ? "Ready for a proposal"
             : "This looks ready for a decision";
-  return `**${heading}**\n\n${escapeMessage(message)}`;
+  const body = `**${heading}**\n\n${escapeMessage(message)}`;
+  return decision === "clarify" ? githubAlert("IMPORTANT", body) : `⬡ ${body}`;
 }
 
 export function planText(message: string) {

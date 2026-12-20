@@ -59,7 +59,10 @@ test("empty snapshots skip billing and report omissions", async () => {
     },
   });
   assert.match(posted, /review skipped/i);
-  assert.doesNotMatch(posted, /regression|reviewed 0|command-code|mock|\.env/i);
+  assert.ok(posted.includes(`[PR commit](https://github.com/test/project/commit/${auth.head})`));
+  assert.ok(posted.includes("[Files changed](https://github.com/test/project/pull/4/files)"));
+  assert.ok(posted.includes("[Checks](https://github.com/test/project/pull/4/checks)"));
+  assert.doesNotMatch(posted, /regression|reviewed|command-code|mock|\.env/i);
 });
 
 test("handle explains an incompatible Node typings update without claiming a full review", async () => {
@@ -626,6 +629,7 @@ test("hosted solo and council reviews foreground the authorized revision and kee
     const [visible, detail] = posted.split("<details>");
     assert.match(visible ?? "", /^Commit `aaaaaaaaaaaa` · Reviewed /m);
     assert.ok(visible?.includes("https://github.com/test/project/blob/" + auth.head + "/file#L1"));
+    assert.match(visible ?? "", /project\/pull\/4\/files/);
     assert.doesNotMatch(visible ?? "", /command-code/);
     assert.match(detail ?? "", /command-code/);
     assert.equal(posted.match(/Lost result/g)?.length, 1);
@@ -788,7 +792,7 @@ test("a failed hosted review publishes a revision-bound notice", async () => {
   );
   assert.equal(posted, "");
   await phase({ ...notice, api: client });
-  assert.match(posted, /Review failed/);
+  assert.match(posted, /> \[!CAUTION\]\n> \*\*Review failed/);
   assert.ok(posted.includes("(https://github.com/test/project/actions/runs/1)"));
   assert.match(posted, /aaaaaaaaaaaa/);
 });
