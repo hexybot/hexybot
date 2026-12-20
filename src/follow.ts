@@ -13,6 +13,7 @@ type Pull = {
 };
 type Rules = {
   advisory?: number[];
+  draftReview?: boolean;
   owners: number[];
   reviewers: number[];
   approvals: number;
@@ -63,6 +64,10 @@ export function nextStep(pr: Pull, rules: Rules) {
   const matches = matchChecks(pr, checks);
   if (matches.some(({ state }) => failingChecks.includes(String(state)))) return "fix-ci";
   if (matches.some(({ state }) => state !== "success")) return "wait-ci";
+  return reviewStep(pr, rules);
+}
+
+function reviewStep(pr: Pull, { owners, reviewers, approvals }: Rules) {
   const external = new Set<number>();
   const people = new Set<number>();
   const blocked = new Set<number>();
@@ -320,6 +325,17 @@ export async function follow(
     checks: checks.map(object),
   };
   const step = nextStep(snapshot, rules);
+  // A ready-only gate can leave an otherwise reviewable draft waiting forever.
+  // Expose the review state separately. Never turn skipped CI into success.
+  const draftReview =
+    rules.draftReview &&
+    snapshot.draft &&
+    step === "wait-ci" &&
+    matchChecks(snapshot, rules.checks).every(
+      ({ state }) => state === "skipped" || state === "success",
+    )
+      ? reviewStep(snapshot, rules)
+      : undefined;
   const failedSuites =
     step === "fix-ci"
       ? matchChecks(snapshot, rules.checks)
@@ -342,6 +358,7 @@ export async function follow(
   }
   return {
     sha,
+    ...(draftReview ? { draftReview } : {}),
     ...(failedSuites.length ? { failedSuites } : {}),
     ...(coverage ? { coverage } : {}),
     ...(step === "wait-ci"

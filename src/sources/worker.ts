@@ -31,6 +31,7 @@ type Scope = {
   regression?: string[];
 };
 export type Policy = Repository & {
+  requestReview?: string[];
   repairs?: Record<
     string,
     {
@@ -668,15 +669,66 @@ export async function reconcile(
           receipt.revision === task.revision &&
           object(pull.head).sha === head,
       );
+      const requestReview =
+        Array.isArray(c.requestReview) && c.requestReview.includes(source) && reviewers.length > 0;
       const result = await follow(
         c.repo,
         pr,
         readToken,
-        { owners, reviewers, checks, approvals: 0 },
+        { owners, reviewers, checks, approvals: 0, draftReview: requestReview },
         request,
         { repoId, author, sha: head, branch },
       );
-      if (result.step !== "fix-ci" && result.step !== "changes-requested") return;
+      const step = result.draftReview ?? result.step;
+      if (step === "wait-review" && requestReview) {
+        db.exec(
+          "CREATE TABLE IF NOT EXISTS draft_reviews (id TEXT PRIMARY KEY, sent INTEGER NOT NULL)",
+        );
+        const id = digest([repoId, pr, head]);
+        const existing = db.prepare("SELECT sent FROM draft_reviews WHERE id=?").get(id);
+        if (existing) {
+          if (!existing.sent) summary.push({ ...item, url, action: "review-uncertain" });
+          return;
+        }
+        const token = secret(env, "HEXYBOT_SOURCE_WRITE");
+        await eligible();
+        await ownership();
+        const latest = object(await api.get(`/pulls/${pr}`));
+        const tip = object(latest.head),
+          target = object(latest.base),
+          user = object(latest.user);
+        ok(
+          current() &&
+            latest.state === "open" &&
+            latest.draft === true &&
+            user.type === "Bot" &&
+            user.id === author &&
+            tip.sha === head &&
+            tip.ref === `hexybot/draft-${key.slice(0, 32)}` &&
+            object(tip.repo).id === repoId &&
+            target.ref === branch &&
+            object(target.repo).id === repoId,
+        );
+        if (!db.prepare("INSERT OR IGNORE INTO draft_reviews VALUES(?,0)").run(id).changes) return;
+        try {
+          const response = await send(
+            request,
+            `https://api.github.com/repos/${c.repo}/issues/${pr}/comments`,
+            {
+              method: "POST",
+              headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+              body: JSON.stringify({ body: "/review" }),
+            },
+          );
+          ok(response.status === 201 && positiveId(object(await response.json()).id));
+          db.prepare("UPDATE draft_reviews SET sent=1 WHERE id=?").run(id);
+          summary.push({ ...item, url, action: "review-requested" });
+        } catch {
+          summary.push({ ...item, url, action: "review-uncertain" });
+        }
+        return;
+      }
+      if (step !== "fix-ci" && step !== "changes-requested") return;
       ok(base === repo.head && object(pull.base).sha === base);
       const signal = AbortSignal.timeout(900000);
       const { paths, image, check, contextPaths, revisions, buildPaths, regression } = scope;

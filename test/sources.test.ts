@@ -1449,111 +1449,133 @@ test("source drafts use the operator's named Codex login without an API key and 
   }
 });
 
-test("only a current tracker receipt can advance a published draft after review", async (t) => {
-  const db = new DatabaseSync(":memory:");
-  t.after(() => db.close());
-  const row = { ...item };
-  const url = "https://github.com/org/product/pull/8",
-    next = "c".repeat(40);
-  let branch = "",
-    sha = head,
-    writes = 0;
-  const request = fake(row, true, (path) => {
-    if (path.includes("/branches?")) return branch ? [{ name: branch, commit: { sha } }] : [];
-    if (path.endsWith("/pulls/8"))
-      return {
-        number: 8,
-        state: "open",
-        draft: true,
-        mergeable: true,
-        commits: 1,
-        user: { type: "Bot", id: 7 },
-        head: { repo: { id: 1 }, ref: branch, sha },
-        base: { repo: { id: 1 }, ref: "main", sha: head },
-      };
-    if (path.includes("/git/commits/")) return { tree: { sha } };
-    if (path.includes("/check-runs?"))
-      return {
-        total_count: 1,
-        check_runs: [
+for (const outcome of ["sent", "timeout", "disabled"])
+  test(`only a current tracker receipt can advance a published draft after review (${outcome})`, async (t) => {
+    const db = new DatabaseSync(":memory:");
+    t.after(() => db.close());
+    const row = { ...item };
+    const url = "https://github.com/org/product/pull/8",
+      next = "c".repeat(40);
+    let branch = "",
+      sha = head,
+      writes = 0;
+    let reviewed = false,
+      requests = 0;
+    const request = fake(row, true, (path, init) => {
+      if (path.endsWith("/issues/8/comments") && init?.method === "POST") {
+        assert.deepEqual(JSON.parse(String(init.body)), { body: "/review" });
+        requests++;
+        if (outcome === "timeout") throw Error("lost response");
+        return Response.json({ id: 33 }, { status: 201 });
+      }
+      if (path.includes("/branches?")) return branch ? [{ name: branch, commit: { sha } }] : [];
+      if (path.endsWith("/pulls/8"))
+        return {
+          number: 8,
+          state: "open",
+          draft: true,
+          mergeable: true,
+          commits: 1,
+          user: { type: "Bot", id: 7 },
+          head: { repo: { id: 1 }, ref: branch, sha },
+          base: { repo: { id: 1 }, ref: "main", sha: head },
+        };
+      if (path.includes("/git/commits/")) return { tree: { sha } };
+      if (path.includes("/check-runs?"))
+        return {
+          total_count: 1,
+          check_runs: [
+            {
+              app: { id: 10 },
+              name: "CI",
+              head_sha: sha,
+              status: "completed",
+              conclusion: reviewed ? "success" : "skipped",
+            },
+          ],
+        };
+      if (!reviewed && path.includes("/reviews?")) return [];
+      if (path.includes("/reviews?"))
+        return [
           {
-            app: { id: 10 },
-            name: "CI",
-            head_sha: sha,
-            status: "completed",
-            conclusion: "success",
+            state: "CHANGES_REQUESTED",
+            commit_id: sha,
+            user: { id: 8, type: "Bot" },
+            body: "Handle empty input.",
           },
-        ],
-      };
-    if (path.includes("/reviews?"))
-      return [
+        ];
+      if (path.includes("/comments?")) return [];
+    });
+    const run = () =>
+      reconcile(
         {
-          state: "CHANGES_REQUESTED",
-          commit_id: sha,
-          user: { id: 8, type: "Bot" },
-          body: "Handle empty input.",
-        },
-      ];
-    if (path.includes("/comments?")) return [];
-  });
-  const run = () =>
-    reconcile(
-      {
-        ...settings,
-        installation: "9",
-        dailyLimit: 2,
-        coordination: { mode: "enforce", graceMinutes: 0 },
-        drafts: { qa: { ...scope, image: `node@sha256:${"b".repeat(64)}` } },
-        repairs: {
-          qa: {
-            author: 7,
-            owners: [12],
-            reviewers: [8],
-            checks: [{ app: 10, name: "CI" }],
-            rounds: 1,
+          ...settings,
+          installation: "9",
+          requestReview: outcome === "disabled" ? [] : ["qa"],
+          dailyLimit: 2,
+          coordination: { mode: "enforce", graceMinutes: 0 },
+          drafts: { qa: { ...scope, image: `node@sha256:${"b".repeat(64)}` } },
+          repairs: {
+            qa: {
+              author: 7,
+              owners: [12],
+              reviewers: [8],
+              checks: [{ app: 10, name: "CI" }],
+              rounds: 1,
+            },
           },
         },
-      },
-      db,
-      {
-        env,
-        request,
-        current: () => true,
-        publish: async (o) => {
-          writes++;
-          if (!branch) {
-            branch = "hexybot/draft-" + o.taskId;
-            o.recordCommit?.(sha);
-          } else {
-            assert.ok(o.parent?.update);
-            assert.equal(o.base, head);
-            await o.authorize();
-            row.labels = [];
-            await assert.rejects(o.authorize);
-            row.labels = ["bot"];
-            await o.authorize();
-            sha = next;
-          }
-          await o.outcome?.({
-            result: "published",
-            candidatesChecked: 1,
-            phases: {},
-            publication: { url, tree: sha, head: sha },
-          });
-          return { url, tree: sha };
+        db,
+        {
+          env,
+          request,
+          current: () => true,
+          publish: async (o) => {
+            writes++;
+            if (!branch) {
+              branch = "hexybot/draft-" + o.taskId;
+              o.recordCommit?.(sha);
+            } else {
+              assert.ok(o.parent?.update);
+              assert.equal(o.base, head);
+              await o.authorize();
+              row.labels = [];
+              await assert.rejects(o.authorize);
+              row.labels = ["bot"];
+              await o.authorize();
+              sha = next;
+            }
+            await o.outcome?.({
+              result: "published",
+              candidatesChecked: 1,
+              phases: {},
+              publication: { url, tree: sha, head: sha },
+            });
+            return { url, tree: sha };
+          },
         },
-      },
-    );
-  assert.equal((await run())[0]?.action, "published");
-  row.updatedAt = "changed";
-  assert.equal((await run())[0]?.action, "repair-blocked");
-  assert.equal(writes, 1);
-  row.updatedAt = "v1";
-  assert.equal((await run())[0]?.action, "repair-executed");
-  assert.equal(db.prepare("SELECT tree FROM published_trees").get()?.tree, next);
-  assert.equal((await run())[0]?.action, "repair-budget");
-  assert.equal(writes, 2);
-});
+      );
+    assert.equal((await run())[0]?.action, "published");
+    row.updatedAt = "changed";
+    assert.equal((await run())[0]?.action, "repair-blocked");
+    assert.equal(writes, 1);
+    assert.equal(requests, 0);
+    row.updatedAt = "v1";
+    const initial = await run();
+    const repeat = await run();
+    if (outcome === "disabled") {
+      assert.equal(requests, 0);
+      return;
+    }
+    assert.equal(requests, 1);
+    assert.equal(initial[0]?.action, outcome === "sent" ? "review-requested" : "review-uncertain");
+    if (outcome === "timeout") assert.equal(repeat[0]?.action, "review-uncertain");
+    reviewed = true;
+    assert.equal((await run())[0]?.action, "repair-executed");
+    assert.equal(db.prepare("SELECT tree FROM published_trees").get()?.tree, next);
+    assert.equal((await run())[0]?.action, "repair-budget");
+    assert.equal(writes, 2);
+  });
 
 test("Linear untag closes only the recorded bot head and a merge always wins", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
