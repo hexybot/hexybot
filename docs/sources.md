@@ -528,22 +528,38 @@ held or uncertain attempts before manual recovery. Never clear an attempt
 to retry a possibly successful push. Remove the rule to disable repairs.
 This option does not mark drafts ready, approve or merge them.
 
-### Request draft review
+### Choose when to review
 
-For a private tracker with repairs enabled, add its source name to
-`"requestReview": ["qa"]` in the trusted source policy. Enable this only
-when the configured reviewer accepts a literal `/review` PR comment from
-the draft writer. The worker checks the ticket, ownership and bot branch
-before commenting once per published head. A draft-only skipped check
-allows a review request or feedback repair, but does not pass verification.
-Missing, pending and failed checks do not trigger requests. The writer
-needs pull request comment access. Inspect GitHub before recovering a
-`review-uncertain` result. The worker never blindly repeats that comment.
+The worker reads current GitHub reviews without sending slash commands.
+For a private source with repairs enabled, choose one policy.
+
+- To require every configured reviewer bot to approve the current draft,
+  include the source in `"requestReview": ["qa"]`. By default this waits
+  silently. Older installations that relied on command comments need
+  automatic draft reviews or a different review policy.
+- If the repository starts review when a PR becomes ready, set
+  `"reviewOnReady": true` on the tracker binding instead. This requires
+  GitHub-managed completion and repository-enforced merge rules. The
+  worker never requests review in this mode. It treats the configured
+  reviewer bots equally. Their absence or a summary alone does not hold
+  the draft. Open inline feedback still blocks promotion. A current
+  change request from any of those bots can trigger bounded repair, even
+  after promotion. GitHub enforces required reviews and checks on merge.
+
+For a specific recipient in draft review mode, set `reviewMention` on the
+repair rule to a configured reviewer bot or owner’s numeric GitHub ID.
+While waiting for bot approval the worker verifies the recipient, ticket,
+ownership and bot branch, then sends `@login Please review this draft.`
+once per head. The login includes the full `[bot]` suffix for bot accounts.
+The mention does not grant approval or repair rights.
+The writer needs pull request comment access. Inspect GitHub before
+recovering a `review-uncertain` result. The worker never blindly repeats
+the message. Missing, pending and failed checks do not trigger mentions.
 
 ### Hand a verified draft to repository automation
 
-Add a private source to both `requestReview` and `promoteDrafts` only if
-your repository enforces the required checks and approvals on merge.
+Add a private source to `promoteDrafts` with one of the review policies
+above only if your repository enforces required checks and approvals.
 Promotion alone ends when the draft is ready. The optional tracker completion
 policy below can also merge. Use only one merge controller.
 
@@ -552,7 +568,7 @@ suite. Its jobs must match the configured checks. Every other suite must
 be a dispatch with evidence enabled, apply to the change and pass. Set
 `capture: true` for a required artifact during promotion. The worker
 posts verified links on the PR, checks the original ticket, base, head,
-bot identity, independent review and open discussions again, then marks
+bot identity, review policy and open discussions again, then marks
 the draft ready. Missing pages or a moved base stop promotion. Skipped
 draft jobs never count as passing CI. A skipped workflow fails by default.
 Set `deferSkippedDraftRun: true` only on a pull request suite whose workflow
@@ -571,7 +587,7 @@ branches. GitHub pins the merge head but cannot atomically pin the base,
 Linear authorization or thread state. A squash can trigger deployments.
 
 Start with a label-only Linear binding, enforced coordination, verified
-draft scope, bounded repairs, review requests and promotion as above.
+draft scope, bounded repairs, review policy and promotion as above.
 Add these fields to the binding using your own IDs.
 
 ```json
@@ -612,7 +628,7 @@ For GitHub-managed merges with a single ready-only PR workflow and no
 dispatched suites, the Linear binding can opt into `offlineDraftCheck: true`.
 Set `deferSkippedDraftRun: true` and `evidence: true` on that workflow.
 Include every editable path in the draft scope's explicit `buildPaths`.
-After independent approval, if all configured jobs were skipped on the
+If the review policy permits and all configured jobs were skipped on the
 current draft, HexyBot reruns the trusted check and any regression probe
 on that exact commit in the pinned offline sandbox. It records the skipped
 workflow and rechecks its attempt, review and refs before marking ready.
@@ -631,9 +647,9 @@ assignment, scope and cancellation checks still apply. Enable this on new
 work only, since policy changes invalidate existing draft receipts.
 
 After promotion the worker returns failed CI or requested changes to draft
-for bounded repair. A clean PR needs a fresh independent review on its
-current head, all verification runs and required artifacts, and no open
-review threads. A skipped check cannot authorize a merge. The next poll
+for bounded repair. Worker-managed merging still requires independent
+approval on the current head, all verification runs and required artifacts,
+and no open review threads. A skipped check cannot authorize a merge. The next poll
 confirms the squash parent, tested tree and default branch ancestry before
 updating the progress comment and moving the ticket to Done. A lost merge
 response uses the same local receipt. If Linear accepts Done but its
@@ -645,7 +661,7 @@ repository automation. Keep the database for recovery.
 
 ## Finish an It’s a Plan issue after merge
 
-Use the same private repository, repair rules, review request, promotion,
+Use the same private repository, repair rules, review policy, promotion,
 verification and merge controller as the [Linear completion
 policy](#finish-a-linear-issue-after-merge). On the Plan binding set
 `labelActors` to trusted Plan user IDs, `cancelAuthor` to the GitHub App

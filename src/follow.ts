@@ -13,6 +13,8 @@ type Pull = {
 };
 type Rules = {
   advisory?: number[];
+  // Current change requests count, but these bots don't owe an approval.
+  optionalReviewers?: number[];
   draftReview?: boolean;
   owners: number[];
   reviewers: number[];
@@ -47,7 +49,7 @@ const failingChecks = ["failure", "timed_out", "action_required", "startup_failu
 export function nextStep(pr: Pull, rules: Rules) {
   const { owners, reviewers, approvals, checks } = rules;
   ok(
-    [owners, reviewers].every(
+    [owners, reviewers, rules.optionalReviewers ?? []].every(
       (ids) => Array.isArray(ids) && ids.length <= 100 && ids.every(positiveId),
     ),
   );
@@ -67,7 +69,7 @@ export function nextStep(pr: Pull, rules: Rules) {
   return reviewStep(pr, rules);
 }
 
-function reviewStep(pr: Pull, { owners, reviewers, approvals }: Rules) {
+function reviewStep(pr: Pull, { owners, reviewers, optionalReviewers = [], approvals }: Rules) {
   const external = new Set<number>();
   const people = new Set<number>();
   const blocked = new Set<number>();
@@ -76,11 +78,11 @@ function reviewStep(pr: Pull, { owners, reviewers, approvals }: Rules) {
     if (r.commit_id !== pr.sha || r.state === "PENDING") continue;
     const u = object(r.user);
     if (!positiveId(u.id) || u.id === pr.author) continue;
-    const bot = u.type === "Bot" && reviewers.includes(u.id);
+    const bot = u.type === "Bot" && (reviewers.includes(u.id) || optionalReviewers.includes(u.id));
     if (!bot && !(u.type === "User" && owners.includes(u.id))) continue;
     const votes = bot ? external : people;
     if (r.state === "COMMENTED") {
-      feedback = true;
+      if (!bot || reviewers.includes(u.id)) feedback = true;
       continue;
     }
     votes.delete(u.id);
@@ -97,7 +99,7 @@ function reviewStep(pr: Pull, { owners, reviewers, approvals }: Rules) {
       return (
         positiveId(u.id) &&
         u.id !== pr.author &&
-        ((u.type === "Bot" && reviewers.includes(u.id)) ||
+        ((u.type === "Bot" && (reviewers.includes(u.id) || optionalReviewers.includes(u.id))) ||
           (u.type === "User" && owners.includes(u.id)))
       );
     })
