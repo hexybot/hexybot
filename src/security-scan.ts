@@ -66,13 +66,23 @@ export function scan(source: Source, text: string, ...keys: (string | undefined)
   const rules: string[] = [];
   if (incomplete) rules.push("scan-limit");
   else {
+    // safeText neutralizes mentions and escapes Markdown. Check both the
+    // wire text and the visible form without changing the published bytes.
+    const visible =
+      source === "publication"
+        ? text.replaceAll("@\u200b", "@").replace(/\\([\\`*_{}[\]()#+.!|>])/g, "$1")
+        : text;
     if (
       riskyText.test(text) ||
-      keys.some((key) => key && credentialForms(key).some((form) => text.includes(form)))
+      (visible !== text && riskyText.test(visible)) ||
+      keys.some(
+        (key) =>
+          key && credentialForms(key).some((form) => text.includes(form) || visible.includes(form)),
+      )
     )
       rules.push("credential");
-    if (unsafeChar.test(text.replace(/[\r\n\t]/g, ""))) rules.push("control");
-    else if (source === "publication" ? unsafePublication(text) : instructionOverride(text))
+    if (unsafeChar.test(visible.replace(/[\r\n\t]/g, ""))) rules.push("control");
+    else if (source === "publication" ? unsafePublication(visible) : instructionOverride(text))
       rules.push("instruction");
   }
   const block =

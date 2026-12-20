@@ -410,10 +410,13 @@ function scan(source2, text, ...keys2) {
   const rules3 = [];
   if (incomplete) rules3.push("scan-limit");
   else {
-    if (riskyText.test(text) || keys2.some((key) => key && credentialForms(key).some((form) => text.includes(form))))
+    const visible2 = source2 === "publication" ? text.replaceAll("@​", "@").replace(/\\([\\`*_{}[\]()#+.!|>])/g, "$1") : text;
+    if (riskyText.test(text) || visible2 !== text && riskyText.test(visible2) || keys2.some(
+      (key) => key && credentialForms(key).some((form) => text.includes(form) || visible2.includes(form))
+    ))
       rules3.push("credential");
-    if (unsafeChar.test(text.replace(/[\r\n\t]/g, ""))) rules3.push("control");
-    else if (source2 === "publication" ? unsafePublication(text) : instructionOverride(text))
+    if (unsafeChar.test(visible2.replace(/[\r\n\t]/g, ""))) rules3.push("control");
+    else if (source2 === "publication" ? unsafePublication(visible2) : instructionOverride(text))
       rules3.push("instruction");
   }
   const block = rules3.length > 0 && (source2 !== "diff" || rules3.some((rule) => rule !== "instruction"));

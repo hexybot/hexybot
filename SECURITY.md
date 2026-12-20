@@ -59,7 +59,8 @@ commit message before writing a branch. Tracker reports and status comments
 use the same guard. It rejects recognized credential patterns, known writer
 credentials of eight or more characters in supported forms, unsafe controls,
 direct override phrases and role tags. It permits generated HTML receipts
-and app mentions. A rejected write is never silently rewritten. Optional
+and the renderer’s zero-width space immediately after an at sign. The scan
+checks both raw and Markdown-unescaped credential forms. A rejected write is never silently rewritten. Optional
 summary updates can be skipped independently of an already published review.
 
 Run `node --test test/security-*.test.ts test/review-knowledge.test.ts test/extensions.test.ts test/connectors.test.ts`
