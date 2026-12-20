@@ -40,9 +40,23 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
   const check = (sha = candidate) =>
     workflowAdvance({ head, next, path }, { head, base, tree: sha }, async (p) => data.get(p));
   assert.deepEqual(await check(), { base: next, tree: expected });
+  const last = "4".repeat(40);
+  data.set("/git/commits/" + last, {
+    sha: last,
+    parents: [{ sha: next }],
+    tree: { sha: tree("a", "f") },
+  });
+  const chain = () =>
+    workflowAdvance(
+      { head, next: last, path, via: [next] },
+      { head, base, tree: candidate },
+      async (p) => data.get(p),
+    );
+  assert.deepEqual(await chain(), { base: last, tree: tree("c", "f") });
   await assert.rejects(check(tree("c", "e")));
   change.tree.sha = tree("e", "d");
   await assert.rejects(check());
+  await assert.rejects(chain());
   change.tree.sha = updated;
   change.parents = [{ sha: head }];
   await assert.rejects(check());

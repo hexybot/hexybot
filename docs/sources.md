@@ -800,8 +800,10 @@ For a GitHub-managed merge, an operator can pin one reviewed workflow
 upgrade in the repository policy with `workflowAdvance`. Supply the exact
 bot PR commit in `head`, the new default-branch commit in `next`, and the
 existing workflow file in `path`. Use this when a verification workflow
-lands after the bot opened its draft. The new commit must be a direct
-child of the recorded base and change only that workflow. The candidate
+lands after the bot opened its draft. For subsequent corrections, list up to
+four intermediate commit IDs in `via`, oldest first. Every commit must be
+a direct child of its predecessor starting at the recorded base, and
+each must change only that workflow. The candidate
 must retain the original workflow. The worker verifies both trees, checks
 the new base, and reconstructs the expected squash tree independently.
 The PR head and original receipts stay intact. GitHub may record the
