@@ -65,7 +65,7 @@ const help = `HexyBot · advisory review
   hexybot doctor [--json]
   hexybot init --github [--dry-run]
   hexybot init --pipelines [PLAN.json [--write]]
-Choose friendly (default), concise, professional or mentor with HEXYBOT_PERSONALITY.\nDry runs stay offline. Live reviews send selected patches to the named provider.`;
+Choose friendly (default), concise, professional, mentor or direct with HEXYBOT_PERSONALITY.\nDry runs stay offline. Live reviews send selected patches to the named provider.`;
 function invalid() {
   console.error(help);
   return 2;

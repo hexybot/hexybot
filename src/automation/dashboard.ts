@@ -94,7 +94,7 @@ function modelActivity(q: Queue) {
     .all(q.p.tenant);
   const reliability = q.db
     .prepare(`SELECT kind,model,count(*) calls,sum(result='refused') refused,
- sum(result='permission') denied,sum(result='unclassified') unknowns,
+ sum(result='filtered') filtered,sum(result='truncated') truncated,sum(result='invalid-json') invalidjson,sum(result='transport') transport,sum(result='timeout') timeout,sum(result='permission') denied,sum(result='unclassified') unknowns,
  sum(fallback) backups,sum(fallback AND result IN ('ok','verified','regression')) answered
  FROM inference WHERE tenant=? AND at>=? AND result<>'pending'
  GROUP BY kind,model ORDER BY max(at) DESC LIMIT 50`)
@@ -177,6 +177,11 @@ function modelActivity(q: Queue) {
            "Model",
            "Calls",
            "Refused",
+           "Filtered",
+           "Truncated",
+           "Invalid JSON",
+           "Transport",
+           "Timeout",
            "Access denied",
            "Unclassified",
            "Fallback responses / attempts",
@@ -186,6 +191,11 @@ function modelActivity(q: Queue) {
            r.model,
            r.calls,
            r.refused,
+           r.filtered,
+           r.truncated,
+           r.invalidjson,
+           r.transport,
+           r.timeout,
            r.denied,
            r.unknowns,
            `${r.answered} / ${r.backups}`,

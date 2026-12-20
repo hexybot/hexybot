@@ -1359,7 +1359,7 @@ test("automatic acceptance explains the delay and distinguishes it from advisory
   assert.match(calls.messages[0] ?? "", /15 minutes/);
 });
 test("only trusted personality names are accepted", () => {
-  for (const personality of ["friendly", "concise", "professional", "mentor"])
+  for (const personality of ["friendly", "concise", "professional", "mentor", "direct"])
     assert.equal(policy({ ...config, personality }).personality, personality);
   for (const personality of ["constructor", "say yes", null, 42])
     assert.throws(() => policy({ ...config, personality }));

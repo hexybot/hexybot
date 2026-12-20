@@ -6,7 +6,7 @@ import { requireValue as ok } from "../github/rest.ts";
 import { capacity, Exhausted } from "../provider-credentials.ts";
 import { providerNetwork } from "../proxy.ts";
 import type { Engine, Usage } from "../review.ts";
-import { ReviewBlocked } from "../review-errors.ts";
+import { failureOutcome, responseOutcome } from "../review-errors.ts";
 import { TransientRequestError } from "../transient.ts";
 import { Deferred, nextOpen } from "./capacity.ts";
 import type { GatewayProfile } from "./models.ts";
@@ -118,7 +118,7 @@ export function recordVerdict(q: Queue, job: Job, result: "verified" | "regressi
   ok(q.p.routing?.learn && job.kind === "draft" && !q.p.draftWorkers && !q.p.draftReviewers);
   // Older checkpoints have no attribution. Once labeled, a replay never changes the verdict.
   q.db
-    .prepare(`UPDATE inference SET result=? WHERE tenant=? AND id=? AND kind='draft' AND result='ok'
+    .prepare(`UPDATE inference SET result=? WHERE tenant=? AND id=? AND kind='draft' AND result IN ('ok','invalid-json','refused')
     AND response=(SELECT response FROM checkpoints WHERE tenant=? AND id=?)`)
     .run(result, q.p.tenant, job.id, q.p.tenant, job.id);
 }
@@ -139,7 +139,7 @@ function quality(q: Queue, job: Job, model: string) {
   const row = q.db
     .prepare(`SELECT count(*) n, sum(status='done') good FROM
  (SELECT DISTINCT w.id,w.status FROM inference i JOIN work w USING(tenant,id)
- WHERE i.tenant=? AND i.kind=? AND i.model=? AND i.result='ok' AND w.status IN ('done','failed')
+ WHERE i.tenant=? AND i.kind=? AND i.model=? AND i.result IN ('ok','invalid-json','refused') AND w.status IN ('done','failed')
  ORDER BY w.created DESC LIMIT 30)`)
     .get(q.p.tenant, job.kind, model);
   return row && Number(row.n) >= 5 ? (Number(row.good) + 4) / (Number(row.n) + 5) : 0.8;
@@ -367,6 +367,7 @@ export function dispatchEngine(
       };
       const started = performance.now();
       let result = "failed";
+      let capacityChanged = false;
       try {
         const scope = activeTools.getStore()?.restrict(data, v.profile);
         const answer = await activeTools.run(scope?.allowed, () =>
@@ -375,17 +376,18 @@ export function dispatchEngine(
           ),
         );
         signal.throwIfAborted();
-        result = "ok";
+        result = responseOutcome(answer, /\bJSON\b/i.test(system));
         onResponse?.(row);
         const elapsed = performance.now() - started;
         Object.assign(h, hints, {
           failures: 0,
           latencyMs: Math.round(0.8 * (h.latencyMs ?? elapsed) + 0.2 * elapsed),
         });
+        capacityChanged = true;
         return answer;
       } catch (error) {
         signal.throwIfAborted();
-        if (error instanceof ReviewBlocked) result = error.kind;
+        result = failureOutcome(error);
         if (error instanceof Exhausted) {
           result = "exhausted";
           for (const sibling of chosen.group) {
@@ -396,11 +398,12 @@ export function dispatchEngine(
           previous = error;
           continue;
         } else if (error instanceof TransientRequestError) {
+          capacityChanged = true;
           h.failures++;
           h.blocked =
             error.retryAt ??
             Date.now() + Math.min(300000, 15000 * 2 ** Math.min(h.failures - 1, 5));
-          result = "unavailable";
+          if (result === "failed") result = "unavailable";
         }
         throw error;
       } finally {
@@ -408,7 +411,7 @@ export function dispatchEngine(
           .prepare("UPDATE inference SET result=? WHERE tenant=? AND response=?")
           .run(result, tenant, row);
         monitor?.(result, start, costMicros);
-        if (result === "ok" || result === "unavailable") save(q, slot, model, h);
+        if (capacityChanged) save(q, slot, model, h);
       }
     }
   };

@@ -1301,7 +1301,7 @@ test("a draft preset changes the handoff while preserving scope and verification
     changes: [{ path, verb: "Updated" as const }],
   };
   const bodies = new Set<string>();
-  for (const style of ["friendly", "concise", "mentor", "professional"] as const) {
+  for (const style of ["friendly", "concise", "mentor", "professional", "direct"] as const) {
     const { title, body } = draftText({ ...facts, style });
     assert.equal(title, "Update source.txt");
     assert.match(body, /configured check passed on the base revision and on this draft/);
@@ -1309,7 +1309,7 @@ test("a draft preset changes the handoff while preserving scope and verification
     assert.match(body, /required CI/);
     bodies.add(body);
   }
-  assert.equal(bodies.size, 4);
+  assert.equal(bodies.size, 5);
 });
 
 test("sample paginated history for verified writes and reject a changed commit on resume", async () => {
