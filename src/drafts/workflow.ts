@@ -94,6 +94,7 @@ export type Options = {
   regression?: string[];
   goal: string;
   paths: string[];
+  largeTargets?: boolean;
   buildPaths?: string[];
   createPaths?: string[];
   deletePaths?: string[];
@@ -326,6 +327,10 @@ type RepairEvidence = {
   read: Record<string, unknown>;
 };
 
+function targetLimit(options: Options) {
+  return options.largeTargets === true ? 48 * 1024 : 32 * 1024;
+}
+
 async function generate(
   options: Options & { onRepeatedExploration?: () => void },
   base: Map<string, File>,
@@ -339,7 +344,7 @@ async function generate(
   const files = [...allowed].map((path) => {
     const file = base.get(path);
     if (!file && options.createPaths?.includes(path)) return { path, before: null, content: "" };
-    requireValue(file && file.bytes.length <= 32 * 1024);
+    requireValue(file && file.bytes.length <= targetLimit(options));
     return { path, before: file.sha, content: checkedText(file, options.token) };
   });
   const context = options.contextPaths
@@ -543,7 +548,7 @@ async function generate(
         content.trim().length > 0,
     );
     const bytes = Buffer.from(content);
-    requireValue(bytes.length <= 32 * 1024 && sourceText(bytes) === content);
+    requireValue(bytes.length <= targetLimit(options) && sourceText(bytes) === content);
     candidate.set(path, {
       path,
       mode: original?.mode ?? "100644",
@@ -552,7 +557,16 @@ async function generate(
     });
     seen.add(path);
   }
-  changes(base, candidate, allowed, options.token, options.createPaths, options.deletePaths);
+  changes(
+    base,
+    candidate,
+    allowed,
+    options.token,
+    options.createPaths,
+    options.deletePaths,
+    undefined,
+    targetLimit(options),
+  );
   if (repeated) options.onRepeatedExploration?.();
   if (cached === undefined && options.checkpoint) {
     const withRead = repairEvidence
@@ -576,13 +590,14 @@ function changes(
   create: string[] = [],
   remove: string[] = [],
   locks: string[] = [],
+  maxBytes = 32768,
 ) {
   const visible = [...candidate.values()].filter((f) => !f.excluded);
   requireValue(visible.length > 0 && visible.length <= maxFiles);
   const deleted: File[] = [];
   for (const [path, file] of base)
     if (!candidate.has(path)) {
-      requireValue(remove.includes(path) && allowed.has(path) && file.bytes.length <= 32768);
+      requireValue(remove.includes(path) && allowed.has(path) && file.bytes.length <= maxBytes);
       checkedText(file, token);
       deleted.push(file);
     }
@@ -601,7 +616,7 @@ function changes(
       prior ? prior.mode === file.mode : create.includes(path) && file.mode === "100644",
     );
     if (file.sha === prior?.sha) continue;
-    const limit = locks.includes(path) && isLock(path) ? 2 * 1024 * 1024 : 32768;
+    const limit = locks.includes(path) && isLock(path) ? 2 * 1024 * 1024 : maxBytes;
     requireValue(
       allowed.has(path) && file.bytes.length <= limit && (!prior || prior.bytes.length <= limit),
     );
@@ -1127,6 +1142,7 @@ export async function prepareDraft(
       options.createPaths,
       options.deletePaths,
       solver?.locks,
+      targetLimit(options),
     );
     if (rejectedTrees.size && rejectedTrees.has(treeHash(attempt.candidate.values())))
       throw new RepeatedCandidate();
@@ -1191,6 +1207,7 @@ export async function prepareDraft(
     options.createPaths,
     options.deletePaths,
     solver?.locks,
+    targetLimit(options),
   );
   const tree = treeHash(candidate.values());
   const publish = async () => {

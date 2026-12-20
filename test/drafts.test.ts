@@ -1802,3 +1802,22 @@ test("a writer credential in the rendered issue title prevents all draft writes"
   );
   assert.deepEqual(writes, []);
 });
+test("larger explicitly approved drafts stay bounded on generation and replay", async () => {
+  for (const [largeTargets, size, allowed] of [
+    [false, 32769, false],
+    [true, 49152, true],
+    [true, 49153, false],
+  ] as const) {
+    const before = "a".repeat(size - 1) + "\n",
+      after = "b" + before.slice(1);
+    const { options, verify, writes } = fixture(false, false, { path, before, after });
+    options.largeTargets = largeTargets;
+    if (!allowed) {
+      await assert.rejects(runDraft(options, verify));
+      assert.deepEqual(writes, []);
+      continue;
+    }
+    const result = await runDraft(options, verify);
+    assert.deepEqual(await runDraft(options, verify), result);
+  }
+});

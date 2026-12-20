@@ -1708,3 +1708,338 @@ test("untag interrupts an active verifier even between model calls", async (t) =
   assert.equal(aborted, true);
   assert.equal(result[0]?.action, "cancelled");
 });
+
+test("a private Plan ticket can use its own approved files without widening the project", async () => {
+  const policy = {
+    ...settings,
+    trackers: {
+      plan: {
+        ...config,
+        kind: "itsaplan" as const,
+        tenant: "APP",
+        project: "42",
+        state: "7",
+        label: "3",
+      },
+    },
+    drafts: { plan: scope },
+    ticketDrafts: {
+      plan: { "5": { ...scope, paths: ["view.tsx", "view.test.tsx"], largeTargets: true } },
+    },
+  };
+  for (const id of [5, 6]) {
+    const db = new DatabaseSync(":memory:");
+    const row = {
+      ...item,
+      id,
+      projectId: 42,
+      sequenceNumber: 13,
+      columnId: 7,
+      archivedAt: null,
+      shareToken: null,
+      labelIds: [3],
+      assigneeUserId: null,
+      delegateUserId: null,
+    };
+    let received: unknown;
+    const result = await reconcile(policy, db, {
+      env,
+      current: () => true,
+      request: fake(item, true, (url) =>
+        url.endsWith("/issues/" + id)
+          ? row
+          : url.includes("/projects/APP/issues?")
+            ? [{ id }]
+            : undefined,
+      ),
+      publish: async (options) => {
+        received = [options.paths, options.largeTargets];
+        return { url: "https://github.com/org/product/pull/1", tree: head };
+      },
+    });
+    db.close();
+    assert.equal(result[0]?.action, "published");
+    assert.deepEqual(
+      received,
+      id === 5 ? [["view.tsx", "view.test.tsx"], true] : [["lib.ts"], undefined],
+    );
+  }
+});
+
+test("a linked Plan copy defers to tagged or active Linear work and remembers the owner", async () => {
+  for (const state of [
+    "tagged",
+    "started",
+    "unknown",
+    "free",
+    "prior",
+    "activePlan",
+    "assignedPlanFirst",
+    "assignedLinearFirst",
+    "unscoped",
+    "stale",
+  ]) {
+    const assigned = state.startsWith("assigned");
+    const db = new DatabaseSync(":memory:");
+    const linear = { ...config, kind: "linear" as const, scope: "team", project: "project" };
+    const plan = {
+      ...config,
+      kind: "itsaplan" as const,
+      tenant: "APP",
+      project: "42",
+      state: "7",
+      label: "3",
+      statusComment: true,
+      writeEnv: "READ",
+    };
+    const policy = {
+      ...settings,
+      coordination: { mode: "enforce" as const, graceMinutes: 0 },
+      trackers: state === "assignedPlanFirst" ? { plan, linear } : { linear, plan },
+      drafts: { plan: scope, linear: scope },
+      mirrors: [{ plan: "plan", ticket: "5", linear: "linear", issue: "original" }],
+    };
+    let planReads = 0;
+    let active = state === "activePlan" || assigned ? "tagged" : state === "prior" ? "free" : state,
+      posts = 0,
+      calls = 0;
+    const run = () =>
+      reconcile(policy, db, {
+        env,
+        current: () => true,
+        publish: async () => {
+          calls++;
+          return { url: "https://github.com/org/product/pull/1", tree: head };
+        },
+        request: fake(item, true, (url) => {
+          if (url.includes("api.linear.app")) {
+            const issue = {
+              id: "original",
+              team: { id: "team", visibility: "private" },
+              state: { type: active === "started" ? "started" : "backlog", id: "ready" },
+              assignee: null,
+              delegate: null,
+              archivedAt: null,
+              trashed: false,
+              labels: {
+                nodes: active === "tagged" ? [{ id: "bot" }] : [],
+                pageInfo: { hasNextPage: active === "unknown" },
+              },
+              project: { id: "project" },
+              title: "Synthetic",
+              description: "test",
+              updatedAt: "now",
+            };
+            return {
+              data: {
+                organization: { id: "workspace" },
+                issue,
+                issues: {
+                  nodes: active === "tagged" ? [issue] : [],
+                  pageInfo: { hasNextPage: false },
+                },
+              },
+            };
+          }
+          if (url.endsWith("/issues/5/comments")) {
+            posts++;
+            return { kind: "comment", issueId: 5, id: 9 };
+          }
+          if (url.endsWith("/comments/9")) return { kind: "comment", issueId: 5, id: 9 };
+          if (url.endsWith("/projects/APP"))
+            return {
+              project: { id: 42 },
+              columns: [
+                { id: 7, stateType: "unstarted" },
+                { id: 8, stateType: "started" },
+              ],
+            };
+          if (url.includes("/projects/APP/issues?"))
+            return state === "activePlan" || (active === "stale" && ++planReads > 1)
+              ? []
+              : [{ id: 5 }];
+          if (url.endsWith("/issues/5"))
+            return {
+              ...item,
+              id: 5,
+              projectId: 42,
+              sequenceNumber: 13,
+              columnId: state === "activePlan" ? 8 : 7,
+              archivedAt: null,
+              shareToken: null,
+              labelIds: [3],
+              assigneeUserId: assigned ? "human" : null,
+              delegateUserId: null,
+            };
+          return undefined;
+        }),
+      });
+    if (state === "unscoped") Reflect.deleteProperty(policy.drafts, "plan");
+    const first = await run();
+    if (state === "unscoped" || state === "stale") {
+      assert.equal(db.prepare("SELECT count(*) AS n FROM mirror_claims").get()?.n, 0);
+      active = "tagged";
+      await run();
+      assert.equal(calls, 1);
+      db.close();
+      continue;
+    }
+    if (state === "activePlan" || assigned) {
+      assert.equal(db.prepare("SELECT count(*) AS n FROM mirror_claims").get()?.n, 0);
+      assert.equal(first.find((x) => x.source === "linear")?.action, "duplicate");
+      assert.equal(calls, 0);
+      db.close();
+      continue;
+    }
+    if (state === "prior") db.exec("DELETE FROM mirror_claims");
+    assert.equal(
+      first.find((x) => x.source === "plan")?.action,
+      state === "free" || state === "prior"
+        ? "published"
+        : state === "unknown"
+          ? "ownership-unavailable"
+          : "duplicate",
+    );
+    if (state === "free" || state === "prior") active = "tagged";
+    else if (state === "tagged") active = "free";
+    const next = await run();
+    if (state === "free" || state === "prior")
+      assert.equal(next.find((x) => x.source === "linear")?.action, "duplicate");
+    assert.equal(calls, state === "tagged" || state === "free" || state === "prior" ? 1 : 0);
+    assert.equal(posts, state === "unknown" ? 0 : 1);
+    db.close();
+  }
+});
+
+test("conflicting prior jobs block only their linked pair and never erase receipts", async () => {
+  const { mirrorClaims } = await import("../src/sources/mirrors.ts");
+  const db = new DatabaseSync(":memory:");
+  db.exec(
+    "CREATE TABLE source_jobs(key TEXT PRIMARY KEY); INSERT INTO source_jobs VALUES('plan:5'),('linear:first')",
+  );
+  const trackers = {
+    plan: { ...config, kind: "itsaplan" as const },
+    linear: { ...config, kind: "linear" as const, scope: "team" },
+  };
+  const first = { plan: "plan", ticket: "5", linear: "linear", issue: "first" };
+  const key = (s: string, i: string) => [s, i].join(":");
+  assert.throws(() => mirrorClaims(db, trackers, [{ ...first, linear: "missing" }], key));
+  const claim = mirrorClaims(
+    db,
+    trackers,
+    [first, { ...first, ticket: "6", issue: "second" }],
+    key,
+  );
+  const run = (source: string, id: string) =>
+    claim(
+      source,
+      id,
+      async () => false,
+      () => true,
+      "enforce",
+    );
+  assert.equal(await run("plan", "5"), "conflict");
+  assert.equal(await run("linear", "first"), "conflict");
+  const reserve = await run("plan", "6");
+  assert(typeof reserve === "function");
+  assert.equal(reserve(), true);
+  assert.equal(await run("linear", "second"), false);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM source_jobs").get()?.n, 2);
+  db.close();
+});
+
+test("missing ownership fields cannot permanently assign a linked pair", async () => {
+  const linear = tracker("linear", { ...config, kind: "linear", scope: "team" }, env, async () =>
+    Response.json({
+      data: {
+        organization: { id: "workspace" },
+        issue: {
+          id: "original",
+          project: { id: config.project },
+          team: { id: "team", visibility: "private" },
+          state: { type: "backlog" },
+          archivedAt: null,
+          trashed: false,
+          delegate: null,
+          labels: { nodes: [], pageInfo: { hasNextPage: false } },
+        },
+      },
+    }),
+  );
+  await assert.rejects(linear.occupied("original"));
+  const plan = tracker("plan", { ...config, kind: "itsaplan", project: "42" }, env, async () =>
+    Response.json({
+      id: 5,
+      projectId: 42,
+      archivedAt: null,
+      assigneeUserId: null,
+      delegateUserId: null,
+    }),
+  );
+  await assert.rejects(plan.occupied("5"));
+});
+
+test("unmapped tickets keep the default coordination mode", async () => {
+  const db = new DatabaseSync(":memory:");
+  const policy = {
+    ...settings,
+    trackers: {
+      qa: config,
+      plan: {
+        ...config,
+        kind: "itsaplan" as const,
+        endpoint: "https://plan.test",
+        tenant: "APP",
+        project: "42",
+        state: "7",
+      },
+      linear: { ...config, kind: "linear" as const, scope: "team" },
+    },
+    mirrors: [{ plan: "plan", ticket: "5", linear: "linear", issue: "original" }],
+  };
+  const result = await reconcile(policy, db, {
+    env,
+    current: () => true,
+    request: fake(item, true, (url) =>
+      url.includes("plan.test")
+        ? []
+        : url.includes("linear.app")
+          ? {
+              data: {
+                organization: { id: "workspace" },
+                issues: { nodes: [], pageInfo: { hasNextPage: false } },
+              },
+            }
+          : undefined,
+    ),
+    publish: async () => ({ url: "https://github.com/org/product/pull/1", tree: head }),
+  });
+  assert.equal(result.find((x) => x.source === "qa")?.action, "published");
+  db.close();
+});
+
+test("Linear occupancy respects the project and exact unprojected issue", async () => {
+  const issue = {
+    id: "original",
+    team: { id: "team", visibility: "private" },
+    state: { type: "started" },
+    archivedAt: null,
+    trashed: false,
+    delegate: null,
+    assignee: null,
+    project: { id: "other" } as { id: string } | null,
+    labels: { nodes: [], pageInfo: { hasNextPage: false } },
+  };
+  const feed = (project: string, single?: string) =>
+    tracker(
+      "linear",
+      { ...config, kind: "linear", scope: "team", project, issue: single },
+      env,
+      async () => Response.json({ data: { organization: { id: "workspace" }, issue } }),
+    );
+  await assert.rejects(feed("project").occupied(issue.id));
+  assert.equal(await feed("other").occupied(issue.id), true);
+  issue.project = null;
+  await assert.rejects(feed("unprojected", "another").occupied(issue.id));
+  assert.equal(await feed("unprojected", "original").occupied(issue.id), true);
+});
