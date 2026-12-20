@@ -6,7 +6,7 @@ type Target = {
   pr: number;
   sha: string;
   base: string;
-  previousBase?: string;
+  previousBase?: string[];
   branch: string;
   key: string;
   token: string;
@@ -16,10 +16,10 @@ type Target = {
   beforeReady?: () => void;
 };
 
-export function promotionBase(pull: Record<string, unknown>, base: string, previous?: string) {
+export function promotionBase(pull: Record<string, unknown>, base: string, previous?: string[]) {
   if (previous === undefined) return pull.baseRefOid === base;
   return (
-    (pull.baseRefOid === base || pull.baseRefOid === previous) &&
+    (pull.baseRefOid === base || previous.some((value) => pull.baseRefOid === value)) &&
     object(object(pull.baseRef).target).oid === base
   );
 }
