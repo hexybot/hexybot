@@ -94,7 +94,7 @@ type Context = {
   request: typeof fetch;
   authorize: () => Promise<void>;
   requireCaptures?: boolean;
-  verifiedAdvance?: { head: string; previous: string; next: string };
+  verifiedAdvance?: { head: string; previous: string; next: string; path: string };
   onEvidence?: (urls: string[]) => void;
   onSkippedDraft?: (sha: string, base: unknown, attempt: string) => void;
   // Read-only reconciliation after the squash parent and tree were confirmed.
@@ -215,7 +215,11 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
       if (!positiveId(row.run)) return "dispatch-uncertain";
       run = object(await api.get(`/actions/runs/${row.run}`));
       ok(run.id === row.run && run.event === "workflow_dispatch");
-      if (run.head_sha !== row.base) return "dispatch-ref-changed";
+      if (
+        run.head_sha !== row.base ||
+        (ctx.verifiedAdvance && row.base !== ctx.verifiedAdvance.next)
+      )
+        return "dispatch-ref-changed";
     } else {
       const runs = object(
         await api.get(`${prefix}/runs?event=pull_request&head_sha=${snapshot.sha}&per_page=100`),
@@ -228,7 +232,16 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
             r.event === "pull_request" &&
             r.head_sha === snapshot.sha &&
             Array.isArray(r.pull_requests) &&
-            r.pull_requests.some((p) => p.number === pr && p.base?.sha === snapshot.base),
+            r.pull_requests.some(
+              (p) =>
+                p.number === pr &&
+                (p.base?.sha === snapshot.base ||
+                  (ctx.verifiedAdvance &&
+                    p.base?.sha === ctx.verifiedAdvance.previous &&
+                    typeof r.path === "string" &&
+                    /^\.github\/workflows\/[\w.-]+\.ya?ml$/.test(r.path) &&
+                    r.path !== ctx.verifiedAdvance.path)),
+            ),
         )
         .sort((a, b) => Number(b.run_number) - Number(a.run_number))[0];
       if (!latest) {

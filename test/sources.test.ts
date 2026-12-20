@@ -493,6 +493,7 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
   const tree = "c".repeat(40);
   const run = {
     id: 18,
+    path: ".github/workflows/gate.yml",
     workflow_id: 5,
     run_attempt: 1,
     repository: { id: 1 },
@@ -512,12 +513,15 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
   let artifacts = [artifact];
   let draft = false;
   let rerunDuringJobs = false;
+  let gateMerged = false;
   let omitReceipt = false;
   let calls = 0;
   const request = fake(item, true, (url, init) => {
     if (url.endsWith("/pulls/12"))
       return {
-        state: "open",
+        state: gateMerged ? "closed" : "open",
+        merged: gateMerged,
+        merge_commit_sha: "merged",
         draft,
         head: { sha: head, repo: { id: 1 } },
         base: { sha: head },
@@ -606,6 +610,22 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
   const evidenceSuite = [{ ...suites[0], evidence: true }];
   assert.equal(await verifyPull(evidenceSuite, ctx), "passed");
   assert.deepEqual(links.at(-1), [`https://github.com/${repo.repo}/actions/runs/18/attempts/1`]);
+  const next = "d".repeat(40);
+  const advanced = {
+    ...ctx,
+    verifiedAdvance: { head, previous: head, next, path: ".github/workflows/device.yml" },
+  };
+  assert.equal(await verifyPull(evidenceSuite, advanced), "passed");
+  gateMerged = true;
+  const mergedCtx = { ...advanced, merged: { sha: head, base: next, commit: "merged" } };
+  assert.equal(await verifyPull(evidenceSuite, mergedCtx), "passed");
+  run.path = advanced.verifiedAdvance.path;
+  assert.equal(await verifyPull(evidenceSuite, mergedCtx), "waiting");
+  run.path = ".github/workflows/gate.yml";
+  run.pull_requests = [{ number: 12, base: { sha: "e".repeat(40) } }];
+  assert.equal(await verifyPull(evidenceSuite, mergedCtx), "waiting");
+  run.pull_requests = [{ number: 12, base: { sha: head } }];
+  gateMerged = false;
   rerunDuringJobs = true;
   assert.equal(await verifyPull(evidenceSuite, ctx), "waiting");
   assert.deepEqual(links.at(-1), []);

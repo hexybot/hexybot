@@ -301,6 +301,10 @@ export async function reconcile(
       tree,
       receipt,
       merged,
+      verifiedAdvance:
+        advanced && c.workflowAdvance
+          ? { head, previous: row.base, next: base, path: c.workflowAdvance.path }
+          : undefined,
       proof: digest([key, binding, url, head, base, tree, receipt, merged]),
     };
   };
@@ -582,7 +586,7 @@ export async function reconcile(
       ok(!decision && current());
     }
     const rules = c.repairs?.[source];
-    let verifiedAdvance: { head: string; previous: string; next: string } | undefined;
+    let verifiedAdvance: Awaited<ReturnType<typeof readMerge>>["verifiedAdvance"];
     const bindingHash = () => digest([task, scope, binding, rules, c.provider, c.model]);
     const intentHash = (url: string, head: string, base: string, tree: string) =>
       digest([bindingHash(), url, head, base, tree, c.verification, repo.branch]);
@@ -618,6 +622,7 @@ export async function reconcile(
                   env,
                   request,
                   authorize: eligible,
+                  verifiedAdvance: row.verifiedAdvance,
                   merged: { sha: row.head, base: row.base, commit: merged },
                 })),
             );
@@ -882,7 +887,7 @@ export async function reconcile(
             (object(pull.base).sha === advance.next || object(pull.base).sha === base),
         );
         const next = (await workflowAdvance(advance, { head, base, tree }, api.get)).base;
-        verifiedAdvance = { head, previous: base, next };
+        verifiedAdvance = { head, previous: base, next, path: advance.path };
         base = next;
       }
       const requestReview =
