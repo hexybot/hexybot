@@ -315,3 +315,117 @@ test("Actions dispatch fences a comment across restarts and ambiguous responses"
     })),
   );
 });
+
+test("opt-in PR inbox isolates tenants and retains unacknowledged events across retries", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const sql = {
+    exec(query: string, ...args: (string | number | null)[]) {
+      if (!args.length) {
+        db.exec(query);
+        return { rowsWritten: 0, toArray: () => [] };
+      }
+      const stmt = db.prepare(query);
+      if (query.startsWith("SELECT")) return { rowsWritten: 0, toArray: () => stmt.all(...args) };
+      return { rowsWritten: Number(stmt.run(...args).changes), toArray: () => [] };
+    },
+  };
+  const store = new ReceiptStore({ storage: { sql } });
+  const key = "a".repeat(64);
+  const route = { installation: 123, repoId: 456, repo: "test/example" };
+  const env = {
+    HEXYBOT_WEBHOOK_SECRET: secret,
+    HEXYBOT_ROUTES: JSON.stringify([route]),
+    RECEIPTS: {
+      getByName(name: string) {
+        assert.equal(name, "123/456");
+        return store;
+      },
+    },
+  };
+  const send = (event: string, data: unknown) =>
+    nativeIntake(signedBody(JSON.stringify(data), secret, event), env);
+  const read = (token = key, ack: string[] = []) =>
+    nativeIntake(
+      new Request("https://fixture.example/inbox/123/456", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+        body: JSON.stringify({ ack }),
+      }),
+      env,
+    );
+  const { issue, ...base } = payload;
+  const pr = {
+    ...base,
+    pull_request: { ...issue, head: { repo: { id: 456 } }, base: { repo: { id: 456 } } },
+  };
+  assert.equal((await send("pull_request", pr)).status, 204);
+  env.HEXYBOT_ROUTES = JSON.stringify([
+    { ...route, inboxKey: key },
+    { ...route, repoId: 457, repo: "test/other", inboxKey: "b".repeat(64) },
+  ]);
+  assert.equal((await read("b".repeat(64))).status, 401);
+  assert.equal(
+    (
+      await send("pull_request", {
+        ...pr,
+        pull_request: { ...pr.pull_request, head: { repo: { id: 457 } } },
+      })
+    ).status,
+    204,
+  );
+  assert.equal((await send("pull_request", pr)).status, 202);
+  assert.equal((await send("pull_request", pr)).status, 204);
+  const rows = (await (await read()).json()) as { hash: string; pr: number }[];
+  assert.deepEqual(rows, [
+    { pr: 7, hash: createHash("sha256").update(JSON.stringify(pr)).digest("hex") },
+  ]);
+  assert.deepEqual(await (await read()).json(), rows);
+  assert.equal((await send("pull_request_review", { ...pr, action: "submitted" })).status, 202);
+  const pending = (await (
+    await read(
+      key,
+      rows.map((x) => x.hash),
+    )
+  ).json()) as { hash: string }[];
+  assert.equal(pending.length, 1);
+  assert.equal((await send("pull_request", pr)).status, 204);
+  assert.deepEqual(
+    await (
+      await read(
+        key,
+        pending.map((x) => x.hash),
+      )
+    ).json(),
+    [],
+  );
+  assert.equal(
+    (
+      await send("check_run", {
+        ...base,
+        action: "completed",
+        check_run: { pull_requests: [{ number: 7 }] },
+      })
+    ).status,
+    202,
+  );
+  assert.equal(
+    (
+      await send("issue_comment", {
+        ...base,
+        action: "created",
+        issue: { ...issue, pull_request: {} },
+      })
+    ).status,
+    202,
+  );
+  assert.equal(
+    (await send("pull_request_review_comment", { ...pr, action: "created" })).status,
+    202,
+  );
+  assert.equal(
+    (await send("pull_request_review_thread", { ...pr, action: "resolved" })).status,
+    202,
+  );
+  assert.equal(((await (await read()).json()) as unknown[]).length, 4);
+});
