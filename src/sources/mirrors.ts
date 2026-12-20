@@ -20,6 +20,7 @@ export function mirrorClaims(
     ok(
       plan?.kind === "itsaplan" && linear?.kind === "linear" && /^[1-9]\d*$/.test(id(pair.ticket)),
     );
+    if (linear.project === "unprojected") ok(linear.issue === pair.issue);
     const group = digest([
       plan.endpoint,
       plan.tenant,
@@ -27,6 +28,7 @@ export function mirrorClaims(
       pair.ticket,
       linear.tenant,
       linear.scope,
+      linear.project,
       id(pair.issue),
     ]);
     const keys = new Map<string, string>();
@@ -38,7 +40,11 @@ export function mirrorClaims(
         b.tenant === plan.tenant &&
         b.project === plan.project;
       const sameLinear =
-        b.kind === "linear" && b.tenant === linear.tenant && b.scope === linear.scope;
+        b.kind === "linear" &&
+        b.tenant === linear.tenant &&
+        b.scope === linear.scope &&
+        b.project === linear.project &&
+        b.issue === linear.issue;
       if (!samePlan && !sameLinear) continue;
       const key = JSON.stringify([source, samePlan ? pair.ticket : pair.issue]);
       ok(!rules.has(key));
@@ -54,9 +60,11 @@ export function mirrorClaims(
     issue: string,
     occupied: (pair: Mirror) => Promise<boolean>,
     current: () => boolean,
+    mode: "observe" | "enforce" | undefined,
   ) => {
     const rule = rules.get(JSON.stringify([source, issue]));
     if (!rule) return true;
+    ok(mode === "observe" || mode === "enforce");
     const read = () =>
       db.prepare("SELECT owner FROM mirror_claims WHERE identity=?").get(rule.group)?.owner;
     const owner = read();

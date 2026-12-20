@@ -438,7 +438,7 @@ export function tracker(
     const result = record(
       await call("", {
         query: `query Mirror($issue:String!){organization{id} issue(id:$issue){
-        id archivedAt trashed team{id visibility} state{type} assignee{id} delegate{id}
+        id archivedAt trashed project{id} team{id visibility} state{type} assignee{id} delegate{id}
         labels(first:50){nodes{id} pageInfo{hasNextPage}}}}`,
         variables: { issue: id(issue) },
       }),
@@ -448,6 +448,7 @@ export function tracker(
       labels = record(row.labels);
     ok(
       row.id === issue &&
+        bound(row) &&
         row.archivedAt !== undefined &&
         row.trashed !== undefined &&
         row.assignee !== undefined &&

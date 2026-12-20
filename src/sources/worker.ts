@@ -310,7 +310,6 @@ export async function reconcile(
     if (external && binding && c.mirrors?.length) {
       let owns: boolean | "conflict" | (() => boolean);
       try {
-        ok(coordination.mode === "observe" || coordination.mode === "enforce");
         owns = await claim(
           source,
           issue,
@@ -323,6 +322,7 @@ export async function reconcile(
             );
           },
           current,
+          coordination.mode,
         );
       } catch {
         summary.push({ ...item, action: "ownership-unavailable" });

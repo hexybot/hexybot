@@ -559,7 +559,10 @@ run use `observe`. Add this to the worker policy before tagging a copy.
 
 Use the configured source names, numeric Plan API ID and Linear issue UUID.
 Titles, display numbers and links in issue descriptions cannot establish a
-match. The Linear binding supplies the organization, team and read credential.
+match. The Linear binding supplies the organization, team, project and read
+credential. For an unprojected original use a dedicated binding with
+`project: "unprojected"` and the exact issue UUID. If coordination mode is
+unset, only mapped tickets are held for configuration.
 The worker checks the original even outside the ready queue. Existing job
 records take precedence. If both sides already have jobs, the worker reports
 `mirror-conflict` for that pair and continues checking other tickets. Pause
