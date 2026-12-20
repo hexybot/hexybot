@@ -12,6 +12,7 @@ type Target = {
   token: string;
   request: typeof fetch;
   authorize: () => Promise<void>;
+  reviewOnReady?: boolean;
   beforeReady?: () => void;
 };
 
@@ -60,7 +61,9 @@ export async function promote(target: Target) {
       pull.baseRefName === branch &&
       pull.headRefName === `hexybot/draft-${key.slice(0, 32)}` &&
       object(pull.headRepository).databaseId === repoId &&
-      (pull.reviewDecision === null || pull.reviewDecision === "APPROVED") &&
+      (pull.reviewDecision === null ||
+        pull.reviewDecision === "APPROVED" ||
+        (target.reviewOnReady === true && pull.reviewDecision === "REVIEW_REQUIRED")) &&
       object(threads.pageInfo).hasNextPage === false &&
       Array.isArray(threads.nodes) &&
       threads.nodes.every((t) => object(t).isResolved === true),

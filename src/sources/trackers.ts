@@ -219,7 +219,7 @@ export function tracker(
       if (String(target) !== (event.action === "status" ? c.state : c.route)) return;
     }
   }
-  async function list(recheck?: string) {
+  async function list(recheck?: string, onIncomplete?: (issue: string) => void) {
     const tasks: Task[] = [];
     if (linear) {
       // Fresh authorization reads must not fetch histories for unrelated work.
@@ -290,6 +290,15 @@ export function tracker(
             );
             const snapshot = record(data.issue);
             ok(snapshot.id === row.id);
+            // Never treat incomplete history as evidence of revocation.
+            if (
+              !issue &&
+              onIncomplete &&
+              record(record(snapshot.history).pageInfo).hasNextPage === true
+            ) {
+              onIncomplete(id(row.id));
+              continue;
+            }
             const tag = authorizedTag(snapshot.history, c.labelActors, c);
             if (!tag) continue;
             for (const candidate of candidates)

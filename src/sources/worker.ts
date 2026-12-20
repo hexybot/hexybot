@@ -86,7 +86,7 @@ export type Policy = Repository & {
   dailyLimit?: number | "unlimited";
 };
 type Feed = {
-  list: (issue?: string) => Promise<Task[]>;
+  list: (issue?: string, onIncomplete?: (issue: string) => void) => Promise<Task[]>;
   report?: (issue: string, body: string) => Promise<void>;
 };
 type Options = {
@@ -223,7 +223,8 @@ export async function reconcile(
     }
     if (config.qaState !== undefined) ok(c.verification?.length);
     feeds.set(name, {
-      list: (issue) => tracker(name, config, env, request, true).list(issue),
+      list: (issue, onIncomplete) =>
+        tracker(name, config, env, request, true).list(issue, onIncomplete),
       report: (issue, body) => tracker(name, config, env, request).report(issue, body),
     });
   }
@@ -321,13 +322,18 @@ export async function reconcile(
   const tasks: Task[] = [];
   for (const [source, feed] of feeds) {
     try {
-      const list = await feed.list();
+      const blocked = new Set<string>();
+      const list = await feed.list(undefined, (id) => blocked.add(id));
+      const live = new Set(list.map(taskKey));
+      for (const id of blocked) {
+        live.add(taskKey({ source, id, revision: "" }));
+        summary.push({ source, id, action: "history-incomplete" });
+      }
       ok(current());
-      if (!reserved.includes(source))
-        revokeMissing(db, namespace(source), new Set(list.map(taskKey)));
+      if (!reserved.includes(source)) revokeMissing(db, namespace(source), live);
       const binding = c.trackers?.[source];
       if (binding?.cancelAuthor && coordination.mode === "enforce" && repo.private) {
-        const active = new Set(list.map((t) => t.id));
+        const active = new Set([...blocked, ...list.map((t) => t.id)]);
         // Done removes an issue from intake. Recover a lost handoff response
         // with read-only evidence, without repeating the Linear mutation.
         if (binding.doneState) {
@@ -1145,6 +1151,7 @@ export async function reconcile(
         );
         await promote({
           previousBase: verifiedAdvance?.previous,
+          reviewOnReady: binding.reviewOnReady === true && binding.mergeController === "github",
           beforeReady: binding.mergeController === "github" ? rememberMerge : undefined,
           repo: c.repo,
           repoId,
@@ -1234,7 +1241,9 @@ export async function reconcile(
               ...options,
               largeTargets,
               buildPaths,
-              regression,
+              // A published fix has already demonstrated red to green. Guard
+              // both the published head and the repair against reintroducing it.
+              additionalChecks: regression ? [regression] : undefined,
               signal,
               request,
               engine: interruptible(makeEngine(), options.authorize),

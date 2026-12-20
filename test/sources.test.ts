@@ -2056,7 +2056,7 @@ for (const outcome of [
                   baseRefName: "main",
                   headRefName: branch,
                   headRepository: { databaseId: 1 },
-                  reviewDecision: null,
+                  reviewDecision: passive ? "REVIEW_REQUIRED" : null,
                   reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [] },
                 },
               },
@@ -2211,7 +2211,12 @@ for (const outcome of [
           dailyLimit,
           coordination: { mode: "enforce", graceMinutes: 0 },
           drafts: {
-            qa: { ...scope, buildPaths: ["lib.ts"], image: `node@sha256:${"b".repeat(64)}` },
+            qa: {
+              ...scope,
+              ...(outcome === "late-github" ? { regression: ["probe"] } : {}),
+              buildPaths: ["lib.ts"],
+              image: `node@sha256:${"b".repeat(64)}`,
+            },
           },
           repairs: {
             qa: {
@@ -2247,6 +2252,10 @@ for (const outcome of [
               branch = "hexybot/draft-" + o.taskId;
               o.recordCommit?.(sha);
             } else {
+              if (outcome === "late-github") {
+                assert.equal(o.regression, undefined);
+                assert.deepEqual(o.additionalChecks, [["probe"]]);
+              }
               assert.ok(o.parent?.update);
               assert.equal(o.base, head);
               await o.authorize();
@@ -3097,6 +3106,7 @@ test("a fresh Linear recheck only reads the selected ticket history and rejects 
     labels: { nodes: [{ id: "bot" }, { id: "web" }], pageInfo },
   };
   const histories: string[] = [];
+  let incomplete = false;
   let removed = "unrelated";
   const source = tracker(
     "linear",
@@ -3122,7 +3132,7 @@ test("a fresh Linear recheck only reads the selected ticket history and rejects 
           issue: {
             id: variables.issue,
             history: {
-              pageInfo,
+              pageInfo: { hasNextPage: incomplete && variables.issue === "qa2" },
               nodes: [
                 { actorId: "owner", createdAt: "2026-01-01T00:00:00Z", addedLabelIds: ["bot"] },
                 { actorId: "other", createdAt: "2026-01-02T00:00:00Z", removedLabelIds: [removed] },
@@ -3134,6 +3144,15 @@ test("a fresh Linear recheck only reads the selected ticket history and rejects 
     },
   );
   assert.equal((await source.list()).length, 2);
+  incomplete = true;
+  const blocked: string[] = [];
+  assert.deepEqual(
+    (await source.list(undefined, (id) => blocked.push(id))).map((t) => t.id),
+    [item.id],
+  );
+  assert.deepEqual(blocked, ["qa2"]);
+  await assert.rejects(source.list("qa2"));
+  incomplete = false;
   histories.length = 0;
   assert.equal((await source.list(item.id)).length, 1);
   assert.deepEqual(histories, [item.id]);

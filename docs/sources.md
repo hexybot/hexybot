@@ -206,6 +206,14 @@ Add an entry to `drafts` keyed by tracker name or maintenance source.
 Use existing editable files, a locally available immutable image containing
 dependencies, and a trusted offline check. An optional `regression` argument
 array must demonstrate a regression before a fix and pass afterward.
+On a managed follow-up the same command must pass on both the published
+head and the new candidate. A CI repair still has to reproduce the new
+failure in its primary check.
+
+With Linear label actor checks, a history spanning multiple pages yields
+`history-incomplete` for that issue. The worker preserves its ownership
+and skips cancellation while processing other tickets. A fresh authorization
+still requires complete history.
 Use the [draft sandbox](drafts.md) on an isolated Linux host.
 
 ```json
@@ -556,7 +564,8 @@ For a private source with repairs enabled, choose one policy.
   GitHub-managed completion and repository-enforced merge rules. The
   worker never requests review in this mode. It treats the configured
   reviewer bots equally. Their absence or a summary alone does not hold
-  the draft. Open inline feedback still blocks promotion. A current
+  the draft. A pending required review can start on promotion in this
+  mode. Change requests and open inline feedback still block promotion. A current
   change request from any of those bots can trigger bounded repair, even
   after promotion. GitHub enforces required reviews and checks on merge.
 

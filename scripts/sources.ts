@@ -46,6 +46,7 @@ async function run(scheduled = false) {
           "verification-unmapped",
           "blocked",
           "unavailable-or-incomplete",
+          "history-incomplete",
           "repair-uncertain",
           "review-uncertain",
           "cancel-blocked",
