@@ -521,6 +521,44 @@ test("authority changes invalidate a review before publication", async () => {
   assert.equal(f.posts(), 0);
 });
 
+test("automatic authorization rechecks a lagging revision once without accepting a different snapshot", async () => {
+  const { client, state } = fixture();
+  const live = { ...pull, draft: false };
+  const request = {
+    ...ctx,
+    automatic: true,
+    event: {
+      action: "synchronize",
+      repository: ctx.event.repository,
+      sender: user,
+      pull_request: live,
+    },
+  };
+  let reads = 0;
+  state.afterRead = () => {
+    reads++;
+    state.pull = live;
+  };
+  state.pull = { ...live, head: { ...live.head, sha: base } };
+  assert.deepEqual(await client.authorize(request), { ...auth, commentId: 0 });
+  assert.equal(reads, 2);
+  state.afterRead = () => {
+    reads++;
+  };
+  state.pull = { ...live, base: { ...live.base, sha: head } };
+  await assert.rejects(client.authorize(request), /base revision/);
+  assert.equal(reads, 4);
+  state.pull = { ...live, head: { ...live.head, sha: base } };
+  await assert.rejects(client.authorize(request), /head revision/);
+  assert.equal(reads, 6);
+  state.pull = { ...live, draft: true };
+  await assert.rejects(client.authorize(request), /draft state/);
+  assert.equal(reads, 7);
+  state.pull = { ...live, changed_files: -1 };
+  await assert.rejects(client.authorize(request), /pull request metadata/);
+  assert.equal(reads, 8);
+});
+
 test("automatic reviews bind a writable human and a ready same-repo revision", async () => {
   const { client, state } = fixture();
   const live = { ...pull, draft: false };
