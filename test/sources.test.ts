@@ -2820,3 +2820,86 @@ test("a fresh Linear recheck only reads the selected ticket history and rejects 
   assert.deepEqual(histories, [item.id]);
   for (removed of ["app", "skip"]) assert.equal((await source.list(item.id)).length, 0);
 });
+
+test("Plan rechecks the tag actor, handles untagging and confirms the completed column", async () => {
+  const binding: Tracker = {
+    ...config,
+    kind: "itsaplan",
+    tenant: "APP",
+    project: "2",
+    state: "6",
+    label: "3",
+    route: "8",
+    ignore: "4",
+    statusComment: true,
+    writeEnv: "WRITE",
+    labelActors: ["owner"],
+    doneState: "9",
+    mergeController: "github",
+    cancelAuthor: 7,
+  };
+  const row = {
+    ...item,
+    id: 5,
+    projectId: 2,
+    columnId: 6,
+    assigneeUserId: null,
+    delegateUserId: null,
+    shareToken: null,
+    archivedAt: null,
+    labelIds: [3, 8],
+  };
+  const event = (id: number, action: string, target: number) => ({
+    id,
+    issueId: 5,
+    kind: "activity",
+    action,
+    actorUserId: "owner",
+    payload: { to: { id: target } },
+  });
+  const tag = event(10, "label_add", 3);
+  const history = {
+    nextCursor: null,
+    items: [event(13, "comment_edited", 0), event(12, "status", 6), event(11, "label_add", 8), tag],
+  };
+  let stateType = "started",
+    writes = 0;
+  const feed = tracker("plan", binding, { ...env, WRITE: "write" }, async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    if (path.endsWith("/projects/APP"))
+      return Response.json({ project: { id: 2 }, columns: [{ id: 9, stateType }] });
+    if (path.endsWith("/projects/APP/issues")) return Response.json([{ id: 5 }]);
+    if (path.endsWith("/issues/5/feed")) return Response.json(history);
+    assert(path.endsWith("/issues/5"));
+    if (init?.method === "PATCH") {
+      writes++;
+      row.columnId = JSON.parse(String(init.body)).columnId;
+    }
+    return Response.json(row);
+  });
+  const [first] = await feed.list();
+  assert(first);
+  assert.deepEqual(await feed.list("5"), [first]);
+  tag.actorUserId = "other";
+  assert.deepEqual(await feed.list(), []);
+  tag.actorUserId = "owner";
+  history.items.unshift(event(14, "description", 0));
+  assert.deepEqual(await feed.list(), []);
+  history.items.shift();
+  row.labelIds = [8];
+  assert(await feed.untagged("5"));
+  row.labelIds = [3, 8];
+  assert.equal(await feed.untagged("5"), false);
+  await assert.rejects(feed.handoff("5", async () => {}));
+  assert.equal(writes, 0);
+  stateType = "completed";
+  await assert.rejects(feed.confirmDone("5"));
+  await feed.handoff("5", async () => {
+    assert.deepEqual(await feed.list("5"), [first]);
+  });
+  await feed.confirmDone("5");
+  assert.equal(writes, 1);
+  row.projectId = 99;
+  await assert.rejects(feed.confirmDone("5"));
+  await assert.rejects(feed.untagged("5"));
+});

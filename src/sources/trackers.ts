@@ -48,7 +48,7 @@ export function tracker(
     );
   if (c.labelActors !== undefined)
     ok(
-      linear &&
+      (linear || plan) &&
         Array.isArray(c.labelActors) &&
         c.labelActors.length &&
         c.labelActors.every((a) => id(a)) &&
@@ -57,7 +57,7 @@ export function tracker(
     );
   if (c.doneState !== undefined || c.mergeController !== undefined)
     ok(
-      linear &&
+      (linear || (plan && /^[1-9]\d*$/.test(id(c.doneState)) && positiveId(Number(c.doneState)))) &&
         (c.mergeController === "github" || c.mergeController === "worker") &&
         c.labelActors &&
         c.statusComment &&
@@ -70,7 +70,7 @@ export function tracker(
     if (plan) ok(/^[1-9]\d*$/.test(c.qaState) && positiveId(Number(c.qaState)));
   }
   if (c.cancelAuthor !== undefined)
-    ok(linear && positiveId(c.cancelAuthor) && !c.readyOnly && c.agent === undefined);
+    ok((linear || plan) && positiveId(c.cancelAuthor) && !c.readyOnly && c.agent === undefined);
   if (c.agent !== undefined) id(c.agent);
   ok(c.label !== c.ignore);
   if (c.route !== undefined) ok(![c.label, c.ignore].includes(id(c.route)));
@@ -177,6 +177,43 @@ export function tracker(
       },
     ];
   }
+  async function planIssue(issue: string) {
+    ok(plan && /^[1-9]\d*$/.test(issue) && positiveId(Number(issue)));
+    const row = record(await call(`/issues/${issue}`));
+    ok(
+      row.id === Number(issue) &&
+        row.projectId === Number(c.project) &&
+        Array.isArray(row.labelIds) &&
+        row.labelIds.every(positiveId),
+    );
+    return { row, labels: row.labelIds.map(String) };
+  }
+  async function planTag(issue: string, actors: string[]) {
+    const page = record(await call(`/issues/${issue}/feed?filter=history&limit=100`));
+    ok(Array.isArray(page.items) && page.items.length <= 100);
+    // Plan records route labels and the Ready transition separately from the tag.
+    // Only the same trusted actor may finish routing after applying it.
+    let actor: string | undefined;
+    const changes: number[] = [];
+    for (const raw of page.items) {
+      const event = record(raw);
+      ok(event.issueId === Number(issue) && event.kind === "activity" && positiveId(event.id));
+      if (event.action === "comment_edited" || event.action === "comment_deleted") continue;
+      if (
+        typeof event.actorUserId !== "string" ||
+        !actors.includes(event.actorUserId) ||
+        (actor && actor !== event.actorUserId)
+      )
+        return;
+      actor = event.actorUserId;
+      changes.push(event.id);
+      if (event.action !== "label_add" && event.action !== "status") return;
+      const target = record(record(event.payload).to).id;
+      ok(positiveId(target));
+      if (event.action === "label_add" && String(target) === c.label) return [actor, changes];
+      if (String(target) !== (event.action === "status" ? c.state : c.route)) return;
+    }
+  }
   async function list(recheck?: string) {
     const tasks: Task[] = [];
     if (linear) {
@@ -263,28 +300,30 @@ export function tracker(
       }
     } else if (plan) {
       ok(/^\d+$/.test(c.project) && /^\d+$/.test(c.state));
-      const rows = await call(`/projects/${c.tenant}/issues?columnId=${c.state}&limit=251`);
+      const rows =
+        recheck !== undefined && c.labelActors
+          ? [{ id: Number(id(recheck)) }]
+          : await call(`/projects/${c.tenant}/issues?columnId=${c.state}&limit=251`);
       ok(Array.isArray(rows) && rows.length <= 250);
       for (const hit of rows) {
         const number = record(hit).id;
         ok(positiveId(number));
-        const row = record(await call(`/issues/${number}`));
-        ok(
-          row.id === number &&
-            row.projectId === Number(c.project) &&
-            Array.isArray(row.labelIds) &&
-            row.labelIds.every(positiveId),
-        );
+        const { row, labels } = await planIssue(String(number));
         if (row.archivedAt !== null || row.shareToken !== null) continue;
-        tasks.push(
-          ...task(
-            row,
-            String(row.columnId),
-            row.labelIds.map(String),
-            row.assigneeUserId,
-            row.delegateUserId,
-          ),
+        const candidates = task(
+          row,
+          String(row.columnId),
+          labels,
+          row.assigneeUserId,
+          row.delegateUserId,
         );
+        if (c.labelActors && candidates.length) {
+          const tag = await planTag(String(number), c.labelActors);
+          if (!tag) continue;
+          for (const candidate of candidates)
+            candidate.revision = digest([candidate.revision, tag]);
+        }
+        tasks.push(...candidates);
       }
     } else {
       const feed = record(await call(""));
@@ -331,6 +370,18 @@ export function tracker(
         receipt,
       );
   }
+  async function planColumn(state: string) {
+    const board = record(await call(`/projects/${c.tenant}`));
+    ok(
+      record(board.project).id === Number(c.project) &&
+        Array.isArray(board.columns) &&
+        board.columns.some(
+          (col) =>
+            record(col).id === Number(state) &&
+            record(col).stateType === (c.doneState ? "completed" : "started"),
+        ),
+    );
+  }
   async function handoff(issue: string, authorize: () => Promise<void>) {
     const state = c.doneState ?? c.qaState;
     ok(state && c.writeEnv);
@@ -368,14 +419,7 @@ export function tracker(
       return;
     }
     ok(plan && positiveId(Number(issue)));
-    const board = record(await call(`/projects/${c.tenant}`));
-    ok(
-      record(board.project).id === Number(c.project) &&
-        Array.isArray(board.columns) &&
-        board.columns.some(
-          (col) => record(col).id === Number(state) && record(col).stateType === "started",
-        ),
-    );
+    await planColumn(state);
     await authorize();
     const row = record(
       await call(`/issues/${issue}`, { columnId: Number(state) }, true, undefined, true),
@@ -433,6 +477,15 @@ export function tracker(
     return id(row.id);
   }
   async function confirmDone(issue: string) {
+    if (plan) {
+      ok(c.doneState);
+      await planColumn(c.doneState);
+      const { row } = await planIssue(issue);
+      ok(
+        row.archivedAt === null && row.shareToken === null && row.columnId === Number(c.doneState),
+      );
+      return;
+    }
     ok(linear && c.doneState && (!single || issue === c.issue));
     const data = record(
       await call("", {
@@ -456,6 +509,12 @@ export function tracker(
     );
   }
   async function untagged(issue: string) {
+    if (plan) {
+      ok(positiveId(c.cancelAuthor));
+      const { row, labels } = await planIssue(issue);
+      ok(row.archivedAt === null && row.shareToken === null);
+      return !labels.includes(c.label);
+    }
     ok(linear && positiveId(c.cancelAuthor) && (!single || issue === c.issue));
     const data = record(
       await call("", {
