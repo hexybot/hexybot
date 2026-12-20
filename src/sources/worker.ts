@@ -65,6 +65,7 @@ export type Policy = Repository & {
   promoteDrafts?: string[];
   requestReview?: string[];
   planReviewCommand?: string;
+  planReviewMarker?: true;
   repairs?: Record<
     string,
     {
@@ -176,6 +177,8 @@ export async function reconcile(
   const daily = c.dailyLimit ?? 6;
   ok(daily === "unlimited" || (Number.isInteger(daily) && daily > 0 && daily <= 100));
   const limit = daily === "unlimited" ? Number.POSITIVE_INFINITY : daily;
+  if (c.planReviewMarker !== undefined)
+    ok(c.planReviewMarker === true && c.planReviewCommand !== undefined);
   if (c.planReviewCommand !== undefined) {
     const name = id(c.planReviewCommand);
     const target = c.trackers?.[name];
@@ -1122,6 +1125,14 @@ export async function reconcile(
         }
         const token = secret(env, "HEXYBOT_SOURCE_WRITE");
         let body = "/review";
+        if (command && c.planReviewMarker) {
+          ok(
+            /^[1-9][0-9]{0,15}$/.test(task.id) &&
+              Number.isSafeInteger(Number(task.id)) &&
+              /^[0-9a-f]{40}$/.test(head),
+          );
+          body += `\n\n<!-- hexybot-plan:${task.id}:${head} -->`;
+        }
         if (!command) {
           const recipient = rules.reviewMention;
           ok(recipient !== undefined);
