@@ -177,7 +177,13 @@ export async function confirmedMerge(
 
 import { loadTree, treeHash } from "../drafts/tree.ts";
 
-export type WorkflowAdvance = { head: string; next: string; path: string; via?: string[] };
+export type WorkflowAdvance = {
+  head: string;
+  next: string;
+  path: string;
+  via?: string[];
+  sourceChanges?: { commit: string; paths: string[] }[];
+};
 
 // The approved candidate stays immutable. Reconstruct the exact squash tree
 // independently, without accepting a provider's synthetic merge result.
@@ -200,6 +206,23 @@ export async function workflowAdvance(
   );
   const steps = [...via, next];
   ok(new Set([original.base, ...steps]).size === steps.length + 1);
+  const changes = new Map<string, string[]>();
+  if (pin.sourceChanges !== undefined) {
+    ok(Array.isArray(pin.sourceChanges) && pin.sourceChanges.length <= via.length);
+    for (const entry of pin.sourceChanges) {
+      ok(
+        via.includes(entry.commit) &&
+          !changes.has(entry.commit) &&
+          Array.isArray(entry.paths) &&
+          entry.paths.length > 0 &&
+          entry.paths.length <= 16 &&
+          entry.paths.every(
+            (p) => typeof p === "string" && /^src\/(?:[\w-]+\/)*[\w.-]+\.[jt]sx?$/.test(p),
+          ),
+      );
+      changes.set(entry.commit, entry.paths);
+    }
+  }
   const prior = object(await get("/git/commits/" + original.base));
   const before = object(prior.tree).sha;
   ok(prior.sha === original.base && typeof before === "string" && /^[a-f0-9]{40}$/.test(before));
@@ -219,13 +242,26 @@ export async function workflowAdvance(
         typeof after === "string" &&
         /^[a-f0-9]{40}$/.test(after),
     );
-    const updated = await loadTree(get, after, [path]);
-    const a = old.get(path),
-      b = updated.get(path);
-    ok(a && b && a.mode === "100644" && b.mode === a.mode && a.sha !== b.sha);
-    old.set(path, b);
+    const paths = changes.get(sha) ?? [path];
+    const updated = await loadTree(get, after, paths);
+    for (const name of paths) {
+      const a = old.get(name),
+        b = updated.get(name),
+        staged = candidate.get(name);
+      ok(
+        a &&
+          b &&
+          staged &&
+          a.mode === "100644" &&
+          b.mode === a.mode &&
+          a.sha !== b.sha &&
+          staged.mode === a.mode &&
+          staged.sha === a.sha,
+      );
+      old.set(name, b);
+      candidate.set(name, b);
+    }
     ok(treeHash(old.values()) === after);
-    candidate.set(path, b);
     parent = sha;
   }
   return { base: next, tree: treeHash(candidate.values()) };

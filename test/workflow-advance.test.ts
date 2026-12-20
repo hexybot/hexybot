@@ -9,8 +9,14 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
     next = "3".repeat(40),
     path = ".github/workflows/check.yml";
   const data = new Map<string, unknown>();
-  function tree(app: string, workflow: string) {
+  function tree(app: string, workflow: string, separate = "9") {
     const files = [
+      {
+        path: "src/other.ts",
+        mode: "100644" as const,
+        sha: separate.repeat(40),
+        bytes: Buffer.alloc(0),
+      },
       { path: "app.ts", mode: "100644" as const, sha: app.repeat(40), bytes: Buffer.alloc(0) },
       { path, mode: "100644" as const, sha: workflow.repeat(40), bytes: Buffer.alloc(0) },
     ];
@@ -19,7 +25,7 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
       sha,
       truncated: false,
       tree: [
-        ...[".github", ".github/workflows"].map((path) => ({
+        ...["src", ".github", ".github/workflows"].map((path) => ({
           path,
           type: "tree",
           mode: "040000",
@@ -57,6 +63,26 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
   change.tree.sha = tree("e", "d");
   await assert.rejects(check());
   await assert.rejects(chain());
+  change.tree.sha = updated;
+  change.tree.sha = tree("a", "b", "8");
+  data.set("/git/commits/" + last, {
+    sha: last,
+    parents: [{ sha: next }],
+    tree: { sha: tree("a", "f", "8") },
+  });
+  const separate = (source: string, paths: string[]) =>
+    workflowAdvance(
+      { head, next: last, path, via: [next], sourceChanges: [{ commit: next, paths }] },
+      { head, base, tree: source },
+      async (p) => data.get(p),
+    );
+  await assert.rejects(chain());
+  assert.deepEqual(await separate(candidate, ["src/other.ts"]), {
+    base: last,
+    tree: tree("c", "f", "8"),
+  });
+  await assert.rejects(separate(tree("c", "b", "7"), ["src/other.ts"]));
+  await assert.rejects(separate(candidate, ["src/missing.ts"]));
   change.tree.sha = updated;
   change.parents = [{ sha: head }];
   await assert.rejects(check());
