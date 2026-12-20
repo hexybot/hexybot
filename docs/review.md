@@ -25,7 +25,9 @@ Peer bots keep their existing exact command allowlists.
 
 With the updated workflow, GitHub Actions adds 👀 when preparation succeeds,
 👍 when the review workflow publishes successfully, or 😕 if preparation,
-reasoning or publication fails. A successful run can still report incomplete
+reasoning or publication fails. At publication it removes only the 👀 added
+by this run. Cancellation can leave that reaction behind. A successful run
+can still report incomplete
 coverage. Read the report for skipped files and findings. Reactions never
 approve changes. Set `HEXYBOT_REACTIONS=false` to disable them.
 

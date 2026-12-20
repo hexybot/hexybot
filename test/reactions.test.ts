@@ -48,7 +48,19 @@ test("review acknowledgements are isolated from read-only preparation and infere
     assert.match(jobs.acknowledge.if, /HEXYBOT_REACTIONS/);
     assert.match(jobs.acknowledge.if, /issue_comment/);
     assert.match(jobs.acknowledge.steps[0].run, /eyes/);
-    assert.match(jobs.publish.steps.at(-1).run, /confused/);
+    assert.match(jobs.publish.if, /needs.prepare.result == 'success'/);
+    assert.match(
+      jobs.publish.if,
+      /needs.reason.result == 'success' \|\| needs.reason.result == 'failure'/,
+    );
+    assert.ok(jobs.publish.needs.includes("acknowledge"));
+    const start = jobs.acknowledge.steps[0];
+    const finish = jobs.publish.steps.at(-1);
+    assert.match(start.run, /201/);
+    assert.match(jobs.acknowledge.outputs.eyes, /steps.reaction.outputs.eyes/);
+    assert.match(finish.env.EYES, /needs.acknowledge.outputs.eyes/);
+    assert.match(finish.run, /DELETE/);
+    assert.match(finish.run, /confused/);
     assert.match(jobs.prepare.if, /@hexbot review/);
     assert.match(jobs.triage.if, /\/hexbot triage/);
   }

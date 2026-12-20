@@ -25,7 +25,8 @@ const event = {
   comment,
   sender: user,
 };
-function fixture() {
+function fixture(body = comment.body) {
+  const live = { ...comment, body };
   let calls = 0;
   const messages: { body: string; user: { type: string; login: string } }[] = [];
   const state = { issue, permission: "write" };
@@ -34,7 +35,7 @@ function fixture() {
       actor: "maintainer",
       repo: "example/repo",
       repoId: 8,
-      event,
+      event: { ...event, comment: live },
       eventName: "issue_comment",
       readToken: "read",
       write: async () => ({ token: "write", appId: undefined }),
@@ -49,7 +50,7 @@ function fixture() {
         const path = url.pathname;
         if (path.endsWith("/permission"))
           return Response.json({ permission: state.permission, user });
-        if (path.endsWith("/comments/22")) return Response.json(comment);
+        if (path.endsWith("/comments/22")) return Response.json(live);
         if (path.endsWith("/issues/2")) return Response.json(state.issue);
         if (path.endsWith("/issues/2/comments")) {
           if (init?.method === "POST") {
@@ -212,4 +213,12 @@ test("hosted triage refuses to publish guidance after the default branch moves",
   );
   assert.equal(called, true);
   assert.equal(wrote, false);
+});
+
+test("human issue triage authorizes each exact live command independently of PR reviews", async () => {
+  for (const prefix of ["/hexbot", "@hexbot", "/hexybot", "@hexybot"]) {
+    const f = fixture(`${prefix} triage`);
+    await f.run();
+    assert.equal(f.messages.length, 1);
+  }
 });

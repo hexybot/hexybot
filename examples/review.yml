@@ -106,8 +106,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 1
     continue-on-error: true
+    outputs:
+      eyes: ${{ steps.reaction.outputs.eyes }}
     steps:
       - name: Acknowledge review request
+        id: reaction
         env:
           GH_TOKEN: ${{ github.token }}
           COMMENT: ${{ github.event.comment.id }}
@@ -115,7 +118,12 @@ jobs:
         run: |
           reaction=eyes
           if [[ "$RESULT" == failure ]]; then reaction=confused; fi
-          gh api --silent "repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT/reactions" -f content="$reaction"
+          response=$(gh api --include "repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT/reactions" -f content="$reaction")
+          # HTTP 200 means the reaction already existed. Only own a fresh 201.
+          if [[ "$reaction" == eyes && "$response" == HTTP/*" 201 "* ]]; then
+            id=$(tail -n 1 <<< "$response" | jq -er 'select(.content == "eyes") | .id')
+            if [[ "$id" =~ ^[1-9][0-9]*$ ]]; then echo "eyes=$id" >> "$GITHUB_OUTPUT"; fi
+          fi
 
   reason:
     environment: hexybot-reason
@@ -222,7 +230,7 @@ jobs:
       startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
       endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
       contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id))
-    needs: [prepare, reason]
+    needs: [prepare, reason, acknowledge]
     runs-on: ubuntu-latest
     timeout-minutes: 3
     concurrency:
@@ -255,8 +263,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           COMMENT: ${{ github.event.comment.id }}
+          EYES: ${{ needs.acknowledge.outputs.eyes }}
           REVIEW_OK: ${{ job.status == 'success' && needs.reason.result == 'success' }}
         run: |
+          if [[ "$EYES" =~ ^[1-9][0-9]*$ ]]; then
+            gh api --silent --method DELETE "repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT/reactions/$EYES" || true
+          fi
           reaction=confused
           if [[ "$REVIEW_OK" == true ]]; then reaction=+1; fi
           gh api --silent "repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT/reactions" -f content="$reaction"
