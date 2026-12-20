@@ -51,6 +51,10 @@ project. A name alone cannot configure a tracker.
   [intake exceptions](sources.md#connect-projects) before enabling delegation
   or state-only intake.
   Removing a trigger can [cancel a Linear draft](sources.md#cancel-by-removing-the-linear-trigger-label).
+- **Link copies before tagging.** If the same request exists in Linear and
+  It's a Plan, [map the pair](sources.md#link-a-plan-copy-to-its-linear-original)
+  in one worker. With progress comments enabled, the ticket that owns the
+  work gets updates. An eligible copy gets one notice without private links.
 - **Move at handoff.** While checks run, the comment carries progress.
   Moving a ticket out of intake can stop tracking. With `qaState`, only
   matching workflow checks can move it to a configured **Ready for QA**
@@ -62,6 +66,9 @@ project. A name alone cannot configure a tracker.
 A local pass earns **Draft ready for review**. If workflow verification is
 configured, expect **Waiting for checks**, **Checks failed** or **Ready for QA**.
 **Verification blocked** means HexyBot could not establish the result.
+A [draft review request](sources.md#request-draft-review) asks a reviewer
+to inspect a specific revision. The request alone grants no approval and
+cannot move the ticket to QA.
 A finished run, merged PR and successful deployment are different events.
 Verify the target environment before claiming the fix is live.
 
