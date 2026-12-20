@@ -161,7 +161,13 @@ export async function review(
   signal.throwIfAborted();
   if (Buffer.byteLength(content) > 48 * 1024)
     throw new ReviewFailure("Model response exceeded the review limit.");
-  if (!content.trimStart().startsWith("{")) throw new ReviewBlocked("unclassified");
+  // A fenced or prefixed findings object is a formatting failure. Never infer
+  // that arbitrary prose is safe to resend.
+  if (!content.trimStart().startsWith("{")) {
+    if (/\{\s*"findings"\s*:/.test(content) && !/"refusal"\s*:/.test(content))
+      throw new ReviewFailure("The model returned incorrectly formatted findings.");
+    throw new ReviewBlocked("unclassified");
+  }
   try {
     const result = object(JSON.parse(content));
     if (result.refusal) throw new ReviewBlocked("refused");
@@ -250,7 +256,7 @@ export function chat(
       if (!response.ok) void response.body?.cancel().catch(() => {});
       checkTransientStatus(response.status);
       if (!response.ok) throw providerFailure(response.status);
-      if (!response.body) throw new ReviewBlocked("unclassified");
+      if (!response.body) throw new ReviewFailure("Model provider returned an empty response.");
       const chunks: Uint8Array[] = [];
       let length = 0;
       for await (const chunk of response.body) {
@@ -281,7 +287,7 @@ export function chat(
       if (error instanceof TransientRequestError || error instanceof ReviewFailure) throw error;
       if (error instanceof Error && error.name === "TimeoutError")
         throw new DOMException("Provider request timed out.", "TimeoutError");
-      throw new ReviewBlocked("unclassified");
+      throw new ReviewFailure("Model provider request failed or returned an unusable response.");
     }
   };
 }

@@ -34,6 +34,7 @@ export function piChat(
   return async (systemPrompt, content, signal, reserve) => {
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(85_000)]);
     let reserving = false;
+    let usedTool = false;
     try {
       const gateway = activeTools.getStore();
       const messages: Message[] = [
@@ -74,7 +75,7 @@ export function piChat(
         if (status) {
           // A transport retry restarts the engine, including any completed tool turns.
           if (turn === 0) checkTransientStatus(status);
-          throw providerFailure(status);
+          throw providerFailure(status, usedTool);
         }
         if (response.stopReason === "length")
           throw new OutputLimitError("Model provider reached its output token limit.");
@@ -88,6 +89,7 @@ export function piChat(
             throw Error();
           messages.push(response);
           for (const call of calls) {
+            usedTool = true;
             const text = gateway.call(call.name, call.arguments);
             messages.push({
               role: "toolResult",
@@ -117,7 +119,8 @@ export function piChat(
         throw error;
       if ([deadline.reason, error].some((e) => e instanceof Error && e.name === "TimeoutError"))
         throw new DOMException("Pi model request timed out.", "TimeoutError");
-      throw new ReviewBlocked("unclassified");
+      if (usedTool) throw new ReviewBlocked("unclassified");
+      throw new ReviewFailure("Pi model request failed or returned incomplete output.");
     }
   };
 }

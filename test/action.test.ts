@@ -1247,3 +1247,46 @@ test("a blocked council member cannot trigger an advisor or be called back for v
   assert.match(posted, /human review/i);
   assert.doesNotMatch(posted, /Candidate/);
 });
+
+test("ordinary transport and formatting failures still reach the approved solo backup", async () => {
+  const { chat } = await import("../src/review.ts");
+  const plan = adaptive(4, ["default", "deep"]);
+  if (plan.mode !== "adaptive") throw Error();
+  const work = {
+    ...run,
+    hostedRecovery: true,
+    router: { ...plan.router, recovery: "deep", maxCalls: 3 },
+  };
+  const packet = await phase({ ...work, step: "prepare", api });
+  const transports: (typeof fetch)[] = [
+    async () => {
+      throw new TypeError("private network detail");
+    },
+    async () => new Response(null, { status: 204 }),
+    async () => new Response("invalid JSON"),
+    async () => new Response(null, { status: 507 }),
+    async () =>
+      Response.json({
+        choices: [
+          { finish_reason: "stop", message: { content: 'Here is the review:\n{"findings":[]}' } },
+        ],
+      }),
+  ];
+  for (const transport of transports) {
+    const calls: string[] = [];
+    const report = await phase({
+      ...work,
+      step: "reason",
+      packet,
+      engine: async () => assert.fail(),
+      worker: (m) => async (s, d, t) => {
+        calls.push(m.profile);
+        if (calls.length === 1) return '{"scenario":"default"}';
+        if (m.profile === "deep") return '{"findings":[]}';
+        return chat(config, "fake", transport)(s, d, t);
+      },
+    });
+    assert.deepEqual(calls, ["default", "default", "deep"]);
+    await phase({ ...work, step: "publish", report, api });
+  }
+});

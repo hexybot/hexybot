@@ -160,6 +160,9 @@ On GitHub Actions, [blocked requests](review.md#when-a-reviewer-declines) stop r
 recovery scenario if it differs from the failed scenario, its credentials and
 input limits allow the review, and the router budget has room. Use a separately
 approved provider and credential for recovery from a provider-wide outage.
+Network failures, empty or malformed provider envelopes and incorrectly
+formatted findings can use the backup. Unrecognized prose, explicit refusals
+and access denials stop automatic recovery.
 A transient HTTP server failure or HTTP timeout allows one transport retry
 within the original request deadline. HTTP 429 does not retry on the same
 request. The router call budget counts model steps, including the recovery

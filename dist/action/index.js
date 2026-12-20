@@ -2578,7 +2578,9 @@ var init_findings = __esm({
 });
 
 // src/review-errors.ts
-function providerFailure(status) {
+function providerFailure(status, afterTool = false) {
+  if (!afterTool && status >= 500)
+    return new ReviewFailure(`Model provider returned HTTP ${status}.`);
   return new ReviewBlocked([401, 403].includes(status) ? "permission" : "unclassified", status);
 }
 var ReviewFailure, OutputLimitError, ReviewBlocked;
@@ -2646,6 +2648,7 @@ function piChat(provider, id2, key, request = fetch, report3) {
   return async (systemPrompt, content, signal, reserve) => {
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(85e3)]);
     let reserving = false;
+    let usedTool = false;
     try {
       const gateway = activeTools.getStore();
       const messages = [
@@ -2685,7 +2688,7 @@ function piChat(provider, id2, key, request = fetch, report3) {
         report3?.(u.input + u.cacheRead + u.cacheWrite, u.output);
         if (status) {
           if (turn === 0) checkTransientStatus(status);
-          throw providerFailure(status);
+          throw providerFailure(status, usedTool);
         }
         if (response.stopReason === "length")
           throw new OutputLimitError("Model provider reached its output token limit.");
@@ -2695,6 +2698,7 @@ function piChat(provider, id2, key, request = fetch, report3) {
             throw Error();
           messages.push(response);
           for (const call of calls) {
+            usedTool = true;
             const text = gateway.call(call.name, call.arguments);
             messages.push({
               role: "toolResult",
@@ -2721,7 +2725,8 @@ function piChat(provider, id2, key, request = fetch, report3) {
         throw error;
       if ([deadline.reason, error].some((e) => e instanceof Error && e.name === "TimeoutError"))
         throw new DOMException("Pi model request timed out.", "TimeoutError");
-      throw new ReviewBlocked("unclassified");
+      if (usedTool) throw new ReviewBlocked("unclassified");
+      throw new ReviewFailure("Pi model request failed or returned incomplete output.");
     }
   };
 }
@@ -4204,7 +4209,11 @@ async function review(input, engine, style, focus = priorities(input), reportGap
   signal.throwIfAborted();
   if (Buffer.byteLength(content) > 48 * 1024)
     throw new ReviewFailure("Model response exceeded the review limit.");
-  if (!content.trimStart().startsWith("{")) throw new ReviewBlocked("unclassified");
+  if (!content.trimStart().startsWith("{")) {
+    if (/\{\s*"findings"\s*:/.test(content) && !/"refusal"\s*:/.test(content))
+      throw new ReviewFailure("The model returned incorrectly formatted findings.");
+    throw new ReviewBlocked("unclassified");
+  }
   try {
     const result2 = object(JSON.parse(content));
     if (result2.refusal) throw new ReviewBlocked("refused");
@@ -4272,7 +4281,7 @@ function chat(config, key, transport2 = fetch, record2, env = process.env, scope
       });
       checkTransientStatus(response.status);
       if (!response.ok) throw providerFailure(response.status);
-      if (!response.body) throw new ReviewBlocked("unclassified");
+      if (!response.body) throw new ReviewFailure("Model provider returned an empty response.");
       const chunks2 = [];
       let length = 0;
       for await (const chunk of response.body) {
@@ -4298,7 +4307,7 @@ function chat(config, key, transport2 = fetch, record2, env = process.env, scope
       if (error instanceof TransientRequestError || error instanceof ReviewFailure) throw error;
       if (error instanceof Error && error.name === "TimeoutError")
         throw new DOMException("Provider request timed out.", "TimeoutError");
-      throw new ReviewBlocked("unclassified");
+      throw new ReviewFailure("Model provider request failed or returned an unusable response.");
     }
   };
 }

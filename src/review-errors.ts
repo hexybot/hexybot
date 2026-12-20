@@ -21,6 +21,8 @@ export class ReviewBlocked extends ReviewFailure {
   }
   readonly kind: "refused" | "permission" | "unclassified";
 }
-export function providerFailure(status: number) {
+export function providerFailure(status: number, afterTool = false) {
+  if (!afterTool && status >= 500)
+    return new ReviewFailure(`Model provider returned HTTP ${status}.`);
   return new ReviewBlocked([401, 403].includes(status) ? "permission" : "unclassified", status);
 }
