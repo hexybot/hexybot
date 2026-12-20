@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { treeHash } from "../src/drafts/tree.ts";
+import { gitHash, treeHash } from "../src/drafts/tree.ts";
 import { workflowAdvance } from "../src/sources/completion.ts";
 
 test("a pinned workflow-only advance preserves the candidate, and rejects unrelated changes", async () => {
@@ -36,7 +36,7 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
       {
         path: "src/other.ts",
         mode: "100644" as const,
-        sha: separate.repeat(40),
+        sha: separate.length === 40 ? separate : separate.repeat(40),
         bytes: Buffer.alloc(0),
       },
       { path: "app.ts", mode: "100644" as const, sha: app.repeat(40), bytes: Buffer.alloc(0) },
@@ -65,6 +65,59 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
     });
     return sha;
   }
+  const blob = (text: string) => {
+    const bytes = Buffer.from(text),
+      sha = gitHash("blob", bytes);
+    data.set("/git/blobs/" + sha, { sha, encoding: "base64", content: bytes.toString("base64") });
+    return sha;
+  };
+  const original = "top\na\nb\nc\nold\nd\ne\nf\nend";
+  const draft = original.replace("old", "new");
+  const upstream = original.replace("top", "expanded\nheader");
+  const shared = async (update: string, patch = draft, line = 5) => {
+    const dep = "5".repeat(40),
+      tip = "6".repeat(40);
+    const build = (text: string, workflow: string, lock: string) => {
+      return tree("a", workflow, blob(text), lock);
+    };
+    const commits = [base, next, dep, tip];
+    const trees = [
+      build(original, "b", "6"),
+      build(original, "d", "6"),
+      build(original, "d", "7"),
+      build(update, "d", "7"),
+    ];
+    const staged = build(patch, "b", "6");
+    const entries = new Map(data);
+    for (const [i, sha] of commits.entries()) {
+      entries.set("/git/commits/" + sha, {
+        sha,
+        parents: [{ sha: commits[i - 1] }],
+        tree: { sha: trees[i] },
+      });
+    }
+    return workflowAdvance(
+      { head, next, path },
+      { head, base, tree: staged },
+      async (p) => entries.get(p),
+      {
+        head,
+        next: dep,
+        sourceCommits: [tip],
+        sharedLine: { commit: tip, path: "src/other.ts", line },
+      },
+    );
+  };
+  assert.deepEqual(await shared(upstream), {
+    base: "6".repeat(40),
+    tree: tree("a", "d", blob(upstream.replace("old", "new")), "7"),
+  });
+  await assert.rejects(shared(original + "\n" + upstream));
+  await assert.rejects(shared(upstream.replace("b\n", "context\n")));
+  await assert.rejects(shared(upstream.replace("old", "changed")));
+  await assert.rejects(shared(upstream.replace("end", "edited")));
+  await assert.rejects(shared(upstream, draft.replace("top", "extra")));
+  await assert.rejects(shared(upstream, draft, 4));
   const old = tree("a", "b"),
     candidate = tree("c", "b"),
     updated = tree("a", "d"),

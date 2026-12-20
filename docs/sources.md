@@ -935,6 +935,16 @@ Each commit may change up to 128 files. It can add or modify regular TypeScript 
 `packages/expo-e2e/tests/<name>.spec.cjs` files directly in that directory.
 Review independence before pinning. Each tree
 must reconstruct exactly without deletions, mode changes or draft overlap.
+
+For a reviewed upstream edit above a single changed draft line, optionally set
+`pnpmAdvance.sharedLine` to the final source `commit`, source `path` and
+one-based original `line`. This permits a fifth pinned source commit. Only
+that final commit may share that file and modify existing
+`maestro/<name>.yaml` flows or `maestro/README.md`. The worker verifies all three blobs, requires
+a unique seven-line window centered on the draft line and an unchanged suffix starting
+three lines before the replacement. It computes the expected merged blob
+and tree independently. Any other overlap blocks promotion.
+
 Verification dispatches use the new base. Historical skipped draft checks
 can defer a ready-only gate, but a successful gate must use the new base.
 Use only with a required PR gate that tests the merge result. Checks on the draft cover its original source tree.
