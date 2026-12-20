@@ -613,7 +613,12 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
   const next = "d".repeat(40);
   const advanced = {
     ...ctx,
-    verifiedAdvance: { head, previous: head, next, path: ".github/workflows/device.yml" },
+    verifiedAdvance: {
+      head,
+      previous: ["b".repeat(40), head],
+      next,
+      path: ".github/workflows/device.yml",
+    },
   };
   assert.equal(await verifyPull(evidenceSuite, advanced), "passed");
   gateMerged = true;

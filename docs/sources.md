@@ -807,7 +807,7 @@ each must change only that workflow. The candidate
 must retain the original workflow. The worker verifies both trees, checks
 the new base, and reconstructs the expected squash tree independently.
 The PR head and original receipts stay intact. GitHub may record the
-previous base on PR runs for an unchanged gate workflow. The worker accepts
-that exact base only for a different workflow path and still selects the
+original or an intermediate base on PR runs for an unchanged gate workflow. The worker accepts
+those verified bases only for a different workflow path and still selects the
 latest matching run. Dispatches must use the new base. Keep the pin until tracker
 completion is confirmed. Automatic repair onto a changed base is disabled.

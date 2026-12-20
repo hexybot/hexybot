@@ -304,7 +304,12 @@ export async function reconcile(
       merged,
       verifiedAdvance:
         advanced && c.workflowAdvance
-          ? { head, previous: row.base, next: base, path: c.workflowAdvance.path }
+          ? {
+              head,
+              previous: [row.base, ...(c.workflowAdvance.via ?? [])],
+              next: base,
+              path: c.workflowAdvance.path,
+            }
           : undefined,
       proof: digest([key, binding, url, head, base, tree, receipt, merged]),
     };
@@ -887,13 +892,11 @@ export async function reconcile(
       );
       const advance = c.workflowAdvance;
       if (advance && advance.head === head && binding.mergeController === "github") {
-        ok(
-          typeof base === "string" &&
-            repo.head === advance.next &&
-            (object(pull.base).sha === advance.next || object(pull.base).sha === base),
-        );
+        ok(typeof base === "string" && repo.head === advance.next);
         const next = (await workflowAdvance(advance, { head, base, tree }, api.get)).base;
-        verifiedAdvance = { head, previous: base, next, path: advance.path };
+        const previousBases = [base, ...(advance.via ?? [])];
+        ok([next, ...previousBases].some((value) => value === object(pull.base).sha));
+        verifiedAdvance = { head, previous: previousBases, next, path: advance.path };
         base = next;
       }
       const requestReview =

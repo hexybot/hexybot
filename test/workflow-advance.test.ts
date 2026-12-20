@@ -67,7 +67,7 @@ import { promotionBase } from "../src/sources/promotion.ts";
 test("a historical PR base only qualifies with an independently pinned live target", () => {
   const pull = { baseRefOid: "old", baseRef: { target: { oid: "new" } } };
   assert.equal(promotionBase(pull, "new"), false);
-  assert.equal(promotionBase(pull, "new", "old"), true);
-  assert.equal(promotionBase(pull, "new", "other"), false);
-  assert.equal(promotionBase(pull, "old", "old"), false);
+  assert.equal(promotionBase(pull, "new", ["first", "old"]), true);
+  assert.equal(promotionBase(pull, "new", ["other"]), false);
+  assert.equal(promotionBase(pull, "old", ["old"]), false);
 });
