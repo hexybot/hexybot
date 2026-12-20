@@ -1,6 +1,9 @@
 import { object, requireValue as ok, positiveId, Rest } from "../github/rest.ts";
+import type { Rule } from "./select.ts";
 
-export function authorizedTag(history: unknown, actors: string[], label: string, route?: string) {
+export function authorizedTag(history: unknown, actors: string[], rule: Rule) {
+  const { label, ignore, route, routes } = rule;
+  const gates = new Set([label, ignore, route, ...(routes ?? [])]);
   const page = object(history);
   ok(object(page.pageInfo).hasNextPage === false && Array.isArray(page.nodes));
   const changes = page.nodes.map(object).filter((row) => {
@@ -10,8 +13,16 @@ export function authorizedTag(history: unknown, actors: string[], label: string,
       return ids;
     });
     return (
-      labels.includes(label) ||
-      (route && labels.includes(route)) ||
+      labels.some((id) => gates.has(id)) ||
+      row.fromAssigneeId != null ||
+      row.toAssigneeId != null ||
+      row.fromDelegate != null ||
+      row.toDelegate != null ||
+      row.fromTeamId != null ||
+      row.toTeamId != null ||
+      row.fromStateId != null ||
+      row.archived != null ||
+      row.trashed != null ||
       row.updatedDescription ||
       row.toTitle != null ||
       row.toProjectId != null ||

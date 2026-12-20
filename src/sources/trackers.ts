@@ -177,12 +177,17 @@ export function tracker(
       },
     ];
   }
-  async function list() {
+  async function list(recheck?: string) {
     const tasks: Task[] = [];
     if (linear) {
-      const selector = single ? "$issue" : "$project";
-      const filter = single ? "id:{eq:$issue}" : "project:{id:{eq:$project}}";
-      const query = `query Ready($team:ID!, ${selector}:ID!, $state:ID!, $after:String) {
+      // Fresh authorization reads must not fetch histories for unrelated work.
+      const issue = c.labelActors && recheck !== undefined ? id(recheck) : undefined;
+      if (single && issue && issue !== c.issue) return [];
+      const selector = single ? "$issue:ID!" : issue ? "$issue:ID!, $project:ID!" : "$project:ID!";
+      const filter = single
+        ? "id:{eq:$issue}"
+        : (issue ? "id:{eq:$issue}," : "") + "project:{id:{eq:$project}}";
+      const query = `query Ready($team:ID!, ${selector}, $state:ID!, $after:String) {
  organization { id }
  issues(first:50,after:$after,filter:{team:{id:{eq:$team}},${filter},state:{id:{eq:$state}}}) {
  pageInfo { hasNextPage endCursor } nodes { id identifier title description updatedAt archivedAt trashed
@@ -197,7 +202,7 @@ export function tracker(
             variables: {
               after,
               team: id(c.scope),
-              ...(single ? { issue: c.issue } : { project: c.project }),
+              ...(single ? { issue: c.issue } : { project: c.project, issue }),
               state: c.state,
             },
           }),
@@ -210,7 +215,8 @@ export function tracker(
             labels = record(row.labels),
             state = record(row.state);
           ok(
-            team.id === c.scope &&
+            (!issue || row.id === issue) &&
+              team.id === c.scope &&
               (c.teamVisibility === undefined ||
                 c.teamVisibility === "private" ||
                 c.teamVisibility === "public") &&
@@ -235,13 +241,14 @@ export function tracker(
           if (c.labelActors && candidates.length) {
             const data = record(
               await call("", {
-                query: `query Tag($issue:String!){organization{id} issue(id:$issue){id history(first:100){pageInfo{hasNextPage} nodes{createdAt actorId addedLabelIds removedLabelIds updatedDescription toTitle fromProjectId toProjectId toStateId}}}}`,
+                query: `query Tag($issue:String!){organization{id} issue(id:$issue){id history(first:100){pageInfo{hasNextPage} nodes{createdAt actorId addedLabelIds removedLabelIds updatedDescription toTitle fromProjectId toProjectId fromStateId toStateId
+ fromTeamId toTeamId fromAssigneeId toAssigneeId fromDelegate{id} toDelegate{id} archived trashed}}}}`,
                 variables: { issue: row.id },
               }),
             );
             const snapshot = record(data.issue);
             ok(snapshot.id === row.id);
-            const tag = authorizedTag(snapshot.history, c.labelActors, c.label, c.route);
+            const tag = authorizedTag(snapshot.history, c.labelActors, c);
             if (!tag) continue;
             for (const candidate of candidates)
               candidate.revision = digest([candidate.revision, tag]);
@@ -425,6 +432,29 @@ export function tracker(
     );
     return id(row.id);
   }
+  async function confirmDone(issue: string) {
+    ok(linear && c.doneState && (!single || issue === c.issue));
+    const data = record(
+      await call("", {
+        query:
+          "query Completed($issue:String!){organization{id} issue(id:$issue){id team{id visibility} project{id} state{id type} archivedAt trashed}}",
+        variables: { issue: id(issue) },
+      }),
+    );
+    const row = record(data.issue),
+      team = record(row.team),
+      state = record(row.state);
+    ok(
+      row.id === issue &&
+        team.id === id(c.scope) &&
+        team.visibility === (c.teamVisibility ?? "private") &&
+        bound(row) &&
+        row.archivedAt === null &&
+        (row.trashed === false || row.trashed === null) &&
+        state.id === c.doneState &&
+        state.type === "completed",
+    );
+  }
   async function untagged(issue: string) {
     ok(linear && positiveId(c.cancelAuthor) && (!single || issue === c.issue));
     const data = record(
@@ -506,5 +536,5 @@ export function tracker(
       tags.includes(c.ignore)
     );
   }
-  return { list, report, handoff, status, untagged, occupied };
+  return { list, report, handoff, status, untagged, occupied, confirmDone };
 }

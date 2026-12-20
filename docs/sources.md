@@ -609,7 +609,10 @@ enables merging.
 
 Route the issue and set its intake state before applying the trigger label.
 The last relevant history entry must show an allowed actor adding that label.
-A later title, description, project, state or route change invalidates it.
+A later edit to the title, description, team, project, state, assignment,
+delegation, any routing label or the ignore label invalidates it, as does
+archiving or trashing the ticket. Reapply the trigger after such a change.
+Fresh authorization checks read history only for the ticket being checked.
 Incomplete history (over 100 events) blocks the binding. Existing ownership,
 assignment, scope and cancellation checks still apply. Enable this on new
 work only, since policy changes invalidate existing draft receipts.
@@ -620,8 +623,10 @@ current head, all verification runs and required artifacts, and no open
 review threads. A skipped check cannot authorize a merge. The next poll
 confirms the squash parent, tested tree and default branch ancestry before
 updating the progress comment and moving the ticket to Done. A lost merge
-response uses the same local receipt. Investigate `completion-blocked`
-before changing the ticket. Pause the worker before removing `doneState`
+response uses the same local receipt. If Linear accepts Done but its
+response is lost, the next poll verifies the completed issue and the
+recorded squash independently of intake without writing to Linear again.
+Investigate `completion-blocked` before changing the ticket. Pause the worker before removing `doneState`
 and `mergeController`. This stops worker merges. It does not cancel
 repository automation. Keep the database for recovery.
 

@@ -9,8 +9,9 @@ const tag = {
   removedLabelIds: null,
 };
 test("only a current trusted label authorizes the ticket", () => {
+  const rule = { label: "bot", ignore: "stop", route: "mobile", state: "ready" };
   const allowed = (nodes: unknown[]) =>
-    authorizedTag({ nodes, pageInfo: { hasNextPage: false } }, ["owner"], "bot", "mobile");
+    authorizedTag({ nodes, pageInfo: { hasNextPage: false } }, ["owner"], rule);
   assert.ok(allowed([tag]));
   assert.ok(!allowed([{ ...tag, actorId: "other" }]));
   for (const newer of [
@@ -18,11 +19,16 @@ test("only a current trusted label authorizes the ticket", () => {
     { toTitle: "other" },
     { addedLabelIds: ["mobile"] },
     { removedLabelIds: ["bot"] },
+    { fromAssigneeId: "other" },
+    { fromDelegate: { id: "other" } },
+    { toTeamId: "team" },
+    { archived: false },
+    { trashed: false },
     { addedLabelIds: ["bot"], actorId: "other" },
   ])
     assert.ok(!allowed([tag, { ...newer, createdAt: "2026-01-02T00:00:00Z" }]));
   assert.throws(() =>
-    authorizedTag({ nodes: [tag], pageInfo: { hasNextPage: true } }, ["owner"], "bot", "mobile"),
+    authorizedTag({ nodes: [tag], pageInfo: { hasNextPage: true } }, ["owner"], rule),
   );
 });
 const sha = "a".repeat(40),

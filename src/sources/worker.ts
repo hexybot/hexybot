@@ -78,7 +78,7 @@ export type Policy = Repository & {
   dailyLimit?: number | "unlimited";
 };
 type Feed = {
-  list: () => Promise<Task[]>;
+  list: (issue?: string) => Promise<Task[]>;
   report?: (issue: string, body: string) => Promise<void>;
 };
 type Options = {
@@ -192,7 +192,7 @@ export async function reconcile(
     }
     if (config.qaState !== undefined) ok(c.verification?.length);
     feeds.set(name, {
-      list: () => tracker(name, config, env, request, true).list(),
+      list: (issue) => tracker(name, config, env, request, true).list(issue),
       report: (issue, body) => tracker(name, config, env, request).report(issue, body),
     });
   }
@@ -214,6 +214,7 @@ export async function reconcile(
  CREATE TABLE IF NOT EXISTS deliveries(key TEXT PRIMARY KEY,tries INTEGER,until_ms INTEGER);
  CREATE TABLE IF NOT EXISTS label_watch(key TEXT PRIMARY KEY,source TEXT,issue TEXT,head TEXT,binding TEXT);
  CREATE TABLE IF NOT EXISTS merge_intents(key TEXT PRIMARY KEY,receipt TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS completion_writes(key TEXT PRIMARY KEY,proof TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS repair_sources(key TEXT PRIMARY KEY,head TEXT,base TEXT,binding TEXT);
  CREATE TABLE IF NOT EXISTS published_trees(key TEXT PRIMARY KEY, tree TEXT, revision TEXT, reported INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS source_jobs (
@@ -228,6 +229,46 @@ export async function reconcile(
   const claim = mirrorClaims(db, c.trackers ?? {}, c.mirrors ?? [], (source, id) =>
     taskKey({ source, id, revision: "" }),
   );
+  const readMerge = async (key: string, url: string, binding: Tracker) => {
+    const pr = Number(url.split("/").at(-1));
+    ok(positiveId(pr) && url === "https://github.com/" + c.repo + "/pull/" + pr);
+    const row = db
+      .prepare(
+        "SELECT * FROM merge_intents JOIN repair_sources USING(key) JOIN published_trees USING(key) WHERE key=?",
+      )
+      .get(key);
+    ok(
+      row &&
+        typeof row.head === "string" &&
+        typeof row.base === "string" &&
+        typeof row.tree === "string" &&
+        positiveId(binding.cancelAuthor),
+    );
+    const { head, base, tree, receipt } = row;
+    const merged = await confirmedMerge(
+      { ...c, pr, sha: head, base, tree, branch: repo.branch, key, author: binding.cancelAuthor },
+      api.get,
+      repo.head,
+    );
+    return {
+      head,
+      base,
+      tree,
+      receipt,
+      merged,
+      proof: digest([key, binding, url, head, base, tree, receipt, merged]),
+    };
+  };
+  const finishCompletion = (key: string, url: string) => {
+    ok(
+      current() &&
+        db
+          .prepare(
+            "UPDATE source_jobs SET state='completed' WHERE key=? AND state='published' AND url=?",
+          )
+          .run(key, url).changes,
+    );
+  };
   const tasks: Task[] = [];
   for (const [source, feed] of feeds) {
     try {
@@ -237,6 +278,31 @@ export async function reconcile(
         revokeMissing(db, namespace(source), new Set(list.map(taskKey)));
       const binding = c.trackers?.[source];
       if (binding?.cancelAuthor && coordination.mode === "enforce" && repo.private) {
+        const active = new Set(list.map((t) => t.id));
+        // Done removes an issue from intake. Recover a lost handoff response
+        // with read-only evidence, without repeating the Linear mutation.
+        if (binding.doneState) {
+          for (const row of db
+            .prepare(`SELECT w.issue, w.key, s.url, h.proof
+            FROM completion_writes h JOIN label_watch w USING(key) JOIN source_jobs s USING(key)
+            WHERE w.source=? AND s.state='published'`)
+            .all(source)) {
+            const issue = String(row.issue);
+            if (active.has(issue)) continue;
+            active.add(issue);
+            const key = taskKey({ source, id: issue, revision: "" });
+            const url = String(row.url);
+            try {
+              ok(key === row.key && !coordination.tickets?.[source]?.[issue]?.stop);
+              await tracker(source, binding, env, request).confirmDone(issue);
+              ok((await readMerge(key, url, binding)).proof === row.proof);
+              finishCompletion(key, url);
+              summary.push({ source, id: issue, url, action: "completed" });
+            } catch {
+              summary.push({ source, id: issue, action: "completion-blocked" });
+            }
+          }
+        }
         summary.push(
           ...(await cancellations(
             db,
@@ -246,7 +312,7 @@ export async function reconcile(
             repo.branch,
             source,
             binding,
-            new Set(list.map((t) => t.id)),
+            active,
             env,
             request,
             current,
@@ -336,7 +402,7 @@ export async function reconcile(
     let decision: Decision | undefined;
     const eligible = async () => {
       ok(current() && feed);
-      const matches = (await feed.list()).filter((t) => t.id === issue);
+      const matches = (await feed.list(issue)).filter((t) => t.id === issue);
       ok(matches.length === 1 && digest(matches[0]) === digest(task) && current());
     };
     function unconfirmedStatus(error: unknown, qaHeld = false) {
@@ -488,33 +554,12 @@ export async function reconcile(
         ok(positiveId(pr) && url === "https://github.com/" + c.repo + "/pull/" + pr);
         const pull = object(await api.get("/pulls/" + pr));
         if (pull.merged === true) {
-          const row = db
-            .prepare(
-              "SELECT * FROM merge_intents JOIN repair_sources USING(key) JOIN published_trees USING(key) WHERE key=?",
-            )
-            .get(key);
+          const row = await readMerge(key, url, binding);
           ok(
-            row &&
-              typeof row.head === "string" &&
-              typeof row.base === "string" &&
-              typeof row.tree === "string" &&
-              row.receipt === intentHash(url, row.head, row.base, row.tree) &&
+            row.receipt === intentHash(url, row.head, row.base, row.tree) &&
               !coordination.tickets?.[source]?.[issue]?.stop,
           );
-          const merged = await confirmedMerge(
-            {
-              ...c,
-              pr,
-              sha: row.head,
-              base: row.base,
-              tree: row.tree,
-              branch: repo.branch,
-              key,
-              author: rules.author,
-            },
-            api.get,
-            repo.head,
-          );
+          const { merged } = row;
           if (binding.mergeController === "github") {
             ok(
               c.verification &&
@@ -536,8 +581,11 @@ export async function reconcile(
           await updateStatus(db, digest([key, binding.kind]), body, now(), eligible, (comment) =>
             client.status(issue, body, comment),
           );
-          await client.handoff(issue, eligible);
-          db.prepare("UPDATE source_jobs SET state='completed' WHERE key=?").run(key);
+          await client.handoff(issue, async () => {
+            await eligible();
+            db.prepare("INSERT OR REPLACE INTO completion_writes VALUES(?,?)").run(key, row.proof);
+          });
+          finishCompletion(key, url);
           summary.push({ ...item, url, action: "completed" });
           continue;
         }
@@ -653,7 +701,7 @@ export async function reconcile(
         ok(
           feed &&
             current() &&
-            (await feed.list()).some((t) => digest(t) === digest(task)) &&
+            (await feed.list(issue)).some((t) => digest(t) === digest(task)) &&
             current(),
         );
       };

@@ -1710,6 +1710,7 @@ for (const outcome of [
   "complete",
   "github",
   "fast-github",
+  "lost-handoff-github",
 ])
   test(`only a current tracker receipt can advance a published draft after review (${outcome})`, async (t) => {
     const db = new DatabaseSync(":memory:");
@@ -1726,6 +1727,7 @@ for (const outcome of [
       dispatches = 0;
     const promotion = outcome === "promote" || complete;
     let merged = false,
+      doneState = "done",
       done = 0,
       merges = 0;
     const squash = "d".repeat(40);
@@ -1751,13 +1753,15 @@ for (const outcome of [
         if (String(init?.body).includes("issueUpdate")) {
           assert.ok(merged);
           done++;
+          if (outcome === "lost-handoff-github") throw Error("lost Linear response");
         }
         return {
           data: {
             organization: { id: "workspace" },
-            issues: { nodes: [ticket], pageInfo },
+            issues: { nodes: done ? [] : [ticket], pageInfo },
             issue: {
-              id: row.id,
+              ...ticket,
+              state: done ? { id: doneState, type: "completed" } : ticket.state,
               history: {
                 nodes: [
                   { actorId: "owner", createdAt: "2026-01-01T00:00:00Z", addedLabelIds: ["bot"] },
@@ -2059,7 +2063,19 @@ for (const outcome of [
         assert.equal(dispatches, 1);
         assert.equal(done, 0);
         db.exec("ROLLBACK TO missing_receipt; RELEASE missing_receipt");
+        if (outcome === "lost-handoff-github") {
+          assert.equal((await run())[0]?.action, "completion-blocked");
+          assert.equal(done, 1);
+          assert.equal(db.prepare("SELECT state FROM source_jobs").get()?.state, "published");
+          doneState = "other";
+          assert.equal((await run())[0]?.action, "completion-blocked");
+          doneState = "done";
+          merged = false;
+          assert.equal((await run())[0]?.action, "completion-blocked");
+          merged = true;
+        }
         assert.equal((await run())[0]?.action, "completed");
+        assert.equal(db.prepare("SELECT state FROM source_jobs").get()?.state, "completed");
         await run();
         assert.equal(done, 1);
         assert.equal(merges, 0);
@@ -2748,4 +2764,59 @@ test("completion rejects incomplete merge and verification policies before readi
   ])
     await assert.rejects(run(patch));
   assert.equal(reads, 0);
+});
+
+test("a fresh Linear recheck only reads the selected ticket history and rejects changes to any route or opt-out", async () => {
+  const pageInfo = { hasNextPage: false };
+  const row = {
+    ...item,
+    archivedAt: null,
+    trashed: false,
+    team: { id: "team", visibility: "private" },
+    project: { id: "product" },
+    state: { id: "ready", type: "backlog" },
+    labels: { nodes: [{ id: "bot" }, { id: "web" }], pageInfo },
+  };
+  const histories: string[] = [];
+  let removed = "unrelated";
+  const source = tracker(
+    "linear",
+    {
+      ...config,
+      kind: "linear",
+      scope: "team",
+      route: "web",
+      routes: ["web", "app"],
+      labelActors: ["owner"],
+    },
+    env,
+    async (_, init) => {
+      const { query, variables } = JSON.parse(String(init?.body));
+      if (query.includes("history")) histories.push(variables.issue);
+      const nodes = [row, { ...row, id: "qa2" }].filter(
+        (r) => !variables.issue || r.id === variables.issue,
+      );
+      return Response.json({
+        data: {
+          organization: { id: "workspace" },
+          issues: { nodes, pageInfo },
+          issue: {
+            id: variables.issue,
+            history: {
+              pageInfo,
+              nodes: [
+                { actorId: "owner", createdAt: "2026-01-01T00:00:00Z", addedLabelIds: ["bot"] },
+                { actorId: "other", createdAt: "2026-01-02T00:00:00Z", removedLabelIds: [removed] },
+              ],
+            },
+          },
+        },
+      });
+    },
+  );
+  assert.equal((await source.list()).length, 2);
+  histories.length = 0;
+  assert.equal((await source.list(item.id)).length, 1);
+  assert.deepEqual(histories, [item.id]);
+  for (removed of ["app", "skip"]) assert.equal((await source.list(item.id)).length, 0);
 });
