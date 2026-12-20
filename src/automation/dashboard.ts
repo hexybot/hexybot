@@ -2,10 +2,33 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { appSlug } from "../app-identity.ts";
 import { instructionOverride, riskyText, unsafeChar, unsafeGuidance } from "../core.ts";
 import { requireValue as ok, positiveId } from "../github/rest.ts";
+import { scenes } from "../job-art.ts";
 import { browseScript, head, htmlText, icon, navigation, search, topBar } from "./admin-ui.ts";
+import { mark } from "./console-art.ts";
 import { decisions, inbox } from "./inbox.ts";
 import { draftCalibration } from "./model-routing.ts";
 import type { Queue } from "./queue.ts";
+
+function jobActivity(kind: unknown, stage: unknown) {
+  const scene =
+    kind === "draft" && typeof stage === "string" && Object.hasOwn(scenes, stage)
+      ? scenes[stage as keyof typeof scenes]
+      : kind === "draft" || kind === "security-update"
+        ? "build"
+        : kind === "notify" || kind === "comment"
+          ? "deliver"
+          : kind === "decision"
+            ? "check"
+            : "plan";
+  const symbol = {
+    build: "stack",
+    check: "search",
+    plan: "inbox",
+    branch: "graph",
+    deliver: "workflow",
+  } as const;
+  return `<span aria-hidden="true" class="activity ${scene}" data-activity="${scene}"><img width="25" height="25" alt="" src="${mark}">${icon(symbol[scene])}</span>`;
+}
 
 export const githubAdmin = Symbol("verified GitHub repository admin");
 type Authorization = string | typeof githubAdmin;
@@ -396,7 +419,8 @@ export function dashboard(
     const date = new Date(Number(j.created)).toISOString();
     const time = `<time datetime="${date}" title="${date}">${date.slice(0, 16).replace("T", " ")} UTC</time>`;
     const key = htmlText(j.id);
-    const line = `${icon("pulse")}<b class="task">${task}</b>${badge}${time}${icon("chevron-right")}`;
+    const glyph = j.status === "running" && !prior ? jobActivity(j.kind, j.stage) : icon("pulse");
+    const line = `${glyph}<b class="task">${task}</b>${badge}${time}${icon("chevron-right")}`;
     const message = j.failure ? `<div class="failure">${htmlText(j.failure)}</div>` : "";
     const summary = `<details class="job" id="job-${key}" data-status="${htmlText(j.status)}" data-search="${task} ${key} ${htmlText(j.stage ?? "")}"><summary>${line}</summary>${message}
     <div class="job-body"><p>Attempt ${htmlText(j.attempt)} · <code>${key}</code></p>

@@ -142,3 +142,29 @@ test("a misdirected sign-in request cannot reveal the dashboard host", async (t)
   assert.equal(response.status, 403);
   assert.doesNotMatch(await response.text(), /console\.example|Sign in with GitHub/);
 });
+
+test("job activity is local, stage specific and only shown while running", (t) => {
+  const q = fixture(t);
+  const id = q.enqueue("draft", { number: 8 }, "motion");
+  const page = () => dashboard(q, "x".repeat(40), githubAdmin) ?? "";
+  assert.doesNotMatch(page(), /data-activity=/);
+  const job = q.claim();
+  assert.ok(job);
+  assert.equal(job.id, id);
+  for (const [stage, scene] of [
+    ["baseline", "check"],
+    ["generating", "build"],
+    ["verifying", "check"],
+    ["reviewing", "branch"],
+    ["revising", "build"],
+    ["publishing", "deliver"],
+  ] as const) {
+    q.progress(job, stage);
+    const html = page();
+    assert.match(html, new RegExp('data-activity="' + scene + '"'));
+    assert.match(html, /prefers-reduced-motion/);
+    assert.doesNotMatch(html, /src="https?:/);
+  }
+  q.db.prepare("UPDATE work SET status='failed' WHERE id=?").run(id);
+  assert.doesNotMatch(page(), /data-activity=/);
+});

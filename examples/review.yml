@@ -18,6 +18,9 @@ env:
   HEXYBOT_PERSONALITY: ${{ vars.HEXYBOT_PERSONALITY }}
   HEXYBOT_AUTO_REVIEW: ${{ vars.HEXYBOT_AUTO_REVIEW }}
   HEXYBOT_INLINE_BOT_ID: ${{ vars.HEXYBOT_APP_ID && vars.HEXYBOT_INLINE_BOT_ID || '' }}
+  HEXYBOT_PR_SUMMARY: ${{ vars.HEXYBOT_PR_SUMMARY }}
+  HEXYBOT_MOTION: ${{ vars.HEXYBOT_MOTION }}
+  HEXYBOT_PROGRESS: ${{ vars.HEXYBOT_PROGRESS }}
   HEXYBOT_REACTIONS: ${{ vars.HEXYBOT_REACTIONS }}
   PROVIDER: ${{ vars.HEXYBOT_PROVIDER || 'command-code' }}
   HEXYBOT_ORCHESTRATION: ${{ vars.HEXYBOT_ORCHESTRATION }}
@@ -85,7 +88,7 @@ jobs:
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_REVIEW_GRAPH: ${{ vars.HEXYBOT_REVIEW_GRAPH }}
           HEXYBOT_REVIEW_CALLER_SOURCE: ${{ vars.HEXYBOT_REVIEW_CALLER_SOURCE }}
-        uses: hexybot/hexybot@a6b057601380dcc1e8fb64bb49db096dfc1d70a4
+        uses: hexybot/hexybot@fd6d22af95f77d03c45de8f096c50b9d668676a7
         with:
           phase: prepare
           provider: ${{ env.PROVIDER }}
@@ -98,9 +101,8 @@ jobs:
       startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
       endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
       contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
-      !cancelled() && github.event_name == 'issue_comment' &&
-      vars.HEXYBOT_REACTIONS != 'false' &&
-      (needs.prepare.result == 'success' || needs.prepare.result == 'failure')
+      !cancelled() && vars.HEXYBOT_REACTIONS != 'false' &&
+      (needs.prepare.result == 'success' || (github.event_name == 'issue_comment' && needs.prepare.result == 'failure'))
     permissions:
       issues: write
     runs-on: ubuntu-latest
@@ -114,16 +116,61 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           COMMENT: ${{ github.event.comment.id }}
+          PULL: ${{ github.event.pull_request.number }}
           RESULT: ${{ needs.prepare.result }}
         run: |
+          if [[ "$COMMENT" =~ ^[1-9][0-9]*$ ]]; then
+            target="issues/comments/$COMMENT"
+          elif [[ "$PULL" =~ ^[1-9][0-9]*$ ]]; then
+            target="issues/$PULL"
+          else
+            exit 0
+          fi
           reaction=eyes
           if [[ "$RESULT" == failure ]]; then reaction=confused; fi
-          response=$(gh api --include "repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT/reactions" -f content="$reaction")
+          response=$(gh api --include "repos/$GITHUB_REPOSITORY/$target/reactions" -f content="$reaction")
           # HTTP 200 means the reaction already existed. Only own a fresh 201.
           if [[ "$reaction" == eyes && "$response" == HTTP/*" 201 "* ]]; then
             id=$(tail -n 1 <<< "$response" | jq -er 'select(.content == "eyes") | .id')
             if [[ "$id" =~ ^[1-9][0-9]*$ ]]; then echo "eyes=$id" >> "$GITHUB_OUTPUT"; fi
           fi
+
+  progress:
+    needs: prepare
+    if: >-
+      needs.prepare.result == 'success' && vars.HEXYBOT_PROGRESS == 'true' &&
+      vars.HEXYBOT_APP_ID != '' && vars.HEXYBOT_BOT_ID != '' &&
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id))
+    environment: hexybot-publish
+    env:
+      HEXYBOT_BOT_ID: ${{ vars.HEXYBOT_BOT_ID }}
+      HEXYBOT_REVIEW_BOTS: ${{ vars.HEXYBOT_REVIEW_BOTS }}
+      HEXYBOT_ORG_READ_TOKEN: ${{ secrets.HEXYBOT_ORG_READ_TOKEN }}
+      HEXYBOT_DISABLE: ${{ vars.HEXYBOT_DISABLE }}
+    concurrency:
+      group: hexybot-progress-${{ github.event.issue.number || github.event.pull_request.number }}
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    continue-on-error: true
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - env:
+          HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
+          HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
+          HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
+        uses: hexybot/hexybot@fd6d22af95f77d03c45de8f096c50b9d668676a7
+        with:
+          phase: progress
+          provider: ${{ env.PROVIDER }}
+          model: ${{ env.MODEL }}
+          github-token: ${{ github.token }}
+          packet: ${{ needs.prepare.outputs.packet }}
 
   reason:
     environment: hexybot-reason
@@ -165,7 +212,7 @@ jobs:
           HEXYBOT_MODEL_KEY_DEEP: ${{ contains(fromJSON(needs.prepare.outputs.keys), 'HEXYBOT_MODEL_KEY_DEEP') && secrets.HEXYBOT_MODEL_KEY_DEEP || '' }}
           HEXYBOT_MODEL_KEY_SECONDARY: ${{ contains(fromJSON(needs.prepare.outputs.keys), 'HEXYBOT_MODEL_KEY_SECONDARY') && secrets.HEXYBOT_MODEL_KEY_SECONDARY || '' }}
         if: "!startsWith(needs.prepare.outputs.provider, 'pi/')"
-        uses: hexybot/hexybot@a6b057601380dcc1e8fb64bb49db096dfc1d70a4
+        uses: hexybot/hexybot@fd6d22af95f77d03c45de8f096c50b9d668676a7
         with:
           phase: reason
           provider: ${{ env.PROVIDER }}
@@ -177,7 +224,7 @@ jobs:
         if: startsWith(needs.prepare.outputs.provider, 'pi/')
         with:
           repository: hexybot/hexybot
-          ref: a6b057601380dcc1e8fb64bb49db096dfc1d70a4
+          ref: fd6d22af95f77d03c45de8f096c50b9d668676a7
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: startsWith(needs.prepare.outputs.provider, 'pi/')
@@ -245,7 +292,7 @@ jobs:
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
-        uses: hexybot/hexybot@a6b057601380dcc1e8fb64bb49db096dfc1d70a4
+        uses: hexybot/hexybot@fd6d22af95f77d03c45de8f096c50b9d668676a7
         with:
           phase: publish
           provider: ${{ env.PROVIDER }}
@@ -255,23 +302,104 @@ jobs:
           review-failed: ${{ needs.reason.result == 'failure' }}
           packet: ${{ needs.reason.result == 'failure' && needs.prepare.outputs.packet || '' }}
 
-      - name: Mark review command outcome
+      - name: Finish review acknowledgement
         if: >-
-          !cancelled() && github.event_name == 'issue_comment' &&
-          vars.HEXYBOT_REACTIONS != 'false'
+          !cancelled() && vars.HEXYBOT_REACTIONS != 'false' &&
+          (github.event_name == 'issue_comment' || needs.acknowledge.outputs.eyes != '')
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           COMMENT: ${{ github.event.comment.id }}
+          PULL: ${{ github.event.pull_request.number }}
           EYES: ${{ needs.acknowledge.outputs.eyes }}
           REVIEW_OK: ${{ job.status == 'success' && needs.reason.result == 'success' }}
         run: |
-          if [[ "$EYES" =~ ^[1-9][0-9]*$ ]]; then
-            gh api --silent --method DELETE "repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT/reactions/$EYES" || true
+          if [[ "$COMMENT" =~ ^[1-9][0-9]*$ ]]; then
+            target="issues/comments/$COMMENT"
+          elif [[ "$PULL" =~ ^[1-9][0-9]*$ ]]; then
+            target="issues/$PULL"
+          else
+            exit 0
           fi
+          if [[ "$EYES" =~ ^[1-9][0-9]*$ ]]; then
+            gh api --silent --method DELETE "repos/$GITHUB_REPOSITORY/$target/reactions/$EYES" || true
+          fi
+          if [[ -z "$COMMENT" ]]; then exit 0; fi
           reaction=confused
           if [[ "$REVIEW_OK" == true ]]; then reaction=+1; fi
-          gh api --silent "repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT/reactions" -f content="$reaction"
+          gh api --silent "repos/$GITHUB_REPOSITORY/$target/reactions" -f content="$reaction"
+
+  # A newer push can cancel reasoning before publish gets a runner. Only
+  # the acknowledgement that received HTTP 201 has an ID to remove.
+  cleanup:
+    needs: [acknowledge, publish]
+    if: >-
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
+      always() && vars.HEXYBOT_REACTIONS != 'false' && needs.acknowledge.outputs.eyes != '' &&
+      (cancelled() || needs.publish.result == 'cancelled' || needs.publish.result == 'skipped')
+    permissions:
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    continue-on-error: true
+    steps:
+      - name: Remove interrupted review acknowledgement
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENT: ${{ github.event.comment.id }}
+          PULL: ${{ github.event.pull_request.number }}
+          EYES: ${{ needs.acknowledge.outputs.eyes }}
+        run: |
+          if [[ ! "$EYES" =~ ^[1-9][0-9]*$ ]]; then exit 0; fi
+          if [[ "$COMMENT" =~ ^[1-9][0-9]*$ ]]; then
+            target="issues/comments/$COMMENT"
+          elif [[ "$PULL" =~ ^[1-9][0-9]*$ ]]; then
+            target="issues/$PULL"
+          else
+            exit 0
+          fi
+          gh api --silent --method DELETE "repos/$GITHUB_REPOSITORY/$target/reactions/$EYES"
+
+  finish:
+    needs: [prepare, progress, reason, publish]
+    if: >-
+      always() && needs.prepare.result == 'success' && vars.HEXYBOT_PROGRESS == 'true' &&
+      vars.HEXYBOT_APP_ID != '' && vars.HEXYBOT_BOT_ID != '' &&
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id))
+    environment: hexybot-publish
+    env:
+      HEXYBOT_BOT_ID: ${{ vars.HEXYBOT_BOT_ID }}
+      HEXYBOT_REVIEW_BOTS: ${{ vars.HEXYBOT_REVIEW_BOTS }}
+      HEXYBOT_ORG_READ_TOKEN: ${{ secrets.HEXYBOT_ORG_READ_TOKEN }}
+      HEXYBOT_DISABLE: ${{ vars.HEXYBOT_DISABLE }}
+    concurrency:
+      group: hexybot-progress-${{ github.event.issue.number || github.event.pull_request.number }}
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    continue-on-error: true
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - env:
+          HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
+          HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
+          HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
+        uses: hexybot/hexybot@fd6d22af95f77d03c45de8f096c50b9d668676a7
+        with:
+          phase: finish
+          provider: ${{ env.PROVIDER }}
+          model: ${{ env.MODEL }}
+          github-token: ${{ github.token }}
+          review-failed: ${{ needs.publish.result != 'success' || needs.reason.result != 'success' }}
+          packet: ${{ needs.prepare.outputs.packet }}
 
   triage:
     env:
@@ -314,7 +442,7 @@ jobs:
           HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
           HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
-        uses: hexybot/hexybot@a6b057601380dcc1e8fb64bb49db096dfc1d70a4
+        uses: hexybot/hexybot@fd6d22af95f77d03c45de8f096c50b9d668676a7
         with:
           phase: triage
           provider: ${{ env.PROVIDER }}
@@ -325,7 +453,7 @@ jobs:
         if: startsWith(env.PROVIDER, 'pi/')
         with:
           repository: hexybot/hexybot
-          ref: a6b057601380dcc1e8fb64bb49db096dfc1d70a4
+          ref: fd6d22af95f77d03c45de8f096c50b9d668676a7
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: startsWith(env.PROVIDER, 'pi/')

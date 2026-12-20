@@ -29,14 +29,19 @@ function fixture(body = comment.body) {
   const live = { ...comment, body };
   let calls = 0;
   const messages: { body: string; user: { type: string; login: string } }[] = [];
-  const state = { issue, permission: "write" };
+  const state = { issue, permission: "write", starts: 0, progress: false, extraPage: false };
   const run = () =>
     hostedTriage({
+      appId: state.progress ? 42 : undefined,
       actor: "maintainer",
       repo: "example/repo",
       repoId: 8,
       event: { ...event, comment: live },
       eventName: "issue_comment",
+      started: async (authorize) => {
+        await authorize();
+        state.starts++;
+      },
       readToken: "read",
       write: async () => ({ token: "write", appId: undefined }),
       engine: async (system) => {
@@ -62,6 +67,26 @@ function fixture(body = comment.body) {
             });
             throw new Error("lost response");
           }
+          if (state.progress) {
+            if (url.searchParams.get("page") === "2")
+              return Response.json(
+                messages.map((m) => ({ ...m, id: 101, performed_via_github_app: { id: 42 } })),
+                state.extraPage ? { headers: { link: '<next>; rel="next"' } } : {},
+              );
+            const note = {
+              id: 100,
+              user: { type: "Bot", id: 85 },
+              performed_via_github_app: { id: 42 },
+              body: "<!-- hexybot-progress:triage:91:1:active -->\n\nWorking",
+            };
+            return Response.json(
+              [
+                ...Array.from({ length: 99 }, (_, i) => ({ id: i + 1, body: "Comment", user })),
+                note,
+              ],
+              messages.length ? { headers: { link: '<next>; rel="next"' } } : {},
+            );
+          }
           return Response.json(messages);
         }
         throw new Error("unexpected endpoint");
@@ -74,6 +99,7 @@ test("hosted triage publishes once, reconciles a lost response and skips duplica
   await f.run();
   await f.run();
   assert.equal(f.calls(), 1);
+  assert.equal(f.state.starts, 1);
   assert.equal(f.messages.length, 1);
   assert.match(
     f.messages[0]?.body ?? "",
@@ -89,6 +115,7 @@ test("hosted triage rejects read-only requesters and changed issue content befor
   f.state.issue = { ...issue, body: "edited" };
   await assert.rejects(f.run());
   assert.equal(f.calls(), 0);
+  assert.equal(f.state.starts, 0);
   assert.equal(f.messages.length, 0);
 });
 
@@ -222,4 +249,16 @@ test("human issue triage authorizes each exact live command independently of PR 
     await f.run();
     assert.equal(f.messages.length, 1);
   }
+});
+
+test("triage finds its receipt beyond a progress note and refuses an incomplete list", async () => {
+  const f = fixture();
+  f.state.progress = true;
+  await f.run();
+  await f.run();
+  assert.equal(f.messages.length, 1);
+  assert.equal(f.calls(), 1);
+  f.state.extraPage = true;
+  await assert.rejects(f.run());
+  assert.equal(f.calls(), 1);
 });

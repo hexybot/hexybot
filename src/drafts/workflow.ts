@@ -80,7 +80,7 @@ export type Options = {
   recordCommit?: (sha: string) => void;
   reviewers?: Engine[];
   outcome?: (report: DraftOutcome) => void | Promise<void>;
-  progress?: (stage: Stage, verifiedTree?: string) => void;
+  progress?: (stage: Stage, verifiedTree?: string) => void | Promise<void>;
   repo: string;
   base: string;
   taskId: string;
@@ -785,7 +785,7 @@ export async function runDraft(
           phase = next;
           started = now;
           if (next === "verifying") countedCandidate = false;
-          input.progress?.(next, verifiedTree);
+          return input.progress?.(next, verifiedTree);
         },
       },
       async (...args) => {
@@ -1016,13 +1016,13 @@ export async function prepareDraft(
       await rm(root, { recursive: true, force: true });
     }
   }
-  options.progress?.("baseline");
+  await options.progress?.("baseline");
   await checkTree(baseline, "baseline");
   if (options.reviewers) requireValue([2, 3].includes(options.reviewers.length));
   await requireFresh(api, target, base, primary);
   const revisions = options.revisions ?? 0;
   requireValue(Number.isSafeInteger(revisions) && revisions >= 0 && revisions <= 2);
-  if (!existing) options.progress?.("generating");
+  if (!existing) await options.progress?.("generating");
   if (options.repairLadder)
     requireValue(
       !batches &&
@@ -1128,7 +1128,7 @@ export async function prepareDraft(
     const concerns: string[] = [];
     let failed = false;
     try {
-      options.progress?.("verifying");
+      await options.progress?.("verifying");
       await checkTree(attempt.candidate, "candidate");
     } catch (error) {
       if (error instanceof BuildFailure && options.buildRepair)
@@ -1140,7 +1140,7 @@ export async function prepareDraft(
     if (!existing && !batches && !options.reviewers && !concerns.length)
       options.verdict?.(failed ? "regression" : "verified");
     if (!failed && !existing && options.reviewers) {
-      options.progress?.("reviewing");
+      await options.progress?.("reviewing");
       const data = JSON.stringify({
         task: JSON.parse(attempt.data),
         candidate: JSON.parse(attempt.answer),
@@ -1173,7 +1173,7 @@ export async function prepareDraft(
     if (existing || n >= revisions) throw new RegressionObserved();
     await requireFresh(api, target, base, primary);
     rejectedTrees.add(treeHash(attempt.candidate.values()));
-    options.progress?.("revising");
+    await options.progress?.("revising");
     attempt = await propose(attempt.answer, concerns, n + 1, attempt.repairEvidence);
   }
   const { candidate } = attempt;
@@ -1191,7 +1191,7 @@ export async function prepareDraft(
     requireValue(treeHash(candidate.values()) === tree);
     for (const f of candidate.values())
       if (!f.excluded) requireValue(gitHash("blob", f.bytes) === f.sha);
-    options.progress?.("publishing", tree);
+    await options.progress?.("publishing", tree);
 
     const facts = {
       base,

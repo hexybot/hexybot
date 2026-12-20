@@ -6,15 +6,16 @@ import { digest } from "./core.ts";
 import { mintAppToken, revokeAppToken } from "./github/app.ts";
 import { authority, canReview } from "./github/authority.ts";
 import { conversationPolicy, conversationRequest } from "./github/conversation.ts";
+import { jobProgress } from "./github/job-progress.ts";
 import { acknowledge } from "./github/reactions.ts";
 import { GitHubStatusError, object, requireValue as ok, Rest, sameName } from "./github/rest.ts";
-import { GitHub, ReviewAuthorizationError } from "./github.ts";
+import { GitHub, ReviewAuthorizationError, sameAuthorization } from "./github.ts";
 import { hostedTriage } from "./hosted.ts";
 import { planKnowledge, repositorySettings } from "./knowledge/index.ts";
 import { guided } from "./learning.ts";
 import { offline } from "./offline.ts";
 import { readPersonality } from "./personality.ts";
-import { phase } from "./phases.ts";
+import { phase, preparedReview } from "./phases.ts";
 import { isHandle, reviewName } from "./profiles.ts";
 import { recipeAction } from "./recipes/action.ts";
 import { chat, retryReviewRequest, reviewFailureMessage, route } from "./review.ts";
@@ -95,7 +96,18 @@ async function main() {
       );
       return { token: appToken };
     };
-    let finish: (() => Promise<void>) | undefined;
+    let finish: Awaited<ReturnType<typeof acknowledge>> | undefined;
+    const react = async (comment: number) => {
+      if (process.env.HEXYBOT_REACTIONS === "false") return;
+      try {
+        finish = await acknowledge(required("GITHUB_REPOSITORY"), comment, (await write()).token);
+      } catch {
+        console.warn("Comment reactions unavailable.");
+      }
+    };
+    const update = jobProgress("triage", event.issue?.number, async () => (await write()).token);
+    let recheck: (() => Promise<void>) | undefined;
+    let completed = false;
 
     try {
       if (step === "conversation") {
@@ -131,15 +143,22 @@ async function main() {
           pulls: api,
           workflow: { ownerId, base },
           write: async () => new Rest((await write()).token, fetch),
-          engine: (system, data, signal) =>
-            chat(
+          engine: async (system, data, signal) => {
+            await react(turn.comment);
+            return chat(
               route(required("INPUT_PROVIDER"), process.env.INPUT_MODEL),
               required("INPUT_MODEL-KEY"),
-            )(system, data, signal),
+            )(system, data, signal);
+          },
         });
         return;
       }
       await hostedTriage({
+        started: async (authorize) => {
+          recheck = authorize;
+          await react(event.comment.id);
+          await update("triage", authorize);
+        },
         compliance: process.env.HEXYBOT_COMPLIANCE === "true",
         style,
         peer: peerGrant(process.env.HEXYBOT_TRIAGE_BOTS),
@@ -154,12 +173,6 @@ async function main() {
         readToken: required("INPUT_GITHUB-TOKEN"),
         appId: appId ? Number(appId) : undefined,
         engine: async (system, data, signal) => {
-          if (process.env.HEXYBOT_REACTIONS !== "false")
-            finish = await acknowledge(
-              required("GITHUB_REPOSITORY"),
-              event.comment.id,
-              (await write()).token,
-            );
           return chat(
             route(required("INPUT_PROVIDER"), process.env.INPUT_MODEL),
             process.env.HEXYBOT_REASON_KEY ?? required("INPUT_MODEL-KEY"),
@@ -167,8 +180,10 @@ async function main() {
         },
         write,
       });
+      completed = true;
     } finally {
-      await finish?.();
+      if (recheck) await update(completed ? "finished" : "stopped", recheck);
+      await finish?.(step === "triage" ? completed : undefined);
       if (appToken)
         await revokeAppToken(appToken).catch(() =>
           console.warn("App token revocation could not be confirmed."),
@@ -208,6 +223,7 @@ async function main() {
       )
     : undefined;
   const ctx = {
+    prSummary: process.env.HEXYBOT_PR_SUMMARY === "true",
     peer: peerGrant(process.env.HEXYBOT_REVIEW_BOTS),
     access: async (pull: Record<string, unknown>) => {
       const repoId = Number(required("GITHUB_REPOSITORY_ID"));
@@ -249,6 +265,7 @@ async function main() {
   };
 
   const run = {
+    motion: process.env.HEXYBOT_MOTION !== "false",
     hostedRecovery: true,
     compliance: process.env.HEXYBOT_COMPLIANCE === "true" || undefined,
     knowledge,
@@ -262,6 +279,49 @@ async function main() {
     team: plan.mode === "team" ? plan.name : undefined,
     id: required("GITHUB_RUN_ID"),
   };
+  if (step === "progress" || step === "finish") {
+    const prepared = preparedReview(required("INPUT_PACKET"));
+    if (!prepared) return;
+    const api = new GitHub(required("INPUT_GITHUB-TOKEN"), fetch);
+    const authorize = async () => ok(sameAuthorization(await api.authorize(ctx), prepared));
+    let token: string | undefined;
+    try {
+      if (step === "progress") await authorize();
+      else {
+        // Bind cleanup to the original event. A changed live head, base or
+        // command must prevent publication without stranding the active note.
+        const repo = object(event.repository);
+        const target = object(automatic ? event.pull_request : event.issue);
+        ok(
+          sameName(repo.full_name, ctx.repo) &&
+            repo.id === Number(required("GITHUB_REPOSITORY_ID")) &&
+            object(repo.owner).id === Number(required("GITHUB_REPOSITORY_OWNER_ID")) &&
+            prepared.number === target.number &&
+            prepared.base === required("GITHUB_SHA") &&
+            (automatic
+              ? prepared.commentId === 0 && prepared.head === object(target.head).sha
+              : !!target.pull_request && prepared.commentId === object(event.comment).id),
+        );
+      }
+      const update = jobProgress(
+        "review",
+        prepared.number,
+        async () => (token ??= await mint(Number(required("GITHUB_REPOSITORY_ID")))),
+      );
+      const stopped = process.env["INPUT_REVIEW-FAILED"] === "true";
+      await update(
+        step === "progress" ? "review" : stopped ? "stopped" : "finished",
+        authorize,
+        prepared.head,
+      );
+    } finally {
+      if (token)
+        await revokeAppToken(token).catch(() =>
+          console.warn("App token revocation could not be confirmed."),
+        );
+    }
+    return;
+  }
   if (step === "reason") {
     const hostedChat = (route: import("./review.ts").Route, key: string) =>
       chat(route, key, fetch, undefined, process.env, "hosted-review");

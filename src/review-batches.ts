@@ -99,6 +99,7 @@ export async function reviewBatches(
   const gaps = new Set<ContextGap>(["batched-review"]);
   let blocked: ReviewBlocked | undefined;
   let completed = 0;
+  const changes: string[] = [];
   const findings: Awaited<ReturnType<typeof review>> = [];
   // Reserve all initial batches before spending spare calls on retries.
   const queue = batches.map((files) => ({ files, retry: false }));
@@ -117,25 +118,29 @@ export async function reviewBatches(
       wave.map(async ({ files, retry }) => {
         const paths = new Set(files.map((file) => file.path));
         const callers = input.callers?.filter((hint) => paths.has(hint.path));
-        return review(
+        let change: string | undefined;
+        const reviewed = await review(
           { ...input, files, callers, feedback: undefined },
           engine,
           style,
           retry
             ? "Report only the highest-impact regression, if any. Keep evidence and suggestions concise."
             : "Review this batch of changed lines. Report only the highest-impact regressions.",
-          (values) => {
+          (values, summary) => {
+            change = summary;
             for (const gap of values) gaps.add(gap);
           },
           retry ? 1 : 2,
           Math.min(requestMs, remaining),
         );
+        return { reviewed, change };
       }),
     );
     for (const [index, result] of results.entries()) {
       if (result.status === "fulfilled") {
         completed++;
-        findings.push(...result.value);
+        findings.push(...result.value.reviewed);
+        if (result.value.change) changes.push(result.value.change);
       } else {
         warn?.(result.reason);
         const batch = wave[index];
@@ -159,5 +164,5 @@ export async function reviewBatches(
   }
   if (!completed) throw blocked ?? new ReviewFailure("No bounded review batches completed.");
   if (skipped) gaps.add("missing-batch");
-  return { findings, gaps: [...gaps].sort() };
+  return { findings, ...(changes.length ? { changes } : {}), gaps: [...gaps].sort() };
 }

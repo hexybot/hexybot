@@ -72,21 +72,27 @@ export class Rest {
           comments?: import("../findings.ts").InlineComment[];
         },
     signal = AbortSignal.timeout(15_000),
-  ): Promise<{ data: unknown; next: boolean; cursor?: string }> {
+    method: "POST" | "PATCH" = "POST",
+    ifMatch?: string,
+  ): Promise<{ data: unknown; next: boolean; etag?: string; cursor?: string }> {
     try {
       const response = await this.request(origin + path, {
-        method: body ? "POST" : "GET",
+        method: body ? method : "GET",
         redirect: "error",
         signal,
         headers: {
           Accept: "application/vnd.github+json",
           Authorization: `Bearer ${this.token}`,
           "X-GitHub-Api-Version": "2022-11-28",
+          ...(ifMatch && { "If-Match": ifMatch }),
           ...(body && { "Content-Type": "application/json" }),
         },
         body: body && JSON.stringify(body),
       });
-      if (response.status !== (body && !("query" in body) && !body.event ? 201 : 200)) {
+      if (
+        response.status !==
+        (body && method === "POST" && !("query" in body) && !body.event ? 201 : 200)
+      ) {
         void response.body?.cancel().catch(() => {});
         if (!body) {
           const retryAt = rateLimitRetryAt(response);
@@ -94,7 +100,7 @@ export class Rest {
             throw new TransientRequestError("GitHub read rate limit reached.", retryAt);
           checkTransientStatus(response.status);
         }
-        throw new GitHubStatusError(response.status, body ? "comment POST" : "API read");
+        throw new GitHubStatusError(response.status, body ? "comment " + method : "API read");
       }
       requireValue(response.body);
       const reader = response.body.getReader();
@@ -114,12 +120,14 @@ export class Rest {
         void reader.cancel().catch(() => {});
         reader.releaseLock();
       }
+      const etag = response.headers.get("etag");
       const link = response.headers.get("link");
       const next = hasNext(link);
       const target = link?.match(/<([^<>]+)>;\s*rel\s*=\s*"next"/i)?.[1];
       const cursor = target && next ? new URL(target, origin).searchParams.get("after") : null;
       return {
         data: JSON.parse(parts.join("")),
+        ...(etag?.startsWith('"') ? { etag } : {}),
         next,
         ...(cursor && cursor.length <= 1024 ? { cursor } : {}),
       };

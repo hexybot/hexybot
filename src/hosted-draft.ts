@@ -10,6 +10,7 @@ import type { Recovery } from "./drafts/recovery.ts";
 import { safePath, secretPath } from "./drafts/tree.ts";
 import { freshApprovalComment } from "./github/approval-comment.ts";
 import { verifyCodeOwner } from "./github/codeowners.ts";
+import { issueComments } from "./github/issue-comments.ts";
 import { issueGuard, markWatch } from "./github/ownership.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "./github/rest.ts";
 import { interruptible } from "./github/work.ts";
@@ -18,6 +19,7 @@ import type { Engine } from "./review.ts";
 import type { Plan } from "./teams.ts";
 
 type Request = {
+  appId?: number;
   operator?: { id: number; selectedFilesOnly: boolean };
   compliance?: boolean;
   repo: string;
@@ -29,7 +31,7 @@ type Request = {
   approval?: string;
   qaEvidence?: string;
   quorum?: number;
-  started?: () => Promise<void>;
+  started?: (authorize: () => Promise<void>) => Promise<void>;
   decision?: { base: string; title: string; body: string | null; comment: number };
   gateway?: { base: string; comment: number; actor: string };
   repair?: { base: string; rule: Repair };
@@ -275,11 +277,13 @@ export async function hostedDraft(input: Request) {
     if (quorum > 1 && (input.decision || gateway)) {
       if (gateway) command = gatewayCommand;
       ok(command === `@${appSlug} approve ${approval}`);
-      const page = await rest.json(`/repos/${repo}/issues/${input.issue}/comments?per_page=100`);
-      ok(!page.next && Array.isArray(page.data));
+      const comments = await issueComments(
+        rest,
+        `/repos/${repo}/issues/${input.issue}`,
+        input.appId,
+      );
       const votes = new Map<number, string>();
-      for (const item of page.data) {
-        const c = object(item);
+      for (const c of comments) {
         if (
           c.body !== command ||
           typeof c.created_at !== "string" ||
@@ -366,13 +370,18 @@ export async function hostedDraft(input: Request) {
       );
   };
   await check(approved);
-  const authorize = async () => {
+  const recheck = async () => {
     const current = await live();
     ok(!current.waiting && current.approval === approved.approval);
-    await check(current);
+    return current;
+  };
+  const authorize = async () => {
+    await check(await recheck());
   };
   const recovery = input.recovery?.(approved.approval);
-  await input.started?.();
+  await input.started?.(async () => {
+    await recheck();
+  });
   await input.prepareImage(config.image);
   await authorize();
   const settings = input.compliance ? await repositoryPolicy(get, approved.base) : undefined;

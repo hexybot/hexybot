@@ -48,7 +48,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: b0232eb94a337f52e9ff3514a630b56ae08d09e3
+          ref: fd6d22af95f77d03c45de8f096c50b9d668676a7
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -92,7 +92,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hexybot/hexybot
-          ref: b0232eb94a337f52e9ff3514a630b56ae08d09e3
+          ref: fd6d22af95f77d03c45de8f096c50b9d668676a7
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -117,6 +117,9 @@ jobs:
           HEXYBOT_ISSUE: ${{ inputs.issue }}
           HEXYBOT_APPROVAL: ${{ inputs.approval }}
           HEXYBOT_APPROVALS: ${{ vars.HEXYBOT_APPROVALS }}
+          HEXYBOT_MOTION: ${{ vars.HEXYBOT_MOTION }}
+          HEXYBOT_PROGRESS: ${{ vars.HEXYBOT_PROGRESS }}
+          HEXYBOT_BOT_ID: ${{ vars.HEXYBOT_BOT_ID }}
           HEXYBOT_REACTIONS: ${{ vars.HEXYBOT_REACTIONS }}
           HEXYBOT_PROVIDER: ${{ vars.HEXYBOT_PROVIDER }}
           HEXYBOT_MODEL: ${{ vars.HEXYBOT_MODEL }}

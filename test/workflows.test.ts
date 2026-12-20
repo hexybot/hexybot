@@ -52,3 +52,19 @@ test("hosted approvals retain the exact GitHub queue policy scoped by repository
     });
   }
 });
+
+test("repair, approval and dispatch share an issue queue while automatic repairs also serialize across the repository", () => {
+  for (const dir of [".github/workflows", "examples"]) {
+    const workflow = parse(readFileSync(dir + "/issue-intake.yml", "utf8"));
+    assert.deepEqual(workflow.concurrency, {
+      group:
+        "${{ github.event_name == 'issues' && github.event.action == 'opened' && format('hexybot-draft-{0}-{1}', github.repository_id, github.event.issue.number) || format('hexybot-intake-run-{0}', github.run_id) }}",
+      queue: "max",
+    });
+    assert.deepEqual(workflow.jobs.draft.concurrency, {
+      group:
+        "hexybot-draft-${{ github.repository_id }}-${{ github.event_name == 'issues' && 'repair' || github.event.issue.number }}",
+      queue: "max",
+    });
+  }
+});
