@@ -465,6 +465,15 @@ test("GitHub calls out missing coverage without exposing excluded paths or sugge
   }
 });
 
+test("a skipped review drops navigation before exceeding the publication budget", () => {
+  const body = renderComment({ ...snapshot, files: [] }, [], undefined, undefined, undefined, {
+    github: { ...github, pull: 7, maxBytes: 250 },
+  });
+  assert.ok(Buffer.byteLength(body) <= 250);
+  assert.match(body, /Review skipped[\s\S]*1 file skipped[\s\S]*Commit `aaaaaaaaaaaa`/);
+  assert.doesNotMatch(body, /github\.com|private/);
+});
+
 test("inline index keeps escaped titles on one table row and suggestions in the thread", () => {
   const threads: import("../src/findings.ts").InlineComment[] = [];
   const body = renderComment(

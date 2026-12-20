@@ -59,7 +59,10 @@ test("empty snapshots skip billing and report omissions", async () => {
     },
   });
   assert.match(posted, /review skipped/i);
-  assert.doesNotMatch(posted, /regression|reviewed 0|command-code|mock|\.env/i);
+  assert.ok(posted.includes(`[PR commit](https://github.com/test/project/commit/${auth.head})`));
+  assert.ok(posted.includes("[Files changed](https://github.com/test/project/pull/4/files)"));
+  assert.ok(posted.includes("[Checks](https://github.com/test/project/pull/4/checks)"));
+  assert.doesNotMatch(posted, /regression|reviewed|command-code|mock|\.env/i);
 });
 
 test("handle explains an incompatible Node typings update without claiming a full review", async () => {

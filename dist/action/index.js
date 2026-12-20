@@ -2302,9 +2302,9 @@ function additionsByPath(files, walkthrough) {
     ...groups2.map(([name, total]) => `${name} ${total.lines}`)
   ].join(" · ");
 }
-function reviewLinks({ repo, head, pull }) {
+function reviewLinks({ repo, head, pull }, commitLabel) {
   const root = `https://github.com/${repo}`;
-  const links = [`[Reviewed commit](${root}/commit/${head})`];
+  const links = [`[${commitLabel}](${root}/commit/${head})`];
   if (pull !== void 0 && Number.isSafeInteger(pull) && pull > 0)
     links.push(
       `[Files changed](${root}/pull/${pull}/files)`,
@@ -2423,7 +2423,8 @@ function formatReview(snapshot2, findings, attribution, inline, history, display
       "## Review skipped",
       "There were no eligible added lines to review. No model or tests ran.",
       notice,
-      commit
+      commit,
+      rich && reviewLinks(rich, "PR commit")
     ].filter(Boolean).join("\n\n");
   const heading = display.runtimeOnly ? "## Runtime check only" : incomplete ? "## Review incomplete" : rich ? "## ⬡ HexyBot advisory review" : "## HexyBot advisory review";
   const anchors = /* @__PURE__ */ new Set();
@@ -2540,7 +2541,7 @@ ${f.replacement}
   }
   out.unshift(heading);
   if (rich) {
-    out.push(reviewLinks(rich));
+    out.push(reviewLinks(rich, display.runtimeOnly ? "PR commit" : "Reviewed commit"));
     if (!incomplete && !display.runtimeOnly) out.push(additionsByPath(snapshot2.files, true));
   }
   if (snapshot2.knowledge?.usage.length) out.push(usageText(snapshot2.knowledge.usage));

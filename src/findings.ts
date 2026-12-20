@@ -202,9 +202,12 @@ function additionsByPath(files: Snapshot["files"], walkthrough: boolean) {
   ].join(" · ");
 }
 
-function reviewLinks({ repo, head, pull }: NonNullable<ReviewDisplay["github"]>) {
+function reviewLinks(
+  { repo, head, pull }: NonNullable<ReviewDisplay["github"]>,
+  commitLabel: "PR commit" | "Reviewed commit",
+) {
   const root = `https://github.com/${repo}`;
-  const links = [`[Reviewed commit](${root}/commit/${head})`];
+  const links = [`[${commitLabel}](${root}/commit/${head})`];
   if (pull !== undefined && Number.isSafeInteger(pull) && pull > 0)
     links.push(
       `[Files changed](${root}/pull/${pull}/files)`,
@@ -352,6 +355,7 @@ function formatReview(
       "There were no eligible added lines to review. No model or tests ran.",
       notice,
       commit,
+      rich && reviewLinks(rich, "PR commit"),
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -490,7 +494,7 @@ function formatReview(
   }
   out.unshift(heading);
   if (rich) {
-    out.push(reviewLinks(rich));
+    out.push(reviewLinks(rich, display.runtimeOnly ? "PR commit" : "Reviewed commit"));
     if (!incomplete && !display.runtimeOnly) out.push(additionsByPath(snapshot.files, true));
   }
   if (snapshot.knowledge?.usage.length) out.push(usageText(snapshot.knowledge.usage));

@@ -198,7 +198,8 @@ the thread also contains a proposed edit for that finding. Several findings
 can share a thread. If the next explanation would make a thread too large,
 it stays in the review body.
 
-**Reviewed commit** opens the exact revision. **Files changed** and **Checks**
+**Reviewed commit** opens the exact revision. Skipped reviews and runtime-only
+checks label that link **PR commit**. **Files changed** and **Checks**
 open the current PR and can reflect later pushes. For a complete review
 spanning multiple categories, expand **Change walkthrough** to see counts of
 files and added lines grouped by path. A test file in that table means its
