@@ -6,6 +6,8 @@ import type { github } from "./github.ts";
 import { type Tracker, tracker } from "./trackers.ts";
 
 export function cancelBinding(c: Tracker) {
+  if (c.kind === "itsaplan")
+    return digest([c.kind, c.endpoint, c.tenant, c.project, c.label, c.cancelAuthor]);
   return digest([c.tenant, c.scope, c.teamVisibility, c.project, c.label, c.cancelAuthor]);
 }
 

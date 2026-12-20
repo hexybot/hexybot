@@ -1738,6 +1738,9 @@ for (const outcome of [
   "fast-github",
   "lost-handoff-github",
   "offline-github",
+  "plan-github",
+  "plan-passive-github",
+  "plan-lost-handoff-github",
 ])
   test(`only a current tracker receipt can advance a published draft after review (${outcome})`, async (t) => {
     const db = new DatabaseSync(":memory:");
@@ -1748,9 +1751,10 @@ for (const outcome of [
     let branch = "",
       sha = head,
       writes = 0;
+    const plan = outcome.startsWith("plan-");
     const native = outcome.endsWith("github");
     const offline = outcome.endsWith("offline-github");
-    const passive = outcome.startsWith("passive-") || outcome === "late-github";
+    const passive = outcome.includes("passive-") || outcome === "late-github";
     const mention =
       outcome === "person" ? 12 : ["sent", "timeout", "mismatch"].includes(outcome) ? 8 : undefined;
     let changes = false;
@@ -1772,6 +1776,46 @@ for (const outcome of [
     let reviewed = false,
       requests = 0;
     const request = fake(row, true, (path, init) => {
+      if (plan && path.startsWith("https://plan.test/")) {
+        if (path.includes("/projects/APP/issues?")) return done ? [] : [{ id: 5 }];
+        if (path.endsWith("/projects/APP"))
+          return { project: { id: 2 }, columns: [{ id: 9, stateType: "completed" }] };
+        if (path.includes("/issues/5/feed?"))
+          return {
+            items: [
+              {
+                id: 7,
+                kind: "activity",
+                issueId: 5,
+                action: "label_add",
+                actorUserId: "owner",
+                payload: { to: { id: 3 } },
+              },
+            ],
+            nextCursor: null,
+          };
+        if (path.endsWith("/comments") || path.endsWith("/comments/11"))
+          return { kind: "comment", id: 11, issueId: 5 };
+        assert(path.endsWith("/issues/5"));
+        if (init?.method === "PATCH") {
+          assert.ok(merged && gatePassed);
+          assert.deepEqual(JSON.parse(String(init.body)), { columnId: 9 });
+          done++;
+          if (outcome === "plan-lost-handoff-github") throw Error("lost Plan response");
+        }
+        return {
+          ...row,
+          id: 5,
+          description: row.updatedAt,
+          projectId: 2,
+          columnId: done ? (doneState === "done" ? 9 : 10) : 6,
+          assigneeUserId: null,
+          delegateUserId: null,
+          archivedAt: null,
+          shareToken: null,
+          labelIds: [3],
+        };
+      }
       if (complete && path === "https://api.linear.app/graphql") {
         const pageInfo = { hasNextPage: false };
         const ticket = {
@@ -2039,6 +2083,18 @@ for (const outcome of [
                     writeEnv: "WRITE",
                     labelActors: ["owner"],
                     doneState: "done",
+                    ...(plan
+                      ? {
+                          kind: "itsaplan" as const,
+                          tenant: "APP",
+                          endpoint: "https://plan.test",
+                          project: "2",
+                          state: "6",
+                          label: "3",
+                          ignore: "4",
+                          doneState: "9",
+                        }
+                      : {}),
                     ...(offline ? { offlineDraftCheck: true as const } : {}),
                     ...(passive ? { reviewOnReady: true as const } : {}),
                     mergeController: native ? ("github" as const) : ("worker" as const),
@@ -2226,7 +2282,7 @@ for (const outcome of [
         assert.equal(dispatches, 1);
         assert.equal(done, 0);
         db.exec("ROLLBACK TO missing_receipt; RELEASE missing_receipt");
-        if (outcome === "lost-handoff-github") {
+        if (outcome.endsWith("lost-handoff-github")) {
           assert.equal((await run())[0]?.action, "completion-blocked");
           assert.equal(done, 1);
           assert.equal(db.prepare("SELECT state FROM source_jobs").get()?.state, "published");
@@ -3000,4 +3056,87 @@ test("a fresh Linear recheck only reads the selected ticket history and rejects 
   assert.equal((await source.list(item.id)).length, 1);
   assert.deepEqual(histories, [item.id]);
   for (removed of ["app", "skip"]) assert.equal((await source.list(item.id)).length, 0);
+});
+
+test("Plan rechecks the tag actor, handles untagging and confirms the completed column", async () => {
+  const binding: Tracker = {
+    ...config,
+    kind: "itsaplan",
+    tenant: "APP",
+    project: "2",
+    state: "6",
+    label: "3",
+    route: "8",
+    ignore: "4",
+    statusComment: true,
+    writeEnv: "WRITE",
+    labelActors: ["owner"],
+    doneState: "9",
+    mergeController: "github",
+    cancelAuthor: 7,
+  };
+  const row = {
+    ...item,
+    id: 5,
+    projectId: 2,
+    columnId: 6,
+    assigneeUserId: null,
+    delegateUserId: null,
+    shareToken: null,
+    archivedAt: null,
+    labelIds: [3, 8],
+  };
+  const event = (id: number, action: string, target: number) => ({
+    id,
+    issueId: 5,
+    kind: "activity",
+    action,
+    actorUserId: "owner",
+    payload: { to: { id: target } },
+  });
+  const tag = event(10, "label_add", 3);
+  const history = {
+    nextCursor: null,
+    items: [event(13, "comment_edited", 0), event(12, "status", 6), event(11, "label_add", 8), tag],
+  };
+  let stateType = "started",
+    writes = 0;
+  const feed = tracker("plan", binding, { ...env, WRITE: "write" }, async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    if (path.endsWith("/projects/APP"))
+      return Response.json({ project: { id: 2 }, columns: [{ id: 9, stateType }] });
+    if (path.endsWith("/projects/APP/issues")) return Response.json([{ id: 5 }]);
+    if (path.endsWith("/issues/5/feed")) return Response.json(history);
+    assert(path.endsWith("/issues/5"));
+    if (init?.method === "PATCH") {
+      writes++;
+      row.columnId = JSON.parse(String(init.body)).columnId;
+    }
+    return Response.json(row);
+  });
+  const [first] = await feed.list();
+  assert(first);
+  assert.deepEqual(await feed.list("5"), [first]);
+  tag.actorUserId = "other";
+  assert.deepEqual(await feed.list(), []);
+  tag.actorUserId = "owner";
+  history.items.unshift(event(14, "description", 0));
+  assert.deepEqual(await feed.list(), []);
+  history.items.shift();
+  row.labelIds = [8];
+  assert(await feed.untagged("5"));
+  row.labelIds = [3, 8];
+  assert.equal(await feed.untagged("5"), false);
+  await assert.rejects(feed.handoff("5", async () => {}));
+  assert.equal(writes, 0);
+  stateType = "completed";
+  await assert.rejects(feed.confirmDone("5"));
+  await feed.handoff("5", async () => {
+    assert.deepEqual(await feed.list("5"), [first]);
+  });
+  await feed.confirmDone("5");
+  assert.equal(writes, 1);
+  row.projectId = 99;
+  await assert.rejects(feed.confirmDone("5"));
+  await assert.rejects(feed.untagged("5"));
 });
