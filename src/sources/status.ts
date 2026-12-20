@@ -5,6 +5,8 @@ import { requireValue as ok } from "../github/rest.ts";
 // Only worker outcomes and scoped links belong in a ticket. Keep the same
 // wording for mutable comments, final reports and the private QA bridge.
 const updates = {
+  "capture-required":
+    "Visual evidence missing\n\nThe device checks passed without the required screenshot bundle for this change. Promotion and completion are blocked until the configured workflow supplies it.",
   repairing:
     "Back in draft\n\nI’m checking whether I can repair the failed checks or requested changes.",
   merging: "Checks passed\n\nI’m waiting for independent review and repository merge checks.",

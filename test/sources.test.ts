@@ -458,6 +458,21 @@ test("renames and shared files select all matching suites", () => {
     choose(suites, [{ filename: "other/new", previous_filename: "ios/view.ts" }]),
     suites.slice(0, 1),
   );
+  const device = {
+    workflow: 99,
+    paths: ["src/**"],
+    jobs: ["device"],
+    dispatch: { inputs: {} },
+    evidence: true,
+    capturePaths: ["src/ui/**"],
+  };
+  assert.deepEqual(choose([device], [{ filename: "src/util.ts" }]), [device]);
+  assert.equal(
+    choose([device], [{ filename: "src/util.ts", previous_filename: "src/ui/tab.ts" }])[0]?.capture,
+    true,
+  );
+  assert.throws(() => choose([{ ...device, evidence: false }], [{ filename: "src/util.ts" }]));
+  assert.throws(() => choose([{ ...device, capture: true }], [{ filename: "src/util.ts" }]));
   assert.deepEqual(choose(suites, [{ filename: "docs/a" }]), []);
 });
 test("verification waits for matching PR runs, rejects skipped jobs and dispatches once per head", async () => {
@@ -1745,6 +1760,7 @@ for (const outcome of [
     let branch = "",
       sha = head,
       writes = 0;
+    let planNote = "";
     const plan = outcome.startsWith("plan-");
     const native = outcome.endsWith("github");
     const offline = outcome === "offline-github";
@@ -1784,8 +1800,10 @@ for (const outcome of [
             ],
             nextCursor: null,
           };
-        if (path.endsWith("/comments") || path.endsWith("/comments/11"))
+        if (path.endsWith("/comments") || path.endsWith("/comments/11")) {
+          planNote = JSON.parse(String(init?.body)).body;
           return { kind: "comment", id: 11, issueId: 5 };
+        }
         assert(path.endsWith("/issues/5"));
         if (init?.method === "PATCH") {
           assert.ok(merged && gatePassed);
@@ -2071,7 +2089,7 @@ for (const outcome of [
                         jobs: ["device"],
                         dispatch: { inputs: {} },
                         evidence: true,
-                        capture: true,
+                        ...(plan ? { capturePaths: ["lib.ts"] } : { capture: true }),
                       },
                     ],
               }
@@ -2154,6 +2172,10 @@ for (const outcome of [
     reviewed = true;
     if (promotion) {
       assert.equal((await run())[0]?.action, "promotion-waiting");
+      if (plan) {
+        assert.match(planNote, /Visual evidence missing/);
+        assert.match(planNote, /runs\/20\/attempts\/1/);
+      }
       assert.ok(!proof && !ready);
       if (offline) {
         hasRun = true;

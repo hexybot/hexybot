@@ -420,7 +420,16 @@ Set both `capture` and `evidence` to true on that suite. Capture only relevant
 screens with synthetic data and short retention. On success HexyBot adds a
 GitHub link after checking the run, repository, revision and attempt. A run
 link alone means no capture was linked. Missing or ambiguous bundles never
-change the verdict. Require capture in the workflow itself if it is essential.
+change the verdict for optional evidence.
+
+For a required visual check on specific files, set `capturePaths` on an
+evidence-enabled dispatch suite instead of `capture`. For example,
+`"capturePaths": ["src/screens/**"]` selects the suite when either side of
+a rename matches and requires the artifact before promotion or completion.
+Other paths keep their usual checks. A successful job without the bundle
+reports missing evidence on the tracker. The reviewed workflow must exercise
+the changed screen, assert its expected state and upload the capture. The
+worker validates the artifact identity only. It cannot inspect its contents.
 HexyBot does not inspect the images or copy them into the tracker.
 
 All matching workflows must pass, including matches on old filenames.

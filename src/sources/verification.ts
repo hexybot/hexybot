@@ -11,12 +11,14 @@ export type Suite = {
   jobs: string[];
   evidence?: boolean;
   capture?: boolean;
+  capturePaths?: string[];
   deferSkippedDraftRun?: boolean;
   dispatch?: { inputs: Record<string, string> };
 };
 export function suiteExecution({
   evidence: _evidence,
   capture: _capture,
+  capturePaths: _capturePaths,
   deferSkippedDraftRun: _defer,
   ...execution
 }: Suite) {
@@ -35,6 +37,13 @@ export function validateSuites(suites: Suite[]) {
         (s.capture === undefined ||
           s.capture === false ||
           (s.capture === true && s.evidence === true && !!s.dispatch)) &&
+        (s.capturePaths === undefined ||
+          (s.capture === undefined &&
+            s.evidence === true &&
+            !!s.dispatch &&
+            Array.isArray(s.capturePaths) &&
+            s.capturePaths.length &&
+            s.capturePaths.every((x) => typeof x === "string" && x.trim()))) &&
         Array.isArray(s.jobs) &&
         s.jobs.length &&
         s.jobs.every((x) => typeof x === "string" && x.trim()) &&
@@ -47,12 +56,16 @@ export function validateSuites(suites: Suite[]) {
 export function choose(suites: Suite[], files: Record<string, unknown>[]) {
   ok(files.length > 0);
   validateSuites(suites);
-  return suites.filter((s) => {
-    return files.some((file) =>
+  const matches = (patterns: string[]) =>
+    files.some((file) =>
       [file.filename, file.previous_filename].some(
-        (path) => typeof path === "string" && s.paths.some((pattern) => matchesGlob(path, pattern)),
+        (path) =>
+          typeof path === "string" && patterns.some((pattern) => matchesGlob(path, pattern)),
       ),
     );
+  return suites.flatMap((s) => {
+    if (s.capturePaths && matches(s.capturePaths)) return [{ ...s, capture: true }];
+    return matches(s.paths) ? [s] : [];
   });
 }
 type Context = {
@@ -64,6 +77,7 @@ type Context = {
   env: NodeJS.ProcessEnv;
   request: typeof fetch;
   authorize: () => Promise<void>;
+  requireCaptures?: boolean;
   onEvidence?: (urls: string[]) => void;
   onSkippedDraft?: (sha: string, base: unknown, attempt: string) => void;
   // Read-only reconciliation after the squash parent and tree were confirmed.
@@ -288,27 +302,34 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
       );
     });
     if (passed && capture) evidence.push(capture);
-    states.push(passed ? "passed" : "failed");
+    if (passed && suite.capture && !capture && (suite.capturePaths || ctx.requireCaptures))
+      states.push("capture-required");
+    else states.push(passed ? "passed" : "failed");
   }
   ok(digest(await current()) === digest(snapshot));
   if (skippedDraft && evidence[0]) ctx.onSkippedDraft?.(snapshot.sha, snapshot.base, evidence[0]);
   ctx.onEvidence?.(evidence);
-  return states.includes("failed") ? "failed" : states.includes("waiting") ? "waiting" : "passed";
+  return states.includes("failed")
+    ? "failed"
+    : states.includes("capture-required")
+      ? "capture-required"
+      : states.includes("waiting")
+        ? "waiting"
+        : "passed";
 }
 
 export async function verifiedSuites(suites: Suite[], ctx: Omit<Context, "onEvidence">) {
   let links: string[] = [];
   const result = await verifyPull(suites, {
     ...ctx,
+    requireCaptures: true,
     onEvidence: (urls) => {
       links = urls;
     },
   });
   if (
     result === "passed" &&
-    links.filter((link) => link.includes("/attempts/")).length === suites.length &&
-    links.filter((link) => link.includes("/artifacts/")).length ===
-      suites.filter((s) => s.capture).length
+    links.filter((link) => link.includes("/attempts/")).length === suites.length
   )
     return links;
 }
