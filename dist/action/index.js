@@ -2173,6 +2173,9 @@ ${lines.join("\n\n")}
 
 </details>`;
 }
+function githubAlert(kind2, body) {
+  return [`> [!${kind2}]`, ...body.split("\n").map((line) => line ? `> ${line}` : ">")].join("\n");
+}
 function noFindings(style) {
   switch (style) {
     case "concise":
@@ -2188,9 +2191,10 @@ function noFindings(style) {
 function recommendationText(decision, message, style = "friendly") {
   const short = style === "concise" || style === "professional";
   const heading = decision === "clarify" ? short ? "Clarification needed" : "One detail would help" : decision === "narrow" ? short ? "Smaller scope recommended" : "I’d start smaller" : decision === "decline" ? short ? "Recommendation to decline" : "I’d hold off on this change" : short ? "Ready for a proposal" : "This looks ready for a decision";
-  return `**${heading}**
+  const body = `**${heading}**
 
 ${escapeMessage(message)}`;
+  return decision === "clarify" ? githubAlert("IMPORTANT", body) : `⬡ ${body}`;
 }
 function safeText(input) {
   return input.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/([\\`*_{}[\]()#+.!|>])/g, "\\$1").replace(/@/g, "@​").replace(/https?:/gi, "blocked:");
@@ -2270,14 +2274,43 @@ function location(f, github) {
   const path = encodeURI(f.path).replace(/[#()]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
   return `[${label2}](https://github.com/${github.repo}/blob/${github.head}/${path}#L${f.line})`;
 }
-function additionsByPath(files) {
-  const totals = { Tests: 0, Docs: 0, Generated: 0, Other: 0 };
+function additionsByPath(files, walkthrough) {
+  const totals = {
+    Tests: { files: 0, lines: 0 },
+    Docs: { files: 0, lines: 0 },
+    Generated: { files: 0, lines: 0 },
+    Other: { files: 0, lines: 0 }
+  };
   for (const { path, lines } of files) {
     const kind2 = /(?:^|\/)(?:dist|generated)\/|\.generated\./i.test(path) ? "Generated" : /(?:^|\/)docs\/|\.(?:mdx?|rst)$/i.test(path) ? "Docs" : testPath.test(path) ? "Tests" : "Other";
-    totals[kind2] += lines.length;
+    totals[kind2].files++;
+    totals[kind2].lines += lines.length;
   }
-  const parts = Object.entries(totals).filter(([, total]) => total).map(([name, total]) => `${name} ${total}`);
-  return parts.length > 1 ? ["Eligible additions by path", ...parts].join(" · ") : "";
+  const groups2 = Object.entries(totals).filter(([, total]) => total.lines);
+  if (groups2.length < 2) return "";
+  if (walkthrough)
+    return details(
+      "Change walkthrough",
+      [
+        "| Area | Files | Added lines |",
+        "| --- | ---: | ---: |",
+        ...groups2.map(([name, total]) => `| ${name} | ${total.files} | ${total.lines} |`)
+      ].join("\n")
+    );
+  return [
+    "Eligible additions by path",
+    ...groups2.map(([name, total]) => `${name} ${total.lines}`)
+  ].join(" · ");
+}
+function reviewLinks({ repo, head, pull }, commitLabel) {
+  const root = `https://github.com/${repo}`;
+  const links = [`[${commitLabel}](${root}/commit/${head})`];
+  if (pull !== void 0 && Number.isSafeInteger(pull) && pull > 0)
+    links.push(
+      `[Files changed](${root}/pull/${pull}/files)`,
+      `[Checks](${root}/pull/${pull}/checks)`
+    );
+  return links.join(" · ");
 }
 function coverage(snapshot2, display) {
   const files = snapshot2.files.length;
@@ -2382,15 +2415,18 @@ function formatReview(snapshot2, findings, attribution, inline, history, display
   const { github, compact, limit: limit4 } = display;
   const revision3 = github && /^[a-z0-9-]+\/(?!\.{1,2}$)[a-z0-9_.-]+$/i.test(github.repo) && shaPattern.test(github.head) ? github : void 0;
   const commit = revision3 ? `Commit \`${revision3.head.slice(0, 12)}\`` : "";
-  const { incomplete, description, notice } = coverage(snapshot2, display);
+  const { incomplete, description, notice: limits } = coverage(snapshot2, display);
+  const rich = !compact && revision3;
+  const notice = limits && rich ? githubAlert("WARNING", limits) : limits;
   if (!snapshot2.files.length)
     return [
       "## Review skipped",
       "There were no eligible added lines to review. No model or tests ran.",
       notice,
-      commit
+      commit,
+      rich && reviewLinks(rich, "PR commit")
     ].filter(Boolean).join("\n\n");
-  const heading = display.runtimeOnly ? "## Runtime check only" : incomplete ? "## Review incomplete" : "## HexyBot advisory review";
+  const heading = display.runtimeOnly ? "## Runtime check only" : incomplete ? "## Review incomplete" : rich ? "## ⬡ HexyBot advisory review" : "## HexyBot advisory review";
   const anchors = /* @__PURE__ */ new Set();
   const key = (f) => JSON.stringify([f.path, f.line]);
   const fingerprint = (f) => digest([f.title, f.severity, f.evidence, f.suggestion, f.replacement ?? null]);
@@ -2427,15 +2463,26 @@ function formatReview(snapshot2, findings, attribution, inline, history, display
     if (clean2) out.push(noFindings(display.style ?? "friendly"));
     out.push(
       [commit, description + (clean2 ? "" : " Tests weren’t run.")].filter(Boolean).join(" · "),
-      incomplete || compact ? "" : additionsByPath(snapshot2.files),
+      incomplete || compact || rich ? "" : additionsByPath(snapshot2.files, false),
       notice
     );
   }
   let expanded = false;
+  let inlineRows = [];
+  function flushInline() {
+    if (!inlineRows.length) return;
+    out.push(
+      ["| Finding | Location | Discussion |", "| --- | --- | --- |", ...inlineRows].join("\n")
+    );
+    inlineRows = [];
+  }
   for (const { f, by, resolved } of shown) {
     const title = `${severityLabel[f.severity]} · ${safeText(f.title)}`;
     const heading2 = `**${title}**`;
-    const entry = `${heading2} · ${location(f, compact ? void 0 : revision3)}`;
+    const icon = { high: "🔴", medium: "🟠", low: "🔵" }[f.severity];
+    const label2 = rich ? `${icon} ${heading2}` : heading2;
+    const where = location(f, compact ? void 0 : revision3);
+    const entry = `${label2} · ${where}`;
     const explanation = [
       `**Impact** · ${safeText(f.evidence)}`,
       `**Suggested fix** · ${safeText(f.suggestion)}`,
@@ -2461,25 +2508,29 @@ function formatReview(snapshot2, findings, attribution, inline, history, display
       if (history) thread.push(`<!-- hexybot-finding:${fingerprint(f)} -->`);
       if (subject) thread.push(`<!-- hexybot-topic:${subject} -->`);
       const body = current ? current.body + "\n\n" + details(title, ...thread) : [
-        heading2,
+        label2,
         ...thread,
         ...f.replacement ? [`\`\`\`suggestion
 ${f.replacement}
 \`\`\``] : []
       ].join("\n\n");
       if (Buffer.byteLength(body) <= (github?.maxBytes ?? reviewByteLimit)) {
-        out.push(`${entry} · Inline`);
+        const discussion = !rich ? "Inline" : !current && f.replacement ? "Inline suggestion" : "Inline thread";
+        if (rich && shown.length > 1) inlineRows.push(`| ${label2} | ${where} | ${discussion} |`);
+        else out.push(`${entry} · ${discussion}`);
         if (current) current.body = body;
         else inline.push({ path: f.path, line: f.line, side: "RIGHT", body });
         continue;
       }
     }
+    flushInline();
     out.push(entry);
     if (!compact && revision3 && expanded && f.severity !== "high" && !resolved)
       out.push(details("Evidence and suggested fix", ...explanation));
     else out.push(...explanation);
     expanded = true;
   }
+  flushInline();
   if (shown.length) {
     const breakdown = levels.flatMap((level) => {
       const n = visible2.filter((row) => row.f.severity === level).length;
@@ -2489,6 +2540,10 @@ ${f.replacement}
     out.unshift(`**${count(visible2.length, "finding")}** · ${breakdown.join(" · ")}`);
   }
   out.unshift(heading);
+  if (rich) {
+    out.push(reviewLinks(rich, display.runtimeOnly ? "PR commit" : "Reviewed commit"));
+    if (!incomplete && !display.runtimeOnly) out.push(additionsByPath(snapshot2.files, true));
+  }
   if (snapshot2.knowledge?.usage.length) out.push(usageText(snapshot2.knowledge.usage));
   return out.filter(Boolean).join("\n\n");
 }
@@ -5450,6 +5505,7 @@ init_rest();
 // src/intake.ts
 init_core();
 init_rest();
+init_presentation();
 function assess(issue) {
   const body = (issue.body ?? "").replaceAll("\r\n", "\n");
   const title = issue.title.replace(/^\[(bug|feature|enhancement)\]\s*/i, "").trim().replace(/\s+/g, " ");
@@ -6430,9 +6486,10 @@ async function phase(task) {
     await task.api.publish(
       { ...ctx, reviewFailure: true },
       auth,
-      `## Review failed
-
-HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the \`reason\` job in [this workflow run](https://github.com/${ctx.repo}/actions/runs/${id2}) for details. A maintainer can request a fresh review with \`/hexybot review\`.`,
+      githubAlert(
+        "CAUTION",
+        `**Review failed** · HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the \`reason\` job in [this workflow run](https://github.com/${ctx.repo}/actions/runs/${id2}) for details. A maintainer can request a fresh review with \`/hexybot review\`.`
+      ),
       void 0,
       false
     );
@@ -6464,7 +6521,12 @@ HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the
   const gaps = contextGaps(report3.gaps);
   if (expected && gaps.length) throw new Error("Unexpected review context gaps.");
   const complete = (insufficient2) => !expected && !insufficient2 && !gaps.length && input.files.length > 0 && !input.skipped.length;
-  const github = { repo: ctx.repo, head: auth.head, maxBytes: reviewBudget(ctx, auth) };
+  const github = {
+    repo: ctx.repo,
+    pull: auth.number,
+    head: auth.head,
+    maxBytes: reviewBudget(ctx, auth)
+  };
   const attribution = selected ? `${task.router?.mode} → ${selected.name}` : "";
   if (members && !expected && (selected ? selected.mode === "council" : !task.team)) {
     if (!Array.isArray(report3.votes) || report3.votes.length !== members.length)

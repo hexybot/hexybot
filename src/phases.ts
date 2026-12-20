@@ -22,7 +22,7 @@ import {
 } from "./knowledge/index.ts";
 import type { Personality } from "./personality.ts";
 import { type Adaptive, choose } from "./planner.ts";
-import { details } from "./presentation.ts";
+import { details, githubAlert } from "./presentation.ts";
 import type { Profile } from "./profiles.ts";
 import {
   type Engine,
@@ -432,9 +432,10 @@ export async function phase(task: Action): Promise<string> {
     await task.api.publish(
       { ...ctx, reviewFailure: true },
       auth,
-      `## Review failed
-
-HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the \`reason\` job in [this workflow run](https://github.com/${ctx.repo}/actions/runs/${id}) for details. A maintainer can request a fresh review with \`/hexybot review\`.`,
+      githubAlert(
+        "CAUTION",
+        `**Review failed** · HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the \`reason\` job in [this workflow run](https://github.com/${ctx.repo}/actions/runs/${id}) for details. A maintainer can request a fresh review with \`/hexybot review\`.`,
+      ),
       undefined,
       false,
     );
@@ -474,7 +475,12 @@ HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the
   if (expected && gaps.length) throw new Error("Unexpected review context gaps.");
   const complete = (insufficient: number) =>
     !expected && !insufficient && !gaps.length && input.files.length > 0 && !input.skipped.length;
-  const github = { repo: ctx.repo, head: auth.head, maxBytes: reviewBudget(ctx, auth) };
+  const github = {
+    repo: ctx.repo,
+    pull: auth.number,
+    head: auth.head,
+    maxBytes: reviewBudget(ctx, auth),
+  };
   const attribution = selected ? `${task.router?.mode} → ${selected.name}` : "";
   if (members && !expected && (selected ? selected.mode === "council" : !task.team)) {
     if (!Array.isArray(report.votes) || report.votes.length !== members.length)

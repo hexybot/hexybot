@@ -1,5 +1,24 @@
-import { details, recommendationText, safeText } from "../presentation.ts";
+import { details, githubAlert, recommendationText, safeText } from "../presentation.ts";
 import type { Policy } from "./policy.ts";
+
+// Only the queue supplies the signed reference. Without an answer the prefix is inert.
+function command(ref: string, verb: "approve" | "approve-original" | "answer" | "reject") {
+  return ["```text", `@hexybot ${verb} ${ref}`, "```"].join("\n");
+}
+
+export function overrideAdvice(ref: string) {
+  return [
+    githubAlert(
+      "CAUTION",
+      "Overriding this recommendation authorizes the **original request in full**.",
+    ),
+    details(
+      "Override this recommendation",
+      "Only an owner can authorize the original request. Post this in a new comment.",
+      command(ref, "approve-original"),
+    ),
+  ].join("\n\n");
+}
 
 export function proposalText(
   p: Policy,
@@ -46,11 +65,12 @@ export function proposalText(
     if (input.choices)
       body.push(
         input.choices.map((choice, i) => String(i + 1) + ". " + safeText(choice)).join("\n"),
-        "Reply with a number or your own answer.",
       );
     body.push(
-      "An owner can replace `<details>` with the answer in a new comment.",
-      `\`@hexybot answer ${ref} <details>\``,
+      input.choices
+        ? "An owner can copy this into a new comment, then add a space and a choice number or their own answer."
+        : "An owner can copy this into a new comment, then add a space and the answer.",
+      command(ref, "answer"),
       input.canAutoDraft
         ? "I’ll reassess the issue. If the standing rule still applies, I can queue a draft automatically with a 15-minute correction window. Add `hexybot:stop` to block drafting."
         : p.mode === "triage"
@@ -69,19 +89,30 @@ export function proposalText(
     );
     if (automatic)
       body.push(
-        "**Draft queued.** The queue waits at least 15 minutes from acceptance. Add `hexybot:stop` to pause work.",
+        githubAlert(
+          "IMPORTANT",
+          "**Draft queued.** The queue waits at least 15 minutes from acceptance. Add `hexybot:stop` to pause work.",
+        ),
       );
     else if (recommendation === "accept")
-      body.push("An owner can approve a draft for this request.", `\`@hexybot approve ${ref}\``);
+      body.push(
+        "An owner can approve a draft by posting this in a new comment.",
+        command(ref, "approve"),
+      );
     else
       body.push(
         "For a different scope, edit the issue and request fresh triage with `@hexybot triage`. No draft has started.",
-        "The following command authorizes the **original request in full**. Only use it to override this recommendation.",
-        `\`@hexybot approve-original ${ref}\``,
+        overrideAdvice(ref),
       );
   } else body.push("This is advice only. No draft was started.");
   if (waiting)
-    body.push(`To close this proposal, an owner can comment \`@hexybot reject ${ref}\`.`);
+    body.push(
+      details(
+        "Close this proposal",
+        "An owner can post this in a new comment. The issue stays open.",
+        command(ref, "reject"),
+      ),
+    );
   if (context.length) body.push(details("Proposal details", ...context));
   return body.join("\n\n");
 }

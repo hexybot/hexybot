@@ -191,13 +191,17 @@ In this synthetic example two concerns need attention. The first has an inline
 thread. The other stays in the conversation so the author can see the fix
 without opening a second thread.
 
+> **⬡ HexyBot advisory review**
+>
 > **2 findings** · 1 high · 1 low · 1 inline thread
 >
 > Commit `a1b2c3d4e5f6` · Reviewed 24 added lines in 2 files. Tests weren’t run.
 >
-> **High · A retry can charge the customer twice** · src/payments.ts:42 · Inline
+> | Finding                                             | Location           | Discussion    |
+> | --------------------------------------------------- | ------------------ | ------------- |
+> | 🔴 **High · A retry can charge the customer twice** | src/payments.ts:42 | Inline thread |
 >
-> **Low · Receipts lose the payment time** · src/receipt.ts:18
+> 🔵 **Low · Receipts lose the payment time** · src/receipt.ts:18
 >
 > **Impact** · Two payments on the same day now show the same date without a time, making the receipts hard to tell apart.
 >
@@ -205,11 +209,20 @@ without opening a second thread.
 
 The thread at line 42 gives the author the trigger and a way to check the fix.
 
-> **High · A retry can charge the customer twice**
+> 🔴 **High · A retry can charge the customer twice**
 >
 > **Impact** · If the server saves a charge but the reply times out, the retry sends a new payment key. The server can record a second charge.
 >
 > **Suggested fix** · Reuse the original payment key. Delay the first response and verify that only one charge is saved.
+
+The [review links](review.md#read-the-review) let you switch between the
+reviewed commit and the latest PR. Incomplete reviews call out the missing
+coverage. For example, a review with one oversized patch might say the following.
+
+> [!WARNING]
+> 1 file skipped. 1 file exceeded the size limit.
+>
+> **Next step** · Check the skipped files separately.
 
 On a later push, “No new findings to post” can appear alongside a count of
 matching open findings. Check those threads before deciding the issue is fixed.
@@ -219,6 +232,17 @@ look. HexyBot never changes the thread state.
 ### Issues, plans and decisions
 
 The public form helper asks for one missing detail on opening. For triage in GitHub Actions, update the issue description and request another look. The gateway can resume questions with a signed answer. Plans can list steps and checks. Only an eligible issue plan offers a command to request a proposal.
+
+> [!IMPORTANT]
+> **One detail would help**
+>
+> Which shipping options are affected?
+
+In the gateway, copy the signed command into a new comment. For a question,
+append a space and your answer or choice number before posting. Expand
+**Close this proposal** for the rejection command. Copying a command or
+expanding a section does nothing on its own. The gateway checks the owner
+and proposal again when the comment arrives.
 
 **Scope example** — An issue asks for CSV and PDF. HexyBot recommends starting with CSV. To authorize CSV alone, edit the request to remove PDF and request fresh triage. Approve the new accepted proposal. The original signed `approve-original` command would authorize both formats within the configured file scope. A plain `approve` on the narrowed proposal cannot start work. See [owner decisions](gateway.md) for the exact commands.
 

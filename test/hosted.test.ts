@@ -73,7 +73,10 @@ test("hosted triage publishes once, reconciles a lost response and skips duplica
   await f.run();
   assert.equal(f.calls(), 1);
   assert.equal(f.messages.length, 1);
-  assert.match(f.messages[0]?.body ?? "", /Which shipping options/);
+  assert.match(
+    f.messages[0]?.body ?? "",
+    /^> \[!IMPORTANT\]\n> \*\*One detail would help\*\*\n>\n> Which shipping options/,
+  );
   assert.match(f.messages[0]?.body ?? "", /issue description.*@hexybot triage/i);
 });
 test("hosted triage rejects read-only requesters and changed issue content before inference", async () => {
