@@ -13,8 +13,8 @@ original. A private tracker key, title or screenshot can disclose the
 request even if the link requires a login.
 
 Lead with **what changed**. Say **who acts next** and **what to check**.
-Link the PR and the matching workflow attempt when available. Edit the
-existing progress note when the stage changes. Keep decisions and reviews
+When the audience has access, link the PR and the matching workflow attempt.
+Edit the progress note when the stage changes. Keep decisions and reviews
 as separate records. Skip repeated updates, routine polls and estimates
 of time remaining. A mention or reaction never grants approval.
 
@@ -65,7 +65,9 @@ configured, expect **Waiting for checks**, **Checks failed** or **Ready for QA**
 A finished run, merged PR and successful deployment are different events.
 Verify the target environment before claiming the fix is live.
 
-For example, the worker can update the same private ticket twice.
+Before enabling tracker comments, confirm that everyone who can read the
+ticket may see the repository and workflow runs. Here are two updates to
+the same private ticket for an authorized team.
 
 > HexyBot · Checks failed
 >
@@ -85,10 +87,14 @@ With evidence enabled, a passing run adds the exact attempt to the handoff.
 >
 > - <https://github.com/example/shop/actions/runs/123/attempts/2>
 
-On a read-only card, a human can add the specific acceptance check.
-For example, “Draft #42 passed the local check. Sam will confirm CI, then
-QA will retry checkout twice and check for one receipt.” Use a link only
-if the board audience is authorized. Record the retest result on the card.
+When the connector has read-only access, the dispatcher updates the card.
+If anyone on the board lacks repository access, omit PR numbers, links and
+private details. Keep the handoff focused on the acceptance check.
+
+> The local check passed. Sam will confirm that the automated checks pass.
+> Then QA will retry checkout twice and check for a single receipt.
+
+QA records the retest result on the card.
 
 ## Choose a voice
 
