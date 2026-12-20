@@ -80,7 +80,9 @@ export function handoffText(url: string, verified: boolean) {
     : `The draft passed its configured check. Please confirm required CI before QA. ${url}`;
 }
 function verificationEvidence(urls: string[]) {
-  return urls.length ? `\n\nVerification runs\n${urls.map((url) => `- ${url}`).join("\n")}` : "";
+  return urls.length
+    ? `\n\nVerification runs and available evidence\n${urls.map((url) => `- ${url}`).join("\n")}`
+    : "";
 }
 
 export async function reconcile(

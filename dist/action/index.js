@@ -628,8 +628,8 @@ function seconds(header) {
 }
 function rateLimitRetryAt(response) {
   const now = Date.now();
-  const delay = seconds(response.headers.get("retry-after"));
-  const after = now + delay * 1e3;
+  const delay2 = seconds(response.headers.get("retry-after"));
+  const after = now + delay2 * 1e3;
   const exhausted = response.headers.get("x-ratelimit-remaining") === "0";
   if (response.status !== 429 && !(response.status === 403 && (exhausted || Number.isSafeInteger(after)))) {
     return void 0;
@@ -3798,6 +3798,7 @@ init_rest();
 
 // src/github.ts
 init_app_identity();
+import { setTimeout as delay } from "node:timers/promises";
 
 // src/change-summary.ts
 init_core();
@@ -4962,11 +4963,26 @@ var GitHub = class {
         requireValue(
           ["opened", "ready_for_review", "synchronize"].includes(String(event.action)) && positiveId(pr.number) && pr.draft === false
         );
-        check = "pull request revision";
-        const pull2 = await this.pull(ctx, pr.number);
-        requireValue(
-          pull2.raw.draft === false && pull2.head === object(pr.head).sha && pull2.base === object(pr.base).sha
-        );
+        const number = pr.number;
+        const expectedHead = object(pr.head).sha;
+        const expectedBase = object(pr.base).sha;
+        requireValue(sha2(expectedHead) && sha2(expectedBase));
+        const readReady = async () => {
+          check = "pull request metadata";
+          const live = await this.pull(ctx, number);
+          check = "pull request draft state";
+          requireValue(live.raw.draft === false);
+          return live;
+        };
+        let pull2 = await readReady();
+        if (pull2.head !== expectedHead || pull2.base !== expectedBase) {
+          await delay(750);
+          pull2 = await readReady();
+        }
+        check = "pull request head revision";
+        requireValue(pull2.head === expectedHead);
+        check = "pull request base revision";
+        requireValue(pull2.base === expectedBase);
         check = "repository policy and workflow revision";
         return {
           number: pr.number,

@@ -125,6 +125,44 @@ test("disable gateway issue intake independently", () => {
   });
   assert.equal(p.githubIssues, false);
 });
+test("an unprojected Linear route pins one issue for intake and cancellation", async () => {
+  const pageInfo = { hasNextPage: false };
+  const row = {
+    ...item,
+    archivedAt: null,
+    trashed: false,
+    team: { id: "t", visibility: "private" },
+    project: null as unknown,
+    state: { id: "ready", type: "backlog" },
+    labels: { nodes: [{ id: "bot" }], pageInfo },
+  };
+  const route = {
+    ...config,
+    kind: "linear" as const,
+    scope: "t",
+    project: "unprojected",
+    issue: item.id,
+    cancelAuthor: 7,
+  };
+  const source = tracker("linear", route, env, async (_, init) => {
+    const { query, variables } = JSON.parse(String(init?.body));
+    assert.equal(variables.issue, item.id);
+    if (query.includes("Ready")) assert.match(query, /id:\s*\{eq:\s*\$issue/);
+    return Response.json({
+      data: { organization: { id: "workspace" }, issues: { nodes: [row], pageInfo }, issue: row },
+    });
+  });
+  assert.equal((await source.list())[0]?.id, item.id);
+  assert.equal(await source.untagged(item.id), false);
+  await assert.rejects(source.untagged("other"));
+  row.id = "other";
+  await assert.rejects(source.list());
+  row.id = item.id;
+  row.project = { id: "release" };
+  await assert.rejects(source.list());
+  await assert.rejects(source.untagged(item.id));
+  assert.throws(() => tracker("linear", { ...route, issue: undefined }, env, fetch));
+});
 test("an explicit draft target must match the one approved file", async () => {
   const db = new DatabaseSync(":memory:");
   const scoped = { ...settings, drafts: { qa: { ...scope, requireTarget: true } } };
@@ -437,6 +475,13 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
     pull_requests: [{ number: 12, base: { sha: head } }],
   };
   const job = { name: "device", head_sha: head, run_id: 18, run_attempt: 1, conclusion: "skipped" };
+  const artifact = {
+    id: 22,
+    expired: false,
+    name: `hexybot-evidence-${head}-2`,
+    workflow_run: { id: 18, repository_id: 1, head_sha: head },
+  };
+  let artifacts = [artifact];
   let rerunDuringJobs = false;
   let omitReceipt = false;
   let calls = 0;
@@ -467,6 +512,7 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
       });
       return omitReceipt ? new Response(null, { status: 204 }) : { workflow_run_id: 18 };
     }
+    if (url.includes("/runs/18/artifacts?")) return { total_count: artifacts.length, artifacts };
     if (url.endsWith("/runs/18")) return run;
   });
   const links: string[][] = [];
@@ -515,6 +561,23 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
   assert.equal(await verifyPull(manual, ctx), "passed");
   assert.ok(manual[0]);
   assert.equal(await verifyPull([{ ...manual[0], evidence: true }], ctx), "passed");
+  assert.equal(calls, 1);
+  const capture = [{ ...manual[0], evidence: true, capture: true }];
+  assert.equal(await verifyPull(capture, ctx), "passed");
+  assert.deepEqual(links.at(-1), [
+    "https://github.com/org/product/actions/runs/18/attempts/2",
+    "https://github.com/org/product/actions/runs/18/artifacts/22",
+  ]);
+  for (artifacts of [
+    [],
+    [artifact, artifact],
+    [{ ...artifact, expired: true }],
+    [{ ...artifact, name: `hexybot-evidence-${head}-1` }],
+    [{ ...artifact, workflow_run: { ...artifact.workflow_run, repository_id: 2 } }],
+  ]) {
+    assert.equal(await verifyPull(capture, ctx), "passed");
+    assert.deepEqual(links.at(-1), ["https://github.com/org/product/actions/runs/18/attempts/2"]);
+  }
   assert.equal(calls, 1);
   run.head_sha = "f".repeat(40);
   assert.equal(await verifyPull(manual, ctx), "dispatch-ref-changed");

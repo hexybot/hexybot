@@ -199,6 +199,12 @@ require a single line such as `Target: src/math.ts` in the ticket. Missing,
 ambiguous or mismatched targets leave the draft pending. The policy fixes
 the allowed path before intake. The ticket cannot expand it.
 
+To approve a single Linear ticket outside projects, configure a dedicated
+source with `"project": "unprojected"` and `"issue"` set to its immutable UUID.
+Give it a narrowly scoped draft policy. The normal team, state, label, route
+and ownership checks apply. Moving the issue into a project blocks this
+route, including automated closure. Do not bind a ticket to multiple sources.
+
 Provide `HEXYBOT_SOURCE_WRITE` with repository contents and PR write access,
 and `HEXYBOT_MODEL_KEY` for `provider` and optional `model` (default Command
 Code). Use a GitHub App token with appropriate refresh for PR workflows.
@@ -377,6 +383,15 @@ or feed report. If you use `qaState`, enable `statusComment` to include the
 links on the ticket. A state-only handoff leaves the links in the verification
 summary. Keep workflow artifacts scoped to their intended audience and
 retention period. See the [simulator QA pilot](simulator-qa.md) for an example.
+
+For UI checks, a reviewed dispatch workflow can upload a single private
+Actions artifact named `hexybot-evidence-<candidate_sha>-<run_attempt>`.
+Set both `capture` and `evidence` to true on that suite. Capture only relevant
+screens with synthetic data and short retention. On success HexyBot adds a
+GitHub link after checking the run, repository, revision and attempt. A run
+link alone means no capture was linked. Missing or ambiguous bundles never
+change the verdict. Require capture in the workflow itself if it is essential.
+HexyBot does not inspect the images or copy them into the tracker.
 
 All matching workflows must pass, including matches on old filenames.
 Use `**` for a universal check. With no match the draft waits for mapping.

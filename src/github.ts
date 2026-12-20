@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { appSlug } from "./app-identity.ts";
 import { summaryMarkdown, withSummary } from "./change-summary.ts";
 import { repositoryPolicy } from "./compliance/github.ts";
@@ -168,13 +169,28 @@ export class GitHub {
             positiveId(pr.number) &&
             pr.draft === false,
         );
-        check = "pull request revision";
-        const pull = await this.pull(ctx, pr.number);
-        requireValue(
-          pull.raw.draft === false &&
-            pull.head === object(pr.head).sha &&
-            pull.base === object(pr.base).sha,
-        );
+        const number = pr.number;
+        const expectedHead = object(pr.head).sha;
+        const expectedBase = object(pr.base).sha;
+        requireValue(sha(expectedHead) && sha(expectedBase));
+        const readReady = async () => {
+          check = "pull request metadata";
+          const live = await this.pull(ctx, number);
+          check = "pull request draft state";
+          requireValue(live.raw.draft === false);
+          return live;
+        };
+        let pull = await readReady();
+        // A push event can arrive before the REST view catches up. Never
+        // follow a new revision or retry an identity or readiness failure.
+        if (pull.head !== expectedHead || pull.base !== expectedBase) {
+          await delay(750);
+          pull = await readReady();
+        }
+        check = "pull request head revision";
+        requireValue(pull.head === expectedHead);
+        check = "pull request base revision";
+        requireValue(pull.base === expectedBase);
         check = "repository policy and workflow revision";
         return {
           number: pr.number,
