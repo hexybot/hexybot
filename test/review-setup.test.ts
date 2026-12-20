@@ -216,3 +216,30 @@ test("setup checks all eight HexyBot references in the standard workflow", async
     );
   }
 });
+
+test("setup validates either optional progress job independently", async () => {
+  for (const stage of ["progress", "finish"]) {
+    for (const mixed of [true, false]) {
+      const source =
+        "jobs:\n" +
+        ["prepare", "reason", "publish", stage]
+          .map(
+            (name) =>
+              `  ${name}:\n    steps:\n      - uses: hexybot/hexybot@${(name === stage && mixed ? "b" : "a").repeat(40)}\n`,
+          )
+          .join("");
+      const checks = await reviewChecks(
+        repo,
+        fixture({
+          "contents/.github/workflows/hexybot.yml": {
+            encoding: "base64",
+            content: Buffer.from(source).toString("base64"),
+          },
+        }),
+      );
+      const pin = checks.find((check) => check.label === "Review pin");
+      assert.equal(pin?.state, mixed ? "fix" : "pass", stage);
+      if (mixed) assert.match(pin?.message ?? "", new RegExp(stage + " step 1"));
+    }
+  }
+});

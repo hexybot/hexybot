@@ -152,9 +152,8 @@ export async function reviewChecks(repo: Repo, read: Reader, quick = false) {
       const { parse } = await import("yaml");
       const jobs = object(object(parse(Buffer.from(file.content, "base64").toString("utf8"))).jobs);
       const stages = ["prepare", "reason", "publish"];
-      if (Object.hasOwn(jobs, "triage")) stages.push("triage");
-      if (Object.hasOwn(jobs, "progress") || Object.hasOwn(jobs, "finish"))
-        stages.push("progress", "finish");
+      for (const optional of ["triage", "progress", "finish"])
+        if (Object.hasOwn(jobs, optional)) stages.push(optional);
       const references = stages.flatMap((stage) => {
         const steps = object(jobs[stage]).steps;
         ok(Array.isArray(steps) && steps.length <= 100);
