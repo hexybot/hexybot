@@ -186,7 +186,7 @@ export type PnpmAdvance = {
   sourceCommits?: string[];
   disjointCommits?: string[];
   tooling?: { commit: string; paths: string[] }[];
-  sharedLine?: { commit: string; path: string; line: number };
+  sharedLine?: { commit: string; path: string; line: number; suffixCommit?: string };
 };
 
 async function sharedBlob(
@@ -195,9 +195,14 @@ async function sharedBlob(
   before: string,
   draft: string,
   after: string,
+  prior?: Buffer,
 ) {
   const [original, candidate, updated] = await Promise.all(
-    [before, draft, after].map(async (sha) => {
+    [before, draft, after].map(async (sha, i) => {
+      if (i === 1 && prior) {
+        ok(gitHash("blob", prior) === sha);
+        return sourceText(prior).split("\n");
+      }
       const blob = object(await get("/git/blobs/" + sha));
       ok(
         blob.sha === sha &&
@@ -221,12 +226,13 @@ async function sharedBlob(
       candidate[index] !== original[index] &&
       candidate.every((v, i) => i === index || v === original[i]),
   );
-  // Only the prefix above the draft hunk can change upstream.
-  const offset = updated.length - original.length;
-  ok(
-    index + offset >= 3 &&
-      original.slice(index - 3).every((v, i) => updated[index + offset - 3 + i] === v),
-  );
+  const offset = prior ? 0 : updated.length - original.length;
+  if (prior) ok(original.slice(0, index + 4).every((v, i) => updated[i] === v));
+  else
+    ok(
+      index + offset >= 3 &&
+        original.slice(index - 3).every((v, i) => updated[index + offset - 3 + i] === v),
+    );
   const context = original.slice(index - 3, index + 4).join("\n");
   for (const lines of [original, updated]) {
     const text = "\n" + lines.join("\n") + "\n",
@@ -236,7 +242,7 @@ async function sharedBlob(
   updated[index + offset] = replacement;
   const merged = Buffer.from(updated.join("\n"));
   ok(merged.length <= maxFile);
-  return gitHash("blob", merged);
+  return { sha: gitHash("blob", merged), merged, line: line + offset };
 }
 
 export type WorkflowAdvance = {
@@ -311,6 +317,9 @@ export async function workflowAdvance(
         tooling.set(entry.commit, names);
       }
     }
+    if (pnpm.sharedLine?.suffixCommit !== undefined) {
+      ok(tooling.get(pnpm.sharedLine.suffixCommit)?.has(pnpm.sharedLine.path));
+    }
     steps.push(pnpm.next, ...commits, ...tail);
   }
   ok(new Set([original.base, ...steps]).size === steps.length + 1);
@@ -339,6 +348,7 @@ export async function workflowAdvance(
   const candidate = await loadTree(get, original.tree, [path]);
   const file = candidate.get(path);
   ok(file && file.mode === "100644" && file.sha === old.get(path)?.sha);
+  let previous: Awaited<ReturnType<typeof sharedBlob>> | undefined;
   let parent = original.base;
   for (const sha of steps) {
     const target = object(await get("/git/commits/" + sha));
@@ -355,7 +365,8 @@ export async function workflowAdvance(
     const source = disjoint || pnpm?.sourceCommits?.includes(sha);
     let paths = changes.get(sha) ?? [path];
     const updated = await loadTree(get, after, paths);
-    const shared = pnpm?.sharedLine?.commit === sha ? pnpm.sharedLine : undefined;
+    const suffix = pnpm?.sharedLine?.suffixCommit === sha;
+    const shared = pnpm?.sharedLine?.commit === sha || suffix ? pnpm?.sharedLine : undefined;
     if (source) {
       paths = [...updated.keys()].filter((name) => updated.get(name)?.sha !== old.get(name)?.sha);
       if (disjoint) for (const name of old.keys()) if (!updated.has(name)) paths.push(name);
@@ -368,9 +379,13 @@ export async function workflowAdvance(
           if (reviewed && updated.has(name)) {
             if (
               old.has(name) &&
-              (["package.json", "index.ts", "app.config.ts", "specs/api-app/openapi.yaml"].includes(
-                name,
-              ) ||
+              ([
+                "package.json",
+                "index.ts",
+                "app.config.ts",
+                "specs/api-app/openapi.yaml",
+                "test-contracts/questionnaire-catalog-literals.json",
+              ].includes(name) ||
                 /^\.github\/workflows\/[\w.-]+\.ya?ml$/.test(name))
             )
               continue;
@@ -438,10 +453,16 @@ export async function workflowAdvance(
       );
       old.set(name, b);
       if (shared && name === shared.path) {
-        candidate.set(name, {
-          ...b,
-          sha: await sharedBlob(get, shared.line, a.sha, staged.sha, b.sha),
-        });
+        if (suffix) ok(previous);
+        previous = await sharedBlob(
+          get,
+          previous?.line ?? shared.line,
+          a.sha,
+          staged.sha,
+          b.sha,
+          previous?.merged,
+        );
+        candidate.set(name, { ...b, sha: previous.sha });
       } else {
         ok(staged.sha === a.sha);
         candidate.set(name, b);

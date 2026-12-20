@@ -953,14 +953,20 @@ files under `assets/`, remove JS or TS source under `src/`, and update existing
 `docs/open-source-attributions.md` and `test-contracts/e2e-selectors.json`, plus
 the existing `generatedAttributions.json` and `generatedAttributions.sha256`
 under `src/features/attributions/`.
-Every change must be disjoint from the draft, including any shared line file.
+By default later commits must be disjoint from the draft. To permit a
+reviewed edit below the same line, pin one later `sharedLine.suffixCommit`
+and list the complete commit in `tooling`. The worker retains the first
+reconstructed blob locally and verifies its hash. The later edit must
+preserve every line from the start through three lines past the relocated
+replacement, with unique context. Other overlaps still block promotion.
 Verify independence before pinning. The last SHA becomes the verification base.
 
 When a disjoint commit also changes build tooling, add a `pnpmAdvance.tooling`
 entry with its exact `commit` and complete set of changed `paths`. Review the
 full diff, including gate behavior, before pinning. This permits updates to
 existing workflows except the pinned verification workflow, existing
-`package.json`, `index.ts`, `app.config.ts` and `specs/api-app/openapi.yaml`,
+`package.json`, `index.ts`, `app.config.ts`, `specs/api-app/openapi.yaml` and
+`test-contracts/questionnaire-catalog-literals.json`,
 and additions or edits to AGENTS and TESTING markdown,
 Markdown files under docs, CJS/MJS scripts and their `__tests__` files, and Maestro
 subflows. Missing or extra paths and new workflows block verification.
