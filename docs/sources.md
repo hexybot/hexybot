@@ -957,9 +957,13 @@ By default later commits must be disjoint from the draft. To permit a
 reviewed edit below the same line, set `sharedLine.suffixCommit` to one SHA
 or an ordered list of distinct SHAs from `disjointCommits`. Include the full
 manifest for each in `tooling`. At each step the worker verifies the hash of
-the previous reconstructed blob and checks the next edit. Every edit must
+the previous reconstructed blob and checks the next edit. Each suffix edit must
 preserve every line from the start through three lines past the relocated
-replacement, with unique context. Other overlaps still block promotion.
+replacement, with unique context. For later edits above the replacement,
+list their SHAs in order in `sharedLine.prefixCommits` with full manifests.
+These must preserve everything from three lines before the replacement to
+the end of the file. Each commit may appear in only one list. The worker
+tracks the relocated line after each edit. Other overlaps block promotion.
 Verify independence before pinning. The last SHA becomes the verification base.
 
 When a disjoint commit also changes build tooling, add a `pnpmAdvance.tooling`
