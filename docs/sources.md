@@ -886,12 +886,23 @@ For a GitHub-managed merge, an operator can pin one reviewed workflow
 upgrade in the repository policy with `workflowAdvance`. Supply the exact
 bot PR commit in `head`, the new default-branch commit in `next`, and the
 existing workflow file in `path`. Use this when a verification workflow
-lands after the bot opened its draft. The new commit must be a direct
-child of the recorded base and change only that workflow. The candidate
+lands after the bot opened its draft. For subsequent corrections, list up to
+four intermediate commit IDs in `via`, oldest first. Every commit must be
+a direct child of its predecessor starting at the recorded base, and
+each must change only that workflow by default.
+
+If an independent source change landed between workflow updates, an
+operator may list its exact intermediate `commit` and complete `paths`
+in a `sourceChanges` array. Only edits to existing regular JS/TS files
+under `src/` qualify, up to 16 per commit. Review their independence
+before pinning. The worker rejects overlap with the draft, unlisted
+edits, mode changes and merges. The last commit must still update only
+the workflow. Checks on the draft cover its original source tree.
+The candidate
 must retain the original workflow. The worker verifies both trees, checks
 the new base, and reconstructs the expected squash tree independently.
 The PR head and original receipts stay intact. GitHub may record the
-previous base on PR runs for an unchanged gate workflow. The worker accepts
-that exact base only for a different workflow path and still selects the
+original or an intermediate base on PR runs for an unchanged gate workflow. The worker accepts
+those verified bases only for a different workflow path and still selects the
 latest matching run. Dispatches must use the new base. Keep the pin until tracker
 completion is confirmed. Automatic repair onto a changed base is disabled.
