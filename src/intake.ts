@@ -19,13 +19,15 @@ function assess(issue: Report) {
     .replace(/\s+/g, " ");
   const supplied = (answer?: string) =>
     !!answer && answer.length >= 10 && answer !== "_No response_";
-  // Count the text outside template comments, including a comment left open at EOF.
+  // Count the submitted answer, excluding headings and even unfinished template comments.
   const hasDescription = () =>
     supplied(
       body
         .split(/<!--[\s\S]*?(?:-->|$)/)
-        .map((part) => part.trim())
-        .filter(Boolean)
+        .join("")
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line && line !== "_No response_" && !/^#{1,6}(?:\s|$)/.test(line))
         .join(" "),
     );
   // Only the original bug form can qualify a report for an automatic repair.

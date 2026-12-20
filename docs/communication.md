@@ -409,7 +409,7 @@ look. HexyBot never changes the thread state.
 
 ### Issues, plans and decisions
 
-The public form helper asks for one missing detail on opening. A free-form question with at least ten characters of visible description skips the generic request for an example. For triage in GitHub Actions, update the issue description and request another look. The gateway can resume questions with a signed answer. Plans can list steps and checks. Only an eligible issue plan offers a command to request a proposal.
+The public form helper asks for one missing detail on opening. A free-form question with at least ten characters of description skips the generic request for an example. Markdown heading lines that start with `#`, template comments and `_No response_` placeholders do not count toward the answer. For triage in GitHub Actions, update the issue description and request another look. The gateway can resume questions with a signed answer. Plans can list steps and checks. Only an eligible issue plan offers a command to request a proposal.
 
 > [!IMPORTANT]
 > **One detail would help**

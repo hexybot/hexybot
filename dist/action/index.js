@@ -6063,7 +6063,7 @@ function assess(issue) {
   const title = issue.title.replace(/^\[(bug|feature|enhancement)\]\s*/i, "").trim().replace(/\s+/g, " ");
   const supplied = (answer) => !!answer && answer.length >= 10 && answer !== "_No response_";
   const hasDescription = () => supplied(
-    body.split(/<!--[\s\S]*?(?:-->|$)/).map((part) => part.trim()).filter(Boolean).join(" ")
+    body.split(/<!--[\s\S]*?(?:-->|$)/).join("").split("\n").map((line) => line.trim()).filter((line) => line && line !== "_No response_" && !/^#{1,6}(?:\s|$)/.test(line)).join(" ")
   );
   const response = (heading, source2 = body) => supplied(source2.split(`### ${heading}
 `)[1]?.split("\n### ")[0]?.trim());

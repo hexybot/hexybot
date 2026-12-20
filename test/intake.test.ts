@@ -140,3 +140,24 @@ test("a detailed free-form issue does not get a generic request to repeat itself
   );
   assert.ok(intakeQuestion({ ...bug, body: bug.body.replaceAll("### ", "## ") }));
 });
+
+test("free-form intake counts the answer below the heading and ignores template comments", async () => {
+  const { intakeQuestion } = await import("../src/intake.ts");
+  const title = "Explain how job totals work";
+  const ask = (body: string) => intakeQuestion({ title, body });
+  for (const body of [
+    "### Additional details",
+    "<!-- Describe the problem here -->",
+    "<!-- No closing marker at EOF",
+    "  ## Question details\r\n\r\n<!-- Describe the problem here -->\r\n_No response_",
+    "# More information\nHelp<!-- Still typing",
+    "### Question details\n\n## Environment and versions",
+    "12345<!-- editor hint -->6789",
+  ])
+    assert.match(ask(body) ?? "", /example/i, body);
+  assert.equal(
+    ask("### Question details\nHow are seconds rounded?<!-- unfinished hint"),
+    undefined,
+  );
+  assert.equal(ask("## Question\n#153 gives zero minutes for two jobs."), undefined);
+});
