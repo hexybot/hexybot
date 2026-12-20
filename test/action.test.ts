@@ -765,7 +765,7 @@ test("hosted council publishes surviving findings as incomplete", async () => {
   };
   const report = await phase(reason);
   await phase({ ...work, step: "publish", report });
-  assert.match(published?.[0] ?? "", /Review incomplete/);
+  assert.match(published?.[0] ?? "", /Partial review/);
   assert.match(published?.[0] ?? "", /Missing guard/);
   assert.match(published?.[0] ?? "", /failed/);
   assert.equal(published?.[1], false);
@@ -942,12 +942,12 @@ test("large hosted reviews batch exact hunks on the approved solo route and pres
   await phase({ ...work, step: "publish", report });
   assert.match(body, /Summary by HexyBot[\s\S]*Customers can filter orders/);
   assert.doesNotMatch(body, /Invalid batch|No rule matches|!WARNING/);
-  assert.match(body, /Review incomplete/);
+  assert.match(body, /Partial review/);
   assert.match(body, /<summary>Coverage details<\/summary>/);
   assert.equal(body.match(/<details>/g)?.length, 1);
   const visible = body.split("<details>")[0] ?? "";
-  assert.doesNotMatch(visible, /Some batches|Next step|Selected 3 added lines/);
-  assert.match(visible, /Review incomplete/);
+  assert.doesNotMatch(visible, /Selected 3 added lines/);
+  assert.match(visible, /Partial review/);
   assert.match(visible, /Regression/);
   assert.match(body, /Some batches were skipped or failed/);
   assert.match(body, /Selected 3 added lines/);

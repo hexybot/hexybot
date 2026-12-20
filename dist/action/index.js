@@ -544,7 +544,14 @@ function snapshot(raw, mode = "default") {
       omit("patch too large");
       continue;
     }
-    const { decision, rules: rules3 } = scan("diff", patch);
+    const inspection = /\.tsx?$/.test(path) ? patch.replace(/^([ +-][ \t]*token):(?= string;$)/gm, "$1 ").replace(
+      /^([ +-][ \t]*(?:const )?token )=(?= secret\(env, "[A-Z][A-Z0-9_]*"\);$)/gm,
+      "$1 "
+    ).replace(
+      /^([ +-][ \t]*headers: \{ Authorization):(?= (?:token|`Bearer \$\{token\}`),)/gm,
+      "$1 "
+    ) : patch;
+    const { decision, rules: rules3 } = scan("diff", inspection);
     if (decision === "block" || workflow && decision === "warn") {
       omit(rules3.includes("credential") ? "credential pattern" : "sensitive or unsafe text");
       continue;
@@ -2474,7 +2481,7 @@ function coverage(snapshot2, display, rich) {
   const skipped = snapshot2.skipped.length;
   const gaps = display.gaps ?? [];
   const contextOnly = !skipped && !display.insufficient && !display.failedReviewers && gaps.length > 0 && gaps.every((g) => g === "missing-source" || g === "missing-caller");
-  const partial = rich && !display.runtimeOnly && files && contextOnly ? "Partial review · More context needed" : void 0;
+  const partial = rich && !display.runtimeOnly && files ? contextOnly ? "Partial review · More context needed" : "Partial review" : void 0;
   const noteOnly = !!(rich && skipped && !gaps.length && !display.insufficient && !display.failedReviewers && !display.runtimeOnly);
   const limits = [];
   const steps = [];
@@ -2540,8 +2547,11 @@ function coverage(snapshot2, display, rich) {
       ).length;
       if (total) limits.push(`${count(total, "file")} ${explanation}.`);
     }
+    if (rich && snapshot2.skipped.some(({ reason }) => reason === "credential pattern"))
+      limits.push(
+        "A pattern match alone does not confirm a leak. Check the diff locally with a secret scanner such as Gitleaks."
+      );
     if (!rich) steps.push("Check the skipped files separately.");
-    if (omissions.length) limits.unshift(omissions.join("\n\n"));
   }
   for (const gap of gaps) {
     if (contextOnly && partial) continue;
@@ -2555,7 +2565,8 @@ function coverage(snapshot2, display, rich) {
   if (gaps.includes("missing-batch")) steps.push("Inspect the unreviewed hunks separately.");
   if (gaps.includes("truncated-diff")) steps.push("Inspect the full diff.");
   const blocked = gaps.some((g) => g === "refused" || g === "permission" || g === "unclassified");
-  if (blocked) steps.push("Request human review of the remaining scope.");
+  if (blocked || rich && skipped && !noteOnly && files && !display.runtimeOnly)
+    steps.push("Request human review of the remaining scope.");
   if (display.failedReviewers) {
     limits.push(`${count(display.failedReviewers, "reviewer")} failed.`);
     if (!blocked) steps.push("Request a fresh review for another pass.");
@@ -2571,9 +2582,9 @@ function coverage(snapshot2, display, rich) {
   return {
     partial,
     noteOnly,
-    incomplete: limits.length > 0 || steps.length > 0,
+    incomplete: omissions.length > 0 || limits.length > 0 || steps.length > 0,
     description: `${gaps.includes("missing-batch") ? "Selected" : "Reviewed"} ${count(lines, "added line")} in ${scope2}.`,
-    notice: limits.length || steps.length ? [limits.join(" "), steps.length && `**Next step** · ${steps.join(" ")}`].filter(Boolean).join("\n\n") : ""
+    notice: omissions.length || limits.length || steps.length ? [...omissions, limits.join(" "), steps.length && `**Next step** · ${steps.join(" ")}`].filter(Boolean).join("\n\n") : ""
   };
 }
 function renderComment(snapshot2, findings, attribution, inline, history, display = {}) {
@@ -2727,6 +2738,7 @@ ${f.replacement}
     expanded = true;
   }
   flushInline();
+  if (fold && !noteOnly) out.unshift(limits);
   if (shown.length) {
     const breakdown = levels.flatMap((level) => {
       const n = visible2.filter((row) => row.f.severity === level).length;
@@ -2745,7 +2757,6 @@ ${f.replacement}
       out.push(
         details(
           "Coverage details",
-          ...noteOnly ? [] : [limits],
           `${commit} · ${description}`,
           ...display.reviewer?.lines ?? []
         )

@@ -157,7 +157,21 @@ export function snapshot(raw: RawFile[], mode: "default" | "review" = "default")
       omit("patch too large");
       continue;
     }
-    const { decision, rules } = scan("diff", patch);
+    // Ignore only the assignment delimiter in known TypeScript references.
+    // Keep the full value visible to credential and instruction detection.
+    const inspection = /\.tsx?$/.test(path)
+      ? patch
+          .replace(/^([ +-][ \t]*token):(?= string;$)/gm, "$1 ")
+          .replace(
+            /^([ +-][ \t]*(?:const )?token )=(?= secret\(env, "[A-Z][A-Z0-9_]*"\);$)/gm,
+            "$1 ",
+          )
+          .replace(
+            /^([ +-][ \t]*headers: \{ Authorization):(?= (?:token|`Bearer \$\{token\}`),)/gm,
+            "$1 ",
+          )
+      : patch;
+    const { decision, rules } = scan("diff", inspection);
     if (decision === "block" || (workflow && decision === "warn")) {
       omit(rules.includes("credential") ? "credential pattern" : "sensitive or unsafe text");
       continue;

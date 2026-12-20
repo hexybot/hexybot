@@ -393,16 +393,17 @@ The thread at line 42 gives the author the trigger and a way to check the fix.
 > **Suggested fix** · Reuse the original payment key. Delay the first response and verify that only one charge is saved.
 
 The [review links](review.md#read-the-review) let you switch between the
-reviewed commit and the latest PR. A partial review keeps **Review incomplete**
-visible. Expand **Coverage details** to see what needs manual inspection.
+reviewed commit and the latest PR. A **Partial review** shows skipped files,
+reasons and next steps before **Coverage details**. Expand that section
+for the revision, line counts and reviewer information.
 
-> **Coverage details**
+> **Partial review**
 >
-> 1 file skipped. 1 file exceeded the size limit.
+> Skipped `src/chat.ts` — the diff matched a credential pattern.
 >
-> **Next step** · Check the skipped files separately.
+> Some batches were skipped or failed.
 >
-> Commit `a1b2c3d4e5f6` · Reviewed 24 added lines in 2 of 3 files. Tests weren’t run.
+> **Next step** · Inspect the unreviewed hunks separately. Request human review of the remaining scope.
 
 On a later push, “No new findings to post” can appear alongside a count of
 matching open findings. Check those threads before deciding the issue is fixed.

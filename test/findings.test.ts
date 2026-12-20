@@ -558,11 +558,59 @@ test("skips are notes with safe diff links, not errors or a global pass", () => 
 
 test("a credential-like assignment gets a neutral reason without quoting it", () => {
   const input = selectFiles([
-    { path: "src/sources/worker.ts", patch: '@@ -0,0 +1 @@\n+const token = secret(env, "WRITE");' },
+    { path: "src/sources/worker.ts", patch: '@@ -0,0 +1 @@\n+const token = "WRITE";' },
   ]);
   const body = renderComment(input, [], undefined, undefined, undefined, {
     github: { ...github, pull: 157 },
   });
   assert.match(body, /matched a credential pattern/);
   assert.doesNotMatch(body, /WRITE|secret\(env|!WARNING/);
+});
+
+test("mixed partial reviews show safe skipped paths and batch failures before details", () => {
+  for (const rows of [[], [finding]]) {
+    const body = renderComment(
+      {
+        ...complete,
+        skipped: [
+          { path: "src/chat.ts", reason: "credential pattern" },
+          { path: "src/private.ts", reason: "protected path" },
+        ],
+      },
+      rows,
+      undefined,
+      undefined,
+      undefined,
+      { github, gaps: ["missing-batch"], changeSummary: "Summary by HexyBot" },
+    );
+    const visible = body.split("<details>")[0] ?? "";
+    assert.match(visible, /Partial review/);
+    assert.match(visible, /src\/chat.ts.*credential pattern/);
+    assert.match(visible, /Some batches were skipped or failed/);
+    assert.match(visible, /human review/i);
+    assert.match(visible, /secret scanner/);
+    assert.doesNotMatch(body, /private.ts/);
+    assert.equal(body.match(/src\/chat.ts`/g)?.length, 1);
+  }
+});
+
+test("TypeScript token references are eligible while literals stay blocked", () => {
+  const select = (line: string, path = "src/chat.ts") =>
+    selectFiles([{ path, patch: "@@ -0,0 +1 @@\n+" + line }]).files.length;
+  for (const line of [
+    "  token: string;",
+    'const token = secret(env, "CHAT_TOKEN");',
+    'token = secret(env, "CHAT_TOKEN");',
+    "headers: { Authorization: token, other: true },",
+    "headers: { Authorization: `Bearer ${token}`, other: true },",
+  ])
+    assert.equal(select(line), 1, line);
+  for (const line of [
+    'token: "synthetic"',
+    "Authorization: `Bearer synthetic`,",
+    'token: string; password = "synthetic"',
+    'const token = secret(env, "CHAT_TOKEN"); token = "synthetic"',
+  ])
+    assert.equal(select(line), 0, line);
+  assert.equal(select("token: string;", "config.yaml"), 0);
 });
