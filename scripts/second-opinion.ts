@@ -27,11 +27,10 @@ async function run() {
   const phase = process.argv[2];
   ok(get("GITHUB_RUN_ATTEMPT") === "1" && get("GITHUB_ACTOR") === get("GITHUB_TRIGGERING_ACTOR"));
   if (phase === "reason") {
-    const profile = bestProfile(env);
-    const result = await assess(
-      packet(),
-      chat(profile, get(profile.secret), fetch, undefined, env, "second-opinion"),
-    );
+    const result = await assess(packet(), async (...args) => {
+      const profile = bestProfile(env);
+      return chat(profile, get(profile.secret), fetch, undefined, env, "second-opinion")(...args);
+    });
     output(result);
     return;
   }

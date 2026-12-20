@@ -177,8 +177,10 @@ configure an OpenAI review profile with that model and an available API
 key such as `HEXYBOT_MODEL_KEY_DEEP`. A provider error stops the run.
 This selection does not probe quota or use a personal Codex session.
 
-Each request costs a model call and sends up to 12 screened discussion
+Each assessment costs a model call and sends up to 12 screened discussion
 excerpts of 800 characters each alongside the review snapshot or issue
 text. Duplicate detection is best effort. Runs stop on more than 100 files
-or entries per discussion endpoint, no eligible patches, or a change to
-the selected evidence between preparation and publication.
+or entries per discussion endpoint, or a change to the selected evidence
+between preparation and publication. For an empty diff or a PR with no
+eligible text patches, HexyBot explains the coverage gap without calling
+a model.

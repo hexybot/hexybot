@@ -60,7 +60,7 @@ function fixture(pr = true, label = !pr) {
       ownerId: 2,
       access: async () => ({ review: true }),
     });
-  return { read, issue, pull, permission, comment };
+  return { read, issue, pull, permission, comment, routes };
 }
 test("merged PR second opinion checks the historical diff against previous feedback", async () => {
   const f = fixture();
@@ -144,4 +144,17 @@ test("Astra second opinions request medium effort on the OpenAI route", async ()
     "second-opinion",
   );
   assert.equal(await engine("system", "{}", AbortSignal.timeout(1000)), "{}");
+});
+
+test("empty and fully skipped PRs explain missing coverage without inference", async () => {
+  for (const empty of [true, false]) {
+    const f = fixture();
+    f.pull.changed_files = empty ? 0 : 1;
+    f.routes["/pulls/3/files"] = empty
+      ? []
+      : [{ filename: "image.png", additions: 0, deletions: 0 }];
+    const input = await f.read();
+    const result = await assess(input, async () => assert.fail("unexpected inference"));
+    assert.match(render(input, result), empty ? /no changed files/ : /no eligible text patches/);
+  }
 });

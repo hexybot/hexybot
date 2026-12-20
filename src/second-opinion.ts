@@ -134,7 +134,6 @@ export async function inspect({ api, event, name, actor, repo, repoId, ownerId, 
     const files = await list(pull + "/files");
     ok(files.length === current.changed_files);
     change = snapshot(files.map(rawFile), "review");
-    ok(change.files.length);
   }
   const posts = await list(path + "/comments");
   if (pr) posts.push(...(await list(pull + "/reviews")), ...(await list(pull + "/comments")));
@@ -166,6 +165,7 @@ export async function inspect({ api, event, name, actor, repo, repoId, ownerId, 
 }
 type Input = Awaited<ReturnType<typeof inspect>>;
 export async function assess(input: Input, engine: Engine) {
+  if (input.change?.files.length === 0) return { pin: digest(input), answer: null };
   const answer = input.change
     ? {
         findings: await review(
@@ -193,6 +193,10 @@ export async function assess(input: Input, engine: Engine) {
 export function render(input: Input, result: Awaited<ReturnType<typeof assess>>) {
   ok(result.pin === digest(input));
   const heading = "## Second opinion";
+  if (input.change?.files.length === 0) {
+    const reason = input.change.skipped.length ? "no eligible text patches" : "no changed files";
+    return `${heading} on \`${input.revision?.head.slice(0, 12)}\`\n\nI couldn’t review this revision because it has ${reason}. No model was called.`;
+  }
   if (input.change)
     return (
       heading +
