@@ -6053,6 +6053,9 @@ function assess(issue) {
   const body = (issue.body ?? "").replaceAll("\r\n", "\n");
   const title = issue.title.replace(/^\[(bug|feature|enhancement)\]\s*/i, "").trim().replace(/\s+/g, " ");
   const supplied = (answer) => !!answer && answer.length >= 10 && answer !== "_No response_";
+  const hasDescription = () => supplied(
+    body.split(/<!--[\s\S]*?(?:-->|$)/).map((part) => part.trim()).filter(Boolean).join(" ")
+  );
   const response = (heading, source2 = body) => supplied(source2.split(`### ${heading}
 `)[1]?.split("\n### ")[0]?.trim());
   const featureBody = body.replace(/^## /gm, "### ");
@@ -6067,7 +6070,7 @@ ${classificationBody}`.replace(/\bgit[ \t]+add\b/gi, "git")
   const bug = /^\[bug\]/i.test(issue.title) || /### Smallest reproduction/i.test(body);
   const label2 = feature ? "enhancement" : bug ? "bug" : "question";
   const valid = title.length >= 10 && title.length <= 150 && !unsafeChar.test(title) && !riskyText.test(title) && !/[<>@]/.test(title);
-  const question = !valid ? "Could you give this issue a short, descriptive title of 10 to 150 characters?" : feature ? !response("What are you trying to get done?", featureBody) ? "What are you trying to do, and where do you get stuck?" : !response("What would success look like?", featureBody) ? "What would one successful result look like?" : void 0 : bug ? !response("Smallest reproduction") ? "What’s the smallest example that reproduces the problem?" : !response("Expected and actual behavior") ? "What did you expect to happen, and what happened instead?" : void 0 : supplied(body.replace(/<!--[\s\S]*?-->/g, "").trim()) ? void 0 : "What would you like help with? Please include a small example.";
+  const question = !valid ? "Could you give this issue a short, descriptive title of 10 to 150 characters?" : feature ? !response("What are you trying to get done?", featureBody) ? "What are you trying to do, and where do you get stuck?" : !response("What would success look like?", featureBody) ? "What would one successful result look like?" : void 0 : bug ? !response("Smallest reproduction") ? "What’s the smallest example that reproduces the problem?" : !response("Expected and actual behavior") ? "What did you expect to happen, and what happened instead?" : void 0 : hasDescription() ? void 0 : "What would you like help with? Please include a small example.";
   const tidy = issue.title.trim().replace(/\s+/g, " ");
   return { title: valid ? tidy : issue.title, label: label2, question };
 }

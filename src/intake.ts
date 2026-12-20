@@ -19,6 +19,15 @@ function assess(issue: Report) {
     .replace(/\s+/g, " ");
   const supplied = (answer?: string) =>
     !!answer && answer.length >= 10 && answer !== "_No response_";
+  // Count the text outside template comments, including a comment left open at EOF.
+  const hasDescription = () =>
+    supplied(
+      body
+        .split(/<!--[\s\S]*?(?:-->|$)/)
+        .map((part) => part.trim())
+        .filter(Boolean)
+        .join(" "),
+    );
   // Only the original bug form can qualify a report for an automatic repair.
   const response = (heading: string, source = body) =>
     supplied(source.split(`### ${heading}\n`)[1]?.split("\n### ")[0]?.trim());
@@ -55,7 +64,7 @@ function assess(issue: Report) {
           : !response("Expected and actual behavior")
             ? "What did you expect to happen, and what happened instead?"
             : undefined
-        : supplied(body.replace(/<!--[\s\S]*?-->/g, "").trim())
+        : hasDescription()
           ? undefined
           : "What would you like help with? Please include a small example.";
   // The form prefix belongs to the repository. Strip it only for classification.

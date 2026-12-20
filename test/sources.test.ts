@@ -1410,7 +1410,10 @@ test("Linear replaces stale progress with a scoped handoff through failed, passi
     await run();
     const body = writes.at(-1) ?? "";
     assert.match(body, expected);
-    assert.ok(body.includes(url));
+    assert.deepEqual(
+      body.split("\n").filter((line) => line.startsWith("Pull request")),
+      [`Pull request · ${url}`],
+    );
     if (stage !== "success") assert.doesNotMatch(body, /ready for QA/i);
   }
   assert.doesNotMatch(writes.join(""), /Incorrect result|private provider error|Expected three/);

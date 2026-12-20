@@ -116,7 +116,20 @@ test("a detailed free-form issue does not get a generic request to repeat itself
   };
   assert.equal(intakeQuestion(report), undefined);
   assert.equal(confirmedBug(report, rule, rule.blob), undefined);
-  for (const body of [null, "", "help", "_No response_", "<!-- form hint goes here -->"])
+  assert.equal(
+    intakeQuestion({ title, body: "Which<!-- hint --> jobs run?<!-- hidden" }),
+    undefined,
+  );
+  for (const body of [
+    null,
+    "",
+    "help",
+    "_No response_",
+    "<!-- form hint goes here -->",
+    "help<!-- unclosed form hint",
+    "<!-- hint -->".repeat(20) + "help",
+    "<!-- hint -->_No response_<!-- template -->",
+  ])
     assert.match(intakeQuestion({ title, body }) ?? "", /example/i);
   assert.equal(
     intakeQuestion({
