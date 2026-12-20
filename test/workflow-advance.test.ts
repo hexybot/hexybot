@@ -94,7 +94,15 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
   const original = "top\na\nb\nc\nold\nd\ne\nf\nend";
   const draft = original.replace("old", "new");
   const upstream = original.replace("top", "expanded\nheader");
-  const shared = async (update: string, patch = draft, line = 5, suffix?: string, allow = true) => {
+  const shared = async (
+    update: string,
+    patch = draft,
+    line = 5,
+    suffix?: string,
+    allow = true,
+    later?: string,
+    pins?: string[],
+  ) => {
     const dep = "5".repeat(40),
       tip = "6".repeat(40);
     const build = (text: string, workflow: string, lock: string) => {
@@ -112,6 +120,11 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
       commits.push(end);
       trees.push(build(suffix, "d", "7"));
     }
+    if (later !== undefined) {
+      commits.push("8".repeat(40));
+      trees.push(build(later, "d", "7"));
+    }
+    const tail = commits.slice(4);
     const staged = build(patch, "b", "6");
     const entries = new Map(data);
     for (const [i, sha] of commits.entries()) {
@@ -133,10 +146,13 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
           commit: tip,
           path: "src/other.ts",
           line,
-          ...(suffix && allow ? { suffixCommit: end } : {}),
+          ...(suffix && allow ? { suffixCommit: pins ?? (later ? tail : end) } : {}),
         },
         ...(suffix
-          ? { disjointCommits: [end], tooling: [{ commit: end, paths: ["src/other.ts"] }] }
+          ? {
+              disjointCommits: tail,
+              tooling: tail.map((commit) => ({ commit, paths: ["src/other.ts"] })),
+            }
           : {}),
       },
     );
@@ -156,6 +172,23 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
     base: "7".repeat(40),
     tree: tree("a", "d", blob(below.replace("old", "new")), "7"),
   });
+  const lastEdit = below + "\nlast";
+  const firstPin = "7".repeat(40),
+    lastPin = "8".repeat(40);
+  assert.deepEqual(await shared(upstream, draft, 5, below, true, lastEdit), {
+    base: lastPin,
+    tree: tree("a", "d", blob(lastEdit.replace("old", "new")), "7"),
+  });
+  for (const pins of [
+    [firstPin],
+    [lastPin],
+    [firstPin, firstPin, lastPin],
+    [lastPin, firstPin],
+    [],
+  ])
+    await assert.rejects(shared(upstream, draft, 5, below, true, lastEdit, pins));
+  await assert.rejects(shared(upstream, draft, 5, below, true, lastEdit.replace("old", "changed")));
+  await assert.rejects(shared(upstream, draft, 5, below.replace("old", "changed"), true, lastEdit));
   await assert.rejects(shared(upstream, draft, 5, below, false));
   for (const word of ["header", "old", "f"])
     await assert.rejects(shared(upstream, draft, 5, below.replace(word, "edited")));

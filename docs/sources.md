@@ -954,9 +954,10 @@ files under `assets/`, remove JS or TS source under `src/`, and update existing
 the existing `generatedAttributions.json` and `generatedAttributions.sha256`
 under `src/features/attributions/`.
 By default later commits must be disjoint from the draft. To permit a
-reviewed edit below the same line, pin one later `sharedLine.suffixCommit`
-and list the complete commit in `tooling`. The worker retains the first
-reconstructed blob locally and verifies its hash. The later edit must
+reviewed edit below the same line, set `sharedLine.suffixCommit` to one SHA
+or an ordered list of distinct SHAs from `disjointCommits`. Include the full
+manifest for each in `tooling`. At each step the worker verifies the hash of
+the previous reconstructed blob and checks the next edit. Every edit must
 preserve every line from the start through three lines past the relocated
 replacement, with unique context. Other overlaps still block promotion.
 Verify independence before pinning. The last SHA becomes the verification base.
