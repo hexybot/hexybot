@@ -102,6 +102,7 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
     allow = true,
     later?: string,
     pins?: string[],
+    prefixCommits?: string[],
   ) => {
     const dep = "5".repeat(40),
       tip = "6".repeat(40);
@@ -146,6 +147,7 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
           commit: tip,
           path: "src/other.ts",
           line,
+          prefixCommits,
           ...(suffix && allow ? { suffixCommit: pins ?? (later ? tail : end) } : {}),
         },
         ...(suffix
@@ -179,6 +181,19 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
     base: lastPin,
     tree: tree("a", "d", blob(lastEdit.replace("old", "new")), "7"),
   });
+  const above = "intro\n" + below;
+  const prefix = (text: string, pins = [lastPin]) =>
+    shared(upstream, draft, 5, below, true, text, [firstPin], pins);
+  assert.deepEqual(await prefix(above), {
+    base: lastPin,
+    tree: tree("a", "d", blob(above.replace("old", "new")), "7"),
+  });
+  await assert.rejects(prefix(above, [firstPin, lastPin]));
+  await assert.rejects(prefix(above, [lastPin, lastPin]));
+  await assert.rejects(prefix(above.replace("old", "changed")));
+  await assert.rejects(prefix(above.replace("more", "changed")));
+  await assert.rejects(prefix(above.replace("b\n", "changed\n")));
+  await assert.rejects(shared(upstream, draft, 5, below, true, above));
   for (const pins of [
     [firstPin],
     [lastPin],

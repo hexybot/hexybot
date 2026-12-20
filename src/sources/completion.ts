@@ -186,7 +186,13 @@ export type PnpmAdvance = {
   sourceCommits?: string[];
   disjointCommits?: string[];
   tooling?: { commit: string; paths: string[] }[];
-  sharedLine?: { commit: string; path: string; line: number; suffixCommit?: string | string[] };
+  sharedLine?: {
+    commit: string;
+    path: string;
+    line: number;
+    suffixCommit?: string | string[];
+    prefixCommits?: string[];
+  };
 };
 
 async function sharedBlob(
@@ -195,6 +201,7 @@ async function sharedBlob(
   before: string,
   draft: string,
   after: string,
+  suffix: boolean,
   prior?: Buffer,
 ) {
   const [original, candidate, updated] = await Promise.all(
@@ -226,8 +233,8 @@ async function sharedBlob(
       candidate[index] !== original[index] &&
       candidate.every((v, i) => i === index || v === original[i]),
   );
-  const offset = prior ? 0 : updated.length - original.length;
-  if (prior) ok(original.slice(0, index + 4).every((v, i) => updated[i] === v));
+  const offset = suffix ? 0 : updated.length - original.length;
+  if (suffix) ok(original.slice(0, index + 4).every((v, i) => updated[i] === v));
   else
     ok(
       index + offset >= 3 &&
@@ -274,7 +281,7 @@ export async function workflowAdvance(
       via.length <= 4 &&
       via.every((x) => typeof x === "string" && /^[a-f0-9]{40}$/.test(x)),
   );
-  const suffixCommits = new Set<string>();
+  const directions = new Map<string, "prefix" | "suffix">();
   const tooling = new Map<string, Set<string>>();
   const steps = [...via, next];
   if (pnpm !== undefined) {
@@ -318,16 +325,26 @@ export async function workflowAdvance(
         tooling.set(entry.commit, names);
       }
     }
-    if (pnpm.sharedLine?.suffixCommit !== undefined) {
-      const value = pnpm.sharedLine.suffixCommit;
-      const pins = Array.isArray(value) ? value : [value];
-      ok(pins.length > 0 && pins.length <= tail.length);
-      let previousIndex = -1;
-      for (const commit of pins) {
-        const index = tail.indexOf(commit);
-        ok(index > previousIndex && tooling.get(commit)?.has(pnpm.sharedLine.path));
-        suffixCommits.add(commit);
-        previousIndex = index;
+    if (pnpm.sharedLine) {
+      const { prefixCommits, suffixCommit, path: sharedPath } = pnpm.sharedLine;
+      for (const [direction, value] of [
+        ["suffix", suffixCommit],
+        ["prefix", prefixCommits],
+      ] as const) {
+        if (value === undefined) continue;
+        const pins = direction === "suffix" && typeof value === "string" ? [value] : value;
+        ok(Array.isArray(pins) && pins.length > 0 && pins.length <= tail.length);
+        let previousIndex = -1;
+        for (const commit of pins) {
+          const index = tail.indexOf(commit);
+          ok(
+            index > previousIndex &&
+              !directions.has(commit) &&
+              tooling.get(commit)?.has(sharedPath),
+          );
+          directions.set(commit, direction);
+          previousIndex = index;
+        }
       }
     }
     steps.push(pnpm.next, ...commits, ...tail);
@@ -375,8 +392,8 @@ export async function workflowAdvance(
     const source = disjoint || pnpm?.sourceCommits?.includes(sha);
     let paths = changes.get(sha) ?? [path];
     const updated = await loadTree(get, after, paths);
-    const suffix = suffixCommits.has(sha);
-    const shared = pnpm?.sharedLine?.commit === sha || suffix ? pnpm?.sharedLine : undefined;
+    const direction = directions.get(sha);
+    const shared = pnpm?.sharedLine?.commit === sha || direction ? pnpm?.sharedLine : undefined;
     if (source) {
       paths = [...updated.keys()].filter((name) => updated.get(name)?.sha !== old.get(name)?.sha);
       if (disjoint) for (const name of old.keys()) if (!updated.has(name)) paths.push(name);
@@ -463,13 +480,14 @@ export async function workflowAdvance(
       );
       old.set(name, b);
       if (shared && name === shared.path) {
-        if (suffix) ok(previous);
+        if (direction) ok(previous);
         previous = await sharedBlob(
           get,
           previous?.line ?? shared.line,
           a.sha,
           staged.sha,
           b.sha,
+          direction === "suffix",
           previous?.merged,
         );
         candidate.set(name, { ...b, sha: previous.sha });
