@@ -34,6 +34,7 @@ for (const ci of [false, true])
       allowed = false,
       executions = 0,
       checks = 0;
+    let priorId = 88;
     const request: typeof fetch = async (url) => {
       const u = new URL(String(url)),
         path = u.pathname;
@@ -72,7 +73,7 @@ for (const ci of [false, true])
         id: 88,
         check_suite_id: suite,
         workflow_id: 42,
-        run_attempt: 1,
+        run_attempt: 2,
         head_sha: sha,
         head_branch: ref,
         head_repository: { id: 7 },
@@ -81,7 +82,14 @@ for (const ci of [false, true])
         conclusion: "failure",
       };
       if (path.endsWith("/workflows/42/runs"))
-        return Response.json({ total_count: 1, workflow_runs: [run] });
+        return Response.json({
+          total_count: 3,
+          workflow_runs: [
+            { ...run, check_suite_id: 101 },
+            { ...run, id: priorId, run_attempt: 1 },
+            run,
+          ],
+        });
       if (path.endsWith("/runs/88")) return Response.json(run);
       return Response.json({ id: 7, full_name: scope.repo, default_branch: "main" });
     };
@@ -123,6 +131,9 @@ for (const ci of [false, true])
       suite = 99;
       await poll(repair);
       suite = 44;
+      priorId = 89;
+      assert.match(JSON.stringify(await poll(repair)), /ambiguous/);
+      priorId = 88;
     }
     pull.commits = 3;
     await poll(repair);
@@ -131,7 +142,14 @@ for (const ci of [false, true])
     const result = await poll(repair);
     if (ci)
       assert.deepEqual(result, [
-        { pr: 5, operation: "repair", step: "unavailable", reason: "failed" },
+        {
+          pr: 5,
+          operation: "repair",
+          repair: "uncertain",
+          sha,
+          step: "unavailable",
+          reason: "failed",
+        },
       ]);
     else assert.deepEqual(result, [{ pr: 5, sha, step: "changes-requested", repair: "executed" }]);
     assert.ok(checks >= 2);

@@ -13,6 +13,14 @@ export type InboxRepair = {
   execute: Input["execute"];
 };
 
+export class UncertainRepair extends Error {
+  readonly head: string;
+  constructor(head: string, cause: unknown) {
+    super("Check the draft before retrying.", { cause });
+    this.head = head;
+  }
+}
+
 export async function repairPull(
   db: DatabaseSync,
   hook: InboxRepair,
@@ -41,12 +49,18 @@ export async function repairPull(
     );
     const data = object(page.data),
       runs = data.workflow_runs;
-    if (page.next || data.total_count !== 1 || !Array.isArray(runs) || runs.length !== 1)
-      return "skipped";
-    const run = object(runs[0]);
-    if (run.check_suite_id !== suite || !positiveId(run.id) || !positiveId(run.run_attempt))
-      return "skipped";
-    ci = { workflow, run: run.id, attempt: run.run_attempt, suite };
+    if (page.next || !Array.isArray(runs) || data.total_count !== runs.length) return "ambiguous";
+    const matches = runs.map(object).filter((run) => run.check_suite_id === suite);
+    if (!matches.length) return "skipped";
+    const id = matches[0]?.id;
+    if (!positiveId(id)) return "ambiguous";
+    let attempt = 0;
+    for (const run of matches) {
+      if (run.id !== id || !positiveId(run.run_attempt)) return "ambiguous";
+      attempt = Math.max(attempt, run.run_attempt);
+    }
+    // remedy rechecks the latest attempt and its conclusion directly on GitHub.
+    ci = { workflow, run: id, attempt, suite };
   }
   let status = "skipped";
   await remedy({
@@ -71,9 +85,13 @@ export async function repairPull(
         status = "held";
         return "";
       }
-      const url = await hook.execute({ ...options, authorize });
-      status = "executed";
-      return url;
+      try {
+        const url = await hook.execute({ ...options, authorize });
+        status = "executed";
+        return url;
+      } catch (error) {
+        throw new UncertainRepair(head, error);
+      }
     },
   });
   return status;

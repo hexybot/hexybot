@@ -281,8 +281,13 @@ must pass the supplied options, including authorization, into `draft`
 with a scoped credential and trusted verifier. Revoke credentials after use.
 Never delegate either callback to the model.
 
+For CI, the runner selects the highest attempt for the matching suite
+and confirms it against the live run. Multiple run IDs for one suite
+or an incomplete listing return `ambiguous` and require inspection.
+
 A repair result of `skipped` means no eligible execution. `executed`
 means the executor returned. Refresh the PR for the new head. The runner
 records the attempt before execution, so even an interrupted push leaves
-that head `held` on replay. Inspect the branch and reconcile the receipt
+that head `held` on replay. An executor exception returns `unavailable`
+with `repair: "uncertain"` and the attempted head. Inspect the branch and reconcile the receipt
 manually after an uncertain write. Remove the hook to stop new repairs.

@@ -8,7 +8,7 @@ import {
   type nextStep,
 } from "./follow.ts";
 import { GitHubStatusError, object, requireValue as ok, positiveId, Rest } from "./github/rest.ts";
-import { type InboxRepair, repairPull } from "./inbox-repair.ts";
+import { type InboxRepair, repairPull, UncertainRepair } from "./inbox-repair.ts";
 import { checkTransientStatus, TransientRequestError } from "./transient.ts";
 
 type Policy = Parameters<typeof follow>[3] & {
@@ -294,9 +294,13 @@ export async function syncPulls(
       db.prepare("DELETE FROM pending_pulls WHERE tenant=? AND pr=?").run(tenant, pr);
       if (decision) decisions.push(decision);
     } catch (error) {
-      const failure = unavailable(operation, error);
+      const cause = error instanceof UncertainRepair ? error.cause : error;
+      const failure = {
+        ...unavailable(operation, cause),
+        ...(error instanceof UncertainRepair ? { repair: "uncertain", sha: error.head } : {}),
+      };
       if (timed && operation !== "storage") {
-        pause(error);
+        pause(cause);
         const retry = schedule(pr, "", failure.reason, 900);
         db.prepare("DELETE FROM pending_pulls WHERE tenant=? AND pr=?").run(tenant, pr);
         decisions.push({ pr, ...failure, ...retry, actor: "Operator" });
