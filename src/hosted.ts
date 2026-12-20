@@ -59,7 +59,8 @@ export async function hostedTriage(input: Input) {
         : user.type === "User" && sender.type === "User" && /^[\w-]+$/.test(actor)) &&
       sameName(user.login, actor) &&
       sender.id === user.id &&
-      ["@hexybot triage", "@hexybot handle"].includes(String(command.body)) &&
+      typeof command.body === "string" &&
+      /^[/@]hexy?bot (?:triage|handle)$/.test(command.body) &&
       typeof command.created_at === "string" &&
       command.created_at === command.updated_at,
   );

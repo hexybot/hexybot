@@ -36,3 +36,32 @@ test("a pre-existing eyes reaction is left alone", async () => {
   await finish();
   assert.equal(calls, 1);
 });
+
+test("review acknowledgements are isolated from read-only preparation and inference", async () => {
+  const { parse } = await import("yaml");
+  const { readFileSync } = await import("node:fs");
+  for (const file of [".github/workflows/hexybot.yml", "examples/review.yml"]) {
+    const { jobs } = parse(readFileSync(file, "utf8"));
+    assert.equal(jobs.prepare.permissions.issues, "read");
+    assert.equal(jobs.acknowledge.needs, "prepare");
+    assert.deepEqual(jobs.acknowledge.permissions, { issues: "write" });
+    assert.match(jobs.acknowledge.if, /HEXYBOT_REACTIONS/);
+    assert.match(jobs.acknowledge.if, /issue_comment/);
+    assert.match(jobs.acknowledge.steps[0].run, /eyes/);
+    assert.match(jobs.publish.if, /needs.prepare.result == 'success'/);
+    assert.match(
+      jobs.publish.if,
+      /needs.reason.result == 'success' \|\| needs.reason.result == 'failure'/,
+    );
+    assert.ok(jobs.publish.needs.includes("acknowledge"));
+    const start = jobs.acknowledge.steps[0];
+    const finish = jobs.publish.steps.at(-1);
+    assert.match(start.run, /201/);
+    assert.match(jobs.acknowledge.outputs.eyes, /steps.reaction.outputs.eyes/);
+    assert.match(finish.env.EYES, /needs.acknowledge.outputs.eyes/);
+    assert.match(finish.run, /DELETE/);
+    assert.match(finish.run, /confused/);
+    assert.match(jobs.prepare.if, /@hexbot review/);
+    assert.match(jobs.triage.if, /\/hexbot triage/);
+  }
+});

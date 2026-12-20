@@ -7,14 +7,14 @@ import { authority, canReview } from "./github/authority.ts";
 import { conversationPolicy, conversationRequest } from "./github/conversation.ts";
 import { acknowledge } from "./github/reactions.ts";
 import { GitHubStatusError, object, requireValue as ok, Rest, sameName } from "./github/rest.ts";
-import { GitHub } from "./github.ts";
+import { GitHub, ReviewAuthorizationError } from "./github.ts";
 import { hostedTriage } from "./hosted.ts";
 import { planKnowledge, repositorySettings } from "./knowledge/index.ts";
 import { guided } from "./learning.ts";
 import { offline } from "./offline.ts";
 import { readPersonality } from "./personality.ts";
 import { phase } from "./phases.ts";
-import { reviewName } from "./profiles.ts";
+import { isHandle, reviewName } from "./profiles.ts";
 import { recipeAction } from "./recipes/action.ts";
 import { chat, retryReviewRequest, reviewFailureMessage, route } from "./review.ts";
 import { OutputLimitError, ReviewBlocked } from "./review-errors.ts";
@@ -182,7 +182,7 @@ async function main() {
     HEXYBOT_PROVIDER: required("INPUT_PROVIDER"),
     HEXYBOT_MODEL: process.env.INPUT_MODEL,
   }).resolve(
-    body === "@hexybot handle" ? "handle" : "review",
+    isHandle(body) ? "handle" : "review",
     String(body).split(" ").length === 3 ? profile : undefined,
   );
   const members = plan.mode === "solo" ? undefined : plan.members;
@@ -240,7 +240,7 @@ async function main() {
     inlineBotId,
     profile,
     automatic,
-    handle: body === "@hexybot handle",
+    handle: isHandle(body),
     repo: required("GITHUB_REPOSITORY"),
     actor: required("GITHUB_ACTOR"),
     triggeringActor: required("GITHUB_TRIGGERING_ACTOR"),
@@ -406,7 +406,8 @@ function peerGrant(raw: string | undefined) {
 try {
   await main();
 } catch (error) {
-  if (error instanceof GitHubStatusError) console.error(`::error::${error.message}`);
+  if (error instanceof GitHubStatusError || error instanceof ReviewAuthorizationError)
+    console.error(`::error::${error.message}`);
   else if (process.env.INPUT_PHASE === "reason")
     console.error(`::error::${reviewFailureMessage(error)}`);
   console.error(

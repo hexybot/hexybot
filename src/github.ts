@@ -97,6 +97,12 @@ export function rawFile(value: unknown): RawFile {
   };
 }
 
+export class ReviewAuthorizationError extends Error {
+  constructor(check: string) {
+    super(`GitHub review request is not authorized. Check ${check}.`);
+  }
+}
+
 export class GitHub {
   private readonly rest: Rest;
   private readonly request: typeof fetch;
@@ -116,6 +122,7 @@ export class GitHub {
   }
 
   async authorize(ctx: Context): Promise<Authorization> {
+    let check = "event identity";
     try {
       const path = repositoryPath(ctx.repo);
       const event = object(ctx.event);
@@ -127,6 +134,7 @@ export class GitHub {
           sameName(repo.full_name, ctx.repo) &&
           positiveId(repo.id),
       );
+      check = "requester permission";
       if (peer) {
         const command = object(event.comment).body;
         requireValue(
@@ -148,6 +156,7 @@ export class GitHub {
         }
       }
 
+      check = "automatic event";
       if (ctx.automatic) {
         const pr = object(event.pull_request);
         requireValue(
@@ -155,12 +164,14 @@ export class GitHub {
             positiveId(pr.number) &&
             pr.draft === false,
         );
+        check = "pull request revision";
         const pull = await this.pull(ctx, pr.number);
         requireValue(
           pull.raw.draft === false &&
             pull.head === object(pr.head).sha &&
             pull.base === object(pr.base).sha,
         );
+        check = "repository policy and workflow revision";
         return {
           number: pr.number,
           commentId: 0,
@@ -169,6 +180,7 @@ export class GitHub {
           ...(ctx.access ? { authority: await ctx.access(pull.raw) } : {}),
         };
       }
+      check = "command event";
       const issue = object(event.issue);
       const comment = object(event.comment);
       const author = object(comment.user);
@@ -190,6 +202,7 @@ export class GitHub {
           comment.created_at === comment.updated_at,
       );
 
+      check = "live command";
       const { data } = await this.rest.json(`${path}/issues/comments/${comment.id}`);
       const current = object(data);
       const currentAuthor = object(current.user);
@@ -201,7 +214,9 @@ export class GitHub {
           matches(currentAuthor) &&
           sameName(current.issue_url, `https://api.github.com${path}/issues/${issue.number}`),
       );
+      check = "pull request revision";
       const pull = await this.pull(ctx, issue.number);
+      check = "repository policy and workflow revision";
       return {
         number: issue.number,
         commentId: comment.id,
@@ -212,7 +227,7 @@ export class GitHub {
     } catch (error) {
       if (error instanceof GitHubStatusError)
         throw new GitHubStatusError(error.status, "authorization read");
-      throw new Error("GitHub review request is not authorized.");
+      throw new ReviewAuthorizationError(check);
     }
   }
 

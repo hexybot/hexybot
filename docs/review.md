@@ -16,6 +16,25 @@ Use `hexybot doctor --json` to read local provider configuration status in a
 script. It reports the Node version, Codex login file presence and whether
 Command Code, OpenAI and Pi API keys are configured. The check stays offline and prints no credentials.
 
+## Command feedback
+
+On a PR, comment `/hexybot review` or `@hexybot review`. Human maintainers can
+also use `/hexbot` or `@hexbot` with the same commands, including a configured
+review profile. The four prefixes also work with `handle` and issue `triage`.
+Peer bots keep their existing exact command allowlists.
+
+With the updated workflow, GitHub Actions adds 👀 when preparation succeeds,
+👍 when the review workflow publishes successfully, or 😕 if preparation,
+reasoning or publication fails. At publication it removes only the 👀 added
+by this run. Cancellation can leave that reaction behind. A successful run
+can still report incomplete
+coverage. Read the report for skipped files and findings. Reactions never
+approve changes. Set `HEXYBOT_REACTIONS=false` to disable them.
+
+If a manual review stops in preparation, open the **issue_comment** run in
+Actions. Check the named authorization step and the current PR base before
+sending a new command. Rerunning a previous attempt skips preparation.
+
 ## Build once
 
 Use Node.js 24 and Git. Clone [HexyBot](https://github.com/hexybot/hexybot) and choose one package manager. All three commands build the same CLI and standalone Action. No global package or cloud account is required.

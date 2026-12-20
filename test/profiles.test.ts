@@ -49,3 +49,12 @@ test("installation assigns trusted profiles to workflow stages", () => {
   assert.throws(() => policy({ ...cfg, routes: { draft: "other" } }));
   assert.throws(() => policy({ ...cfg, routes: { arbitrary: "deep" } }));
 });
+
+test("human review commands accept both bot spellings and prefixes", () => {
+  const choices = catalog(base, { deep });
+  for (const prefix of ["/hexbot", "@hexbot", "/hexybot", "@hexybot"]) {
+    assert.equal(selectReview(prefix + " review deep", choices).profile, "deep");
+    assert.equal(selectReview(prefix + " handle", choices).profile, "default");
+    assert.throws(() => selectReview(prefix + " handle extra", choices));
+  }
+});
