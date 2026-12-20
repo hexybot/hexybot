@@ -50,7 +50,9 @@ const auth = { number: 7, commentId: 23, head, base };
 function fixture(appId?: number) {
   let posts = 0;
   const state = {
-    pull,
+    pull: { ...pull } as typeof pull & { body?: string; draft?: boolean },
+    patches: [] as unknown[],
+    afterRead: () => {},
     edit: command,
     permission: "write",
     files: [{ filename: "a.ts", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+test" }],
@@ -66,7 +68,9 @@ function fixture(appId?: number) {
     assert.equal(init?.redirect, "error");
     assert.equal(
       new Headers(init?.headers).get("authorization"),
-      appId && init?.method === "POST" ? "Bearer app-token" : "Bearer synthetic",
+      appId && (init?.method === "POST" || init?.method === "PATCH")
+        ? "Bearer app-token"
+        : "Bearer synthetic",
     );
     const path = url.pathname.replace(`/repos/${repo}`, "");
     switch (path) {
@@ -75,8 +79,16 @@ function fixture(appId?: number) {
       case "/issues/comments/23":
       case "/issues/comments/24":
         return Response.json(state.edit);
-      case "/pulls/7":
-        return Response.json(state.pull);
+      case "/pulls/7": {
+        if (init?.method === "PATCH") {
+          const change = JSON.parse(String(init.body));
+          state.patches.push(change);
+          state.pull.body = change.body;
+        }
+        const response = Response.json(state.pull);
+        state.afterRead();
+        return response;
+      }
       case `/compare/${"c".repeat(40)}...${head}`:
         return Response.json({ status: "ahead", files: [{ filename: "other.ts" }] });
       case "/pulls/7/files":
@@ -988,4 +1000,70 @@ test("manual review failures identify the rejected check without echoing content
     }),
     /Check repository policy and workflow revision\.$/,
   );
+});
+
+test("automatic summaries touch only an intact, unique HexyBot section and recheck the live description", async () => {
+  async function write(
+    body: string,
+    enabled = true,
+    concurrent = false,
+    app = 32,
+    summary = "Users can search past orders.",
+    since?: string,
+  ) {
+    const { client, state } = fixture(app || undefined);
+    const live = { ...pull, draft: false, body };
+    state.pull = live;
+    const request = {
+      ...ctx,
+      automatic: true,
+      prSummary: enabled,
+      since,
+      event: {
+        action: "opened",
+        repository: ctx.event.repository,
+        sender: user,
+        pull_request: live,
+      },
+    };
+    const auth = await client.authorize(request);
+    if (concurrent)
+      state.afterRead = () => {
+        if (state.comments.length) state.pull.body += "!";
+      };
+    await client.publish(request, auth, "Advisory review", undefined, false, [summary]);
+    assert.equal(state.comments.length, 1);
+    return state;
+  }
+  const author = "What changed?\r\n\r\n## Summary by another bot\r\nOther text.";
+  const first = await write(author);
+  assert.equal(first.patches.length, 1);
+  const saved = first.pull.body ?? "";
+  assert.ok(saved.startsWith(author));
+  assert.match(saved, /## Summary by HexyBot\n\nUsers can search past orders/);
+  assert.ok(saved.includes("/commit/" + head));
+  assert.match(saved, /partial/i);
+  assert.deepEqual(first.patches, [{ body: saved }]);
+  const changed = saved + "\n\nMore text.";
+  const next = "Buyers can filter orders.";
+  const edited = await write(changed, true, false, 32, next);
+  assert.equal(edited.patches.length, 1);
+  assert.equal(edited.pull.body?.split("## Summary by HexyBot").length, 2);
+  assert.ok(edited.pull.body?.startsWith(author));
+  assert.ok(edited.pull.body?.endsWith("More text."));
+  assert.ok(edited.pull.body?.includes("Buyers can filter orders"));
+  assert.ok(!edited.pull.body?.includes("Users can search"));
+  for (const result of [
+    await write(author, false),
+    await write(author, true, false, 0),
+    await write(author, true, true),
+    await write(changed),
+    await write(changed, true, false, 32, next, base),
+    await write(author, true, false, 32, "<img src=evil>"),
+    await write(saved + saved),
+    await write(saved.replace("Users", "Authors")),
+    await write(saved.slice(0, -12)),
+    await write("x".repeat(65530)),
+  ])
+    assert.deepEqual(result.patches, []);
 });

@@ -460,7 +460,10 @@ test("GitHub calls out missing coverage without exposing excluded paths or sugge
     const body = renderComment({ ...snapshot, files }, [], undefined, undefined, undefined, {
       github: { ...github, pull: -3 },
     });
-    assert.match(body, /> \[!WARNING\]\n> 1 file skipped\.\n>\n> \*\*Next step\*\*/);
+    if (files.length) {
+      assert.match(body, /<summary>Coverage details<\/summary>\n\n1 file skipped/);
+      assert.doesNotMatch(body.split("<details>")[0] ?? "", /file skipped|!WARNING/);
+    } else assert.match(body, /> \[!WARNING\]\n> 1 file skipped\.\n>\n> \*\*Next step\*\*/);
     assert.doesNotMatch(body, /private|Change walkthrough|\/pull\/|spot a concrete regression/);
   }
 });

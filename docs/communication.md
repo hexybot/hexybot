@@ -135,6 +135,7 @@ jobs:
           HEXYBOT_BOT_ID: ${{ vars.HEXYBOT_BOT_ID }}
           HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
           HEXYBOT_PERSONALITY: ${{ vars.HEXYBOT_PERSONALITY }}
+          HEXYBOT_REACTIONS: ${{ vars.HEXYBOT_REACTIONS }}
         with:
           phase: conversation
           github-token: ${{ github.token }}
@@ -212,12 +213,30 @@ A preview or an external tracker ticket never starts a progress comment.
 - Remove `HEXYBOT_PROGRESS` to stop future updates. This leaves existing
   comments in place. Reaction settings are independent.
 
+### Reactions
+
+👀 marks work in progress. An explicit request gets the reaction on the
+message that triggered the job. Automatic reviews use the PR and issue
+work without a command uses the issue. Only a newly created 👀 is removed.
+Interrupted runs can leave one behind.
+
+In GitHub Actions, review, triage and draft commands get 👍 when the job
+finishes successfully or 😕 when it fails. The result describes the job.
+Read the review for findings and coverage. Questions, automatic PRs and
+issues only get the temporary reaction. Set `HEXYBOT_REACTIONS=false`
+to turn off Actions reactions independently of progress comments.
+
+The App gateway can opt into temporary reactions with `HEXYBOT_REACTIONS=true`
+in the worker environment. This includes inline replies, where the reaction
+goes on the follow-up itself. These API calls count against the installation’s
+write budget. HexyBot skips them when the remaining budget is too low.
+
 ### Reviews and replies
 
 Lead with the most serious concrete problem. “An empty cart makes checkout divide by zero. Return zero before calculating the average and test an empty cart.” For a serious risk, skip the greeting. “This retry can charge a customer twice. Reuse the payment key and test a delayed response.”
 
 - Each finding names the consequence, the trigger and a practical correction. A focused regression check can show whether the fix works. Only an eligible inline suggestion can be applied on GitHub.
-- The summary lists concerns in severity order with their locations. The commit, scope and test status stay visible. Expand the review details for the provider or council and any second-pass counts.
+- The [change summary](review.md#read-the-review) explains the effect on users or maintainers. Findings follow in severity order. Expand the details for the scope, provider or council and any second-pass counts.
 - An incomplete review identifies gaps and suggests what to check. A skipped review makes no claim about regressions. A Node runtime warning says when only that check ran.
 - A formal documentation approval only comes from the [separate policy workflow](governance.md). Advisory reviews and reactions grant no approval.
 - Answers lead with the result and cite the available evidence. When context is missing, name the smallest check that could settle the question. “I can see the retry in the client. I’d check the server handler for deduplication.”
@@ -229,6 +248,10 @@ In this synthetic example two concerns need attention. The first has an inline
 thread. The other stays in the conversation so the author can see the fix
 without opening a second thread.
 
+> **Summary by HexyBot**
+>
+> Checkout retries payments after a timeout and shows the payment date on receipts.
+>
 > **⬡ HexyBot advisory review**
 >
 > **2 findings** · 1 high · 1 low · 1 inline thread
@@ -254,13 +277,16 @@ The thread at line 42 gives the author the trigger and a way to check the fix.
 > **Suggested fix** · Reuse the original payment key. Delay the first response and verify that only one charge is saved.
 
 The [review links](review.md#read-the-review) let you switch between the
-reviewed commit and the latest PR. Incomplete reviews call out the missing
-coverage. For example, a review with one oversized patch might say the following.
+reviewed commit and the latest PR. A partial review keeps **Review incomplete**
+visible. Expand **Coverage details** to see what needs manual inspection.
 
-> [!WARNING]
+> **Coverage details**
+>
 > 1 file skipped. 1 file exceeded the size limit.
 >
 > **Next step** · Check the skipped files separately.
+>
+> Commit `a1b2c3d4e5f6` · Reviewed 24 added lines in 2 of 3 files. Tests weren’t run.
 
 On a later push, “No new findings to post” can appear alongside a count of
 matching open findings. Check those threads before deciding the issue is fixed.

@@ -76,7 +76,7 @@ async function main() {
   let recovery: Recovery | undefined;
   let token: string | undefined;
   let feedback: string | undefined;
-  let finish: (() => Promise<void>) | undefined;
+  let finish: Awaited<ReturnType<typeof acknowledge>> | undefined;
   const source = draftSource(
     required("HEXYBOT_ISSUE"),
     kind === "workflow_dispatch" ? process.env : {},
@@ -142,9 +142,10 @@ async function main() {
       team,
       started: async (authorize) => {
         recheck = authorize;
-        if (!comment || process.env.HEXYBOT_REACTIONS === "false") return;
+        if (typeof source !== "number" || process.env.HEXYBOT_REACTIONS === "false") return;
         try {
-          finish = await acknowledge(p.repo, event.comment.id, await feedbackToken());
+          const target = comment ? event.comment.id : (gateway?.comment ?? { issue: source });
+          finish = await acknowledge(p.repo, target, await feedbackToken());
         } catch (error) {
           console.warn(
             error instanceof AppInstallationAccessError
@@ -240,7 +241,7 @@ async function main() {
     );
   } finally {
     if (recheck) await update?.(completed ? "finished" : "stopped", recheck);
-    await finish?.();
+    await finish?.(completed);
     if (feedback)
       await revokeAppToken(feedback).catch(() =>
         console.warn("Feedback token revocation unconfirmed."),

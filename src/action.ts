@@ -96,7 +96,15 @@ async function main() {
       );
       return { token: appToken };
     };
-    let finish: (() => Promise<void>) | undefined;
+    let finish: Awaited<ReturnType<typeof acknowledge>> | undefined;
+    const react = async (comment: number) => {
+      if (process.env.HEXYBOT_REACTIONS === "false") return;
+      try {
+        finish = await acknowledge(required("GITHUB_REPOSITORY"), comment, (await write()).token);
+      } catch {
+        console.warn("Comment reactions unavailable.");
+      }
+    };
     const update = jobProgress("triage", event.issue?.number, async () => (await write()).token);
     let recheck: (() => Promise<void>) | undefined;
     let completed = false;
@@ -135,17 +143,20 @@ async function main() {
           pulls: api,
           workflow: { ownerId, base },
           write: async () => new Rest((await write()).token, fetch),
-          engine: (system, data, signal) =>
-            chat(
+          engine: async (system, data, signal) => {
+            await react(turn.comment);
+            return chat(
               route(required("INPUT_PROVIDER"), process.env.INPUT_MODEL),
               required("INPUT_MODEL-KEY"),
-            )(system, data, signal),
+            )(system, data, signal);
+          },
         });
         return;
       }
       await hostedTriage({
         started: async (authorize) => {
           recheck = authorize;
+          await react(event.comment.id);
           await update("triage", authorize);
         },
         compliance: process.env.HEXYBOT_COMPLIANCE === "true",
@@ -162,12 +173,6 @@ async function main() {
         readToken: required("INPUT_GITHUB-TOKEN"),
         appId: appId ? Number(appId) : undefined,
         engine: async (system, data, signal) => {
-          if (process.env.HEXYBOT_REACTIONS !== "false")
-            finish = await acknowledge(
-              required("GITHUB_REPOSITORY"),
-              event.comment.id,
-              (await write()).token,
-            );
           return chat(
             route(required("INPUT_PROVIDER"), process.env.INPUT_MODEL),
             process.env.HEXYBOT_REASON_KEY ?? required("INPUT_MODEL-KEY"),
@@ -178,7 +183,7 @@ async function main() {
       completed = true;
     } finally {
       if (recheck) await update(completed ? "finished" : "stopped", recheck);
-      await finish?.();
+      await finish?.(step === "triage" ? completed : undefined);
       if (appToken)
         await revokeAppToken(appToken).catch(() =>
           console.warn("App token revocation could not be confirmed."),
@@ -218,6 +223,7 @@ async function main() {
       )
     : undefined;
   const ctx = {
+    prSummary: process.env.HEXYBOT_PR_SUMMARY === "true",
     peer: peerGrant(process.env.HEXYBOT_REVIEW_BOTS),
     access: async (pull: Record<string, unknown>) => {
       const repoId = Number(required("GITHUB_REPOSITORY_ID"));

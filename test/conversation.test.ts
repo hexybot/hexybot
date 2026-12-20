@@ -115,13 +115,21 @@ function fixture(
     change: () => {},
     next: false,
     lost: false,
+    reactions: false,
   };
   const prompts: string[] = [],
     writes: { path: string; body: string }[] = [],
     tokens: string[] = [];
   const reviews: unknown[] = [];
+  const reactions: string[] = [];
   const request: typeof fetch = async (url, init) => {
     const path = String(url).slice(("https://api.github.com" + root).length);
+    if (path.includes("/reactions")) {
+      reactions.push(init?.method + " " + path);
+      return init?.method === "POST"
+        ? Response.json({ id: 64, content: "eyes" }, { status: 201 })
+        : new Response(null, { status: 204 });
+    }
     if (init?.method === "POST") {
       const { body } = JSON.parse(String(init.body));
       writes.push({ path, body });
@@ -146,7 +154,11 @@ function fixture(
   const run = (extensions?: ExtensionPanel) =>
     work(q, {
       extensions,
-      env: extensions ? { HEXYBOT_LEARNING_COMMANDS: "true" } : {},
+      env: extensions
+        ? { HEXYBOT_LEARNING_COMMANDS: "true" }
+        : state.reactions
+          ? { HEXYBOT_REACTIONS: "true" }
+          : {},
       request,
       appId: 11,
       token: async (scope) => {
@@ -169,6 +181,7 @@ function fixture(
     post,
     posts,
     reviews,
+    reactions,
     event,
     comment,
     state,
@@ -514,7 +527,10 @@ test("the conversation Action checks the actor, answers a quote and revokes its 
       revoked++;
       return new Response(null, { status: 204 });
     }
-    assert.equal(token, init?.method === "POST" ? "Bearer writer" : "Bearer reader");
+    assert.equal(
+      token,
+      init?.method === "POST" || init?.method === "DELETE" ? "Bearer writer" : "Bearer reader",
+    );
     return f.request(url, init);
   };
   const entry = new URL(
@@ -525,6 +541,10 @@ test("the conversation Action checks the actor, answers a quote and revokes its 
   assert.equal(calls, 1);
   assert.equal(f.writes.length, 1);
   assert.equal(revoked, 1);
+  assert.deepEqual(f.reactions, [
+    "POST /issues/comments/3/reactions",
+    "DELETE /issues/comments/3/reactions/64",
+  ]);
   assert.ok(!process.exitCode);
   await import(entry.href + "?replay");
   assert.equal(calls, 1);
@@ -550,5 +570,17 @@ test("learning requests use live private PR admin identity before staging fixed 
       permission === "admin" ? 1 : 0,
     );
     assert.equal(panel.profile().rules.length, 0);
+  }
+});
+
+test("conversation reacts to the validated reply itself, including an inline follow-up", async (t) => {
+  for (const surface of ["pr", "inline"]) {
+    const f = fixture(t, "Would that also happen after a timeout?", surface);
+    f.state.reactions = true;
+    assert.ok(f.send());
+    await f.run();
+    const path = (surface === "inline" ? "/pulls" : "/issues") + "/comments/3/reactions";
+    assert.deepEqual(f.reactions, ["POST " + path, "DELETE " + path + "/64"]);
+    assert.equal(f.writes.length, 1);
   }
 });

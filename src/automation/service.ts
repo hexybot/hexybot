@@ -21,6 +21,7 @@ import { AppInstallationAccessError } from "../github/app.ts";
 import { verifyCodeOwner } from "../github/codeowners.ts";
 import { type ConversationRequest, conversationRequest } from "../github/conversation.ts";
 import { issueGuard, markWatch, OwnershipHold } from "../github/ownership.ts";
+import { acknowledge, type ReactionTarget } from "../github/reactions.ts";
 import {
   GitHubStatusError,
   object,
@@ -456,6 +457,28 @@ async function execute(q: Queue, job: Job, deps: Deps) {
     root = `/repos/${p.repo}`;
   const read = async (path: string) => object((await api.json(root + path)).data);
   const issuePath = `/issues/${number}`;
+  // These optional writes count against the tenant budget. Keep capacity for
+  // the actual reply and never let an unavailable reaction block the work.
+  async function whileWorking<T>(run: () => Promise<T>, target?: ReactionTarget): Promise<T> {
+    if (deps.env?.HEXYBOT_REACTIONS !== "true" || q.budget().writes + 3 > p.tracking.writesPerDay)
+      return run();
+    let finish: Awaited<ReturnType<typeof acknowledge>> | undefined;
+    try {
+      const comment = input.actor && object(input.actor).comment;
+      const item = target ?? (positiveId(comment) ? comment : { issue: Number(number) });
+      const scope = typeof item !== "number" && "reviewComment" in item ? "reply" : "comment";
+      finish = await acknowledge(p.repo, item, await deps.token(scope), request);
+    } catch {
+      /* Optional feedback. */
+    }
+    guard();
+    try {
+      return await run();
+    } finally {
+      await finish?.();
+    }
+  }
+  const publish: typeof draft = (options) => whileWorking(() => (deps.publish ?? draft)(options));
   if (job.kind === "conversation") {
     ok(p.conversation);
     const turn = input.conversation as ConversationRequest;
@@ -496,7 +519,11 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       api,
       pulls: turn.pull ? new Rest(await deps.token("dependencies"), request) : undefined,
       write: async () => new Rest(await deps.token(turn.thread ? "reply" : "comment"), request),
-      engine,
+      engine: (...args) =>
+        whileWorking(
+          () => engine(...args),
+          turn.thread ? { reviewComment: turn.comment } : turn.comment,
+        ),
     });
     q.finish(job, "done", { number });
     return;
@@ -686,7 +713,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
       guard();
     };
     await authorizeUpdate();
-    const result = await (deps.publish ?? draft)({
+    const result = await publish({
       repo: p.repo,
       base,
       taskId: job.id,
@@ -1043,7 +1070,9 @@ async function execute(q: Queue, job: Job, deps: Deps) {
     };
   const routeTask = input.routeTask ?? task;
   const override = isTask(routeTask) ? deps.taskEngines?.[routeTask] : undefined;
-  const engine = metered(override ?? deps.engine);
+  const model = metered(override ?? deps.engine);
+  const engine: Engine =
+    job.kind === "draft" ? model : (...args) => whileWorking(() => model(...args));
   const notices = (status: string) =>
     p.notify === "none" ? [] : [{ kind: "notify", payload: { task: job.id, status } }];
   const common = {
@@ -1242,7 +1271,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
             q.teamSteps(job),
           )
         : lead;
-    const result = await (deps.publish ?? draft)({
+    const result = await publish({
       repo: p.repo,
       base,
       goal,

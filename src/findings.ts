@@ -147,6 +147,8 @@ export function validateFindings(value: unknown, snapshot: Snapshot): Finding[] 
 
 export type InlineComment = { path: string; line: number; side: "RIGHT"; body: string };
 export type ReviewDisplay = {
+  changeSummary?: string;
+  reviewer?: { label: string; lines: string[] };
   motion?: boolean;
   workflowComparison?: "pins" | "other" | "unavailable";
   style?: Personality;
@@ -356,7 +358,8 @@ function formatReview(
   const commit = revision ? `Commit \`${revision.head.slice(0, 12)}\`` : "";
   const { incomplete, description, notice: limits } = coverage(snapshot, display);
   const rich = !compact && revision;
-  const notice = limits && rich ? githubAlert("WARNING", limits) : limits;
+  const fold = !!(rich && limits && snapshot.files.length && !display.runtimeOnly);
+  const notice = fold ? "" : limits && rich ? githubAlert("WARNING", limits) : limits;
   if (!snapshot.files.length)
     return [
       "## Review skipped",
@@ -367,6 +370,7 @@ function formatReview(
     ]
       .filter(Boolean)
       .join("\n\n");
+  const combined = fold && display.changeSummary && findings.length > 0;
   const heading = display.runtimeOnly
     ? "## Runtime check only"
     : incomplete
@@ -415,7 +419,9 @@ function formatReview(
     const clean = !findings.length && !incomplete;
     if (clean) out.push(noFindings(display.style ?? "friendly"));
     out.push(
-      [commit, description + (clean ? "" : " Tests weren’t run.")].filter(Boolean).join(" · "),
+      fold
+        ? ""
+        : [commit, description + (clean ? "" : " Tests weren’t run.")].filter(Boolean).join(" · "),
       incomplete || compact || rich ? "" : additionsByPath(snapshot.files, false),
       notice,
     );
@@ -498,13 +504,26 @@ function formatReview(
       return n ? [`${n} ${level}`] : [];
     });
     if (inline?.length) breakdown.push(count(inline.length, "inline thread"));
+    if (combined) breakdown.push("**Review incomplete**");
     out.unshift(`**${count(visible.length, "finding")}** · ${breakdown.join(" · ")}`);
   }
-  out.unshift(heading);
+  if (!combined || !shown.length) out.unshift(heading);
   if (rich) {
+    if (display.changeSummary && !display.runtimeOnly) out.unshift(display.changeSummary);
     out.push(reviewLinks(rich, display.runtimeOnly ? "PR commit" : "Reviewed commit"));
+    if (fold)
+      out.push(
+        details(
+          "Coverage details",
+          limits,
+          `${commit} · ${description} Tests weren’t run.`,
+          ...(display.reviewer?.lines ?? []),
+        ),
+      );
     if (!incomplete && !display.runtimeOnly) out.push(additionsByPath(snapshot.files, true));
   }
+  if (display.reviewer && !fold)
+    out.push(details(display.reviewer.label, ...display.reviewer.lines));
   if (snapshot.knowledge?.usage.length) out.push(usageText(snapshot.knowledge.usage));
   return out.filter(Boolean).join("\n\n");
 }

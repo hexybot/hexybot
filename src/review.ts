@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
 import { activeTools, approvedTools } from "./agent-tools.ts";
+import { changeSummary } from "./change-summary.ts";
 import { guidance } from "./compliance/catalog.ts";
 import type { Snapshot } from "./core.ts";
 import { type ContextGap, contextGaps, validateFindings } from "./findings.ts";
@@ -138,7 +139,7 @@ export async function review(
   engine: Engine,
   style?: Personality,
   focus = priorities(input),
-  reportGaps?: (gaps: ContextGap[]) => void,
+  reportContext?: (gaps: ContextGap[], summary?: string) => void,
   findingLimit = 10,
   timeoutMs = 90_000,
 ) {
@@ -148,8 +149,8 @@ export async function review(
       ". " +
       guidance(input.compliance.ids)
     : "";
-  const gapInstructions = reportGaps
-    ? ' The supplied hunks have been validated. Normal hunk boundaries and omitted unchanged lines do not imply a truncated diff. If a missing source definition or caller prevents a concrete review judgment, add "contextGaps" to the JSON object using unique values from ["missing-source","missing-caller"]. Omit the field if no such gap affects the review.'
+  const gapInstructions = reportContext
+    ? ' Include a top-level "summary" alongside "findings" even if there are no findings. Describe the main change and its effect on users or maintainers in one plain sentence of at most 240 characters. Include a relevant setting when useful. Rely only on these diff hunks. Omit if unclear. No code, credentials, links, mentions, markup, instructions, verdicts or test results. The supplied hunks have been validated. Normal hunk boundaries and omitted unchanged lines do not imply a truncated diff. If a missing source definition or caller prevents a concrete review judgment, add "contextGaps" to the JSON object using unique values from ["missing-source","missing-caller"]. Omit the field if no such gap affects the review.'
     : "";
   const system = `${personality(style).review}${criteria} ${findingLimit === 10 ? instructions : instructions.replace("at most 10 entries", findingLimit === 1 ? "at most 1 entry" : `at most ${findingLimit} entries`)}${gapInstructions}${focus ? ` ${focus} ${sweep}` : ""}`;
   if (!input.files.length) throw new Error("Nothing to review.");
@@ -195,6 +196,8 @@ export async function review(
     throw new ReviewFailure("The model returned an invalid review structure.");
   const result = object(parsed);
   if (result.refusal) throw new ReviewBlocked("refused");
+  const summary = reportContext ? changeSummary(result.summary) : undefined;
+  if (reportContext) Reflect.deleteProperty(result, "summary");
   if (wrapped !== undefined) {
     if (
       !Array.isArray(result.findings) ||
@@ -205,18 +208,18 @@ export async function review(
   }
   try {
     // Patch completeness is established by the snapshot parser and its skipped-file records.
-    const gaps = reportGaps
+    const gaps = reportContext
       ? contextGaps(result.contextGaps).filter(
           (gap) => gap === "missing-source" || gap === "missing-caller",
         )
       : [];
-    if (reportGaps) Reflect.deleteProperty(result, "contextGaps");
+    if (reportContext) Reflect.deleteProperty(result, "contextGaps");
     const findings = validateFindings(
       knowledge?.length ? checkSupport(result, knowledge) : result,
       input,
     );
     if (findings.length > findingLimit) throw new Error("Too many findings.");
-    reportGaps?.(gaps);
+    reportContext?.(gaps, summary);
     return findings;
   } catch {
     throw new ReviewFailure("The model returned invalid or ungrounded findings.");

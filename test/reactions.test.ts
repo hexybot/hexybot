@@ -65,3 +65,45 @@ test("review acknowledgements are isolated from read-only preparation and infere
     assert.match(jobs.triage.if, /\/hexbot triage/);
   }
 });
+
+test("eyes follow the exact item and outcomes are reserved for command comments", async () => {
+  for (const [target, path, outcome] of [
+    [123, "issues/comments/123", true],
+    [456, "issues/comments/456", false],
+    [{ issue: 7 }, "issues/7", true],
+    [{ reviewComment: 33 }, "pulls/comments/33", undefined],
+  ] as const) {
+    const events: string[] = [];
+    const finish = await acknowledge("org/repo", target, "token", async (url, init) => {
+      const route = String(url).split("/repos/org/repo/")[1];
+      events.push((init?.body ? JSON.parse(String(init.body)).content : "delete") + " " + route);
+      return init?.method === "POST"
+        ? Response.json({ id: 9, content: "eyes" }, { status: 201 })
+        : new Response(null, { status: 204 });
+    });
+    await finish(outcome);
+    assert.deepEqual(events, [
+      "eyes " + path + "/reactions",
+      "delete " + path + "/reactions/9",
+      ...(typeof target === "number"
+        ? [(outcome ? "+1" : "confused") + " " + path + "/reactions"]
+        : []),
+    ]);
+  }
+});
+
+test("automatic review feedback targets the PR and never leaves an approval on it", async () => {
+  const { parse } = await import("yaml");
+  const { readFileSync } = await import("node:fs");
+  for (const file of [".github/workflows/hexybot.yml", "examples/review.yml"]) {
+    const { jobs } = parse(readFileSync(file, "utf8"));
+    const start = jobs.acknowledge.steps[0],
+      finish = jobs.publish.steps.at(-1);
+    for (const step of [start, finish]) {
+      assert.match(step.env.PULL, /event.pull_request.number/);
+      assert.match(step.run, /issues\/\$PULL/);
+    }
+    assert.match(finish.if, /needs.acknowledge.outputs.eyes/);
+    assert.match(finish.run, /exit 0[\s\S]*reaction=confused/);
+  }
+});

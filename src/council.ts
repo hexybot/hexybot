@@ -10,7 +10,6 @@ import {
 import { requireValue as ok } from "./github/rest.ts";
 import type { Personality } from "./personality.ts";
 import { specialist } from "./perspectives.ts";
-import { details } from "./presentation.ts";
 import { type Profile, select } from "./profiles.ts";
 import { type Engine, ReviewFailure, review } from "./review.ts";
 import { ReviewBlocked } from "./review-errors.ts";
@@ -30,7 +29,7 @@ export async function collect(
   worker: (member: Profile) => Engine,
   style?: Personality,
   advisor = false,
-  reportGaps?: (gaps: ContextGap[]) => void,
+  reportGaps?: (gaps: ContextGap[], summary?: string) => void,
   failed?: (index: number, error: unknown) => void,
 ) {
   ok(members.length >= 2 && members.length <= 3);
@@ -38,9 +37,10 @@ export async function collect(
   const third = advisor && members.length === 3 ? members[2] : undefined;
   const reviewers = third ? members.slice(0, 2) : members;
   const gaps = new Set<ContextGap>();
-  const recordGaps = (values: ContextGap[]) => {
+  const summaries: string[] = [];
+  const recordGaps = (i: number) => (values: ContextGap[], summary?: string) => {
+    if (summary) summaries[i] = summary;
     for (const gap of values) gaps.add(gap);
-    reportGaps?.(values);
   };
   let blocked: ReviewBlocked | undefined;
   async function attempt(index: number, run: () => Promise<Finding[]>) {
@@ -56,10 +56,11 @@ export async function collect(
   const votes = await Promise.all(
     reviewers.map((member, i) =>
       attempt(i, () =>
-        review(input, worker(member), style, specialist(i, reviewers.length), recordGaps),
+        review(input, worker(member), style, specialist(i, reviewers.length), recordGaps(i)),
       ),
     ),
   );
+  reportGaps?.([...gaps], summaries.find(Boolean));
   if (blocked && votes.every((v) => v === null)) throw blocked;
   if (third && blocked) return [...votes, null];
   if (third) {
@@ -89,7 +90,7 @@ export async function collect(
             : advise(system, data, signal),
         style,
         disputed.size ? undefined : specialist(2, members.length),
-        reportGaps,
+        (values) => reportGaps?.(values),
       );
     });
     votes.push(extra?.filter((f) => !disputed.size || disputed.has(location(f))) ?? null);
@@ -131,20 +132,22 @@ export function summarize(
     return `\`${member.profile}\` · ${member.provider} · \`${member.model}\` · ${input.files.length ? `${findings.length} finding${findings.length === 1 ? "" : "s"}` : "skipped"}`;
   });
   const all = [...groups.values()];
-  const rosterDetails = input.files.length
-    ? details(
-        "Council and review details",
-        `${active.length} perspectives · ${new Set(active.map((m) => m.model)).size} distinct model IDs`,
-        ...roster,
-        ...(display?.trace ? [display.trace] : []),
-      )
-    : "";
   return renderComment(
     input,
     all.map((g) => g.finding),
     all.map((g) => g.attribution.join(", ")),
     inline,
     history,
-    { ...display, footer: [rosterDetails, display?.footer].filter(Boolean).join("\n\n") },
+    {
+      ...display,
+      reviewer: {
+        label: "Council and review details",
+        lines: [
+          `${active.length} perspectives · ${new Set(active.map((m) => m.model)).size} distinct model IDs`,
+          ...roster,
+          ...(display?.trace ? [display.trace] : []),
+        ],
+      },
+    },
   );
 }

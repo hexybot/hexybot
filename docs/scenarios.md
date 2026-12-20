@@ -42,9 +42,10 @@ disable unattended repairs and direct manual publication. The default of one
 allows a preapproved repair to proceed without another human. Disable that
 exception with `HEXYBOT_AUTO_BUGS=false`.
 
-On issue approvals and triage in GitHub Actions, 👀 means work started. HexyBot removes
-her own temporary reaction when the operation ends. Read the reply or run
-summary for the outcome. Set `HEXYBOT_REACTIONS=false` for silent operation.
+On issue approvals and triage in GitHub Actions, 👀 means work started.
+HexyBot removes her temporary reaction and marks the command with 👍 for
+success or 😕 for failure. [Automatic jobs](communication.md#reactions)
+only use 👀 on the issue. Set `HEXYBOT_REACTIONS=false` for silent operation.
 Reactions are best effort. Runner cancellation can leave a stale reaction.
 
 ## Follow another reviewer

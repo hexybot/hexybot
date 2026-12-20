@@ -73,7 +73,8 @@ export class Rest {
         },
     signal = AbortSignal.timeout(15_000),
     method: "POST" | "PATCH" = "POST",
-  ): Promise<{ data: unknown; next: boolean; cursor?: string }> {
+    ifMatch?: string,
+  ): Promise<{ data: unknown; next: boolean; etag?: string; cursor?: string }> {
     try {
       const response = await this.request(origin + path, {
         method: body ? method : "GET",
@@ -83,6 +84,7 @@ export class Rest {
           Accept: "application/vnd.github+json",
           Authorization: `Bearer ${this.token}`,
           "X-GitHub-Api-Version": "2022-11-28",
+          ...(ifMatch && { "If-Match": ifMatch }),
           ...(body && { "Content-Type": "application/json" }),
         },
         body: body && JSON.stringify(body),
@@ -118,12 +120,14 @@ export class Rest {
         void reader.cancel().catch(() => {});
         reader.releaseLock();
       }
+      const etag = response.headers.get("etag");
       const link = response.headers.get("link");
       const next = hasNext(link);
       const target = link?.match(/<([^<>]+)>;\s*rel\s*=\s*"next"/i)?.[1];
       const cursor = target && next ? new URL(target, origin).searchParams.get("after") : null;
       return {
         data: JSON.parse(parts.join("")),
+        ...(etag?.startsWith('"') ? { etag } : {}),
         next,
         ...(cursor && cursor.length <= 1024 ? { cursor } : {}),
       };

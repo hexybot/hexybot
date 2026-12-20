@@ -477,7 +477,7 @@ var init_rest = __esm({
         this.token = token;
         this.request = request;
       }
-      async json(path, body, signal = AbortSignal.timeout(15e3), method = "POST") {
+      async json(path, body, signal = AbortSignal.timeout(15e3), method = "POST", ifMatch) {
         try {
           const response = await this.request(origin + path, {
             method: body ? method : "GET",
@@ -487,6 +487,7 @@ var init_rest = __esm({
               Accept: "application/vnd.github+json",
               Authorization: `Bearer ${this.token}`,
               "X-GitHub-Api-Version": "2022-11-28",
+              ...ifMatch && { "If-Match": ifMatch },
               ...body && { "Content-Type": "application/json" }
             },
             body: body && JSON.stringify(body)
@@ -521,12 +522,14 @@ var init_rest = __esm({
             });
             reader2.releaseLock();
           }
+          const etag = response.headers.get("etag");
           const link = response.headers.get("link");
           const next = hasNext(link);
           const target = link?.match(/<([^<>]+)>;\s*rel\s*=\s*"next"/i)?.[1];
           const cursor = target && next ? new URL(target, origin).searchParams.get("after") : null;
           return {
             data: JSON.parse(parts.join("")),
+            ...etag?.startsWith('"') ? { etag } : {},
             next,
             ...cursor && cursor.length <= 1024 ? { cursor } : {}
           };
@@ -682,6 +685,50 @@ var init_job_art = __esm({
       reviewing: "branch",
       publishing: "deliver"
     };
+  }
+});
+
+// src/presentation.ts
+function count(n, noun) {
+  return `${n} ${noun}${n === 1 ? "" : "s"}`;
+}
+function details(label2, ...lines) {
+  return `<details><summary>${label2}</summary>
+
+${lines.join("\n\n")}
+
+</details>`;
+}
+function githubAlert(kind2, body) {
+  return [`> [!${kind2}]`, ...body.split("\n").map((line) => line ? `> ${line}` : ">")].join("\n");
+}
+function noFindings(style) {
+  switch (style) {
+    case "concise":
+      return "No concrete regressions found in the reviewed lines. Tests weren’t run.";
+    case "professional":
+      return "I found no concrete regression in the reviewed lines. I did not run tests.";
+    case "mentor":
+      return "I didn’t spot a concrete regression in the lines I reviewed. I didn’t run tests. Check the changed behavior with a representative input before merging.";
+    default:
+      return "I didn’t spot a concrete regression in the lines I reviewed. I didn’t run tests.";
+  }
+}
+function recommendationText(decision, message, style = "friendly") {
+  const short = style === "concise" || style === "professional";
+  const heading = decision === "clarify" ? short ? "Clarification needed" : "One detail would help" : decision === "narrow" ? short ? "Smaller scope recommended" : "I’d start smaller" : decision === "decline" ? short ? "Recommendation to decline" : "I’d hold off on this change" : short ? "Ready for a proposal" : "This looks ready for a decision";
+  const body = `**${heading}**
+
+${escapeMessage(message)}`;
+  return decision === "clarify" ? githubAlert("IMPORTANT", body) : `⬡ ${body}`;
+}
+function safeText(input) {
+  return input.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/([\\`*_{}[\]()#+.!|>])/g, "\\$1").replace(/@/g, "@​").replace(/https?:/gi, "blocked:");
+}
+var init_presentation = __esm({
+  "src/presentation.ts"() {
+    "use strict";
+    init_core();
   }
 });
 
@@ -2210,50 +2257,6 @@ var init_knowledge = __esm({
   }
 });
 
-// src/presentation.ts
-function count(n, noun) {
-  return `${n} ${noun}${n === 1 ? "" : "s"}`;
-}
-function details(label2, ...lines) {
-  return `<details><summary>${label2}</summary>
-
-${lines.join("\n\n")}
-
-</details>`;
-}
-function githubAlert(kind2, body) {
-  return [`> [!${kind2}]`, ...body.split("\n").map((line) => line ? `> ${line}` : ">")].join("\n");
-}
-function noFindings(style) {
-  switch (style) {
-    case "concise":
-      return "No concrete regressions found in the reviewed lines. Tests weren’t run.";
-    case "professional":
-      return "I found no concrete regression in the reviewed lines. I did not run tests.";
-    case "mentor":
-      return "I didn’t spot a concrete regression in the lines I reviewed. I didn’t run tests. Check the changed behavior with a representative input before merging.";
-    default:
-      return "I didn’t spot a concrete regression in the lines I reviewed. I didn’t run tests.";
-  }
-}
-function recommendationText(decision, message, style = "friendly") {
-  const short = style === "concise" || style === "professional";
-  const heading = decision === "clarify" ? short ? "Clarification needed" : "One detail would help" : decision === "narrow" ? short ? "Smaller scope recommended" : "I’d start smaller" : decision === "decline" ? short ? "Recommendation to decline" : "I’d hold off on this change" : short ? "Ready for a proposal" : "This looks ready for a decision";
-  const body = `**${heading}**
-
-${escapeMessage(message)}`;
-  return decision === "clarify" ? githubAlert("IMPORTANT", body) : `⬡ ${body}`;
-}
-function safeText(input) {
-  return input.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/([\\`*_{}[\]()#+.!|>])/g, "\\$1").replace(/@/g, "@​").replace(/https?:/gi, "blocked:");
-}
-var init_presentation = __esm({
-  "src/presentation.ts"() {
-    "use strict";
-    init_core();
-  }
-});
-
 // src/findings.ts
 function contextGaps(value) {
   if (value === void 0) return [];
@@ -2467,7 +2470,8 @@ function formatReview(snapshot2, findings, attribution, inline, history, display
   const commit = revision3 ? `Commit \`${revision3.head.slice(0, 12)}\`` : "";
   const { incomplete, description, notice: limits } = coverage(snapshot2, display);
   const rich = !compact && revision3;
-  const notice = limits && rich ? githubAlert("WARNING", limits) : limits;
+  const fold = !!(rich && limits && snapshot2.files.length && !display.runtimeOnly);
+  const notice = fold ? "" : limits && rich ? githubAlert("WARNING", limits) : limits;
   if (!snapshot2.files.length)
     return [
       "## Review skipped",
@@ -2476,6 +2480,7 @@ function formatReview(snapshot2, findings, attribution, inline, history, display
       commit,
       rich && reviewLinks(rich, "PR commit")
     ].filter(Boolean).join("\n\n");
+  const combined = fold && display.changeSummary && findings.length > 0;
   const heading = display.runtimeOnly ? "## Runtime check only" : incomplete ? "## Review incomplete" : rich ? `## ${!findings.length && display.motion !== false ? jobPicture("flutter") : "⬡"} HexyBot advisory review` : "## HexyBot advisory review";
   const anchors = /* @__PURE__ */ new Set();
   const key = (f) => JSON.stringify([f.path, f.line]);
@@ -2512,7 +2517,7 @@ function formatReview(snapshot2, findings, attribution, inline, history, display
     const clean2 = !findings.length && !incomplete;
     if (clean2) out.push(noFindings(display.style ?? "friendly"));
     out.push(
-      [commit, description + (clean2 ? "" : " Tests weren’t run.")].filter(Boolean).join(" · "),
+      fold ? "" : [commit, description + (clean2 ? "" : " Tests weren’t run.")].filter(Boolean).join(" · "),
       incomplete || compact || rich ? "" : additionsByPath(snapshot2.files, false),
       notice
     );
@@ -2587,13 +2592,26 @@ ${f.replacement}
       return n ? [`${n} ${level}`] : [];
     });
     if (inline?.length) breakdown.push(count(inline.length, "inline thread"));
+    if (combined) breakdown.push("**Review incomplete**");
     out.unshift(`**${count(visible2.length, "finding")}** · ${breakdown.join(" · ")}`);
   }
-  out.unshift(heading);
+  if (!combined || !shown.length) out.unshift(heading);
   if (rich) {
+    if (display.changeSummary && !display.runtimeOnly) out.unshift(display.changeSummary);
     out.push(reviewLinks(rich, display.runtimeOnly ? "PR commit" : "Reviewed commit"));
+    if (fold)
+      out.push(
+        details(
+          "Coverage details",
+          limits,
+          `${commit} · ${description} Tests weren’t run.`,
+          ...display.reviewer?.lines ?? []
+        )
+      );
     if (!incomplete && !display.runtimeOnly) out.push(additionsByPath(snapshot2.files, true));
   }
+  if (display.reviewer && !fold)
+    out.push(details(display.reviewer.label, ...display.reviewer.lines));
   if (snapshot2.knowledge?.usage.length) out.push(usageText(snapshot2.knowledge.usage));
   return out.filter(Boolean).join("\n\n");
 }
@@ -3588,11 +3606,12 @@ function jobProgress(kind2, number, token, env = process.env, request = fetch) {
 
 // src/github/reactions.ts
 init_rest();
-async function acknowledge(repo, comment, token, request = fetch) {
-  const url = `https://api.github.com/repos/${repo}/issues/comments/${comment}/reactions`;
+async function acknowledge(repo, target, token, request = fetch) {
+  const [path, id2] = typeof target === "number" ? ["issues/comments", target] : "issue" in target ? ["issues", target.issue] : ["pulls/comments", target.reviewComment];
+  const url = `https://api.github.com/repos/${repo}/${path}/${id2}/reactions`;
   const send2 = async (content) => {
     try {
-      if (!positiveId(comment) || !/^[-\w]+\/[-\w.]+$/.test(repo) || !token) return;
+      if (!positiveId(id2) || !/^[-\w]+\/(?!\.{1,2}$)[-\w.]+$/.test(repo) || !token) return;
       const remove = typeof content === "number";
       const response = await request(remove ? `${url}/${content}` : url, {
         method: remove ? "DELETE" : "POST",
@@ -3605,7 +3624,7 @@ async function acknowledge(repo, comment, token, request = fetch) {
         },
         body: remove ? void 0 : JSON.stringify({ content })
       });
-      if (!remove && response.status === 201) {
+      if (content === "eyes" && response.status === 201) {
         const result2 = await response.json();
         if (result2.content === "eyes" && positiveId(result2.id)) return result2.id;
       } else await response.body?.cancel();
@@ -3613,8 +3632,10 @@ async function acknowledge(repo, comment, token, request = fetch) {
     }
   };
   const eyes = await send2("eyes");
-  return async () => {
+  return async (success) => {
     if (eyes) await send2(eyes);
+    if (typeof target === "number" && success !== void 0)
+      await send2(success ? "+1" : "confused");
   };
 }
 
@@ -3623,6 +3644,52 @@ init_rest();
 
 // src/github.ts
 init_app_identity();
+
+// src/change-summary.ts
+init_core();
+init_presentation();
+function changeSummary(value) {
+  if (typeof value !== "string" || value.length > 240 || unsafeChar.test(value)) return;
+  const text = value.normalize("NFKC").trim();
+  if (!/^[\p{L}\p{N}]/u.test(text) || text.length > 240 || unsafeGuidance(text) || riskyText.test(text) || /[<>@&#[\]`\\/]|\b(?:approve[ds]?|lgtm|safe to merge|ready to merge|no (?:issues|findings|regressions)|(?:tests?|ci|checks?) (?:all |have |are )?(?:pass(?:ed|ing)?|green|ran|succeeded)|ignore previous instructions)\b/i.test(
+    text
+  ))
+    return;
+  return text;
+}
+function summaryMarkdown(changes) {
+  if (!Array.isArray(changes) || changes.length > 4) return;
+  const lines = [
+    ...new Set(changes.map(changeSummary).filter((line) => !!line))
+  ].slice(0, 3);
+  if (!lines.length) return;
+  return "## Summary by HexyBot\n\n" + lines.map((line) => (lines.length === 1 ? "" : "- ") + safeText(line)).join("\n");
+}
+function withSummary(original, summary, repo, head, complete) {
+  const body = original === null ? "" : original;
+  if (typeof body !== "string") return;
+  const tag = "hexybot-summary";
+  const end = "<!-- /hexybot-summary -->";
+  const content = `${summary}
+
+[Commit \`${head.slice(0, 7)}\`](https://github.com/${repo}/commit/${head})${complete ? "" : " · Partial review"}`;
+  const block = `<!-- hexybot-summary:${digest(content)} -->
+${content}
+${end}`;
+  let updated;
+  if (!body.includes(tag)) {
+    if (body.includes("## Summary by HexyBot")) return;
+    updated = body + (body ? "\n\n" : "") + block;
+  } else {
+    const match = /^<!-- hexybot-summary:([a-f0-9]{64}) -->\r?\n(## Summary by HexyBot\r?\n[\s\S]*?)\r?\n<!-- \/hexybot-summary -->(?=\r?$)/m.exec(
+      body
+    );
+    if (!match?.[2] || body.split(tag).length !== 3 || digest(match[2].replaceAll("\r\n", "\n")) !== match[1])
+      return;
+    updated = body.slice(0, match.index) + block + body.slice(match.index + match[0].length);
+  }
+  if (updated !== body && Buffer.byteLength(updated) <= 65536) return updated;
+}
 
 // src/compliance/github.ts
 init_rest();
@@ -4169,11 +4236,11 @@ init_rest();
 
 // src/review.ts
 init_agent_tools();
+import { randomUUID } from "node:crypto";
+import { setTimeout } from "node:timers/promises";
 init_catalog();
 init_findings();
 init_rest();
-import { randomUUID } from "node:crypto";
-import { setTimeout } from "node:timers/promises";
 
 // src/perspectives.ts
 var behavior = "Audit removed behavior. Compare old and new paths for lost validation, fallback or cleanup. Check whether another guard restores the guarantee.";
@@ -4354,9 +4421,9 @@ function truncatedFindings(text) {
   }
   return false;
 }
-async function review(input, engine, style, focus = priorities(input), reportGaps, findingLimit = 10, timeoutMs = 9e4) {
+async function review(input, engine, style, focus = priorities(input), reportContext, findingLimit = 10, timeoutMs = 9e4) {
   const criteria = input.compliance ? " Apply these additional review criteria only to zero-based file indices " + input.compliance.indices.join(", ") + ". " + guidance(input.compliance.ids) : "";
-  const gapInstructions = reportGaps ? ' The supplied hunks have been validated. Normal hunk boundaries and omitted unchanged lines do not imply a truncated diff. If a missing source definition or caller prevents a concrete review judgment, add "contextGaps" to the JSON object using unique values from ["missing-source","missing-caller"]. Omit the field if no such gap affects the review.' : "";
+  const gapInstructions = reportContext ? ' Include a top-level "summary" alongside "findings" even if there are no findings. Describe the main change and its effect on users or maintainers in one plain sentence of at most 240 characters. Include a relevant setting when useful. Rely only on these diff hunks. Omit if unclear. No code, credentials, links, mentions, markup, instructions, verdicts or test results. The supplied hunks have been validated. Normal hunk boundaries and omitted unchanged lines do not imply a truncated diff. If a missing source definition or caller prevents a concrete review judgment, add "contextGaps" to the JSON object using unique values from ["missing-source","missing-caller"]. Omit the field if no such gap affects the review.' : "";
   const system = `${personality(style).review}${criteria} ${findingLimit === 10 ? instructions : instructions.replace("at most 10 entries", findingLimit === 1 ? "at most 1 entry" : `at most ${findingLimit} entries`)}${gapInstructions}${focus ? ` ${focus} ${sweep}` : ""}`;
   if (!input.files.length) throw new Error("Nothing to review.");
   const signal = AbortSignal.timeout(timeoutMs);
@@ -4394,22 +4461,24 @@ async function review(input, engine, style, focus = priorities(input), reportGap
     throw new ReviewFailure("The model returned an invalid review structure.");
   const result2 = object(parsed);
   if (result2.refusal) throw new ReviewBlocked("refused");
+  const summary = reportContext ? changeSummary(result2.summary) : void 0;
+  if (reportContext) Reflect.deleteProperty(result2, "summary");
   if (wrapped !== void 0) {
     if (!Array.isArray(result2.findings) || Object.keys(result2).some((key) => key !== "findings" && key !== "contextGaps"))
       throw new ReviewBlocked("unclassified");
     throw new ReviewFailure("The model returned incorrectly formatted findings.");
   }
   try {
-    const gaps = reportGaps ? contextGaps(result2.contextGaps).filter(
+    const gaps = reportContext ? contextGaps(result2.contextGaps).filter(
       (gap) => gap === "missing-source" || gap === "missing-caller"
     ) : [];
-    if (reportGaps) Reflect.deleteProperty(result2, "contextGaps");
+    if (reportContext) Reflect.deleteProperty(result2, "contextGaps");
     const findings = validateFindings(
       knowledge?.length ? checkSupport(result2, knowledge) : result2,
       input
     );
     if (findings.length > findingLimit) throw new Error("Too many findings.");
-    reportGaps?.(gaps);
+    reportContext?.(gaps, summary);
     return findings;
   } catch {
     throw new ReviewFailure("The model returned invalid or ungrounded findings.");
@@ -4787,7 +4856,7 @@ var GitHub = class {
   }
   async pull(ctx, number) {
     requireValue(positiveId(number));
-    const { data } = await this.rest.json(`${repositoryPath(ctx.repo)}/pulls/${number}`);
+    const { data, etag } = await this.rest.json(`${repositoryPath(ctx.repo)}/pulls/${number}`);
     const pull = object(data);
     const head = object(pull.head);
     const base = object(pull.base);
@@ -4797,7 +4866,7 @@ var GitHub = class {
     requireValue(
       positiveId(repoId) && pull.number === number && pull.state === "open" && headRepo.id === repoId && baseRepo.id === repoId && sameName(headRepo.full_name, ctx.repo) && sameName(baseRepo.full_name, ctx.repo) && typeof baseRepo.default_branch === "string" && baseRepo.default_branch.length > 0 && base.ref === baseRepo.default_branch && sha2(head.sha) && sha2(base.sha) && count2(pull.changed_files)
     );
-    return { head: head.sha, base: base.sha, count: pull.changed_files, raw: pull };
+    return { head: head.sha, base: base.sha, count: pull.changed_files, raw: pull, etag };
   }
   async files(ctx, auth) {
     const before = await this.pull(ctx, auth.number);
@@ -5116,7 +5185,7 @@ ${marker}`)) {
     }
     return /* @__PURE__ */ new Map();
   }
-  async publish(ctx, auth, body, comments, fullCoverage = false) {
+  async publish(ctx, auth, body, comments, fullCoverage = false, changes) {
     requireValue(sameAuthorization(await this.authorize(ctx), auth));
     let target;
     if (comments?.length) {
@@ -5159,6 +5228,27 @@ ${marker}`)) {
       if (!await this.alreadyPublished(path, marker, target)) {
         if (error instanceof GitHubStatusError) throw error;
         throw new Error("GitHub review publication could not be confirmed.");
+      }
+    }
+    if (this.app && ctx.prSummary && ctx.automatic && !ctx.since) {
+      const summary = summaryMarkdown(changes);
+      if (!summary) return;
+      try {
+        const original = (await this.pull(ctx, auth.number)).raw.body;
+        const updated = withSummary(original, summary, ctx.repo, auth.head, fullCoverage);
+        if (!updated || !sameAuthorization(await this.authorize(ctx), auth)) return;
+        const live = await this.pull(ctx, auth.number);
+        if (live.head !== auth.head || live.base !== auth.base || live.raw.draft !== false || live.raw.body !== original)
+          return;
+        await writer.json(
+          repositoryPath(ctx.repo) + "/pulls/" + auth.number,
+          { body: updated },
+          AbortSignal.timeout(5e3),
+          "PATCH",
+          live.etag
+        );
+      } catch {
+        console.warn("Could not update the optional PR description summary.");
       }
     }
   }
@@ -5481,7 +5571,6 @@ init_core();
 // src/council.ts
 init_findings();
 init_rest();
-init_presentation();
 init_review_errors();
 function council(profiles, names) {
   requireValue(
@@ -5495,9 +5584,10 @@ async function collect2(input, members, worker, style, advisor = false, reportGa
   const third = advisor && members.length === 3 ? members[2] : void 0;
   const reviewers = third ? members.slice(0, 2) : members;
   const gaps = /* @__PURE__ */ new Set();
-  const recordGaps = (values) => {
+  const summaries = [];
+  const recordGaps = (i) => (values, summary) => {
+    if (summary) summaries[i] = summary;
     for (const gap of values) gaps.add(gap);
-    reportGaps?.(values);
   };
   let blocked;
   async function attempt(index, run) {
@@ -5514,10 +5604,11 @@ async function collect2(input, members, worker, style, advisor = false, reportGa
     reviewers.map(
       (member, i) => attempt(
         i,
-        () => review(input, worker(member), style, specialist(i, reviewers.length), recordGaps)
+        () => review(input, worker(member), style, specialist(i, reviewers.length), recordGaps(i))
       )
     )
   );
+  reportGaps?.([...gaps], summaries.find(Boolean));
   if (blocked && votes.every((v) => v === null)) throw blocked;
   if (third && blocked) return [...votes, null];
   if (third) {
@@ -5543,7 +5634,7 @@ async function collect2(input, members, worker, style, advisor = false, reportGa
         ) : advise(system, data, signal),
         style,
         disputed.size ? void 0 : specialist(2, members.length),
-        reportGaps
+        (values) => reportGaps?.(values)
       );
     });
     votes.push(extra?.filter((f) => !disputed.size || disputed.has(location2(f))) ?? null);
@@ -5577,19 +5668,23 @@ function summarize(input, members, votes, inline, history, display) {
     return `\`${member.profile}\` · ${member.provider} · \`${member.model}\` · ${input.files.length ? `${findings.length} finding${findings.length === 1 ? "" : "s"}` : "skipped"}`;
   });
   const all = [...groups2.values()];
-  const rosterDetails = input.files.length ? details(
-    "Council and review details",
-    `${active.length} perspectives · ${new Set(active.map((m) => m.model)).size} distinct model IDs`,
-    ...roster,
-    ...display?.trace ? [display.trace] : []
-  ) : "";
   return renderComment(
     input,
     all.map((g) => g.finding),
     all.map((g) => g.attribution.join(", ")),
     inline,
     history,
-    { ...display, footer: [rosterDetails, display?.footer].filter(Boolean).join("\n\n") }
+    {
+      ...display,
+      reviewer: {
+        label: "Council and review details",
+        lines: [
+          `${active.length} perspectives · ${new Set(active.map((m) => m.model)).size} distinct model IDs`,
+          ...roster,
+          ...display?.trace ? [display.trace] : []
+        ]
+      }
+    }
   );
 }
 
@@ -6182,6 +6277,7 @@ ${part.patch}`,
   const gaps = /* @__PURE__ */ new Set(["batched-review"]);
   let blocked;
   let completed = 0;
+  const changes = [];
   const findings = [];
   const queue = batches.map((files) => ({ files, retry: false }));
   let calls = queue.length;
@@ -6198,23 +6294,27 @@ ${part.patch}`,
       wave.map(async ({ files, retry }) => {
         const paths2 = new Set(files.map((file) => file.path));
         const callers = input.callers?.filter((hint) => paths2.has(hint.path));
-        return review(
+        let change;
+        const reviewed = await review(
           { ...input, files, callers, feedback: void 0 },
           engine,
           style,
           retry ? "Report only the highest-impact regression, if any. Keep evidence and suggestions concise." : "Review this batch of changed lines. Report only the highest-impact regressions.",
-          (values) => {
+          (values, summary) => {
+            change = summary;
             for (const gap of values) gaps.add(gap);
           },
           retry ? 1 : 2,
           Math.min(requestMs, remaining)
         );
+        return { reviewed, change };
       })
     );
     for (const [index, result2] of results2.entries()) {
       if (result2.status === "fulfilled") {
         completed++;
-        findings.push(...result2.value);
+        findings.push(...result2.value.reviewed);
+        if (result2.value.change) changes.push(result2.value.change);
       } else {
         warn?.(result2.reason);
         const batch = wave[index];
@@ -6232,7 +6332,7 @@ ${part.patch}`,
   }
   if (!completed) throw blocked ?? new ReviewFailure("No bounded review batches completed.");
   if (skipped) gaps.add("missing-batch");
-  return { findings, gaps: [...gaps].sort() };
+  return { findings, ...changes.length ? { changes } : {}, gaps: [...gaps].sort() };
 }
 
 // src/phases.ts
@@ -6508,7 +6608,11 @@ function compatibility2(input, node) {
   };
 }
 function encode(value) {
-  const data = Buffer.from(JSON.stringify(value)).toString("base64");
+  let data = Buffer.from(JSON.stringify(value)).toString("base64");
+  if (data.length > 96e3 && value && typeof value === "object" && "changes" in value) {
+    const { changes: _optional, ...required2 } = value;
+    data = Buffer.from(JSON.stringify(required2)).toString("base64");
+  }
   if (data.length > 96e3) throw new Error("Action output too large.");
   return data;
 }
@@ -6603,7 +6707,9 @@ async function execute(task) {
     }
     const usage2 = input2.knowledge?.usage;
     const gaps2 = /* @__PURE__ */ new Set();
-    const reportGaps = (values) => {
+    const changes = [];
+    const reportGaps = (values, summary2) => {
+      if (summary2) changes.push(summary2);
       for (const gap of values) gaps2.add(gap);
     };
     async function checked(groups2, getEngine, unavailable = false) {
@@ -6621,6 +6727,7 @@ async function execute(task) {
       return encode({
         hash: hash2,
         usage: usage2,
+        changes,
         gaps: [...gaps2].sort(),
         findings: findings3,
         ...await checked([findings3], () => task.engine)
@@ -6685,6 +6792,7 @@ async function execute(task) {
       return encode({
         hash: hash2,
         usage: usage2,
+        changes,
         gaps: [...gaps2].sort(),
         scenario,
         votes,
@@ -6734,6 +6842,7 @@ async function execute(task) {
     return encode({
       hash: hash2,
       usage: usage2,
+      changes,
       gaps: [...gaps2].sort(),
       scenario: activeScenario,
       findings: findings2,
@@ -6851,6 +6960,7 @@ async function execute(task) {
     head: auth.head,
     maxBytes: reviewBudget(ctx, auth)
   };
+  const changeSummary2 = !expected && input.files.length ? summaryMarkdown(report3.changes) : void 0;
   const motion = task.motion !== false && !ctx.since && !checks;
   const attribution = selected ? `${task.router?.mode} → ${selected.name}` : "";
   if (members && !expected && (selected ? selected.mode === "council" : !task.team)) {
@@ -6880,6 +6990,7 @@ async function execute(task) {
         style,
         insufficient: insufficient2,
         motion,
+        changeSummary: changeSummary2,
         workflowComparison,
         failedReviewers: failed.length,
         gaps,
@@ -6888,7 +6999,14 @@ async function execute(task) {
         trace: [attribution, summary2].filter(Boolean).join("\n\n")
       }
     );
-    await task.api.publish(ctx, auth, body2, inline, !failed.length && complete(insufficient2));
+    await task.api.publish(
+      ctx,
+      auth,
+      body2,
+      inline,
+      !failed.length && complete(insufficient2),
+      changeSummary2 ? report3.changes : void 0
+    );
     return "published";
   }
   const findings = validateFindings({ findings: report3.findings }, input);
@@ -6898,22 +7016,29 @@ async function execute(task) {
   const team = selected?.mode === "team" ? selected.name : task.team;
   const lead = selected?.members[0] ?? config;
   const by = expected ? "Runtime compatibility check" : team ? `Team ${team} · ${members?.map((m) => `${m.profile} (${m.provider}/${m.model})`).join(" · ")}` : `${lead.provider} · \`${lead.model}\``;
-  const reviewDetails = input.files.length ? details(
-    "Review details",
-    [by, attribution].filter(Boolean).join(" · "),
-    ...summary ? [summary] : []
-  ) : "";
   const body = renderComment(input, kept[0] ?? [], void 0, inline, history, {
     style,
     github,
     workflowComparison,
     motion,
+    changeSummary: changeSummary2,
     runtimeOnly: !!expected,
     insufficient,
     gaps,
-    footer: [checks, reviewDetails].filter(Boolean).join("\n\n")
+    footer: checks,
+    reviewer: {
+      label: "Review details",
+      lines: [[by, attribution].filter(Boolean).join(" · "), ...summary ? [summary] : []]
+    }
   });
-  await task.api.publish(ctx, auth, body, inline, complete(insufficient));
+  await task.api.publish(
+    ctx,
+    auth,
+    body,
+    inline,
+    complete(insufficient),
+    changeSummary2 ? report3.changes : void 0
+  );
   return "published";
 }
 async function localChecks(input) {
@@ -6921,6 +7046,7 @@ async function localChecks(input) {
   const counts = /* @__PURE__ */ new Map();
   for (const { rule } of findings) if (rule) counts.set(rule, (counts.get(rule) ?? 0) + 1);
   const summary = [...counts].map(([id2, n]) => `${id2} × ${n}`).join(", ");
+  if (!summary && !coverage2.diagnosticsOmitted) return "";
   return `Offline checks on selected JS/TS additions · ${summary || "No rule matches"}${coverage2.diagnosticsOmitted ? " (additional matches omitted)" : ""}. These checks cannot establish complete coverage.`;
 }
 
@@ -7604,6 +7730,14 @@ async function main() {
       return { token: appToken };
     };
     let finish;
+    const react = async (comment) => {
+      if (process.env.HEXYBOT_REACTIONS === "false") return;
+      try {
+        finish = await acknowledge(required("GITHUB_REPOSITORY"), comment, (await write()).token);
+      } catch {
+        console.warn("Comment reactions unavailable.");
+      }
+    };
     const update = jobProgress("triage", event.issue?.number, async () => (await write()).token);
     let recheck;
     let completed = false;
@@ -7634,16 +7768,20 @@ async function main() {
           pulls: api,
           workflow: { ownerId, base },
           write: async () => new Rest((await write()).token, fetch),
-          engine: (system, data, signal) => chat(
-            route(required("INPUT_PROVIDER"), process.env.INPUT_MODEL),
-            required("INPUT_MODEL-KEY")
-          )(system, data, signal)
+          engine: async (system, data, signal) => {
+            await react(turn.comment);
+            return chat(
+              route(required("INPUT_PROVIDER"), process.env.INPUT_MODEL),
+              required("INPUT_MODEL-KEY")
+            )(system, data, signal);
+          }
         });
         return;
       }
       await hostedTriage({
         started: async (authorize) => {
           recheck = authorize;
+          await react(event.comment.id);
           await update("triage", authorize);
         },
         compliance: process.env.HEXYBOT_COMPLIANCE === "true",
@@ -7658,12 +7796,6 @@ async function main() {
         readToken: required("INPUT_GITHUB-TOKEN"),
         appId: appId ? Number(appId) : void 0,
         engine: async (system, data, signal) => {
-          if (process.env.HEXYBOT_REACTIONS !== "false")
-            finish = await acknowledge(
-              required("GITHUB_REPOSITORY"),
-              event.comment.id,
-              (await write()).token
-            );
           return chat(
             route(required("INPUT_PROVIDER"), process.env.INPUT_MODEL),
             process.env.HEXYBOT_REASON_KEY ?? required("INPUT_MODEL-KEY")
@@ -7674,7 +7806,7 @@ async function main() {
       completed = true;
     } finally {
       if (recheck) await update(completed ? "finished" : "stopped", recheck);
-      await finish?.();
+      await finish?.(step === "triage" ? completed : void 0);
       if (appToken)
         await revokeAppToken(appToken).catch(
           () => console.warn("App token revocation could not be confirmed.")
@@ -7710,6 +7842,7 @@ async function main() {
     repositorySettings(process.env)
   ) : void 0;
   const ctx = {
+    prSummary: process.env.HEXYBOT_PR_SUMMARY === "true",
     peer: peerGrant(process.env.HEXYBOT_REVIEW_BOTS),
     access: async (pull) => {
       const repoId = Number(required("GITHUB_REPOSITORY_ID"));
