@@ -1,6 +1,7 @@
 import { https, id, json, record, secret, send, string } from "../connectors/http.ts";
-import { digest, instructionOverride, riskyText, unsafeChar } from "../core.ts";
+import { digest } from "../core.ts";
 import { requireValue as ok, positiveId } from "../github/rest.ts";
+import { scan } from "../security-scan.ts";
 import { eligible, type Rule, type Task } from "./select.ts";
 
 export type Tracker = Rule & {
@@ -113,12 +114,7 @@ export function tracker(
       string(row.title) +
       "\n" +
       (row.description === null || row.description === "" ? "" : string(row.description));
-    const safe =
-      text.length <= 3500 &&
-      !text.includes(key) &&
-      !riskyText.test(text) &&
-      !instructionOverride(text) &&
-      !unsafeChar.test(text.replace(/[\r\n\t]/g, ""));
+    const safe = text.length <= 3500 && scan("tracker", text, key).decision !== "block";
     return [
       {
         source: name,

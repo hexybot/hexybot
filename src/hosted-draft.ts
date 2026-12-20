@@ -4,7 +4,7 @@ import { signedSpec } from "./automation/spec-handoff.ts";
 import { guidance } from "./compliance/catalog.ts";
 import { repositoryPolicy } from "./compliance/github.ts";
 import type { draftSource } from "./connectors/source.ts";
-import { digest, instructionOverride, riskyText, unsafeChar } from "./core.ts";
+import { digest } from "./core.ts";
 import { draft } from "./drafts/index.ts";
 import type { Recovery } from "./drafts/recovery.ts";
 import { safePath, secretPath } from "./drafts/tree.ts";
@@ -16,6 +16,7 @@ import { object, requireValue as ok, positiveId, Rest, sameName } from "./github
 import { interruptible } from "./github/work.ts";
 import { confirmedBug, type Repair } from "./intake.ts";
 import type { Engine } from "./review.ts";
+import { scan } from "./security-scan.ts";
 import type { Plan } from "./teams.ts";
 
 type Request = {
@@ -232,9 +233,7 @@ export async function hostedDraft(input: Request) {
     ok(
       goal.trim() &&
         !goalTooLong &&
-        !riskyText.test(goal) &&
-        !instructionOverride(goal) &&
-        !unsafeChar.test(goal.replace(/[\r\n\t]/g, "")) &&
+        scan("issue", goal).decision !== "block" &&
         !/\b(?:zero.day|credentials? leak|security vulnerability|private key|exploit disclosure)\b/i.test(
           goal,
         ),

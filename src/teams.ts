@@ -1,4 +1,4 @@
-import { digest, riskyText, unsafeChar, unsafeGuidance } from "./core.ts";
+import { digest, unsafeChar, unsafeGuidance } from "./core.ts";
 import { council } from "./council.ts";
 import { cards, eligible, isMode, planned, recoveryName } from "./decision.ts";
 import { object, requireValue as ok } from "./github/rest.ts";
@@ -6,6 +6,7 @@ import { specialist } from "./perspectives.ts";
 import type { Adaptive } from "./planner.ts";
 import { catalog, type Profile, select } from "./profiles.ts";
 import { type Engine, route } from "./review.ts";
+import { scan } from "./security-scan.ts";
 
 type Job = "handle" | "review" | "draft";
 export type Plan = {
@@ -167,7 +168,7 @@ function note(s: unknown) {
       s.trim() &&
       s.length <= 1200 &&
       !unsafeChar.test(s) &&
-      !riskyText.test(s) &&
+      scan("agent", s).decision !== "block" &&
       !unsafeGuidance(s),
   );
   return s;

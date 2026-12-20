@@ -257,7 +257,7 @@ test("missing keys, injection, over-budget and oversized responses degrade indep
     });
     assert.deepEqual(
       result.usage.map((x) => x.status),
-      ["unavailable", "limit", "used"],
+      [value.length > 262144 ? "unavailable" : "rejected", "limit", "used"],
     );
     assert.equal(result.evidence.length, 1);
   }

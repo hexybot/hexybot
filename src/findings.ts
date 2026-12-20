@@ -15,6 +15,7 @@ import { jobPicture } from "./job-art.ts";
 import { usageText } from "./knowledge/index.ts";
 import type { Personality } from "./personality.ts";
 import { count, details, githubAlert, noFindings, safeText } from "./presentation.ts";
+import { scan } from "./security-scan.ts";
 
 export type Finding = {
   path: string;
@@ -93,6 +94,7 @@ export function validateFindings(value: unknown, snapshot: Snapshot): Finding[] 
         typeof str !== "string" ||
         !str.trim() ||
         str.length > limits[key] ||
+        scan("finding", str).decision === "block" ||
         unsafe(str) ||
         unsafeGuidance(str)
       )
@@ -104,6 +106,7 @@ export function validateFindings(value: unknown, snapshot: Snapshot): Finding[] 
       (typeof replacement !== "string" ||
         !replacement.trim() ||
         replacement.length > 300 ||
+        scan("finding", replacement).decision === "block" ||
         unsafe(replacement) ||
         unsafeGuidance(replacement) ||
         /[`@\r\n]|~~~/.test(replacement))
