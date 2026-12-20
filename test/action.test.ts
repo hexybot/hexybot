@@ -101,7 +101,7 @@ test("handle explains an incompatible Node typings update without claiming a ful
   assert.doesNotMatch(posted, /types-only|reviewed 2/i);
   assert.match(posted, /didn’t review the rest/);
   assert.match(posted, /1 file skipped.*no text patch/);
-  assert.match(posted, /Check the skipped files separately/);
+  assert.doesNotMatch(posted, /Check the skipped files separately/);
   assert.doesNotMatch(posted, /private\.bin|Reviewed \d+ added/);
   assert.match(posted, /package\\\.json:3/);
 });

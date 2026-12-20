@@ -544,9 +544,9 @@ function snapshot(raw, mode = "default") {
       omit("patch too large");
       continue;
     }
-    const decision = scan("diff", patch).decision;
+    const { decision, rules: rules3 } = scan("diff", patch);
     if (decision === "block" || workflow && decision === "warn") {
-      omit("sensitive or unsafe text");
+      omit(rules3.includes("credential") ? "credential pattern" : "sensitive or unsafe text");
       continue;
     }
     const lines = changedLines(patch, file);
@@ -2363,6 +2363,7 @@ var init_knowledge = __esm({
 });
 
 // src/findings.ts
+import { createHash as createHash5 } from "node:crypto";
 function contextGaps(value) {
   if (value === void 0) return [];
   if (!Array.isArray(value) || value.length > Object.keys(gapMessages).length || new Set(value).size !== value.length || !value.every((gap) => typeof gap === "string" && Object.hasOwn(gapMessages, gap)))
@@ -2473,11 +2474,31 @@ function coverage(snapshot2, display, rich) {
   const skipped = snapshot2.skipped.length;
   const gaps = display.gaps ?? [];
   const contextOnly = !skipped && !display.insufficient && !display.failedReviewers && gaps.length > 0 && gaps.every((g) => g === "missing-source" || g === "missing-caller");
-  const partial = rich && !display.runtimeOnly && files ? skipped ? `Partial review · ${count(skipped, "file")} skipped` : contextOnly ? "Partial review · More context needed" : void 0 : void 0;
+  const partial = rich && !display.runtimeOnly && files && contextOnly ? "Partial review · More context needed" : void 0;
+  const noteOnly = !!(rich && skipped && !gaps.length && !display.insufficient && !display.failedReviewers && !display.runtimeOnly);
   const limits = [];
   const steps = [];
+  const omissions = [];
   if (skipped) {
-    if (!partial) limits.push(`${count(skipped, "file")} skipped.`);
+    const gh = rich && !display.runtimeOnly && display.github;
+    const reasons = /* @__PURE__ */ new Map([
+      ["no text patch", "GitHub provided no text diff"],
+      ["patch too large", "diff exceeds the size limit"],
+      ["credential pattern", "the diff matched a credential pattern"],
+      ["sensitive or unsafe text", "the content filter flagged the diff"],
+      ["no added lines", "no added lines"],
+      ["incomplete patch", "GitHub provided only part of the diff"],
+      ["review byte limit", "review size limit reached"]
+    ]);
+    const remaining = snapshot2.skipped.filter(({ path, reason }) => {
+      const label2 = reasons.get(reason);
+      if (!gh || !label2 || omissions.length >= 6 || protectedPath(path) || unsafeGuidance(path) || !/^[a-zA-Z0-9_][a-zA-Z0-9_./-]{0,159}$/.test(path) || /(?:^|\/)(?:private|confidential)(?:[./_-]|$)/i.test(path) || scan("publication", path).decision !== "allow")
+        return true;
+      const link = gh.pull && Number.isSafeInteger(gh.pull) && gh.pull > 0 ? `https://github.com/${gh.repo}/pull/${gh.pull}/files#diff-${createHash5("sha256").update(path).digest("hex")}` : `https://github.com/${gh.repo}/blob/${gh.head}/${path}`;
+      omissions.push(`Skipped [\`${path}\`](${link}) — ${label2}.`);
+      return false;
+    });
+    if (!omissions.length || remaining.length) limits.push(`${count(skipped, "file")} skipped.`);
     const workflows = [
       "hexybot",
       "follow",
@@ -2508,18 +2529,19 @@ function coverage(snapshot2, display, rich) {
       ["protected path", "had protected paths"],
       ["no text patch", "had no text patch"],
       ["patch too large", "exceeded the size limit"],
+      ["credential pattern", "matched a credential pattern"],
       ["sensitive or unsafe text", "contained sensitive or unsafe text"],
       ["no added lines", "had no added lines"],
       ["incomplete patch", "had an incomplete patch"],
       ["review byte limit", "exceeded the remaining review budget"]
     ]) {
-      const total = snapshot2.skipped.filter(
+      const total = remaining.filter(
         (item) => item.reason === reason && !(reason === "protected path" && workflows.includes(item.path))
       ).length;
       if (total) limits.push(`${count(total, "file")} ${explanation}.`);
     }
-    if (!steps.length || skipped > workflows.length)
-      steps.push("Check the skipped files separately.");
+    if (!rich) steps.push("Check the skipped files separately.");
+    if (omissions.length) limits.unshift(omissions.join("\n\n"));
   }
   for (const gap of gaps) {
     if (contextOnly && partial) continue;
@@ -2548,9 +2570,10 @@ function coverage(snapshot2, display, rich) {
   const scope2 = skipped ? `${files} of ${files + skipped} files` : count(files, "file");
   return {
     partial,
+    noteOnly,
     incomplete: limits.length > 0 || steps.length > 0,
     description: `${gaps.includes("missing-batch") ? "Selected" : "Reviewed"} ${count(lines, "added line")} in ${scope2}.`,
-    notice: limits.length || steps.length ? [limits.join(" "), `**Next step** · ${steps.join(" ")}`].filter(Boolean).join("\n\n") : ""
+    notice: limits.length || steps.length ? [limits.join(" "), steps.length && `**Next step** · ${steps.join(" ")}`].filter(Boolean).join("\n\n") : ""
   };
 }
 function renderComment(snapshot2, findings, attribution, inline, history, display = {}) {
@@ -2581,9 +2604,15 @@ function formatReview(snapshot2, findings, attribution, inline, history, display
   const revision3 = github && /^[a-z0-9-]+\/(?!\.{1,2}$)[a-z0-9_.-]+$/i.test(github.repo) && shaPattern.test(github.head) ? github : void 0;
   const commit = revision3 ? `Commit \`${revision3.head.slice(0, 12)}\`` : "";
   const rich = !compact && revision3;
-  const { incomplete, partial, description, notice: limits } = coverage(snapshot2, display, !!rich);
+  const {
+    incomplete,
+    partial,
+    noteOnly,
+    description,
+    notice: limits
+  } = coverage(snapshot2, display, !!rich);
   const fold = !!(rich && limits && snapshot2.files.length && !display.runtimeOnly);
-  const notice = fold ? "" : limits && rich ? githubAlert("WARNING", limits) : limits;
+  const notice = fold ? "" : limits && rich ? githubAlert(noteOnly ? "NOTE" : "WARNING", limits) : limits;
   if (!snapshot2.files.length)
     return [
       "## Review skipped",
@@ -2593,7 +2622,7 @@ function formatReview(snapshot2, findings, attribution, inline, history, display
       rich && reviewLinks(rich, "PR commit")
     ].filter(Boolean).join("\n\n");
   const combined = fold && display.changeSummary && findings.length > 0;
-  const heading = display.runtimeOnly ? "## Runtime check only" : incomplete ? `## ${partial ?? "Review incomplete"}` : rich ? `## ${!findings.length && display.motion !== false ? jobPicture("flutter") : "⬡"} HexyBot advisory review` : "## HexyBot advisory review";
+  const heading = display.runtimeOnly ? "## Runtime check only" : noteOnly ? findings.length ? "## HexyBot review" : "## No findings in the reviewed files" : incomplete ? `## ${partial ?? "Review incomplete"}` : rich ? `## ${!findings.length && display.motion !== false ? jobPicture("flutter") : "⬡"} HexyBot advisory review` : "## HexyBot advisory review";
   const anchors = /* @__PURE__ */ new Set();
   const key = (f) => JSON.stringify([f.path, f.line]);
   const fingerprint = (f) => digest([f.title, f.severity, f.evidence, f.suggestion, f.replacement ?? null]);
@@ -2704,18 +2733,19 @@ ${f.replacement}
       return n ? [`${n} ${level}`] : [];
     });
     if (inline?.length) breakdown.push(count(inline.length, "inline thread"));
-    if (combined) breakdown.push(`**${partial ?? "Review incomplete"}**`);
+    if (combined && !noteOnly) breakdown.push(`**${partial ?? "Review incomplete"}**`);
     out.unshift(`**${count(visible2.length, "finding")}** · ${breakdown.join(" · ")}`);
   }
   if (!combined || !shown.length) out.unshift(heading);
   if (rich) {
     if (display.changeSummary && !display.runtimeOnly) out.unshift(display.changeSummary);
+    if (fold && noteOnly) out.push(githubAlert("NOTE", limits));
     out.push(reviewLinks(rich, display.runtimeOnly ? "PR commit" : "Reviewed commit"));
     if (fold)
       out.push(
         details(
           "Coverage details",
-          limits,
+          ...noteOnly ? [] : [limits],
           `${commit} · ${description}`,
           ...display.reviewer?.lines ?? []
         )
@@ -4813,7 +4843,7 @@ function readGraph(scope2, contents) {
 // src/quality/hints.ts
 init_core();
 init_rest();
-import { createHash as createHash5 } from "node:crypto";
+import { createHash as createHash6 } from "node:crypto";
 function edits(patch) {
   let line = 0;
   const changes = /* @__PURE__ */ new Set();
@@ -4839,7 +4869,7 @@ async function selectHints(input, raw, profile, map, base) {
   const { scope: scope2, checksum } = object(profile);
   const { contents } = object(map);
   requireValue(
-    typeof contents === "string" && Buffer.byteLength(contents) <= 440 * 1024 && createHash5("sha256").update(contents).digest("hex") === checksum
+    typeof contents === "string" && Buffer.byteLength(contents) <= 440 * 1024 && createHash6("sha256").update(contents).digest("hex") === checksum
   );
   const record2 = object(JSON.parse(contents));
   const { tree, approved } = context(scope2);

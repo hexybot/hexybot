@@ -463,7 +463,7 @@ test("GitHub calls out missing coverage without exposing excluded paths or sugge
     if (files.length) {
       assert.match(body, /<summary>Coverage details<\/summary>/);
       assert.doesNotMatch(body.split("<details>")[0] ?? "", /!WARNING/);
-    } else assert.match(body, /> \[!WARNING\]\n> 1 file skipped\.\n>\n> \*\*Next step\*\*/);
+    } else assert.match(body, /> \[!NOTE\]\n> 1 file skipped\./);
     assert.doesNotMatch(body, /private|Change walkthrough|\/pull\/|spot a concrete regression/);
   }
 });
@@ -530,5 +530,39 @@ test("GitHub names the coverage gap once and leaves CI status to Checks", () => 
   assert.match(body, /Check the implementation and its callers/);
   assert.doesNotMatch(body, /Tests weren’t run|could not see how|needed more source/);
   const skipped = renderComment(snapshot, [], undefined, undefined, undefined, { github });
-  assert.match(skipped, /^## Partial review · 1 file skipped/);
+  assert.match(skipped, /\[!NOTE\]\n> 1 file skipped/);
+});
+
+test("skips are notes with safe diff links, not errors or a global pass", () => {
+  const skipped = [
+    { path: "src/sources/worker.ts", reason: "sensitive or unsafe text" },
+    { path: "src/secret.ts", reason: "protected path" },
+    { path: "src/file](bad).ts", reason: "patch too large" },
+  ];
+  for (const rows of [[], [finding]]) {
+    const body = renderComment({ ...complete, skipped }, rows, undefined, undefined, undefined, {
+      github: { ...github, pull: 157 },
+    });
+    assert.match(body, /\[!NOTE\]/);
+    assert.match(
+      body,
+      /\[`src\/sources\/worker.ts`\]\(https:\/\/github.com\/org\/project\/pull\/157\/files#diff-[a-f0-9]{64}\)/,
+    );
+    assert.doesNotMatch(
+      body,
+      /secret\.ts|bad|Check the skipped|Review incomplete|Partial review|!WARNING|Next step|Review failed/,
+    );
+    if (!rows.length) assert.match(body, /No findings in the reviewed files/);
+  }
+});
+
+test("a credential-like assignment gets a neutral reason without quoting it", () => {
+  const input = selectFiles([
+    { path: "src/sources/worker.ts", patch: '@@ -0,0 +1 @@\n+const token = secret(env, "WRITE");' },
+  ]);
+  const body = renderComment(input, [], undefined, undefined, undefined, {
+    github: { ...github, pull: 157 },
+  });
+  assert.match(body, /matched a credential pattern/);
+  assert.doesNotMatch(body, /WRITE|secret\(env|!WARNING/);
 });

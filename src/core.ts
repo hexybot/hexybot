@@ -157,9 +157,9 @@ export function snapshot(raw: RawFile[], mode: "default" | "review" = "default")
       omit("patch too large");
       continue;
     }
-    const decision = scan("diff", patch).decision;
+    const { decision, rules } = scan("diff", patch);
     if (decision === "block" || (workflow && decision === "warn")) {
-      omit("sensitive or unsafe text");
+      omit(rules.includes("credential") ? "credential pattern" : "sensitive or unsafe text");
       continue;
     }
     const lines = changedLines(patch, file);
