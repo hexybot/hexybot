@@ -219,7 +219,11 @@ Missing credentials block drafting without falling back to another provider.
 
 The worker processes at most one draft per pass. SQLite retains task hashes,
 attempts, verification receipts and PR links. The default budget is six
-attempts per UTC day and three per task. Keep the database across restarts.
+attempts per UTC day and three per task. Set `dailyLimit` to an integer from
+1 to 100 or to `"unlimited"` to remove the daily cap on drafts and repairs.
+Unlimited mode still counts attempts, so restoring a numeric cap accounts
+for work already done that UTC day. Per-task attempts, repair rounds and
+one draft per pass still apply. Keep the database across restarts.
 A worker summary with action `blocked` and reason `repeated-candidate` means
 a revision reproduced a tree rejected earlier in the same run.
 Investigate a blocked or uncertain write before manual recovery. A published
@@ -486,7 +490,7 @@ The read token needs checks, pull requests, contents and Actions read.
 The existing draft writer needs contents write. Keep one scheduled writer
 and a persistent database. The inbox monitor can remain read-only.
 
-Each repair consumes a daily draft slot. Allow one to three rounds and
+Each repair counts toward any configured daily cap. Allow one to three rounds and
 budget for the original draft too. On subsequent polls the worker matches
 the publication receipt, ticket revision, original scope, base, head and
 tree. It checks live eligibility and ownership again during execution.
