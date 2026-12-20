@@ -131,6 +131,11 @@ in a separate triage queue. Polling does not authenticate the last editor.
   `private: true`, `state`, a string array of `labels`, and nullable
   `assignee` and `delegate` IDs. Deduplicate mirrored tickets upstream.
 
+Use separate label IDs for the trigger, ignore, repository routes and public
+disclosure approval. Check existing configurations before upgrading.
+Conflicting IDs make the source unavailable. See the [label and status
+guide](communication.md#choose-labels-and-states).
+
 Require the configured ready state and trigger label. An optional `agent`
 ID accepts assignment or delegation in place of the trigger label.
 `readyOnly: true` allows the ready state alone. The ignore label always wins.
@@ -162,17 +167,38 @@ eligible. A verified `qaState` handoff can accompany the comment and ends
 tracking once the ticket leaves intake. Without `statusComment` the default
 remains a single final report or a configured state change.
 
-The message contains a short status and, when available, the PR link.
+The [handoff](communication.md#read-a-handoff) names the next person to act
+and links the PR when available. A retry shows its attempt and limit.
+If verification becomes unavailable while the revision, eligibility and
+ownership still match, the worker tries to replace stale progress with
+**Verification blocked**. If those checks also fail, inspect the worker
+summary and GitHub directly. A previous comment can be stale.
+
+With both `statusComment` and `qaState`, the worker must confirm the handoff
+comment before moving the ticket. A failed edit leaves it eligible for a
+later poll. If an edit loses its acknowledgement, the next poll reconfirms
+the current text even when it matches an earlier update. A failed move can
+leave a correct QA note in the intake column.
+Check `report-failed` and the actual ticket before intervening.
+
 No ticket text, model output, logs or mentions are copied. The tracker may
 still send notifications for edits. Identical messages are skipped. With
 this option, timestamps alone do not invalidate work. Changes to content,
 labels, routing, state and assignment still trigger eligibility checks.
 
-If creation is uncertain, `status-unconfirmed` flags the missing receipt.
-Check the ticket and worker database before intervening. The worker never
-guesses which existing comment to edit or automatically posts a replacement.
-Failed edits can retry on a later poll. Reporting never grants permission
-to publish or merge.
+If the first comment loses its acknowledgement, the private summary shows
+`status-unconfirmed` with reason `missing-comment-receipt`. Once checks pass,
+`qa-held-missing-comment-receipt` means the configured QA move is waiting
+for operator intervention. Polling alone cannot lift this hold.
+
+Pause the worker and check the ticket and provider records. Reconcile the
+`source_comments` entry only with a verified receipt for the worker's own
+comment on that ticket. If you cannot verify it, keep the reservation and
+arrange a manual handoff with the ticket owner. Never guess from comment
+text, delete the reservation or rerun the draft to force a new post.
+After reconciliation, the next eligible poll rechecks verification and
+updates the original comment before moving the ticket. Reporting never
+grants permission to publish or merge.
 
 ## Authorize a bounded draft
 
@@ -219,7 +245,11 @@ Missing credentials block drafting without falling back to another provider.
 
 The worker processes at most one draft per pass. SQLite retains task hashes,
 attempts, verification receipts and PR links. The default budget is six
-attempts per UTC day and three per task. Keep the database across restarts.
+attempts per UTC day and three per task. Set `dailyLimit` to an integer from
+1 to 100 or to `"unlimited"` to remove the daily cap on drafts and repairs.
+Unlimited mode still counts attempts, so restoring a numeric cap accounts
+for work already done that UTC day. Per-task attempts, repair rounds and
+one draft per pass still apply. Keep the database across restarts.
 A worker summary with action `blocked` and reason `repeated-candidate` means
 a revision reproduced a tree rejected earlier in the same run.
 Investigate a blocked or uncertain write before manual recovery. A published
@@ -486,7 +516,7 @@ The read token needs checks, pull requests, contents and Actions read.
 The existing draft writer needs contents write. Keep one scheduled writer
 and a persistent database. The inbox monitor can remain read-only.
 
-Each repair consumes a daily draft slot. Allow one to three rounds and
+Each repair counts toward any configured daily cap. Allow one to three rounds and
 budget for the original draft too. On subsequent polls the worker matches
 the publication receipt, ticket revision, original scope, base, head and
 tree. It checks live eligibility and ownership again during execution.
@@ -612,6 +642,8 @@ transaction as the job and budget. Discovery alone never claims a pair.
 A second tag does not transfer work, including after restart or completion.
 With status comments enabled, an eligible duplicate gets one notice and the
 owner keeps its progress comment. The duplicate receives no private links.
+If this notice loses its receipt, follow the same recovery steps for
+`missing-comment-receipt` on the copy. The original keeps ownership.
 Keep both mappings and the database. For intentional reassignment, stop
 the old route and reconcile outstanding work before changing the mapping.
 This does not coordinate independent workers with separate databases.

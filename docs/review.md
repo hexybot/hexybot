@@ -254,9 +254,9 @@ checks label that link **PR commit**. **Files changed** and **Checks**
 open the current PR and can reflect later pushes. For a complete review
 spanning multiple categories, expand **Change walkthrough** to see counts of
 files and added lines grouped by path. A test file in that table means its
-changes were reviewed. Check CI for test results. **Review incomplete** stays
-visible. Expand **Coverage details** for counts, skip reasons, the test
-status and next steps. A skipped or blocked review still explains why
+changes were reviewed. Check CI for test results. A coverage note links to up to six skipped files in the PR diff when
+their paths are safe to display. Other omissions are counted without exposing
+sensitive names. Expand **Coverage details** for counts and other limits. A skipped or blocked review still explains why
 it could not run.
 
 In the review body, the first explanation, high severity findings and possible
@@ -394,10 +394,10 @@ Offline CI review accepts up to 1,000 changed files, analyzes each JavaScript an
 
 Staged and model reviews reject changes over 100 files. The reviewer selects at most 48 KiB of serialized file records and accepts up to 10 findings. Binary data, missing or incomplete patches, deletion-only files, common credential paths and text matching secret patterns are excluded. Local extraction also skips symlinks and submodules. These filters can miss secrets or omit safe files. Review the preview before sending sensitive code.
 
-Hosted reviews show **Review skipped** when no files are eligible. When some
-files are eligible, they show **Review incomplete** if any files were skipped,
-the model reports missing source or caller context, or the optional second
-pass cannot verify a candidate. The review reports these gaps alongside any
+Hosted reviews show **Review skipped** when no files are eligible. A skipped file alone gets a note. Findings apply only to the reviewed
+files. A credential pattern match can be a false positive. The note never
+quotes the flagged line. Missing context and unverified candidates still
+limit coverage. The review reports these gaps alongside any
 verified findings. Context gap labels use fixed text. The patch parser checks
 hunk completeness before sending eligible patches to the model.
 

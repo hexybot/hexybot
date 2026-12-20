@@ -362,3 +362,23 @@ test("delayed review jobs cannot overwrite or close a newer run on the same PR",
   assert.match(String(f.comments[0]?.body), /review:92:1:closed/);
   assert.equal(f.writes.length, 3);
 });
+
+test("closed progress notes point to the next decision without claiming an outcome", async () => {
+  for (const [kind, start, next] of [
+    ["draft", "generating", /maintainer.*draft.*required CI/i],
+    ["triage", "triage", /owner.*recommendation/i],
+    ["review", "review", /author.*coverage/i],
+  ] as const) {
+    for (const end of ["finished", "stopped"] as const) {
+      const f = fixture();
+      const update = jobProgress(kind, 7, async () => "mock", f.env, f.request);
+      await update(start, f.authorize);
+      await update(end, f.authorize);
+      const body = String(f.comments[0]?.body);
+      assert.match(body, /HexyBot · .* run (finished|stopped)/);
+      assert.match(body, end === "finished" ? next : /check.*run.*before retrying/i);
+      assert.doesNotMatch(body, /approved|passed|ready for QA|merged/i);
+      assert.equal(f.writes.length, 2);
+    }
+  }
+});

@@ -5,6 +5,7 @@ import { isDraftMessage } from "./repository-style.ts";
 import { object, requireValue as ok, positiveId, sameName } from "./rest.ts";
 import { scanWork } from "./work.ts";
 
+export const issueTypes: readonly string[] = ["bug", "enhancement", "question"];
 export const watchLabel = "hexybot:watch",
   stopLabel = "hexybot:stop";
 export class OwnershipHold extends Error {

@@ -11,7 +11,7 @@ export function details(label: string, ...lines: string[]) {
 }
 
 // Callers supply trusted Markdown, including any escaping of model text.
-export function githubAlert(kind: "IMPORTANT" | "WARNING" | "CAUTION", body: string) {
+export function githubAlert(kind: "NOTE" | "IMPORTANT" | "WARNING" | "CAUTION", body: string) {
   return [`> [!${kind}]`, ...body.split("\n").map((line) => (line ? `> ${line}` : ">"))].join("\n");
 }
 

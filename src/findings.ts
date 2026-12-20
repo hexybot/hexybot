@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { appSlug } from "./app-identity.ts";
 import { concepts } from "./concepts.ts";
 import {
   addedRows,
   digest,
+  protectedPath,
   riskyText,
   type Snapshot,
   testPath,
@@ -239,18 +241,53 @@ function coverage(snapshot: Snapshot, display: ReviewDisplay, rich: boolean) {
     gaps.length > 0 &&
     gaps.every((g) => g === "missing-source" || g === "missing-caller");
   const partial =
-    rich && !display.runtimeOnly && files
-      ? skipped
-        ? `Partial review · ${count(skipped, "file")} skipped`
-        : contextOnly
-          ? "Partial review · More context needed"
-          : undefined
+    rich && !display.runtimeOnly && files && contextOnly
+      ? "Partial review · More context needed"
       : undefined;
+  const noteOnly = !!(
+    rich &&
+    skipped &&
+    !gaps.length &&
+    !display.insufficient &&
+    !display.failedReviewers &&
+    !display.runtimeOnly
+  );
   const limits: string[] = [];
   const steps: string[] = [];
+  const omissions: string[] = [];
   if (skipped) {
-    if (!partial) limits.push(`${count(skipped, "file")} skipped.`);
-    // Only print fixed template names. Other paths and raw reasons may contain private text.
+    const gh = rich && !display.runtimeOnly && display.github;
+    const reasons = new Map([
+      ["no text patch", "GitHub provided no text diff"],
+      ["patch too large", "diff exceeds the size limit"],
+      ["credential pattern", "the diff matched a credential pattern"],
+      ["sensitive or unsafe text", "the content filter flagged the diff"],
+      ["no added lines", "no added lines"],
+      ["incomplete patch", "GitHub provided only part of the diff"],
+      ["review byte limit", "review size limit reached"],
+    ]);
+    const remaining = snapshot.skipped.filter(({ path, reason }) => {
+      const label = reasons.get(reason);
+      if (
+        !gh ||
+        !label ||
+        omissions.length >= 6 ||
+        protectedPath(path) ||
+        unsafeGuidance(path) ||
+        !/^[a-zA-Z0-9_][a-zA-Z0-9_./-]{0,159}$/.test(path) ||
+        /(?:^|\/)(?:private|confidential)(?:[./_-]|$)/i.test(path) ||
+        scan("publication", path).decision !== "allow"
+      )
+        return true;
+      const link =
+        gh.pull && Number.isSafeInteger(gh.pull) && gh.pull > 0
+          ? `https://github.com/${gh.repo}/pull/${gh.pull}/files#diff-${createHash("sha256").update(path).digest("hex")}`
+          : `https://github.com/${gh.repo}/blob/${gh.head}/${path}`;
+      omissions.push(`Skipped [\`${path}\`](${link}) — ${label}.`);
+      return false;
+    });
+    if (!omissions.length || remaining.length) limits.push(`${count(skipped, "file")} skipped.`);
+    // Only fixed template names may be shown for protected paths.
     const workflows = [
       "hexybot",
       "follow",
@@ -283,19 +320,20 @@ function coverage(snapshot: Snapshot, display: ReviewDisplay, rich: boolean) {
       ["protected path", "had protected paths"],
       ["no text patch", "had no text patch"],
       ["patch too large", "exceeded the size limit"],
+      ["credential pattern", "matched a credential pattern"],
       ["sensitive or unsafe text", "contained sensitive or unsafe text"],
       ["no added lines", "had no added lines"],
       ["incomplete patch", "had an incomplete patch"],
       ["review byte limit", "exceeded the remaining review budget"],
     ] as const) {
-      const total = snapshot.skipped.filter(
+      const total = remaining.filter(
         (item) =>
           item.reason === reason && !(reason === "protected path" && workflows.includes(item.path)),
       ).length;
       if (total) limits.push(`${count(total, "file")} ${explanation}.`);
     }
-    if (!steps.length || skipped > workflows.length)
-      steps.push("Check the skipped files separately.");
+    if (!rich) steps.push("Check the skipped files separately.");
+    if (omissions.length) limits.unshift(omissions.join("\n\n"));
   }
   for (const gap of gaps) {
     if (contextOnly && partial) continue;
@@ -324,11 +362,14 @@ function coverage(snapshot: Snapshot, display: ReviewDisplay, rich: boolean) {
   const scope = skipped ? `${files} of ${files + skipped} files` : count(files, "file");
   return {
     partial,
+    noteOnly,
     incomplete: limits.length > 0 || steps.length > 0,
     description: `${gaps.includes("missing-batch") ? "Selected" : "Reviewed"} ${count(lines, "added line")} in ${scope}.`,
     notice:
       limits.length || steps.length
-        ? [limits.join(" "), `**Next step** · ${steps.join(" ")}`].filter(Boolean).join("\n\n")
+        ? [limits.join(" "), steps.length && `**Next step** · ${steps.join(" ")}`]
+            .filter(Boolean)
+            .join("\n\n")
         : "",
   };
 }
@@ -380,9 +421,19 @@ function formatReview(
       : undefined;
   const commit = revision ? `Commit \`${revision.head.slice(0, 12)}\`` : "";
   const rich = !compact && revision;
-  const { incomplete, partial, description, notice: limits } = coverage(snapshot, display, !!rich);
+  const {
+    incomplete,
+    partial,
+    noteOnly,
+    description,
+    notice: limits,
+  } = coverage(snapshot, display, !!rich);
   const fold = !!(rich && limits && snapshot.files.length && !display.runtimeOnly);
-  const notice = fold ? "" : limits && rich ? githubAlert("WARNING", limits) : limits;
+  const notice = fold
+    ? ""
+    : limits && rich
+      ? githubAlert(noteOnly ? "NOTE" : "WARNING", limits)
+      : limits;
   if (!snapshot.files.length)
     return [
       "## Review skipped",
@@ -396,11 +447,15 @@ function formatReview(
   const combined = fold && display.changeSummary && findings.length > 0;
   const heading = display.runtimeOnly
     ? "## Runtime check only"
-    : incomplete
-      ? `## ${partial ?? "Review incomplete"}`
-      : rich
-        ? `## ${!findings.length && display.motion !== false ? jobPicture("flutter") : "⬡"} HexyBot advisory review`
-        : "## HexyBot advisory review";
+    : noteOnly
+      ? findings.length
+        ? "## HexyBot review"
+        : "## No findings in the reviewed files"
+      : incomplete
+        ? `## ${partial ?? "Review incomplete"}`
+        : rich
+          ? `## ${!findings.length && display.motion !== false ? jobPicture("flutter") : "⬡"} HexyBot advisory review`
+          : "## HexyBot advisory review";
   const anchors = new Set<string>();
   const key = (f: Finding) => JSON.stringify([f.path, f.line]);
   const fingerprint = (f: Finding) =>
@@ -527,18 +582,19 @@ function formatReview(
       return n ? [`${n} ${level}`] : [];
     });
     if (inline?.length) breakdown.push(count(inline.length, "inline thread"));
-    if (combined) breakdown.push(`**${partial ?? "Review incomplete"}**`);
+    if (combined && !noteOnly) breakdown.push(`**${partial ?? "Review incomplete"}**`);
     out.unshift(`**${count(visible.length, "finding")}** · ${breakdown.join(" · ")}`);
   }
   if (!combined || !shown.length) out.unshift(heading);
   if (rich) {
     if (display.changeSummary && !display.runtimeOnly) out.unshift(display.changeSummary);
+    if (fold && noteOnly) out.push(githubAlert("NOTE", limits));
     out.push(reviewLinks(rich, display.runtimeOnly ? "PR commit" : "Reviewed commit"));
     if (fold)
       out.push(
         details(
           "Coverage details",
-          limits,
+          ...(noteOnly ? [] : [limits]),
           `${commit} · ${description}`,
           ...(display.reviewer?.lines ?? []),
         ),

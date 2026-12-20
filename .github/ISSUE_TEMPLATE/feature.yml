@@ -1,6 +1,7 @@
 name: Feature request
 description: Describe a workflow and how to know it works.
 title: "[Feature] "
+labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
