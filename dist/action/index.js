@@ -4185,6 +4185,17 @@ function checkSupport(value, knowledge) {
 function extendedHostedReview(route2) {
   return route2.provider === "command-code" && route2.model === "deepseek/deepseek-v4.1-flash";
 }
+function truncatedFindings(text) {
+  if (!/^\{\s*"findings"\s*:/.test(text)) return false;
+  for (const end of ["[]}", "}", "]}", "}]}"]) {
+    try {
+      const candidate = object(JSON.parse(text + end));
+      return Object.keys(candidate).length === 1 && Array.isArray(candidate.findings);
+    } catch {
+    }
+  }
+  return false;
+}
 async function review(input, engine, style, focus = priorities(input), reportGaps, findingLimit = 10, timeoutMs = 9e4) {
   const criteria = input.compliance ? " Apply these additional review criteria only to zero-based file indices " + input.compliance.indices.join(", ") + ". " + guidance(input.compliance.ids) : "";
   const gapInstructions = reportGaps ? ' The supplied hunks have been validated. Normal hunk boundaries and omitted unchanged lines do not imply a truncated diff. If a missing source definition or caller prevents a concrete review judgment, add "contextGaps" to the JSON object using unique values from ["missing-source","missing-caller"]. Omit the field if no such gap affects the review.' : "";
@@ -4212,12 +4223,18 @@ async function review(input, engine, style, focus = priorities(input), reportGap
   const text = content.trim();
   const prefix = "Here is the review:";
   const wrapped = text.startsWith(prefix) ? text.slice(prefix.length).trim() : /^```(?:json)?\r?\n([\s\S]*)\r?\n```$/.exec(text)?.[1];
-  let result2;
+  let parsed;
   try {
-    result2 = object(JSON.parse(wrapped ?? text));
+    parsed = JSON.parse(wrapped ?? text);
   } catch {
+    if (wrapped === void 0 && truncatedFindings(text))
+      throw new ReviewFailure("The model returned incomplete findings.");
     throw new ReviewBlocked("unclassified");
   }
+  if (typeof parsed === "string") throw new ReviewBlocked("unclassified");
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+    throw new ReviewFailure("The model returned an invalid review structure.");
+  const result2 = object(parsed);
   if (result2.refusal) throw new ReviewBlocked("refused");
   if (wrapped !== void 0) {
     if (!Array.isArray(result2.findings) || Object.keys(result2).some((key) => key !== "findings" && key !== "contextGaps"))

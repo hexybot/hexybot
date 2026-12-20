@@ -119,6 +119,20 @@ export function extendedHostedReview(route: Route) {
   return route.provider === "command-code" && route.model === "deepseek/deepseek-v4.1-flash";
 }
 
+// Recognize missing structural endings only. Never use repaired data as findings.
+function truncatedFindings(text: string) {
+  if (!/^\{\s*"findings"\s*:/.test(text)) return false;
+  for (const end of ["[]}", "}", "]}", "}]}"]) {
+    try {
+      const candidate = object(JSON.parse(text + end));
+      return Object.keys(candidate).length === 1 && Array.isArray(candidate.findings);
+    } catch {
+      // The whole response must parse with one of the bounded endings.
+    }
+  }
+  return false;
+}
+
 export async function review(
   input: Snapshot,
   engine: Engine,
@@ -168,12 +182,18 @@ export async function review(
   const wrapped = text.startsWith(prefix)
     ? text.slice(prefix.length).trim()
     : /^```(?:json)?\r?\n([\s\S]*)\r?\n```$/.exec(text)?.[1];
-  let result: Record<string, unknown>;
+  let parsed: unknown;
   try {
-    result = object(JSON.parse(wrapped ?? text));
+    parsed = JSON.parse(wrapped ?? text);
   } catch {
+    if (wrapped === undefined && truncatedFindings(text))
+      throw new ReviewFailure("The model returned incomplete findings.");
     throw new ReviewBlocked("unclassified");
   }
+  if (typeof parsed === "string") throw new ReviewBlocked("unclassified");
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+    throw new ReviewFailure("The model returned an invalid review structure.");
+  const result = object(parsed);
   if (result.refusal) throw new ReviewBlocked("refused");
   if (wrapped !== undefined) {
     if (
