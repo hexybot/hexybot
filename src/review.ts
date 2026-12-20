@@ -161,16 +161,29 @@ export async function review(
   signal.throwIfAborted();
   if (Buffer.byteLength(content) > 48 * 1024)
     throw new ReviewFailure("Model response exceeded the review limit.");
-  // A fenced or prefixed findings object is a formatting failure. Never infer
-  // that arbitrary prose is safe to resend.
-  if (!content.trimStart().startsWith("{")) {
-    if (/\{\s*"findings"\s*:/.test(content) && !/"refusal"\s*:/.test(content))
-      throw new ReviewFailure("The model returned incorrectly formatted findings.");
+  // Only unwrap known formatting to classify the failure. Never extract
+  // example JSON from arbitrary prose or publish a wrapped response.
+  const text = content.trim();
+  const prefix = "Here is the review:";
+  const wrapped = text.startsWith(prefix)
+    ? text.slice(prefix.length).trim()
+    : /^```(?:json)?\r?\n([\s\S]*)\r?\n```$/.exec(text)?.[1];
+  let result: Record<string, unknown>;
+  try {
+    result = object(JSON.parse(wrapped ?? text));
+  } catch {
     throw new ReviewBlocked("unclassified");
   }
+  if (result.refusal) throw new ReviewBlocked("refused");
+  if (wrapped !== undefined) {
+    if (
+      !Array.isArray(result.findings) ||
+      Object.keys(result).some((key) => key !== "findings" && key !== "contextGaps")
+    )
+      throw new ReviewBlocked("unclassified");
+    throw new ReviewFailure("The model returned incorrectly formatted findings.");
+  }
   try {
-    const result = object(JSON.parse(content));
-    if (result.refusal) throw new ReviewBlocked("refused");
     // Patch completeness is established by the snapshot parser and its skipped-file records.
     const gaps = reportGaps
       ? contextGaps(result.contextGaps).filter(
@@ -185,8 +198,7 @@ export async function review(
     if (findings.length > findingLimit) throw new Error("Too many findings.");
     reportGaps?.(gaps);
     return findings;
-  } catch (error) {
-    if (error instanceof ReviewBlocked) throw error;
+  } catch {
     throw new ReviewFailure("The model returned invalid or ungrounded findings.");
   }
 }

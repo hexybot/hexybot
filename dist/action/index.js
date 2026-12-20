@@ -4209,14 +4209,22 @@ async function review(input, engine, style, focus = priorities(input), reportGap
   signal.throwIfAborted();
   if (Buffer.byteLength(content) > 48 * 1024)
     throw new ReviewFailure("Model response exceeded the review limit.");
-  if (!content.trimStart().startsWith("{")) {
-    if (/\{\s*"findings"\s*:/.test(content) && !/"refusal"\s*:/.test(content))
-      throw new ReviewFailure("The model returned incorrectly formatted findings.");
+  const text = content.trim();
+  const prefix = "Here is the review:";
+  const wrapped = text.startsWith(prefix) ? text.slice(prefix.length).trim() : /^```(?:json)?\r?\n([\s\S]*)\r?\n```$/.exec(text)?.[1];
+  let result2;
+  try {
+    result2 = object(JSON.parse(wrapped ?? text));
+  } catch {
     throw new ReviewBlocked("unclassified");
   }
+  if (result2.refusal) throw new ReviewBlocked("refused");
+  if (wrapped !== void 0) {
+    if (!Array.isArray(result2.findings) || Object.keys(result2).some((key) => key !== "findings" && key !== "contextGaps"))
+      throw new ReviewBlocked("unclassified");
+    throw new ReviewFailure("The model returned incorrectly formatted findings.");
+  }
   try {
-    const result2 = object(JSON.parse(content));
-    if (result2.refusal) throw new ReviewBlocked("refused");
     const gaps = reportGaps ? contextGaps(result2.contextGaps).filter(
       (gap) => gap === "missing-source" || gap === "missing-caller"
     ) : [];
@@ -4228,8 +4236,7 @@ async function review(input, engine, style, focus = priorities(input), reportGap
     if (findings.length > findingLimit) throw new Error("Too many findings.");
     reportGaps?.(gaps);
     return findings;
-  } catch (error) {
-    if (error instanceof ReviewBlocked) throw error;
+  } catch {
     throw new ReviewFailure("The model returned invalid or ungrounded findings.");
   }
 }
