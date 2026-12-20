@@ -903,9 +903,10 @@ route requires a fixed issue and ticket pair.
 }
 ```
 
-- Supply each HTTPS URL through `HEXYBOT_NOTIFY_<ID>`. Slack uses
-  `hooks.slack.com`. Chat receives issue number, opaque task ID, status
-  and optionally a step ID. Choose non-sensitive identifiers.
+- Supply each HTTPS URL through `HEXYBOT_NOTIFY_<ID>`. Supported types are
+  `slack` (`hooks.slack.com`), `mattermost`, `itsaplan` and `webhook`. Chat
+  receives issue number, opaque task ID, status and optionally a step ID.
+  Choose non-sensitive identifiers.
 - For It's a Plan, provide `HEXYBOT_PLAN_QA` as a bearer token for a trusted
   comment adapter accepting JSON fields `ticket`, `delivery` and `text`.
   The adapter must enforce workspace, project, current ticket access and
