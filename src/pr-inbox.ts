@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { json } from "./connectors/http.ts";
-import { follow, isTracked } from "./follow.ts";
+import { follow, IncompleteFollowEvidence, isTracked } from "./follow.ts";
 import { GitHubStatusError, object, requireValue as ok, positiveId, Rest } from "./github/rest.ts";
 import { checkTransientStatus, TransientRequestError } from "./transient.ts";
 
@@ -120,7 +120,7 @@ export async function syncPulls(
     decisions.push(unavailable(operation, error));
   }
   for (const row of db
-    .prepare("SELECT pr FROM pending_pulls WHERE tenant=? ORDER BY pr")
+    .prepare("SELECT pr FROM pending_pulls WHERE tenant=? ORDER BY rowid LIMIT 20")
     .all(tenant)) {
     const pr = row.pr;
     ok(positiveId(pr));
@@ -128,24 +128,39 @@ export async function syncPulls(
       operation = "pull";
       const live = object((await api.json(`${root}/${pr}`)).data);
       ok(live.number === pr);
-      let decision: { pr: number; sha: string; step: string } | undefined;
+      let decision: { pr: number; sha: string; step: string; inspectChecks?: boolean } | undefined;
       if (tracked(live)) {
         const sha = object(live.head).sha;
         ok(typeof sha === "string");
         operation = "follow";
-        const result = await follow(repo, pr, token, policy, request, {
-          repoId,
-          branch,
-          sha,
-          author,
-        });
-        decision = { pr, sha, step: result.step };
+        try {
+          const result = await follow(repo, pr, token, policy, request, {
+            repoId,
+            branch,
+            sha,
+            author,
+          });
+          decision = {
+            pr,
+            sha,
+            step: result.step,
+            ...(result.inspectChecks ? { inspectChecks: true } : {}),
+          };
+        } catch (error) {
+          if (!(error instanceof IncompleteFollowEvidence)) throw error;
+          decision = { pr, sha, step: "inspect-evidence" };
+        }
       }
       operation = "storage";
       db.prepare("DELETE FROM pending_pulls WHERE tenant=? AND pr=?").run(tenant, pr);
       if (decision) decisions.push(decision);
     } catch (error) {
-      decisions.push({ pr, ...unavailable(operation, error) });
+      const failure = unavailable(operation, error);
+      decisions.push({ pr, ...failure });
+      if (operation === "storage") break;
+      // A replacement gets a new rowid behind the unprocessed entries.
+      db.prepare("INSERT OR REPLACE INTO pending_pulls VALUES(?,?)").run(tenant, pr);
+      if (failure.reason === "transient") break;
     }
   }
   return decisions;

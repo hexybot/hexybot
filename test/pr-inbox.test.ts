@@ -20,6 +20,8 @@ test("inbox retries failed reads locally and discovers missed bot drafts without
   let queued = true,
     fail = true,
     missed = false;
+  let conclusion = "failure",
+    paginated = false;
   let pages = 1,
     discoveryStatus = 200,
     inboxStatus = 200;
@@ -42,6 +44,8 @@ test("inbox retries failed reads locally and discovers missed bot drafts without
         : Response.json(missed ? [pull] : []);
     }
     if (u.pathname.endsWith("/pulls/7")) return Response.json(pull);
+    if (paginated && u.pathname.endsWith("/reviews"))
+      return Response.json([], { headers: { link: '<https://api.github.com/next>; rel="next"' } });
     if (fail) return new Response("private", { status: 403 });
     if (u.pathname.endsWith("/check-runs"))
       return Response.json({
@@ -51,7 +55,7 @@ test("inbox retries failed reads locally and discovers missed bot drafts without
             app: { id: 10 },
             name: "CI",
             status: "completed",
-            conclusion: "failure",
+            conclusion,
             head_sha: sha,
           },
         ],
@@ -90,6 +94,12 @@ test("inbox retries failed reads locally and discovers missed bot drafts without
   pull.head.repo.id = 2;
   assert.deepEqual(await run(), [{ pr: 7, sha, step: "fix-ci" }]);
 
+  conclusion = "cancelled";
+  assert.deepEqual(await run(), [{ pr: 7, sha, step: "wait-ci", inspectChecks: true }]);
+  conclusion = "failure";
+  paginated = true;
+  assert.deepEqual(await run(), [{ pr: 7, sha, step: "inspect-evidence" }]);
+  paginated = false;
   pages = 11;
   queued = true;
   assert.deepEqual(await run(), [{ pr: 7, sha, step: "fix-ci" }]);
@@ -123,4 +133,56 @@ test("CLI distinguishes storage and configuration errors without printing privat
     assert.equal(result.status, 1);
     assert.equal(result.stderr.trim(), `PR inbox unavailable during ${stage}.`);
   }
+});
+
+test("pending reads rotate fairly across failures and stop on transient errors", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const reads: number[] = [];
+  let status = 403;
+  const run = () =>
+    syncPulls(
+      db,
+      {
+        origin: "https://inbox.test",
+        repo: "a/b",
+        repoId: 2,
+        installation: 1,
+        branch: "main",
+        author: 5,
+        owners: [],
+        approvals: 0,
+        reviewers: [],
+        checks: [{ name: "CI", app: 1 }],
+      },
+      "a".repeat(64),
+      "read",
+      async (url) => {
+        const u = new URL(String(url));
+        if (u.hostname === "inbox.test") return Response.json([]);
+        if (u.pathname.endsWith("/pulls"))
+          return Response.json(
+            Array.from({ length: 25 }, (_, i) => ({
+              number: i + 1,
+              state: "open",
+              user: { id: 5, type: "Bot" },
+              head: {
+                sha: "a".repeat(40),
+                ref: `hexybot/draft-${"b".repeat(32)}`,
+                repo: { id: 2 },
+              },
+              base: { repo: { id: 2 }, ref: "main" },
+            })),
+          );
+        reads.push(Number(u.pathname.split("/").at(-1)));
+        return new Response(null, { status });
+      },
+    );
+  assert.equal((await run()).length, 20);
+  status = 429;
+  assert.equal((await run()).length, 1);
+  assert.equal(reads.at(-1), 21);
+  assert.equal((await run()).length, 1);
+  assert.equal(reads.at(-1), 22);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM pending_pulls").get()?.n, 25);
 });

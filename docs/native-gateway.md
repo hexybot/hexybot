@@ -213,4 +213,12 @@ code, grant approval, push repairs, change draft status or merge.
    It checks the configured bot, same-repo
    branches and live head before reporting. An unavailable read exits
    nonzero and retains pending work. Investigate persistent failures.
-   Decisions are advisory snapshots. Never use them as merge credentials.
+   Each poll attempts at most 20 queued PRs in arrival order. Failed
+   reads move to the back. A transient error during a pending read stops
+   the batch. Discovery can enqueue more PRs for subsequent polls.
+
+A `wait-ci` result with `inspectChecks: true` asks the PR author to inspect
+a stopped check and decide whether to rerun it. For `inspect-evidence`,
+review all pages of reviews, inline comments and checks in GitHub. The
+runner has no complete decision for that head. These results are advisory
+snapshots. Never use them as merge credentials.
