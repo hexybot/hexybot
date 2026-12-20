@@ -68,7 +68,9 @@ configured, expect **Waiting for checks**, **Checks failed** or **Ready for QA**
 **Verification blocked** means HexyBot could not establish the result.
 A [draft review request](sources.md#request-draft-review) asks a reviewer
 to inspect a specific revision. The request alone grants no approval and
-cannot move the ticket to QA.
+cannot move the ticket to QA. With [draft promotion](sources.md#hand-a-verified-draft-to-repository-automation)
+enabled, the worker posts evidence on the PR before marking the draft ready.
+Checks skipped on a draft still need to run.
 A finished run, merged PR and successful deployment are different events.
 Verify the target environment before claiming the fix is live.
 

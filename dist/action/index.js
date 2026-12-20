@@ -3226,7 +3226,7 @@ function conversationPolicy(value) {
   return { bot, inline };
 }
 var reserved = appPattern(
-  /^@hexybot\s+(?:review|handle|triage|ask|plan|implement(?:-plan)?|fix|ci|dependencies|upstream-port|approve(?:-original)?|reject|answer|cancel|code-fix|security-update|takeover|merge|deploy)\b/i
+  /^@hexybot\s+(?:secondopinion|review|handle|triage|ask|plan|implement(?:-plan)?|fix|ci|dependencies|upstream-port|approve(?:-original)?|reject|answer|cancel|code-fix|security-update|takeover|merge|deploy)\b/i
 );
 var greeting = appPattern(
   /^(?:(?:hey|hi|hello|thanks|thank you)[,\s]+)?(@?hexybot)(?:\[bot\])?(?=[\s,:!?]|$)[\s,:-]*/i
@@ -4689,6 +4689,7 @@ function chat(config, key, transport2 = fetch, record2, env = process.env, scope
             ...hostedFlash && { reasoning_effort: "off" }
           } : {
             max_completion_tokens: 4096,
+            ...scope2 === "second-opinion" && config.model === "gpt-6.3-astra" && { reasoning_effort: "medium" },
             store: false,
             response_format: { type: "json_object" }
           },

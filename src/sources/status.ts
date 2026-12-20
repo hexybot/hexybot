@@ -34,11 +34,13 @@ export type TrackerUpdate = keyof typeof updates;
 export function trackerText(event: TrackerUpdate, url?: string, evidence: string[] = []) {
   const lines = [`HexyBot · ${updates[event]}`];
   if (url) lines.push(`Pull request · ${url}`);
-  if (evidence.length)
-    lines.push(
-      `Verification runs and available evidence\n${evidence.map((link) => `- ${link}`).join("\n")}`,
-    );
-  return lines.join("\n\n");
+  return lines.join("\n\n") + verificationEvidence(evidence);
+}
+
+export function verificationEvidence(urls: string[]) {
+  return urls.length
+    ? `\n\nVerification runs and available evidence\n${urls.map((url) => `- ${url}`).join("\n")}`
+    : "";
 }
 
 export class MissingCommentReceipt extends Error {}
