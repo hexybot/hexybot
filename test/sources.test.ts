@@ -482,6 +482,7 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
     workflow_run: { id: 18, repository_id: 1, head_sha: head },
   };
   let artifacts = [artifact];
+  let draft = false;
   let rerunDuringJobs = false;
   let omitReceipt = false;
   let calls = 0;
@@ -489,6 +490,7 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
     if (url.endsWith("/pulls/12"))
       return {
         state: "open",
+        draft,
         head: { sha: head, repo: { id: 1 } },
         base: { sha: head },
         changed_files: 1,
@@ -528,6 +530,9 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
     authorize: async () => {},
   };
   assert.equal(await verifyPull(suites, ctx), "failed");
+  draft = true;
+  assert.equal(await verifyPull(suites, ctx), "waiting");
+  draft = false;
   job.conclusion = "success";
   assert.equal(await verifyPull(suites, ctx), "passed");
   assert.deepEqual(links.flat(), []);
@@ -1449,7 +1454,7 @@ test("source drafts use the operator's named Codex login without an API key and 
   }
 });
 
-for (const outcome of ["sent", "timeout", "disabled"])
+for (const outcome of ["sent", "timeout", "disabled", "promote"])
   test(`only a current tracker receipt can advance a published draft after review (${outcome})`, async (t) => {
     const db = new DatabaseSync(":memory:");
     t.after(() => db.close());
@@ -1459,9 +1464,93 @@ for (const outcome of ["sent", "timeout", "disabled"])
     let branch = "",
       sha = head,
       writes = 0;
+    const promotion = outcome === "promote";
+    let proof = false,
+      ready = false,
+      artifact = false;
     let reviewed = false,
       requests = 0;
     const request = fake(row, true, (path, init) => {
+      if (promotion) {
+        if (path.includes("/files?")) return [{ filename: "lib.ts" }];
+        if (path.includes("/runs?")) return { workflow_runs: [] };
+        if (path.endsWith("/dispatches")) return { workflow_run_id: 20 };
+        if (path.endsWith("/runs/20"))
+          return {
+            id: 20,
+            workflow_id: 12,
+            repository: { id: 1 },
+            event: "workflow_dispatch",
+            head_sha: head,
+            status: "completed",
+            conclusion: "success",
+            run_attempt: 1,
+          };
+        if (path.includes("/jobs?"))
+          return {
+            jobs: [
+              {
+                name: "device",
+                run_id: 20,
+                head_sha: head,
+                run_attempt: 1,
+                conclusion: "success",
+                steps: [{ name: `HexyBot verified ${sha} attempt 1`, conclusion: "success" }],
+              },
+            ],
+          };
+        if (path.includes("/artifacts?"))
+          return {
+            total_count: artifact ? 1 : 0,
+            artifacts: artifact
+              ? [
+                  {
+                    name: `hexybot-evidence-${sha}-1`,
+                    id: 51,
+                    expired: false,
+                    workflow_run: { id: 20, head_sha: head, repository_id: 1 },
+                  },
+                ]
+              : [],
+          };
+        if (path.endsWith("/issues/8/comments") && String(init?.body).includes("/artifacts/51")) {
+          proof = true;
+          return Response.json({ id: 50 }, { status: 201 });
+        }
+        if (path.endsWith("/graphql")) {
+          if (String(init?.body).includes("mutation")) {
+            assert.ok(proof);
+            ready = true;
+            return {
+              data: {
+                markPullRequestReadyForReview: {
+                  pullRequest: { id: "P", headRefOid: sha, isDraft: false },
+                },
+              },
+            };
+          }
+          return {
+            data: {
+              repository: {
+                databaseId: 1,
+                isPrivate: true,
+                pullRequest: {
+                  state: "OPEN",
+                  isDraft: true,
+                  id: "P",
+                  headRefOid: sha,
+                  baseRefOid: head,
+                  baseRefName: "main",
+                  headRefName: branch,
+                  headRepository: { databaseId: 1 },
+                  reviewDecision: null,
+                  reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [] },
+                },
+              },
+            },
+          };
+        }
+      }
       if (path.endsWith("/issues/8/comments") && init?.method === "POST") {
         assert.deepEqual(JSON.parse(String(init.body)), { body: "/review" });
         requests++;
@@ -1476,6 +1565,7 @@ for (const outcome of ["sent", "timeout", "disabled"])
           draft: true,
           mergeable: true,
           commits: 1,
+          changed_files: 1,
           user: { type: "Bot", id: 7 },
           head: { repo: { id: 1 }, ref: branch, sha },
           base: { repo: { id: 1 }, ref: "main", sha: head },
@@ -1490,7 +1580,7 @@ for (const outcome of ["sent", "timeout", "disabled"])
               name: "CI",
               head_sha: sha,
               status: "completed",
-              conclusion: reviewed ? "success" : "skipped",
+              conclusion: reviewed && !promotion ? "success" : "skipped",
             },
           ],
         };
@@ -1498,7 +1588,7 @@ for (const outcome of ["sent", "timeout", "disabled"])
       if (path.includes("/reviews?"))
         return [
           {
-            state: "CHANGES_REQUESTED",
+            state: promotion ? "APPROVED" : "CHANGES_REQUESTED",
             commit_id: sha,
             user: { id: 8, type: "Bot" },
             body: "Handle empty input.",
@@ -1512,6 +1602,22 @@ for (const outcome of ["sent", "timeout", "disabled"])
           ...settings,
           installation: "9",
           requestReview: outcome === "disabled" ? [] : ["qa"],
+          ...(promotion
+            ? {
+                promoteDrafts: ["qa"],
+                verification: [
+                  { workflow: 11, paths: ["**"], jobs: ["CI"] },
+                  {
+                    workflow: 12,
+                    paths: ["**"],
+                    jobs: ["device"],
+                    dispatch: { inputs: {} },
+                    evidence: true,
+                    capture: true,
+                  },
+                ],
+              }
+            : {}),
           dailyLimit,
           coordination: { mode: "enforce", graceMinutes: 0 },
           drafts: { qa: { ...scope, image: `node@sha256:${"b".repeat(64)}` } },
@@ -1522,12 +1628,13 @@ for (const outcome of ["sent", "timeout", "disabled"])
               reviewers: [8],
               checks: [{ app: 10, name: "CI" }],
               rounds: 1,
+              workflow: 11,
             },
           },
         },
         db,
         {
-          env,
+          env: { ...env, HEXYBOT_ACTIONS_WRITE: "dispatcher" },
           request,
           current: () => true,
           publish: async (o) => {
@@ -1568,9 +1675,20 @@ for (const outcome of ["sent", "timeout", "disabled"])
       return;
     }
     assert.equal(requests, 1);
-    assert.equal(initial[0]?.action, outcome === "sent" ? "review-requested" : "review-uncertain");
+    assert.equal(
+      initial[0]?.action,
+      outcome !== "timeout" ? "review-requested" : "review-uncertain",
+    );
     if (outcome === "timeout") assert.equal(repeat[0]?.action, "review-uncertain");
     reviewed = true;
+    if (promotion) {
+      assert.equal((await run())[0]?.action, "promotion-waiting");
+      assert.ok(!proof && !ready);
+      artifact = true;
+      assert.equal((await run())[0]?.action, "marked-ready");
+      assert.ok(proof && ready);
+      return;
+    }
     if (outcome === "sent") {
       db.exec("UPDATE source_budget SET count=100");
       assert.equal((await run(100))[0]?.action, "repair-budget");

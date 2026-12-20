@@ -514,6 +514,24 @@ Missing, pending and failed checks do not trigger requests. The writer
 needs pull request comment access. Inspect GitHub before recovering a
 `review-uncertain` result. The worker never blindly repeats that comment.
 
+### Hand a verified draft to repository automation
+
+Add a private source to both `requestReview` and `promoteDrafts` only if
+your repository enforces the required checks and approvals on merge.
+The worker can mark a draft ready. It never approves it or calls merge.
+Configure native auto-merge separately if you want it to merge after CI.
+
+The repair workflow ID must match the single pull request verification
+suite. Its jobs must match the configured checks. Every other suite must
+be a dispatch with evidence enabled, apply to the change and pass. Set
+`capture: true` for a required artifact during promotion. The worker
+posts verified links on the PR, checks the original ticket, base, head,
+bot identity, independent review and open discussions again, then marks
+the draft ready. Missing pages or a moved base stop promotion. Skipped
+draft checks can defer to ready CI but never count as passing CI.
+GitHub's ready mutation has no expected-head argument, so changes can
+race the final check. Require fresh approvals and CI for the merge head.
+
 ## Cancel by removing the Linear trigger label
 
 For label-only Linear intake in a private repository, set `cancelAuthor`

@@ -1,0 +1,89 @@
+import { object, requireValue as ok, Rest } from "../github/rest.ts";
+
+type Target = {
+  repo: string;
+  repoId: number;
+  pr: number;
+  sha: string;
+  base: string;
+  branch: string;
+  key: string;
+  token: string;
+  request: typeof fetch;
+  authorize: () => Promise<void>;
+};
+
+// GitHub has no expected-head parameter for this mutation. Check the live
+// node immediately before it and leave merging to repository protections.
+export async function promote(target: Target) {
+  const { repo, repoId, pr, sha, base, branch, key, token, request, authorize } = target;
+  const api = new Rest(token, request);
+  const [owner, name] = repo.split("/");
+  await authorize();
+  const result = object(
+    (
+      await api.json("/graphql", {
+        query: `query($owner:String!,$name:String!,$pr:Int!){
+      repository(owner:$owner,name:$name){databaseId isPrivate pullRequest(number:$pr){
+        id state isDraft headRefOid baseRefOid headRefName baseRefName headRepository{databaseId}
+        reviewDecision reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved}}
+      }}
+    }`,
+        variables: { owner, name, pr },
+      })
+    ).data,
+  );
+  ok(!result.errors);
+  const repository = object(object(result.data).repository);
+  const pull = object(repository.pullRequest);
+  const threads = object(pull.reviewThreads);
+  const id = pull.id;
+  ok(
+    repository.databaseId === repoId &&
+      repository.isPrivate === true &&
+      typeof id === "string" &&
+      id &&
+      pull.state === "OPEN" &&
+      pull.isDraft === true &&
+      pull.headRefOid === sha &&
+      pull.baseRefOid === base &&
+      pull.baseRefName === branch &&
+      pull.headRefName === `hexybot/draft-${key.slice(0, 32)}` &&
+      object(pull.headRepository).databaseId === repoId &&
+      (pull.reviewDecision === null || pull.reviewDecision === "APPROVED") &&
+      object(threads.pageInfo).hasNextPage === false &&
+      Array.isArray(threads.nodes) &&
+      threads.nodes.every((t) => object(t).isResolved === true),
+  );
+  const updated = object(
+    (
+      await api.json("/graphql", {
+        query: `mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){
+      pullRequest{id headRefOid isDraft}
+    }}`,
+        variables: { id },
+      })
+    ).data,
+  );
+  ok(!updated.errors);
+  const ready = object(object(object(updated.data).markPullRequestReadyForReview).pullRequest);
+  ok(ready.id === id && ready.headRefOid === sha && ready.isDraft === false);
+}
+
+import type { Suite } from "./verification.ts";
+export function promotionSuites(suites: Suite[], workflow: number, checks: string[]) {
+  const gates = suites.filter((s) => !s.dispatch);
+  const gate = gates[0];
+  const dispatched = suites.filter((s) => s.dispatch);
+  ok(
+    gates.length === 1 &&
+      gate &&
+      gate.workflow === workflow &&
+      gate.jobs.length === checks.length &&
+      new Set(gate.jobs).size === checks.length &&
+      gate.jobs.every((j) => checks.includes(j)) &&
+      dispatched.length &&
+      dispatched.every((s) => s.evidence === true),
+  );
+  return dispatched;
+}

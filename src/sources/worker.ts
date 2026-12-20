@@ -14,6 +14,7 @@ import { cancelBinding, cancellations } from "./cancellation.ts";
 import { github, type Repository } from "./github.ts";
 import { type Mirror, mirrorClaims } from "./mirrors.ts";
 import { type Coordination, type Decision, guard, revokeMissing, setup } from "./ownership.ts";
+import { promote, promotionSuites } from "./promotion.ts";
 import type { CiRule, Task } from "./select.ts";
 import { updateStatus } from "./status.ts";
 import { type Tracker, tracker } from "./trackers.ts";
@@ -31,6 +32,7 @@ type Scope = {
   regression?: string[];
 };
 export type Policy = Repository & {
+  promoteDrafts?: string[];
   requestReview?: string[];
   repairs?: Record<
     string,
@@ -721,6 +723,102 @@ export async function reconcile(
         } catch {
           summary.push({ ...item, url, action: "review-uncertain" });
         }
+        return;
+      }
+      if (
+        step === "draft-ready" &&
+        requestReview &&
+        Array.isArray(c.promoteDrafts) &&
+        c.promoteDrafts.includes(source)
+      ) {
+        ok(
+          c.verification &&
+            workflow &&
+            typeof base === "string" &&
+            base === repo.head &&
+            object(pull.base).sha === base,
+        );
+        const suites = promotionSuites(
+          c.verification,
+          workflow,
+          checks.map((check) => check.name),
+        );
+        const authorize = async () => {
+          await eligible();
+          await ownership();
+          const fresh = await api.identity();
+          ok(current() && fresh.private && fresh.head === base && fresh.branch === branch);
+        };
+        let links: string[] = [];
+        const verified = await verifyPull(suites, {
+          db,
+          repo: c,
+          api,
+          pr,
+          tree,
+          env,
+          request,
+          authorize,
+          onEvidence: (urls) => {
+            links = urls;
+          },
+        });
+        if (
+          verified !== "passed" ||
+          links.filter((link) => link.includes("/attempts/")).length !== suites.length ||
+          links.filter((link) => link.includes("/artifacts/")).length !==
+            suites.filter((s) => s.capture).length
+        ) {
+          summary.push({ ...item, url, action: "promotion-waiting" });
+          return;
+        }
+        const token = secret(env, "HEXYBOT_SOURCE_WRITE");
+        const body = `HexyBot verified draft commit \`${head}\`.${verificationEvidence(links)}`;
+        await updateStatus(
+          db,
+          digest(["draft-proof", repoId, pr, head]),
+          body,
+          now(),
+          authorize,
+          async (comment) => {
+            const response = await send(
+              request,
+              `https://api.github.com/repos/${c.repo}/issues/${comment ? `comments/${comment}` : `${pr}/comments`}`,
+              {
+                method: comment ? "PATCH" : "POST",
+                headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+                body: JSON.stringify({ body }),
+              },
+            );
+            const id = object(await response.json()).id;
+            ok(positiveId(id) && (!comment || String(id) === comment));
+            return String(id);
+          },
+        );
+        await promote({
+          repo: c.repo,
+          repoId,
+          pr,
+          sha: head,
+          base,
+          branch,
+          key,
+          token,
+          request,
+          authorize: async () => {
+            const latest = await follow(
+              c.repo,
+              pr,
+              readToken,
+              { owners, reviewers, checks, approvals: 0, draftReview: true },
+              request,
+              { repoId, author, sha: head, branch },
+            );
+            ok((latest.draftReview ?? latest.step) === "draft-ready");
+            await authorize();
+          },
+        });
+        summary.push({ ...item, url, action: "marked-ready" });
         return;
       }
       if (step !== "fix-ci" && step !== "changes-requested") return;

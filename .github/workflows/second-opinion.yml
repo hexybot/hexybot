@@ -1,0 +1,109 @@
+name: HexyBot second opinion
+on:
+  issue_comment:
+    types: [created]
+  issues:
+    types: [labeled]
+  pull_request_target:
+    types: [labeled]
+
+permissions: {}
+env:
+  HEXYBOT_REPOSITORIES: ${{ vars.HEXYBOT_REPOSITORIES }}
+  HEXYBOT_REVIEW_REPOSITORIES: ${{ vars.HEXYBOT_REVIEW_REPOSITORIES }}
+  HEXYBOT_REVIEW_MODE: ${{ vars.HEXYBOT_REVIEW_MODE }}
+  HEXYBOT_GITHUB_ISSUES: ${{ vars.HEXYBOT_GITHUB_ISSUES }}
+  HEXYBOT_ISSUE_TRIAGE: ${{ vars.HEXYBOT_ISSUE_TRIAGE }}
+  HEXYBOT_DISABLE: ${{ vars.HEXYBOT_DISABLE }}
+  HEXYBOT_BOT_ID: ${{ vars.HEXYBOT_BOT_ID }}
+
+jobs:
+  prepare:
+    if: &eligible >-
+      github.run_attempt == '1' && github.event.sender.type == 'User' &&
+      (github.event.comment.body == '@hexybot secondopinion' ||
+       github.event.label.name == 'hexybot:secondopinion' ||
+       github.event.label.name == 'hexybot:secondopinon') &&
+      (github.event_name != 'pull_request_target' ||
+       (github.event.pull_request.base.ref == github.event.repository.default_branch &&
+        github.event.pull_request.head.repo.id == github.event.repository.id)) &&
+      ((startsWith(vars.HEXYBOT_REPOSITORIES, '[') && endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+        contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id))) ||
+       ((github.event.pull_request || github.event.issue.pull_request) &&
+        startsWith(vars.HEXYBOT_REVIEW_REPOSITORIES, '[') && endsWith(vars.HEXYBOT_REVIEW_REPOSITORIES, ']') &&
+        contains(fromJSON(vars.HEXYBOT_REVIEW_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id))))
+    environment: hexybot-prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      packet: ${{ steps.prepare.outputs.packet }}
+    steps:
+      - &source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+      - &install
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - id: prepare
+        run: node scripts/second-opinion.ts prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEXYBOT_ORG_READ_TOKEN: ${{ secrets.HEXYBOT_ORG_READ_TOKEN || (vars.HEXYBOT_PUBLIC_POLICY == 'true' && github.token) || '' }}
+
+  assess:
+    if: *eligible
+    needs: prepare
+    environment: hexybot-reason
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      packet: ${{ steps.reason.outputs.packet }}
+    steps:
+      - *source
+      - *node
+      - *install
+      - id: reason
+        run: node scripts/second-opinion.ts reason
+        env:
+          PACKET: ${{ needs.prepare.outputs.packet }}
+          HEXYBOT_PROVIDER: ${{ fromJSON(vars.HEXYBOT_REVIEW_ROUTING || '{}').provider || vars.HEXYBOT_PROVIDER }}
+          HEXYBOT_MODEL: ${{ fromJSON(vars.HEXYBOT_REVIEW_ROUTING || '{}').model || vars.HEXYBOT_MODEL }}
+          HEXYBOT_REVIEW_PROFILES: ${{ (vars.HEXYBOT_REVIEW_ROUTING && toJSON(fromJSON(vars.HEXYBOT_REVIEW_ROUTING || '{}').profiles)) || vars.HEXYBOT_REVIEW_PROFILES }}
+          HEXYBOT_MODEL_KEY: ${{ secrets.HEXYBOT_MODEL_KEY }}
+          HEXYBOT_MODEL_KEY_DEEP: ${{ secrets.HEXYBOT_MODEL_KEY_DEEP }}
+          HEXYBOT_MODEL_KEY_SECONDARY: ${{ secrets.HEXYBOT_MODEL_KEY_SECONDARY }}
+          HEXYBOT_MODEL_KEY_FAST: ${{ secrets.HEXYBOT_MODEL_KEY_FAST }}
+
+  publish:
+    if: *eligible
+    needs: assess
+    environment: hexybot-publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - *source
+      - *node
+      - *install
+      - run: node scripts/second-opinion.ts publish
+        env:
+          PACKET: ${{ needs.assess.outputs.packet }}
+          GH_TOKEN: ${{ github.token }}
+          HEXYBOT_ORG_READ_TOKEN: ${{ secrets.HEXYBOT_ORG_READ_TOKEN || (vars.HEXYBOT_PUBLIC_POLICY == 'true' && github.token) || '' }}
+          HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
+          HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
+          HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
