@@ -10,9 +10,10 @@ export type Suite = {
   paths: string[];
   jobs: string[];
   evidence?: boolean;
+  capture?: boolean;
   dispatch?: { inputs: Record<string, string> };
 };
-export function suiteExecution({ evidence: _evidence, ...execution }: Suite) {
+export function suiteExecution({ evidence: _evidence, capture: _capture, ...execution }: Suite) {
   return execution;
 }
 
@@ -23,6 +24,9 @@ export function choose(suites: Suite[], files: Record<string, unknown>[]) {
     ok(
       positiveId(s.workflow) &&
         (s.evidence === undefined || typeof s.evidence === "boolean") &&
+        (s.capture === undefined ||
+          s.capture === false ||
+          (s.capture === true && s.evidence === true && !!s.dispatch)) &&
         Array.isArray(s.jobs) &&
         s.jobs.length &&
         s.jobs.every((x) => typeof x === "string" && x.trim()) &&
@@ -48,6 +52,28 @@ type Context = {
   authorize: () => Promise<void>;
   onEvidence?: (urls: string[]) => void;
 };
+// Only link an opt-in bundle from the reviewed dispatch workflow. Never fetch
+// its contents or publish names, redirect URLs or arbitrary workflow output.
+async function captureLink({ api, repo }: Context, run: Record<string, unknown>, sha: string) {
+  try {
+    const page = object(await api.get(`/actions/runs/${run.id}/artifacts?per_page=100`));
+    if (!Array.isArray(page.artifacts) || page.total_count !== page.artifacts.length) return;
+    const matches = page.artifacts
+      .map(object)
+      .filter((a) => a.name === `hexybot-evidence-${sha}-${run.run_attempt}`);
+    const a = matches[0];
+    if (matches.length !== 1 || !a || a.expired !== false || !positiveId(a.id)) return;
+    const origin = object(a.workflow_run);
+    if (
+      origin.id === run.id &&
+      origin.repository_id === repo.repoId &&
+      origin.head_sha === run.head_sha
+    )
+      return `https://github.com/${repo.repo}/actions/runs/${run.id}/artifacts/${a.id}`;
+  } catch {
+    // Optional evidence must never decide the job verdict.
+  }
+}
 export async function verifyPull(suites: Suite[], ctx: Context) {
   const { db, repo, api, pr, tree, env, request, authorize } = ctx;
   ok(positiveId(pr) && /^[a-f0-9]{40}$/.test(tree));
@@ -155,6 +181,8 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
     const jobs = succeeded
       ? object(await api.get(`/actions/runs/${run.id}/jobs?filter=latest&per_page=100`)).jobs
       : [];
+    const capture =
+      suite.capture && succeeded ? await captureLink(ctx, run, snapshot.sha) : undefined;
     if (suite.evidence) {
       const currentRun = object(await api.get(`/actions/runs/${run.id}`));
       if (
@@ -178,30 +206,28 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
       continue;
     }
     ok(Array.isArray(jobs));
-    states.push(
-      suite.jobs.every((name) => {
-        const matches = jobs.filter((j) => j.name === name);
-        return (
-          matches.length === 1 &&
-          matches[0].conclusion === "success" &&
-          matches[0].run_id === run.id &&
-          matches[0].head_sha === run.head_sha &&
-          (!suite.evidence || matches[0].run_attempt === run.run_attempt) &&
-          (!suite.dispatch ||
-            (positiveId(run.run_attempt) &&
-              matches[0].run_attempt === run.run_attempt &&
-              Array.isArray(matches[0].steps) &&
-              matches[0].steps.some(
-                (step: unknown) =>
-                  object(step).name ===
-                    `HexyBot verified ${snapshot.sha} attempt ${run.run_attempt}` &&
-                  object(step).conclusion === "success",
-              )))
-        );
-      })
-        ? "passed"
-        : "failed",
-    );
+    const passed = suite.jobs.every((name) => {
+      const matches = jobs.filter((j) => j.name === name);
+      return (
+        matches.length === 1 &&
+        matches[0].conclusion === "success" &&
+        matches[0].run_id === run.id &&
+        matches[0].head_sha === run.head_sha &&
+        (!suite.evidence || matches[0].run_attempt === run.run_attempt) &&
+        (!suite.dispatch ||
+          (positiveId(run.run_attempt) &&
+            matches[0].run_attempt === run.run_attempt &&
+            Array.isArray(matches[0].steps) &&
+            matches[0].steps.some(
+              (step: unknown) =>
+                object(step).name ===
+                  `HexyBot verified ${snapshot.sha} attempt ${run.run_attempt}` &&
+                object(step).conclusion === "success",
+            )))
+      );
+    });
+    if (passed && capture) evidence.push(capture);
+    states.push(passed ? "passed" : "failed");
   }
   ok(digest(await current()) === digest(snapshot));
   ctx.onEvidence?.(evidence);
