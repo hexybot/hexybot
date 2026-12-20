@@ -438,3 +438,47 @@ creation, deletion, sensitive selections and truncated manifests. The limit is
 50,000 manifest entries. A sparse check proves only the selected scope.
 Require full integration suites before merging. `contextPaths` gives the model
 additional read-only context and `revisions` bounds candidate corrections.
+
+## Repair a published tracker draft
+
+For a private repository with coordination mode `enforce`, set
+`installation` to the decimal GitHub installation ID as a string. To
+opt in before publishing a draft, add a rule keyed by the same tracker
+name as its draft scope. For example, a policy fragment for tracker `qa`
+could use the following synthetic IDs.
+
+```json
+{
+  "repairs": {
+    "qa": {
+      "author": 7,
+      "owners": [12],
+      "reviewers": [8],
+      "checks": [{ "app": 15368, "name": "CI" }],
+      "workflow": 42,
+      "rounds": 1
+    }
+  }
+}
+```
+
+Use the draft bot's numeric user ID for author and independent reviewer
+bot IDs. Owners identify human reviewers. Only current bot change requests
+or failures in the configured required Actions workflow trigger repairs.
+Omit workflow for review repairs alone. Use an approval-compatible draft
+scope with a digest-pinned image and check arguments under 240 characters.
+The read token needs checks, pull requests, contents and Actions read.
+The existing draft writer needs contents write. Keep one scheduled writer
+and a persistent database. The inbox monitor can remain read-only.
+
+Each repair consumes a daily draft slot. Allow one to three rounds and
+budget for the original draft too. On subsequent polls the worker matches
+the publication receipt, ticket revision, original scope, base, head and
+tree. It checks live eligibility and ownership again during execution.
+An edited ticket, changed branch or stale base stops automatic repair.
+Old drafts without a receipt cannot opt in retroactively. Successful
+updates replace the expected commit and verification tree together.
+Verification resumes on a later poll. Investigate blocked, ambiguous,
+held or uncertain attempts before manual recovery. Never clear an attempt
+to retry a possibly successful push. Remove the rule to disable repairs.
+This option does not mark drafts ready, approve or merge them.

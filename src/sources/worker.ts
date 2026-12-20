@@ -5,8 +5,10 @@ import { digest } from "../core.ts";
 import { draft } from "../drafts/index.ts";
 import { verify } from "../drafts/sandbox.ts";
 import { type DraftOutcome, RepeatedCandidate, targetPasses } from "../drafts/workflow.ts";
-import { requireValue as ok } from "../github/rest.ts";
+import { follow } from "../follow.ts";
+import { object, requireValue as ok, positiveId } from "../github/rest.ts";
 import { interruptible } from "../github/work.ts";
+import { repairPull, UncertainRepair } from "../inbox-repair.ts";
 import { chat, defaults, route } from "../review.ts";
 import { github, type Repository } from "./github.ts";
 import { type Coordination, type Decision, guard, revokeMissing, setup } from "./ownership.ts";
@@ -26,6 +28,17 @@ type Scope = {
   regression?: string[];
 };
 export type Policy = Repository & {
+  repairs?: Record<
+    string,
+    {
+      author: number;
+      owners: number[];
+      reviewers: number[];
+      checks: { app: number; name: string }[];
+      workflow?: number;
+      rounds: number;
+    }
+  >;
   paused?: boolean;
   installation?: string;
   coordination?: Coordination;
@@ -159,6 +172,7 @@ export async function reconcile(
   db.exec(`CREATE TABLE IF NOT EXISTS maintenance_watch(key TEXT PRIMARY KEY,repo INTEGER,source TEXT,issue TEXT,policy TEXT);
  CREATE TABLE IF NOT EXISTS incident_receipts(key TEXT PRIMARY KEY, sent INTEGER, generation INTEGER);
  CREATE TABLE IF NOT EXISTS deliveries(key TEXT PRIMARY KEY,tries INTEGER,until_ms INTEGER);
+ CREATE TABLE IF NOT EXISTS repair_sources(key TEXT PRIMARY KEY,head TEXT,base TEXT,binding TEXT);
  CREATE TABLE IF NOT EXISTS published_trees(key TEXT PRIMARY KEY, tree TEXT, revision TEXT, reported INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS source_jobs (
  key TEXT PRIMARY KEY, attempts INTEGER DEFAULT 0, state TEXT, until_ms INTEGER, url TEXT);
@@ -474,7 +488,201 @@ export async function reconcile(
       if (result === "closed" || result === "merged")
         db.prepare("DELETE FROM maintenance_watch WHERE key=?").run(key);
     }
+    const makeEngine = () =>
+      c.provider === "codex"
+        ? codex(
+            c.model ?? defaults.codex,
+            [
+              vault(
+                "local",
+                secret(env, "HEXYBOT_SOURCE_CODEX_ACCOUNT"),
+                secret(env, "HEXYBOT_CODEX_SECRET"),
+              ),
+            ],
+            undefined,
+            undefined,
+            env,
+          )
+        : chat(
+            route(c.provider ?? "command-code", c.model),
+            secret(env, "HEXYBOT_MODEL_KEY"),
+            request,
+            undefined,
+            env,
+          );
+
+    const rules = c.repairs?.[source];
+    const bindingHash = () => digest([task, scope, binding, rules, c.provider, c.model]);
+    const day = Math.floor(now() / 86400000);
+    async function repair(url: string) {
+      if (
+        !rules ||
+        !scope ||
+        !owner ||
+        !binding ||
+        !goal ||
+        ran ||
+        !repo.private ||
+        coordination.mode !== "enforce"
+      )
+        return;
+      const receipt = db
+        .prepare("SELECT * FROM repair_sources JOIN published_trees USING(key) WHERE key=?")
+        .get(key);
+      if (!receipt) return;
+      const { head, base, tree } = receipt;
+      const installation = Number(c.installation);
+      const pr = Number(url.split("/").at(-1));
+      ok(
+        positiveId(pr) &&
+          url === `https://github.com/${c.repo}/pull/${pr}` &&
+          positiveId(installation) &&
+          String(installation) === c.installation,
+      );
+      const readToken = secret(env, "HEXYBOT_SOURCE_READ");
+      const { repoId } = c;
+      const { branch } = repo;
+      const { author, owners, reviewers, checks, rounds, workflow } = rules;
+      ok(typeof head === "string" && typeof tree === "string");
+      const pull = object(await api.get(`/pulls/${pr}`));
+      if (pull.state !== "open" || pull.draft !== true) return;
+      ok(
+        receipt.binding === bindingHash() &&
+          receipt.revision === task.revision &&
+          object(pull.head).sha === head,
+      );
+      const result = await follow(
+        c.repo,
+        pr,
+        readToken,
+        { owners, reviewers, checks, approvals: 0 },
+        request,
+        { repoId, author, sha: head, branch },
+      );
+      if (result.step !== "fix-ci" && result.step !== "changes-requested") return;
+      ok(base === repo.head && object(pull.base).sha === base);
+      const signal = AbortSignal.timeout(900000);
+      const { paths, image, check, contextPaths, revisions, buildPaths, regression } = scope;
+      const budget = () =>
+        Number(
+          db.prepare("SELECT count FROM source_budget WHERE repo=? AND day=?").get(repoId, day)
+            ?.count ?? 0,
+        );
+      if (budget() >= limit) return "budget";
+      return repairPull(
+        db,
+        {
+          rounds,
+          workflow,
+          policy: {
+            enabled: true,
+            repo: c.repo,
+            repoId,
+            installation,
+            owners,
+            mode: "approval",
+            maxCalls: 1 + (revisions ?? 0),
+            paths,
+            image,
+            check,
+            contextPaths,
+            revisions,
+            repairBaseline: true,
+          },
+          authorize: async (target) => {
+            signal.throwIfAborted();
+            ok(target.branch === `hexybot/draft-${key.slice(0, 32)}` && current());
+            const fresh = await api.identity();
+            ok(fresh.private && fresh.head === base && fresh.branch === branch);
+            const commit = object(await api.get(`/git/commits/${head}`));
+            ok(object(commit.tree).sha === tree);
+            await eligible();
+            await ownership();
+            signal.throwIfAborted();
+          },
+          execute: async (options) => {
+            ok(
+              db
+                .prepare(
+                  "INSERT INTO source_budget VALUES(?,?,1) ON CONFLICT(repo,day) DO UPDATE SET count=count+1 WHERE count<?",
+                )
+                .run(repoId, day, limit).changes,
+            );
+            ran = true;
+            let publication: DraftOutcome["publication"];
+            const saved = await publish({
+              ...options,
+              buildPaths,
+              regression,
+              signal,
+              request,
+              engine: interruptible(makeEngine(), options.authorize),
+              token: secret(env, "HEXYBOT_SOURCE_WRITE"),
+              outcome: (r) => {
+                publication = r.publication;
+              },
+            });
+            ok(
+              publication &&
+                publication.url === url &&
+                saved.url === url &&
+                publication.tree === saved.tree &&
+                publication.head !== head,
+            );
+            db.exec("BEGIN IMMEDIATE");
+            try {
+              owner.receipt(publication.head);
+              ok(
+                db
+                  .prepare("UPDATE repair_sources SET head=? WHERE key=? AND head=?")
+                  .run(publication.head, key, head).changes,
+              );
+              ok(
+                db
+                  .prepare("UPDATE published_trees SET tree=? WHERE key=? AND tree=?")
+                  .run(saved.tree, key, tree).changes,
+              );
+              db.exec("COMMIT");
+            } catch (e) {
+              db.exec("ROLLBACK");
+              throw e;
+            }
+            return url;
+          },
+        },
+        {
+          repo: c.repo,
+          repoId,
+          installation,
+          author,
+          reviewers,
+          pr,
+          head,
+          branch,
+          readToken,
+          request,
+        },
+        result.step === "fix-ci" ? (result.failedSuites ?? []) : undefined,
+      );
+    }
     if (previous?.state === "published" || previous?.state === "notified") {
+      if (rules && previous.url && previous.state === "published") {
+        const url = String(previous.url);
+        try {
+          const result = await repair(url);
+          if (result) {
+            summary.push({ ...item, url, action: "repair-" + result });
+            continue;
+          }
+        } catch (error) {
+          summary.push({
+            ...item,
+            url,
+            action: error instanceof UncertainRepair ? "repair-uncertain" : "repair-blocked",
+          });
+          continue;
+        }
+      }
       if (c.verification && previous.url) {
         try {
           await checkSuites(String(previous.url));
@@ -518,7 +726,6 @@ export async function reconcile(
       });
       continue;
     }
-    const day = Math.floor(now() / 86400000);
     db.exec("BEGIN IMMEDIATE");
     let attempt = 0;
     try {
@@ -604,28 +811,7 @@ export async function reconcile(
         signal.throwIfAborted();
       };
       await authorize();
-      const engine =
-        c.provider === "codex"
-          ? codex(
-              c.model ?? defaults.codex,
-              [
-                vault(
-                  "local",
-                  secret(env, "HEXYBOT_SOURCE_CODEX_ACCOUNT"),
-                  secret(env, "HEXYBOT_CODEX_SECRET"),
-                ),
-              ],
-              undefined,
-              undefined,
-              env,
-            )
-          : chat(
-              route(c.provider ?? "command-code", c.model),
-              secret(env, "HEXYBOT_MODEL_KEY"),
-              request,
-              undefined,
-              env,
-            );
+      const engine = makeEngine();
       await status("Started work. Reproducing the issue and checking the fix.");
       if (binding?.statusComment) await authorize();
       const { url, tree } = await publish({
@@ -665,6 +851,16 @@ export async function reconcile(
           tree,
           task.revision,
         );
+        if (rules && owner && draftOutcome?.publication) {
+          const published = draftOutcome.publication;
+          ok(published.url === url && published.tree === tree);
+          db.prepare("INSERT INTO repair_sources VALUES(?,?,?,?)").run(
+            key,
+            published.head,
+            repo.head,
+            bindingHash(),
+          );
+        }
         if (!external && c.verification) {
           db.prepare("INSERT INTO maintenance_watch VALUES(?,?,?,?,?)").run(
             key,
