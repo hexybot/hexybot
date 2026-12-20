@@ -28,6 +28,13 @@ numbers, omitting surrounding and deleted lines. It caps each JSON chunk at
 2 KiB and the chunk array at 8 KiB. The deterministic scanner still checks
 snapshot lines omitted from compact context.
 
+Use `node "$HEXYBOT" analyze --staged --pages` to include the remaining
+eligible lines in the local report. Read `context` first, then each entry
+of `continuations` in order. Each page retains the same limits. The report
+can contain more source code in total. Coverage counts all returned pages.
+A line too large for a single chunk still counts as omitted. This option
+does not change hosted review budgets or send any data to a provider.
+
 ## Import contracts
 
 To include a local diagnostics report, pass its filename as the last argument. The scanner also runs its built-in rules. Use the `source` field to distinguish `generic`, `sarif` and `deterministic` findings.
@@ -82,6 +89,13 @@ separate timings for an optional trusted path map build, restore, and lookup.
 The map benchmark checks related test-path lookup on synthetic inventories.
 It does not measure symbol graph recall or model token use.
 
+Run `node scripts/bench-batches.ts` to rotate a 30-file fixture through
+three orders. A fake reviewer recognizes one exact marker in each third.
+The report compares a single call (limit zero) with two and four bounded
+calls. It counts delivered lines, distinct markers and duplicates. A partial
+result means some batches could not run within the limit. This measures
+delivery to the reviewer independently of its ability to diagnose defects.
+
 ### Compare review prompts
 
 Run `node scripts/eval-review.ts` with Node 24. The offline control sends 51
@@ -91,6 +105,15 @@ Expect 28 missed defects, zero hits and zero provider calls. The cases include
 Fixtures include misleading PR discussion, a valid guard, two defects on one
 line and defects with different priorities. The scorer tests diagnosis,
 independently of the deterministic scanner above.
+
+To evaluate a [local Codex subscription](codex.md), confirm the login with
+`node dist/cli.js status codex`. From a trusted local checkout, run
+`node scripts/eval-review.ts live baseline codex gpt-6.1-terra` and repeat
+with `candidate` on the same model. Redirect each result to a separate
+private file. These runs consume subscription quota. CI cannot use the
+local login. Live rows include the requested model, provider, variant and
+reported input and output tokens for each response. Empty usage means the
+provider did not report counts. Keep unpriced usage separate from free runs.
 
 For an optional paid run, set `HEXYBOT_EVAL_KEY` privately for the chosen
 provider. Use a private output directory outside the checkout. For example:
@@ -117,7 +140,9 @@ findings from highest to lowest priority.
 Check trigger and effect, since matching a line alone is insufficient.
 Adjudicate novel valid issues before scoring and correct the fixture if needed.
 Fill each row’s `costMicros` with the total measured cost in millionths of
-one currency unit. Score each file separately. Repeated diagnoses count once.
+one currency unit. Leave unknown costs as `null` to score accuracy without
+a cost estimate. The comparison never recommends a change when either
+trial has unknown costs. Score each file separately. Repeated diagnoses count once.
 The missing-context case counts separately from clean noise. Compare misses,
 false positives, distractor hits, ranking errors, duplicates, total latency
 and cost per hit. Audit high-impact

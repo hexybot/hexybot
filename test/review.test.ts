@@ -114,3 +114,64 @@ test("hosted provider retries one temporary server failure and respects the orig
   );
   assert.equal(calls, 3);
 });
+
+test("only hosted Command Code DeepSeek V4.1 Flash requests extra output space and disables thinking", async () => {
+  const model = "deepseek/deepseek-v4.1-flash";
+  for (const [name, scope, expected] of [
+    [model, "hosted-review", 8192],
+    [model, undefined, 4096],
+    ["other", "hosted-review", 4096],
+  ] as const) {
+    let body: { max_tokens?: number; thinking?: unknown; reasoning_effort?: unknown } = {};
+    const engine = chat(
+      { provider: "command-code", model: name },
+      "synthetic",
+      async (_, init) => {
+        body = JSON.parse(String(init?.body));
+        return Response.json({
+          choices: [{ message: { content: '{"findings":[]}' }, finish_reason: "stop" }],
+        });
+      },
+      undefined,
+      {},
+      scope,
+    );
+    await review(input, engine);
+    assert.equal(body.max_tokens, expected);
+    assert.equal(body.reasoning_effort, expected === 8192 ? "off" : undefined);
+    assert.equal(body.thinking, undefined);
+  }
+});
+
+test("hosted Flash batches request non-thinking output within the four-call budget", async () => {
+  const { reviewBatches } = await import("../src/review-batches.ts");
+  const route = { provider: "command-code" as const, model: "deepseek/deepseek-v4.1-flash" };
+  const large = snapshot(
+    ["a", "b", "c", "d"].map((path) => ({ path, patch: `@@ -0,0 +1 @@\n+${"a".repeat(7000)}` })),
+  );
+  let calls = 0;
+  const engine = chat(
+    route,
+    "synthetic",
+    async (_, init) => {
+      calls++;
+      const request = JSON.parse(String(init?.body));
+      // Simulate a model that exhausts the output budget before returning its JSON.
+      const complete = request.reasoning_effort === "off";
+      return Response.json({
+        choices: [
+          {
+            finish_reason: complete ? "stop" : "length",
+            message: { content: complete ? '{"findings":[]}' : "" },
+          },
+        ],
+      });
+    },
+    undefined,
+    {},
+    "hosted-review",
+  );
+  const result = await reviewBatches(large, engine, 4, undefined, undefined, route);
+  assert.equal(calls, 4);
+  assert.deepEqual(result, { findings: [], gaps: ["batched-review"] });
+});

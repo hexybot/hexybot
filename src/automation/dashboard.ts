@@ -68,6 +68,13 @@ function modelActivity(q: Queue) {
       "SELECT id,kind,model,profile,at,input,output,micros,fallback,result FROM inference WHERE tenant=? ORDER BY at DESC,rowid DESC LIMIT 30",
     )
     .all(q.p.tenant);
+  const reliability = q.db
+    .prepare(`SELECT kind,model,count(*) calls,sum(result='refused') refused,
+ sum(result='permission') denied,sum(result='unclassified') unknowns,
+ sum(fallback) backups,sum(fallback AND result IN ('ok','verified','regression')) answered
+ FROM inference WHERE tenant=? AND at>=? AND result<>'pending'
+ GROUP BY kind,model ORDER BY max(at) DESC LIMIT 50`)
+    .all(q.p.tenant, now - 7 * 86400000);
   const outcomes = q.db
     .prepare(`WITH jobs AS (
     SELECT i.kind,i.model,i.id,w.status,w.attempt,
@@ -134,6 +141,30 @@ function modelActivity(q: Queue) {
            c.cost ?? "unknown",
            c.latencyMs ?? "unknown",
            c.quality ?? "default",
+         ]),
+       )}`
+     : ""
+ }
+ ${
+   reliability.length
+     ? `<h3>Provider responses · 7 days</h3>${table(
+         [
+           "Task",
+           "Model",
+           "Calls",
+           "Refused",
+           "Access denied",
+           "Unclassified",
+           "Fallback responses / attempts",
+         ],
+         reliability.map((r) => [
+           r.kind,
+           r.model,
+           r.calls,
+           r.refused,
+           r.denied,
+           r.unknowns,
+           `${r.answered} / ${r.backups}`,
          ]),
        )}`
      : ""

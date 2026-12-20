@@ -61,3 +61,110 @@ return unavailable. The limit is 250 alerts per product.
 Extra pages or missing or repeated cursors yield partial coverage. The built-in Actions token does not grant
 all of these reads. Use the separate optional inbox workflow with an isolated
 read-only credential and keep GitHub's native private notifications enabled.
+
+## Track a public downstream project (pilot)
+
+Use the [upstream Action](../upstream/action.yml) for a public project that
+intentionally keeps local changes to another public codebase. It works with
+or without common Git ancestry when the downstream starts from a known
+snapshot. It cannot infer the correct baseline for a rewritten application.
+Start with the read-only scan for a project that needs selective ports.
+
+### Enroll one repository
+
+1. Use `gh api repos/OWNER/REPO --jq '[.owner.id,.id,.full_name,.default_branch]'`
+   for both repositories. Review licensing, attribution and the actual starting
+   commit. Protect changes to workflow files, the policy and compatibility tests.
+2. Add `.hexybot/upstream.json` to the downstream default branch. Use the
+   destination owner and repository IDs and the exact public source identity.
+   Pick a simple source branch and a dedicated top-level directory absent from
+   upstream. The example tracks a development branch without releases.
+
+```json
+{
+  "ownerId": 11,
+  "repositoryId": 22,
+  "source": "sample/editor",
+  "sourceId": 33,
+  "branch": "develop",
+  "directory": "overlay",
+  "stable": false
+}
+```
+
+1. Put the last **adopted** upstream commit (40 lowercase hex digits) in
+   `overlay/upstream.sha`. Keep local adapters and contract tests in that
+   directory. For the first import, move inherited workflows from
+   `.github/workflows` to `.github/upstream-workflows`. Leave only trusted
+   downstream jobs in the active directory. Review other automation and
+   deploy hooks before enabling branch pushes.
+2. Optionally set `stable` to true. Start `overlay/stable.txt` with a verified
+   stable release, one line containing `v1.2.3 FULL_COMMIT_SHA NUMERIC_RELEASE_ID`
+   separated by single spaces. Check the peeled tag commit with
+   `git ls-remote --tags` and the release ID with
+   `gh api repos/OWNER/REPO/releases/tags/v1.2.3 --jq .id`. This tracks
+   published v-prefixed three-part versions separately from branch updates.
+   It records source references only. Never infer deployment from discovery.
+3. Copy this caller to `.github/workflows/hexybot-upstream.yml`. Replace
+   `REVIEWED_COMMIT` with the full SHA of a reviewed HexyBot commit containing
+   the Action. Use a fresh GitHub-hosted Ubuntu runner with no project secrets.
+   The Action checks out the downstream and uses Node 24, Git and GitHub CLI.
+
+```yaml
+name: HexyBot upstream
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 22 * * *"
+permissions:
+  contents: read
+concurrency: hexybot-upstream
+jobs:
+  track:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: hexybot/hexybot/upstream@REVIEWED_COMMIT
+        id: upstream
+        with:
+          prepare: "false"
+```
+
+Dispatch from the default branch and verify the source, destination and pins
+in the summary. Other refs and mismatched IDs fail. The `upstream-scan`
+report can be partial. Check the full comparison before adoption.
+
+### Opt into one rolling review branch
+
+First try `prepare: "true"` with read-only permissions. This builds a local
+Git commit using three-way merge without checking out incoming files.
+A write requires a separate, downstream-controlled publisher. To opt in,
+set `contents: write` and append this step to the same job after review.
+
+```yaml
+- name: Publish the prepared review commit
+  if: steps.upstream.outputs.commit != ''
+  env:
+    GH_TOKEN: ${{ github.token }}
+    COMMIT: ${{ steps.upstream.outputs.commit }}
+  run: |
+    gh auth setup-git
+    git push origin "$COMMIT:refs/heads/hexybot/upstream"
+```
+
+The publisher never force-pushes. Open one PR into the downstream default
+branch, run the actual service checks and use a merge commit. Delete the
+merged review branch. A scan or an unmerged candidate does not advance the
+adopted pin. The Action does not create PRs, run incoming scripts, call a
+model, publish releases or deploy. Test a harmless update, replay and conflict
+before enabling recurring writes. Disable the workflow to pause.
+
+The pilot requires one registered source. It stops for missing history,
+unexpected local edits, changes to root license or notice files, submodule
+configuration, or collisions with local policy, adapter or workflow paths.
+Review unresolved conflicts on a separate branch. Check for a moved tag or a
+gap beyond the latest 100 release entries, 512 source commits or 64 downstream
+commits before manually reconciling. Keep human edits and restore the adopted
+pin with the corresponding source when reverting. Run
+`node --test test/upstream-tracking.test.ts` in HexyBot to exercise the offline
+fixtures with two different downstream layouts.

@@ -1,10 +1,18 @@
 import { concepts } from "./concepts.ts";
-import { addedRows, digest, riskyText, type Snapshot, unsafeChar, unsafeGuidance } from "./core.ts";
+import {
+  addedRows,
+  digest,
+  riskyText,
+  type Snapshot,
+  testPath,
+  unsafeChar,
+  unsafeGuidance,
+} from "./core.ts";
 import { shaPattern } from "./drafts/tree.ts";
 import { reviewByteLimit } from "./github/review-body.ts";
 import { usageText } from "./knowledge/index.ts";
 import type { Personality } from "./personality.ts";
-import { count, details, noFindings, safeText } from "./presentation.ts";
+import { count, details, githubAlert, noFindings, safeText } from "./presentation.ts";
 
 export type Finding = {
   path: string;
@@ -21,6 +29,9 @@ const fail = (): never => {
   throw new Error("Invalid findings");
 };
 const gapMessages = {
+  refused: "A provider declined a request.",
+  permission: "A provider denied access.",
+  unclassified: "A provider response could not be classified.",
   "missing-source": "Source required to verify the change was missing.",
   "missing-caller": "A caller or consumer required to verify the change was missing.",
   "batched-review": "The diff was reviewed in batches with limited cross-file context.",
@@ -134,13 +145,14 @@ export function validateFindings(value: unknown, snapshot: Snapshot): Finding[] 
 
 export type InlineComment = { path: string; line: number; side: "RIGHT"; body: string };
 export type ReviewDisplay = {
+  workflowComparison?: "pins" | "other" | "unavailable";
   style?: Personality;
   runtimeOnly?: boolean;
   footer?: string;
   insufficient?: number;
   failedReviewers?: number;
   gaps?: ContextGap[];
-  github?: { repo: string; head: string; maxBytes?: number };
+  github?: { repo: string; head: string; pull?: number; maxBytes?: number };
 };
 
 export const severityLabel = { high: "High", medium: "Medium", low: "Low" } as const;
@@ -158,16 +170,109 @@ function location(f: Finding, github: ReviewDisplay["github"]) {
   return `[${label}](https://github.com/${github.repo}/blob/${github.head}/${path}#L${f.line})`;
 }
 
+function additionsByPath(files: Snapshot["files"], walkthrough: boolean) {
+  const totals = {
+    Tests: { files: 0, lines: 0 },
+    Docs: { files: 0, lines: 0 },
+    Generated: { files: 0, lines: 0 },
+    Other: { files: 0, lines: 0 },
+  };
+  for (const { path, lines } of files) {
+    const kind = /(?:^|\/)(?:dist|generated)\/|\.generated\./i.test(path)
+      ? "Generated"
+      : /(?:^|\/)docs\/|\.(?:mdx?|rst)$/i.test(path)
+        ? "Docs"
+        : testPath.test(path)
+          ? "Tests"
+          : "Other";
+    totals[kind].files++;
+    totals[kind].lines += lines.length;
+  }
+  const groups = Object.entries(totals).filter(([, total]) => total.lines);
+  if (groups.length < 2) return "";
+  if (walkthrough)
+    return details(
+      "Change walkthrough",
+      [
+        "| Area | Files | Added lines |",
+        "| --- | ---: | ---: |",
+        ...groups.map(([name, total]) => `| ${name} | ${total.files} | ${total.lines} |`),
+      ].join("\n"),
+    );
+  return [
+    "Eligible additions by path",
+    ...groups.map(([name, total]) => `${name} ${total.lines}`),
+  ].join(" · ");
+}
+
+function reviewLinks(
+  { repo, head, pull }: NonNullable<ReviewDisplay["github"]>,
+  commitLabel: "PR commit" | "Reviewed commit",
+) {
+  const root = `https://github.com/${repo}`;
+  const links = [`[${commitLabel}](${root}/commit/${head})`];
+  if (pull !== undefined && Number.isSafeInteger(pull) && pull > 0)
+    links.push(
+      `[Files changed](${root}/pull/${pull}/files)`,
+      `[Checks](${root}/pull/${pull}/checks)`,
+    );
+  return links.join(" · ");
+}
+
 function coverage(snapshot: Snapshot, display: ReviewDisplay) {
   const files = snapshot.files.length;
   const skipped = snapshot.skipped.length;
-  const missing = snapshot.skipped.filter((item) => item.reason === "no text patch").length;
+
   const gaps = display.gaps ?? [];
   const limits: string[] = [];
   const steps: string[] = [];
   if (skipped) {
     limits.push(`${count(skipped, "file")} skipped.`);
-    if (missing) limits.push(`${count(missing, "file")} had no text patch.`);
+    // Only print fixed template names. Other paths and raw reasons may contain private text.
+    const workflows = [
+      "hexybot",
+      "follow",
+      "independent-review",
+      "remediation",
+      "issue-intake",
+      "governance",
+      "hosted-draft",
+      "takeover",
+    ]
+      .map((name) => `.github/workflows/${name}.yml`)
+      .filter((path) =>
+        snapshot.skipped.some((item) => item.reason === "protected path" && item.path === path),
+      );
+    if (workflows.length)
+      limits.push(
+        `HexyBot protects its own workflow${workflows.length === 1 ? "" : "s"} from model review (${workflows.map((path) => "`" + path + "`").join(", ")}).`,
+      );
+    if (display.workflowComparison === "pins") {
+      limits.push(
+        "Compared with the base workflow. Only the six HexyBot pins changed, all to the same commit ID.",
+      );
+      steps.push("Verify the pinned code before merging.");
+    } else if (display.workflowComparison === "other") {
+      limits.push("The workflow differs from a coordinated six-pin update.");
+      steps.push("Inspect the workflow diff, including permissions and credentials.");
+    } else if (display.workflowComparison === "unavailable") {
+      limits.push("The base and proposed workflow could not be compared.");
+    }
+    for (const [reason, explanation] of [
+      ["protected path", "had protected paths"],
+      ["no text patch", "had no text patch"],
+      ["patch too large", "exceeded the size limit"],
+      ["sensitive or unsafe text", "contained sensitive or unsafe text"],
+      ["no added lines", "had no added lines"],
+      ["incomplete patch", "had an incomplete patch"],
+      ["review byte limit", "exceeded the remaining review budget"],
+    ] as const) {
+      const total = snapshot.skipped.filter(
+        (item) =>
+          item.reason === reason && !(reason === "protected path" && workflows.includes(item.path)),
+      ).length;
+      if (total) limits.push(`${count(total, "file")} ${explanation}.`);
+    }
     steps.push("Check the skipped files separately.");
   }
   for (const gap of gaps) limits.push(gapMessages[gap]);
@@ -177,9 +282,11 @@ function coverage(snapshot: Snapshot, display: ReviewDisplay) {
     steps.push("Check how changes in different batches interact.");
   if (gaps.includes("missing-batch")) steps.push("Inspect the unreviewed hunks separately.");
   if (gaps.includes("truncated-diff")) steps.push("Inspect the full diff.");
+  const blocked = gaps.some((g) => g === "refused" || g === "permission" || g === "unclassified");
+  if (blocked) steps.push("Request human review of the remaining scope.");
   if (display.failedReviewers) {
     limits.push(`${count(display.failedReviewers, "reviewer")} failed.`);
-    steps.push("Request a fresh review for another pass.");
+    if (!blocked) steps.push("Request a fresh review for another pass.");
   }
   if (display.insufficient) {
     limits.push(
@@ -244,13 +351,16 @@ function formatReview(
       ? github
       : undefined;
   const commit = revision ? `Commit \`${revision.head.slice(0, 12)}\`` : "";
-  const { incomplete, description, notice } = coverage(snapshot, display);
+  const { incomplete, description, notice: limits } = coverage(snapshot, display);
+  const rich = !compact && revision;
+  const notice = limits && rich ? githubAlert("WARNING", limits) : limits;
   if (!snapshot.files.length)
     return [
       "## Review skipped",
       "There were no eligible added lines to review. No model or tests ran.",
       notice,
       commit,
+      rich && reviewLinks(rich, "PR commit"),
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -258,7 +368,9 @@ function formatReview(
     ? "## Runtime check only"
     : incomplete
       ? "## Review incomplete"
-      : "## HexyBot advisory review";
+      : rich
+        ? "## ⬡ HexyBot advisory review"
+        : "## HexyBot advisory review";
   const anchors = new Set<string>();
   const key = (f: Finding) => JSON.stringify([f.path, f.line]);
   const fingerprint = (f: Finding) =>
@@ -301,15 +413,27 @@ function formatReview(
     if (clean) out.push(noFindings(display.style ?? "friendly"));
     out.push(
       [commit, description + (clean ? "" : " Tests weren’t run.")].filter(Boolean).join(" · "),
+      incomplete || compact || rich ? "" : additionsByPath(snapshot.files, false),
       notice,
     );
   }
 
   let expanded = false;
+  let inlineRows: string[] = [];
+  function flushInline() {
+    if (!inlineRows.length) return;
+    out.push(
+      ["| Finding | Location | Discussion |", "| --- | --- | --- |", ...inlineRows].join("\n"),
+    );
+    inlineRows = [];
+  }
   for (const { f, by, resolved } of shown) {
     const title = `${severityLabel[f.severity]} · ${safeText(f.title)}`;
     const heading = `**${title}**`;
-    const entry = `${heading} · ${location(f, compact ? undefined : revision)}`;
+    const icon = { high: "🔴", medium: "🟠", low: "🔵" }[f.severity];
+    const label = rich ? `${icon} ${heading}` : heading;
+    const where = location(f, compact ? undefined : revision);
+    const entry = `${label} · ${where}`;
     const explanation = [
       `**Impact** · ${safeText(f.evidence)}`,
       `**Suggested fix** · ${safeText(f.suggestion)}`,
@@ -339,24 +463,32 @@ function formatReview(
       const body = current
         ? current.body + "\n\n" + details(title, ...thread)
         : [
-            heading,
+            label,
             ...thread,
             ...(f.replacement ? [`\`\`\`suggestion\n${f.replacement}\n\`\`\``] : []),
           ].join("\n\n");
       // Keep a whole finding together. Only published inline findings get markers.
       if (Buffer.byteLength(body) <= (github?.maxBytes ?? reviewByteLimit)) {
-        out.push(`${entry} · Inline`);
+        const discussion = !rich
+          ? "Inline"
+          : !current && f.replacement
+            ? "Inline suggestion"
+            : "Inline thread";
+        if (rich && shown.length > 1) inlineRows.push(`| ${label} | ${where} | ${discussion} |`);
+        else out.push(`${entry} · ${discussion}`);
         if (current) current.body = body;
         else inline.push({ path: f.path, line: f.line, side: "RIGHT", body });
         continue;
       }
     }
+    flushInline();
     out.push(entry);
     if (!compact && revision && expanded && f.severity !== "high" && !resolved)
       out.push(details("Evidence and suggested fix", ...explanation));
     else out.push(...explanation);
     expanded = true;
   }
+  flushInline();
   if (shown.length) {
     const breakdown = levels.flatMap((level) => {
       const n = visible.filter((row) => row.f.severity === level).length;
@@ -366,6 +498,10 @@ function formatReview(
     out.unshift(`**${count(visible.length, "finding")}** · ${breakdown.join(" · ")}`);
   }
   out.unshift(heading);
+  if (rich) {
+    out.push(reviewLinks(rich, display.runtimeOnly ? "PR commit" : "Reviewed commit"));
+    if (!incomplete && !display.runtimeOnly) out.push(additionsByPath(snapshot.files, true));
+  }
   if (snapshot.knowledge?.usage.length) out.push(usageText(snapshot.knowledge.usage));
   return out.filter(Boolean).join("\n\n");
 }

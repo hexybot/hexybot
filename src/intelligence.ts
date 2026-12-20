@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { basename } from "node:path";
-import { protectedPath } from "./core.ts";
+import { protectedPath, testPath } from "./core.ts";
 import { safePath, secretPath, shaPattern } from "./drafts/tree.ts";
 import { object, requireValue as ok } from "./github/rest.ts";
 
@@ -19,7 +19,6 @@ function paths(input: unknown, limit: number) {
   }
   return result;
 }
-const testPath = /(?:^|\/)(?:__tests__|tests?|spec)\/|(?:^|[._/-])(?:test|spec)[._-]/i;
 const words = (p: string) =>
   basename(p)
     .replace(/\.[^.]+$/, "")

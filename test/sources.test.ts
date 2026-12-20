@@ -1354,3 +1354,34 @@ test("a missing comment receipt cannot produce a duplicate after restart", async
   assert.equal(writes, 1);
   db.close();
 });
+
+test("source drafts use the operator's named Codex login without an API key and reject invalid settings", async () => {
+  const inputs = {
+    ...env,
+    HEXYBOT_MODEL_KEY: undefined,
+    HEXYBOT_SOURCE_CODEX_ACCOUNT: "work",
+    HEXYBOT_CODEX_SECRET: "s".repeat(40),
+    HEXYBOT_CODEX_REASONING_EFFORT: "medium",
+  };
+  for (const [vars, expected] of [
+    [inputs, "published"],
+    [{ ...inputs, HEXYBOT_SOURCE_CODEX_ACCOUNT: undefined, HEXYBOT_MODEL_KEY: "fake" }, "blocked"],
+    [{ ...inputs, HEXYBOT_CODEX_REASONING_EFFORT: "unknown" }, "blocked"],
+    [{ ...inputs, HEXYBOT_CODEX_SECRET: undefined }, "blocked"],
+  ] as const) {
+    const db = new DatabaseSync(":memory:");
+    let calls = 0;
+    const result = await reconcile({ ...settings, provider: "codex", model: "gpt-6.3-astra" }, db, {
+      request: fake(item),
+      env: vars,
+      current: () => true,
+      publish: async () => {
+        calls++;
+        return { url: "https://github.com/org/product/pull/1", tree: head };
+      },
+    });
+    db.close();
+    assert.equal(result[0]?.action, expected);
+    assert.equal(calls, expected === "published" ? 1 : 0);
+  }
+});

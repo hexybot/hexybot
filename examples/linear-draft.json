@@ -1,0 +1,24 @@
+{
+  "branch": "main",
+  "issue": "issue-uuid",
+  "linear": {
+    "tenant": "organization-uuid",
+    "scope": "team-uuid",
+    "states": ["ready-state-uuid"]
+  },
+  "selectedFilesOnly": true,
+  "policy": {
+    "enabled": false,
+    "mode": "approval",
+    "repo": "octo-org/example",
+    "repoId": 701,
+    "installation": 302,
+    "owners": [114],
+    "provider": "command-code",
+    "maxCalls": 1,
+    "paths": ["src/min.js"],
+    "contextPaths": ["src/values.js"],
+    "image": "verifier@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "check": ["node", "/checks/min.js"]
+  }
+}

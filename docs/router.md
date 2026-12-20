@@ -131,17 +131,56 @@ Use this optional fragment at the root of a local router, in GitHub Actions orch
 
 Task and size limits filter local choices and GitHub Actions adaptive menus before inference. Fixed GitHub Actions commands remain separate grants. The gateway includes prompt overhead in its byte estimate. Cost is an integer relative weight per call. Quality ranges from 0 to 100. These hints influence ranking and never grant budget. Councils favor distinct model IDs within a scenario kind and retain the highest severity and attribution when evidence, suggestions and replacements match at the same location. Teams use their lead for synthesis. Worker roles are explorer, architect, implementer, debugger, tests, compatibility, security, documentation, critic and verifier.
 
+For local and GitHub Actions adaptive review, optionally add
+`"reviewAreas": ["documentation", "tests"]` to a profile card. Omission
+allows all areas. Every planner and every member of an eligible scenario,
+including recovery, must cover all selected paths. A mixed change needs an
+eligible generalist or a profile covering the combination. Classification
+uses the first matching path category in this order.
+
+1. `security` covers names containing terms such as auth, permission or token.
+2. `dependencies` covers common manifests and lockfiles.
+3. `tests` covers test directories and test or spec suffixes.
+4. `documentation` covers Markdown and reStructuredText.
+5. `infrastructure` covers Dockerfiles, YAML, Terraform, TOML and JSON.
+6. `source` covers other paths.
+
+These hints guide selection only. Paths are untrusted and cannot authorize
+data sharing. Fixed commands retain their existing grants. Gateway cards
+use job kinds and reject `reviewAreas`.
+
+The gateway dashboard counts seven days of nonpending calls per tenant,
+task and model. It shows refusals, access denials, unclassified failures
+and fallback responses alongside job completion and cost. A fallback
+response can still fail verification. The counters do not influence routing.
+
 Set `recovery` in the local router or on a balanced or quality router in GitHub Actions to an approved solo scenario name. A transient planner failure, timeout or invalid decision can switch once to that eligible scenario. Planner credential failures stop. In an approval gateway with revisions enabled, set `repairProfile` to a different approved profile to handle rejected patches within the revision budget. This option excludes draft reviewers and draft workers.
 
-On GitHub Actions, a failed solo reviewer can also switch once to the configured
+On GitHub Actions, [blocked requests](review.md#when-a-reviewer-declines) stop recovery. For other eligible failures, a solo reviewer can also switch once to the configured
 recovery scenario if it differs from the failed scenario, its credentials and
 input limits allow the review, and the router budget has room. Use a separately
 approved provider and credential for recovery from a provider-wide outage.
+Network failures, empty or malformed provider envelopes and incorrectly
+formatted findings can use the backup. This includes arrays, null, numbers,
+booleans and a bare findings object missing its array or closing delimiters.
+HexyBot never publishes reconstructed data. JSON strings receive the same
+human handoff as unrecognized prose. A Markdown code fence or the exact
+prefix “Here is the review” followed by a colon must enclose or precede
+a complete findings object. Other prose, including a refusal quoting the
+findings format, stops recovery. Access denials and explicit refusals also stop.
 A transient HTTP server failure or HTTP timeout allows one transport retry
 within the original request deadline. HTTP 429 does not retry on the same
 request. The router call budget counts model steps, including the recovery
 step, while a transport retry can add one HTTP request to a step. The hosted
 review may also use this approved solo route for [large diff batches](review.md#scope-and-failure-behavior).
+
+For Pi API-key reviews, the Action uses the HTTP status to decide whether
+to retry. It discards provider error bodies. If a tool has already run,
+a later HTTP failure stops that request to avoid replaying the tool.
+Pi output marked as truncated is discarded even when it looks like valid
+JSON. An adaptive solo review or batch can use the same [bounded recovery
+rules](review.md#scope-and-failure-behavior) as the other providers.
+The gateway has separate [quota and retry handling](providers.md#recover-from-errors).
 
 For independent approval drafts, set `draftWorkers` to one or two other profiles and `draftPartitions` to disjoint path lists in lead then worker order, for example `[["src/a.ts"],["src/b.ts"]]`. Cover all approved paths exactly once. Use existing files only, without extra context, knowledge, exploration, revisions, reviewers or workflows. Each worker receives a separate file snapshot and proposes full replacements. The parent checks original blobs and ownership, combines edits and runs normal validation and publication checks. Valid worker responses up to 16 KiB can resume on identical input. Workers receive no Git checkout.
 

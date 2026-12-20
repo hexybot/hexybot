@@ -62,3 +62,37 @@ test("the browser failure channel reports classifications but no page content", 
   assert.match(message, /LayoutOverflow/);
   assert.doesNotMatch(message, /private/);
 });
+
+test("offline sandbox preflight identifies the failing stage without printing Docker output", async () => {
+  const { checkSandbox } = await import("../scripts/sandbox-preflight.ts");
+  const dir = mkdtempSync(join(tmpdir(), "hexy-probe-"));
+  const old = process.env.PATH;
+  try {
+    process.env.PATH = dir;
+    for (const [match, reason] of [
+      ["info", "Docker socket"],
+      ["image inspect", "pinned image"],
+      ["run --name", "fixture mount"],
+      ["no-such-argument", ""],
+    ]) {
+      writeFileSync(
+        join(dir, "docker"),
+        `#!/bin/sh
+case "$*" in *"${match}"*) echo "private diagnostic" >&2; exit 1;; esac
+exit 0
+`,
+        { mode: 0o700 },
+      );
+      if (reason)
+        await assert.rejects(
+          checkSandbox(),
+          (error: Error) =>
+            error.message.includes(reason) && !error.message.includes("private diagnostic"),
+        );
+      else await checkSandbox();
+    }
+  } finally {
+    process.env.PATH = old;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -36,3 +36,19 @@ test("approved paths select suites and reusable task guidance without expanding 
   ])
     assert.throws(() => policy({ ...config, workflows: [{ ...profile, ...change }] }));
 });
+
+import { readFileSync } from "node:fs";
+import { parse } from "yaml";
+
+test("hosted approvals retain the exact GitHub queue policy scoped by repository and issue", () => {
+  for (const file of [".github/workflows/hosted-draft.yml", "examples/hosted-draft.yml"]) {
+    const workflow = parse(readFileSync(file, "utf8"));
+    const source = file.startsWith("examples/")
+      ? `\${{ inputs.source != 'github' && inputs.source && format('{0}-', inputs.source) || '' }}`
+      : "";
+    assert.deepEqual(workflow.concurrency, {
+      group: `hexybot-draft-\${{ github.repository_id }}-${source}\${{ inputs.issue }}`,
+      queue: "max",
+    });
+  }
+});

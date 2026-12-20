@@ -68,7 +68,7 @@ export function nextStep(pr: Pull, rules: Rules) {
   const blocked = new Set<number>();
   let feedback = false;
   for (const r of pr.reviews) {
-    if (r.commit_id !== pr.sha) continue;
+    if (r.commit_id !== pr.sha || r.state === "PENDING") continue;
     const u = object(r.user);
     if (!positiveId(u.id) || u.id === pr.author) continue;
     const bot = u.type === "Bot" && reviewers.includes(u.id);
@@ -195,7 +195,7 @@ async function reviewerCoverage(
       }
       return `[${noteLabel(note.body)}](https://github.com/${repo}/pull/${number}#issuecomment-${note.id})`;
     });
-    const reports = reviews.filter(current);
+    const reports = reviews.filter((row) => current(row) && row.state !== "PENDING");
     for (const report of reports) {
       if (positiveId(report.id) && typeof report.body === "string" && report.body.trim())
         links.push(
@@ -211,6 +211,8 @@ async function reviewerCoverage(
   return lines.join("\n");
 }
 
+export class IncompleteFollowEvidence extends Error {}
+
 export async function follow(
   repo: string,
   number: number,
@@ -223,7 +225,8 @@ export async function follow(
   const api = new Rest(token, request);
   const get = async (path: string) => {
     const page = await api.json(`/repos/${repo}/${path}`);
-    ok(!page.next);
+    if (page.next)
+      throw new IncompleteFollowEvidence("Inspect all pages of PR evidence in GitHub.");
     return page.data;
   };
   const path = `pulls/${number}`;
@@ -241,6 +244,12 @@ export async function follow(
   const comments = await get(`${path}/comments?per_page=100`);
   const page = object(await get(`commits/${sha}/check-runs?per_page=100&filter=latest`));
   const checks = page.check_runs;
+  if (
+    Array.isArray(checks) &&
+    typeof page.total_count === "number" &&
+    page.total_count > checks.length
+  )
+    throw new IncompleteFollowEvidence("Inspect all check runs in GitHub.");
   ok(
     Array.isArray(reviews) &&
       Array.isArray(comments) &&
@@ -327,7 +336,17 @@ export async function follow(
   return {
     sha,
     ...(coverage ? { coverage } : {}),
+    ...(step === "wait-ci"
+      ? { missingCheck: matchChecks(snapshot, rules.checks).some((x) => !x.run) }
+      : {}),
     ...(checkSummary ? { checkSummary } : {}),
+    // Keep stopped jobs advisory. The fix-ci decision can authorize a repair.
+    ...(step === "wait-ci" &&
+    matchChecks(snapshot, rules.checks).some(
+      ({ run }) => run?.status === "completed" && run.conclusion !== "success",
+    )
+      ? { inspectChecks: true }
+      : {}),
     step,
   } as const;
 }
@@ -456,13 +475,18 @@ export function followActor(step: ReturnType<typeof nextStep>) {
 
 export function followSummary(
   number: number,
-  result: Pick<Awaited<ReturnType<typeof follow>>, "step" | "sha" | "checkSummary" | "coverage">,
+  result: Pick<
+    Awaited<ReturnType<typeof follow>>,
+    "step" | "sha" | "checkSummary" | "coverage" | "inspectChecks"
+  >,
 ) {
-  const actor = followActor(result.step);
+  const actor = result.inspectChecks ? "PR author" : followActor(result.step);
   return [
     `### HexyBot · PR #${number}`,
     actor && `**Next responsible role** · ${actor}`,
-    followText(result.step),
+    result.inspectChecks
+      ? "A required check finished without passing. Inspect the result and decide whether to rerun it."
+      : followText(result.step),
     result.checkSummary,
     result.coverage,
     `Advisory · revision \`${result.sha.slice(0, 12)}\``,

@@ -2,6 +2,12 @@
 
 Run the [built CLI](review.md#build-once) on the machine that will use the account. The operator signs in once from the private panel or a terminal. A browser on another device can complete the approval. Routine jobs run without an interactive session. HexyBot uses Pi and its own login store. Signing into another Codex client does not enroll HexyBot.
 
+## Set reasoning effort
+
+Set `HEXYBOT_CODEX_REASONING_EFFORT=medium` in the CLI or gateway process to request medium reasoning on every Codex subscription call, including panel tests. Restart the gateway after a change. Leave it unset to keep the existing SDK default. This setting does not change model selection or other providers.
+
+The installed model catalog determines which of `off`, `minimal`, `low`, `medium`, `high`, `xhigh` and `max` are available. For example, `gpt-6.3-astra` accepts `medium` and rejects `off`. An empty, unknown or unsupported value stops engine creation before a model request. Choose a level supported by every configured Codex model in the process. Higher effort may increase latency and subscription usage.
+
 ## Sign in from the private panel
 
 For a local trial on a Mac or Linux host with Node 24 and [frozen dependencies](review.md#build-once), run `node scripts/codex-panel.ts` from the trusted checkout. Open the printed loopback URL in a browser on that machine. Use username `operator` and copy the password from the printed private file. Choose **Models** in the setup navigation. The standalone panel closes after 30 minutes or Ctrl+C and removes the password file on normal exit. It allows up to three live tests per launch. It works without a GitHub App and uses the same unnamed local login as the CLI. The login persists after the panel closes.

@@ -22,16 +22,30 @@ import {
 } from "./knowledge/index.ts";
 import type { Personality } from "./personality.ts";
 import { type Adaptive, choose } from "./planner.ts";
-import { details } from "./presentation.ts";
+import { details, githubAlert } from "./presentation.ts";
 import type { Profile } from "./profiles.ts";
-import { type Engine, OutputLimitError, ReviewFailure, type Route, review } from "./review.ts";
+import { analyze } from "./quality/index.ts";
+import {
+  type Engine,
+  extendedHostedReview,
+  OutputLimitError,
+  ReviewFailure,
+  type Route,
+  review,
+} from "./review.ts";
 import { reviewBatchBytes, reviewBatches } from "./review-batches.ts";
+import { ReviewBlocked } from "./review-errors.ts";
 import { teamEngine } from "./teams.ts";
 import { TransientRequestError } from "./transient.ts";
 import { reconcile, verifyCandidates } from "./verification.ts";
 
 type Client = Pick<GitHub, "authorize" | "files" | "publish"> &
-  Partial<Pick<GitHub, "nodeMajor" | "threadHistory" | "compliance" | "reviewFeedback">>;
+  Partial<
+    Pick<
+      GitHub,
+      "compareReviewWorkflow" | "nodeMajor" | "threadHistory" | "compliance" | "reviewFeedback"
+    >
+  >;
 function newerNodeTypes(input: Snapshot) {
   const manifest = input.files.find((f) => f.path === "package.json");
   if (!manifest) return;
@@ -113,6 +127,17 @@ function decode(value: string) {
 const maxFeedbackBytes = 8 * 1024;
 
 export async function phase(task: Action): Promise<string> {
+  try {
+    return await execute(task);
+  } catch (error) {
+    if (task.step !== "reason" || !task.hostedRecovery || !(error instanceof ReviewBlocked))
+      throw error;
+    task.reviewerFailed?.(error);
+    return encode({ hash: decode(task.packet).hash, blocked: error.kind });
+  }
+}
+
+async function execute(task: Action): Promise<string> {
   const { ctx, id, config, style } = task;
   if (task.verify && task.router) throw new Error("Verification requires a fixed route.");
   const run = digest({
@@ -204,8 +229,12 @@ export async function phase(task: Action): Promise<string> {
     const reportGaps = (values: ContextGap[]) => {
       for (const gap of values) gaps.add(gap);
     };
-    async function checked(groups: Finding[][], getEngine: () => Engine) {
+    async function checked(groups: Finding[][], getEngine: () => Engine, unavailable = false) {
       if (!task.verify) return {};
+      if (unavailable)
+        return {
+          decisions: groups.flat().map((_, id) => ({ id, verdict: "insufficient", refs: [] })),
+        };
       return {
         decisions: groups.some((group) => group.length)
           ? await verifyCandidates(input, groups, getEngine())
@@ -248,6 +277,7 @@ export async function phase(task: Action): Promise<string> {
         callBudget,
         style,
         task.reviewerFailed,
+        batchWorker,
       );
       return encode({ hash, scenario: batchProfile?.name, ...result });
     }
@@ -271,6 +301,7 @@ export async function phase(task: Action): Promise<string> {
     const kind = selected?.mode ?? (task.team ? "team" : "council");
     if (kind === "council") {
       const failed: number[] = [];
+      let leadBlocked = false;
       const votes = await collect(
         input,
         members,
@@ -280,6 +311,10 @@ export async function phase(task: Action): Promise<string> {
         reportGaps,
         task.hostedRecovery
           ? (index, error) => {
+              if (error instanceof ReviewBlocked) {
+                gaps.add(error.kind);
+                if (index === 0) leadBlocked = true;
+              }
               failed.push(index);
               task.reviewerFailed?.(error);
             }
@@ -295,6 +330,7 @@ export async function phase(task: Action): Promise<string> {
         ...(await checked(
           votes.map((vote) => vote ?? []),
           () => worker(first),
+          leadBlocked,
         )),
       });
     }
@@ -308,6 +344,8 @@ export async function phase(task: Action): Promise<string> {
           style,
           undefined,
           reportGaps,
+          10,
+          task.hostedRecovery && kind === "solo" && extendedHostedReview(first) ? 130_000 : 90_000,
         );
       } catch (error) {
         const backup = availablePlans.find(
@@ -319,6 +357,7 @@ export async function phase(task: Action): Promise<string> {
           (error instanceof Error && error.name === "TimeoutError");
         const reservedCalls = 2 + Number(!!task.router?.planner) + Number(!!task.router?.jev);
         if (
+          error instanceof ReviewBlocked ||
           !task.hostedRecovery ||
           kind !== "solo" ||
           !backup ||
@@ -417,15 +456,48 @@ export async function phase(task: Action): Promise<string> {
     await task.api.publish(
       { ...ctx, reviewFailure: true },
       auth,
-      `## Review failed
-
-HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the \`reason\` job in GitHub Actions for details. A maintainer can request a fresh review with \`/hexybot review\`.`,
+      githubAlert(
+        "CAUTION",
+        `**Review failed** · HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the \`reason\` job in [this workflow run](https://github.com/${ctx.repo}/actions/runs/${id}) for details. A maintainer can request a fresh review with \`/hexybot review\`.`,
+      ),
       undefined,
       false,
     );
     return "published";
   }
-  const checks = policy ? feedback(inspectPatch(policy, input)) : "";
+  const workflowComparison = input.skipped.some(
+    (item) => item.path === ".github/workflows/hexybot.yml" && item.reason === "protected path",
+  )
+    ? await task.api.compareReviewWorkflow?.(ctx, auth)
+    : undefined;
+  let checks = policy ? feedback(inspectPatch(policy, input)) : "";
+  const blocked = report.blocked;
+  if (blocked !== undefined) {
+    if (
+      !task.hostedRecovery ||
+      !["refused", "permission", "unclassified"].includes(blocked) ||
+      !input.files.length
+    )
+      throw Error("Invalid handoff.");
+    const reason =
+      blocked === "permission"
+        ? "Provider access denied. Check the configured permissions."
+        : blocked === "refused"
+          ? "A provider declined the request."
+          : "Unrecognized provider response. Check the task and configuration.";
+    const body = githubAlert(
+      "WARNING",
+      `**Review incomplete** · ${reason} Human review required for commit \`${auth.head.slice(0, 12)}\`. Inspect the full diff. After resolving the cause, a maintainer can start a fresh review with \`/hexybot review\`.`,
+    );
+    await task.api.publish(
+      ctx,
+      auth,
+      [body, await localChecks(input), checks].filter(Boolean).join("\n\n"),
+      undefined,
+      false,
+    );
+    return "published";
+  }
   const inline: InlineComment[] | undefined = ctx.inlineBotId ? [] : undefined;
   const history = inline && ctx.automatic ? await task.api.threadHistory?.(ctx, auth) : undefined;
   const expected = ctx.handle ? compatibility(input, node) : undefined;
@@ -451,10 +523,20 @@ HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the
     return { kept: groups, summary: "", insufficient: 0 };
   }
   const gaps = contextGaps(report.gaps);
+  if (
+    gaps.some((g) => ["refused", "permission", "unclassified", "missing-batch"].includes(g)) ||
+    report.failed?.length
+  )
+    checks = [checks, await localChecks(input)].filter(Boolean).join("\n\n");
   if (expected && gaps.length) throw new Error("Unexpected review context gaps.");
   const complete = (insufficient: number) =>
     !expected && !insufficient && !gaps.length && input.files.length > 0 && !input.skipped.length;
-  const github = { repo: ctx.repo, head: auth.head, maxBytes: reviewBudget(ctx, auth) };
+  const github = {
+    repo: ctx.repo,
+    pull: auth.number,
+    head: auth.head,
+    maxBytes: reviewBudget(ctx, auth),
+  };
   const attribution = selected ? `${task.router?.mode} → ${selected.name}` : "";
   if (members && !expected && (selected ? selected.mode === "council" : !task.team)) {
     if (!Array.isArray(report.votes) || report.votes.length !== members.length)
@@ -491,6 +573,7 @@ HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the
       {
         style,
         insufficient,
+        workflowComparison,
         failedReviewers: failed.length,
         gaps,
         github,
@@ -522,6 +605,7 @@ HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the
   const body = renderComment(input, kept[0] ?? [], undefined, inline, history, {
     style,
     github,
+    workflowComparison,
     runtimeOnly: !!expected,
     insufficient,
     gaps,
@@ -529,4 +613,12 @@ HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the
   });
   await task.api.publish(ctx, auth, body, inline, complete(insufficient));
   return "published";
+}
+
+async function localChecks(input: Snapshot) {
+  const { findings, coverage } = await analyze(input.files);
+  const counts = new Map<string, number>();
+  for (const { rule } of findings) if (rule) counts.set(rule, (counts.get(rule) ?? 0) + 1);
+  const summary = [...counts].map(([id, n]) => `${id} × ${n}`).join(", ");
+  return `Offline checks on selected JS/TS additions · ${summary || "No rule matches"}${coverage.diagnosticsOmitted ? " (additional matches omitted)" : ""}. These checks cannot establish complete coverage.`;
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Snapshot } from "../src/core.ts";
+import { type Snapshot, snapshot as selectFiles } from "../src/core.ts";
 import { renderComment, validateFindings } from "../src/findings.ts";
 
 const snapshot: Snapshot = {
@@ -247,7 +247,7 @@ test("the review indexes every inline concern by severity and pinned line withou
   assert.equal(comments.length, 2);
   assert.match(
     comments[0]?.body ?? "",
-    /^\*\*High · Null dereference\*\*[\s\S]*Impact[\s\S]*Suggested fix/,
+    /^🔴 \*\*High · Null dereference\*\*[\s\S]*Impact[\s\S]*Suggested fix/,
   );
   assert.match(comments[0]?.body ?? "", /<summary>High · Empty input<\/summary>/);
 });
@@ -380,4 +380,118 @@ test("a grouped inline thread spills whole explanations into the summary at the 
   assert.match(body, /Null dereference.*Inline/);
   assert.match(body, /Second concern[\s\S]*Second fix/);
   assert.doesNotMatch(body, /Second concern.*Inline|hexybot-finding:|Showing 1 of 2/);
+});
+
+test("coverage identifies known protected workflows without disclosing other paths", () => {
+  const skipped = [
+    { path: ".github/workflows/hexybot.yml", reason: "protected path" },
+    { path: ".github/workflows/hexybot-private.yml", reason: "protected path" },
+    { path: ".env", reason: "protected path" },
+    { path: "internal.ts", reason: "patch too large" },
+    { path: "other.ts", reason: "@untrusted" },
+  ];
+  for (const files of [snapshot.files, []]) {
+    const body = renderComment({ ...snapshot, files, skipped }, []);
+    assert.match(body, /5 files skipped/);
+    assert.match(body, /HexyBot protects its own workflow.*`\.github\/workflows\/hexybot\.yml`/);
+    assert.match(body, /2 files had protected paths/);
+    assert.match(body, /1 file exceeded the size limit/);
+    assert.doesNotMatch(body, /private|\.env|internal\.ts|other\.ts|untrusted/);
+  }
+});
+
+test("breaks down eligible additions by path without claiming test execution", () => {
+  const files = [
+    "src/main.ts",
+    "test/main.ts",
+    "src/main.spec.ts",
+    "docs/guide.md",
+    "dist/action/index.js",
+  ].map((path) => ({ path, patch: "@@ -0,0 +1,2 @@\n+one\n+two" }));
+  const input = selectFiles(files);
+  const body = renderComment(input, []);
+  assert.match(body, /Eligible additions by path · Tests 4 · Docs 2 · Generated 2 · Other 2/);
+  assert.doesNotMatch(body, /main\.spec/);
+  assert.doesNotMatch(
+    renderComment({ ...input, skipped: snapshot.skipped }, []),
+    /Eligible additions/,
+  );
+  assert.doesNotMatch(
+    renderComment(input, [], undefined, undefined, undefined, { runtimeOnly: true }),
+    /Eligible additions/,
+  );
+});
+
+test("GitHub reviews show priority, revision navigation and a grouped walkthrough", () => {
+  const input = selectFiles(
+    ["src/main.ts", "test/main.ts", "docs/help.md", "docs/more.md"].map((path) => ({
+      path,
+      patch: "@@ -0,0 +1 @@\n+ok",
+    })),
+  );
+  const body = renderComment(
+    input,
+    [{ ...finding, path: "src/main.ts", line: 1 }],
+    undefined,
+    undefined,
+    undefined,
+    { github: { ...github, pull: 7 } },
+  );
+  assert.match(body, /^## ⬡ HexyBot advisory review/);
+  assert.match(body, /🔴 \*\*High · Null dereference/);
+  assert.ok(
+    body.includes(`[Reviewed commit](https://github.com/org/project/commit/${github.head})`),
+  );
+  assert.match(
+    body,
+    /\[Files changed\]\(https:\/\/github.com\/org\/project\/pull\/7\/files\).*\[Checks\].*\/pull\/7\/checks\)/,
+  );
+  assert.match(
+    body,
+    /<summary>Change walkthrough<\/summary>\n\n\| Area \| Files \| Added lines \|/,
+  );
+  assert.match(body, /\| Docs \| 2 \| 2 \|/);
+  assert.doesNotMatch(body, /help\.md|more\.md|<img|\[!/);
+  assert.doesNotMatch(renderComment(input, [finding]), /🔴|⬡|Change walkthrough|github\.com/);
+});
+
+test("GitHub calls out missing coverage without exposing excluded paths or suggesting a pass", () => {
+  for (const files of [snapshot.files, []]) {
+    const body = renderComment({ ...snapshot, files }, [], undefined, undefined, undefined, {
+      github: { ...github, pull: -3 },
+    });
+    assert.match(body, /> \[!WARNING\]\n> 1 file skipped\.\n>\n> \*\*Next step\*\*/);
+    assert.doesNotMatch(body, /private|Change walkthrough|\/pull\/|spot a concrete regression/);
+  }
+});
+
+test("a skipped review drops navigation before exceeding the publication budget", () => {
+  const body = renderComment({ ...snapshot, files: [] }, [], undefined, undefined, undefined, {
+    github: { ...github, pull: 7, maxBytes: 250 },
+  });
+  assert.ok(Buffer.byteLength(body) <= 250);
+  assert.match(body, /Review skipped[\s\S]*1 file skipped[\s\S]*Commit `aaaaaaaaaaaa`/);
+  assert.doesNotMatch(body, /github\.com|private/);
+});
+
+test("inline index keeps escaped titles on one table row and suggestions in the thread", () => {
+  const threads: import("../src/findings.ts").InlineComment[] = [];
+  const body = renderComment(
+    complete,
+    [
+      { ...finding, title: "A | B", replacement: "return 1;" },
+      { ...finding, line: 5, severity: "medium" },
+    ],
+    undefined,
+    threads,
+    undefined,
+    { github },
+  );
+  assert.match(body, /\| Finding \| Location \| Discussion \|/);
+  assert.ok(body.includes("| 🔴 **High · A \\| B** |"));
+  assert.match(body, /🟠 \*\*Medium · Null dereference.*Inline/);
+  assert.match(body, /Inline suggestion[\s\S]*Inline thread/);
+  assert.doesNotMatch(body, /```suggestion|return 1/);
+  assert.match(threads[0]?.body ?? "", /^🔴 /);
+  assert.match(threads[0]?.body ?? "", /\x60\x60\x60suggestion\nreturn 1;/);
 });

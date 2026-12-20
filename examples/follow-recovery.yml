@@ -1,0 +1,58 @@
+name: HexyBot missed PR events
+on:
+  schedule:
+    - cron: "13,43 * * * *"
+  workflow_dispatch:
+concurrency: hexybot-recovery
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+jobs:
+  follow:
+    if: >-
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id)) &&
+      vars.HEXYBOT_FOLLOW != '' &&
+      vars.HEXYBOT_FOLLOW_RECOVERY == 'true' &&
+      fromJSON(vars.HEXYBOT_FOLLOW).repoId == github.repository_id &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: hexybot/hexybot
+          ref: ed3c3b0e9d17c9be17ddf607aeb11054f04da7c3
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+      - name: Recover missed events
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POLICY: ${{ vars.HEXYBOT_FOLLOW }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          node --input-type=module <<'NODE'
+          import {appendFileSync} from "node:fs";
+          import {follow, followSummary, isTracked} from "./src/follow.ts";
+          import {Rest} from "./src/github/rest.ts";
+          const {GH_TOKEN:token, GITHUB_REPOSITORY:repo, POLICY, BASE:branch}=process.env;
+          const policy=JSON.parse(POLICY);
+          const api=new Rest(token,fetch);
+          const page=await api.json(`/repos/${repo}/pulls?state=open&per_page=100`);
+          if(page.next)throw Error("Use the persistent inbox for more than 100 open PRs");
+          const eligible=page.data.filter(p=>p.head.repo && isTracked(p,{...policy,branch,sha:p.head.sha}));
+          if(eligible.length>20)throw Error("Use the persistent inbox for more than 20 tracked PRs");
+          for(const p of eligible){
+            try {
+              const result=await follow(repo,p.number,token,policy,fetch,{...policy,branch,sha:p.head.sha});
+              appendFileSync(process.env.GITHUB_STEP_SUMMARY,followSummary(p.number,result)+"\n");
+            } catch {
+              console.error("Inspect current evidence for PR",p.number);
+              process.exitCode=1;
+            }
+          }
+          NODE

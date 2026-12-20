@@ -165,6 +165,7 @@ cases.push(
 
 export function score(rows: unknown, detected?: Set<string>) {
   assert(Array.isArray(rows) && rows.length === cases.length);
+  let priced = true;
   let hits = 0,
     known = 0,
     duplicates = 0,
@@ -200,9 +201,13 @@ export function score(rows: unknown, detected?: Set<string>) {
     known += c.causes.length;
     hits += seen.size;
     for (const grade of seen) detected?.add(`${c.id}/${grade}`);
-    for (const n of [row.ms, row.costMicros]) assert(Number.isSafeInteger(n) && n >= 0);
+    assert(Number.isSafeInteger(row.ms) && row.ms >= 0);
+    if (row.costMicros === null) priced = false;
+    else {
+      assert(Number.isSafeInteger(row.costMicros) && row.costMicros >= 0);
+      costMicros += row.costMicros;
+    }
     ms += row.ms;
-    costMicros += row.costMicros;
   }
   assert(Number.isSafeInteger(ms) && Number.isSafeInteger(costMicros));
   return {
@@ -217,8 +222,8 @@ export function score(rows: unknown, detected?: Set<string>) {
     rankingErrors,
     unsupported,
     ms,
-    costMicros,
-    costPerHitMicros: hits ? costMicros / hits : null,
+    costMicros: priced ? costMicros : null,
+    costPerHitMicros: priced && hits ? costMicros / hits : null,
   };
 }
 
@@ -228,6 +233,7 @@ export function improves(before: unknown, after: unknown) {
     next = new Set<string>();
   const a = score(before, prior),
     b = score(after, next);
+  if (a.costMicros === null || b.costMicros === null || b.costMicros > a.costMicros) return false;
   const minimize = [
     "cleanNoise",
     "duplicates",
@@ -236,11 +242,12 @@ export function improves(before: unknown, after: unknown) {
     "rankingErrors",
     "unsupported",
     "ms",
-    "costMicros",
   ] as const;
   return (
     [...prior].every((key) => next.has(key)) &&
     minimize.every((key) => b[key] <= a[key]) &&
-    (b.hits > a.hits || minimize.some((key) => key !== "ms" && b[key] < a[key]))
+    (b.hits > a.hits ||
+      b.costMicros < a.costMicros ||
+      minimize.some((key) => key !== "ms" && b[key] < a[key]))
   );
 }

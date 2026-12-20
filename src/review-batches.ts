@@ -1,7 +1,15 @@
 import { type Snapshot, snapshot } from "./core.ts";
 import type { ContextGap } from "./findings.ts";
 import type { Personality } from "./personality.ts";
-import { type Engine, OutputLimitError, ReviewFailure, review } from "./review.ts";
+import {
+  type Engine,
+  extendedHostedReview,
+  OutputLimitError,
+  ReviewFailure,
+  type Route,
+  review,
+} from "./review.ts";
+import { ReviewBlocked } from "./review-errors.ts";
 
 export const reviewBatchBytes = 12 * 1024;
 
@@ -48,6 +56,7 @@ export async function reviewBatches(
   maxCalls: number,
   style?: Personality,
   warn?: (error: unknown) => void,
+  route?: Route,
 ) {
   const batches: Snapshot["files"][] = [];
   let skipped = false;
@@ -88,12 +97,21 @@ export async function reviewBatches(
   }
 
   const gaps = new Set<ContextGap>(["batched-review"]);
+  let blocked: ReviewBlocked | undefined;
   let completed = 0;
   const findings: Awaited<ReturnType<typeof review>> = [];
   // Reserve all initial batches before spending spare calls on retries.
   const queue = batches.map((files) => ({ files, retry: false }));
   let calls = queue.length;
+  // Leave time for Action startup and output before the five-minute job cutoff.
+  const deadline = Date.now() + 260_000;
+  const requestMs = route && extendedHostedReview(route) ? 130_000 : 90_000;
   while (queue.length) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      skipped = true;
+      break;
+    }
     const wave = queue.splice(0, 2);
     const results = await Promise.allSettled(
       wave.map(async ({ files, retry }) => {
@@ -110,6 +128,7 @@ export async function reviewBatches(
             for (const gap of values) gaps.add(gap);
           },
           retry ? 1 : 2,
+          Math.min(requestMs, remaining),
         );
       }),
     );
@@ -121,6 +140,10 @@ export async function reviewBatches(
         warn?.(result.reason);
         const batch = wave[index];
         const error = result.reason;
+        if (error instanceof ReviewBlocked) {
+          blocked = error;
+          gaps.add(error.kind);
+        }
         if (
           batch &&
           !batch.retry &&
@@ -134,7 +157,7 @@ export async function reviewBatches(
       }
     }
   }
-  if (!completed) throw new ReviewFailure("No bounded review batches completed.");
+  if (!completed) throw blocked ?? new ReviewFailure("No bounded review batches completed.");
   if (skipped) gaps.add("missing-batch");
   return { findings, gaps: [...gaps].sort() };
 }

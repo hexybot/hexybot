@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { modelUsage } from "../src/model-usage.ts";
 import { piCatalog } from "../src/pi.ts";
-import { chat, route } from "../src/review.ts";
+import {
+  chat,
+  OutputLimitError,
+  retryReviewRequest,
+  reviewFailureMessage,
+  route,
+} from "../src/review.ts";
 
 test("lists static API-key routes and rejects unknown or ambient-auth routes", async () => {
   const matches = piCatalog("anthropic");
@@ -23,8 +29,7 @@ test("lists static API-key routes and rejects unknown or ambient-auth routes", a
 });
 
 test("Pi routes an explicit key to the selected provider with tools omitted", async () => {
-  const model = piCatalog("openrouter").find((id) => id.startsWith("openai/") && /gpt-5/.test(id));
-  assert.ok(model);
+  const { model } = piFixture();
   const original = globalThis.fetch;
   let requests = 0;
   const usage: unknown[] = [];
@@ -68,8 +73,7 @@ test("Pi routes an explicit key to the selected provider with tools omitted", as
 });
 
 test("Pi reports a deadline even when the SDK returns an aborted response", async () => {
-  const model = piCatalog("openrouter").find((id) => id.startsWith("openai/") && /gpt-5/.test(id));
-  assert.ok(model);
+  const { model } = piFixture();
   const controller = new AbortController();
   const engine = chat(route("pi/openrouter", model), "fixture-pi-key", async () => {
     controller.abort(new DOMException("private timeout details", "TimeoutError"));
@@ -83,14 +87,15 @@ test("Pi reports a deadline even when the SDK returns an aborted response", asyn
 
 test("Pi reads a scoped tool and reserves a second turn", async () => {
   const { activeTools, ToolGateway } = await import("../src/agent-tools.ts");
-  const model = piCatalog("openrouter").find((id) => id.startsWith("openai/") && /gpt-5/.test(id));
-  assert.ok(model);
+  const { model } = piFixture();
+  let failContinuation = false;
   let count = 0,
     reserved = 0;
   const engine = chat(route("pi/openrouter", model), "fixture", async (input, init) => {
     const body = await new Request(input, init).json();
     assert.equal(body.tools.length, 3);
     if (count++) assert.equal(body.messages.at(-1).content, "approved");
+    if (count === 2 && failContinuation) return new Response("private", { status: 503 });
     const chunk = (delta: object, finish_reason: string | null) =>
       "data: " +
       JSON.stringify({
@@ -134,4 +139,107 @@ test("Pi reads a scoped tool and reserves a second turn", async () => {
   );
   assert.equal(reserved, 1);
   assert.equal(count, 2);
+
+  failContinuation = true;
+  count = reserved = 0;
+  const hosted = retryReviewRequest(engine, async () => assert.fail("must not replay tool calls"));
+  await assert.rejects(
+    activeTools.run(new ToolGateway(new Map([["docs", "approved"]])), () =>
+      hosted("check", "{}", AbortSignal.timeout(5000), async () => {
+        reserved++;
+      }),
+    ),
+    /HTTP 503/,
+  );
+  assert.equal(reserved, 1);
+  assert.equal(count, 2);
+});
+
+function piFixture() {
+  const model = piCatalog("openrouter").find((id) => id.startsWith("openai/") && /gpt-5/.test(id));
+  assert.ok(model);
+  return route("pi/openrouter", model);
+}
+
+function completion(content: string, finish_reason: string) {
+  const chunk = {
+    id: "fixture",
+    object: "chat.completion.chunk",
+    created: 1,
+    model: "fixture",
+    choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason }],
+  };
+  return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+    headers: { "Content-Type": "text/event-stream" },
+  });
+}
+
+test("Pi discards even valid-looking truncated JSON and retries only with batch budget", async () => {
+  const { snapshot } = await import("../src/core.ts");
+  const { reviewBatches } = await import("../src/review-batches.ts");
+  const input = snapshot([{ path: "a.ts", patch: "@@ -0,0 +1 @@\n+hello" }]);
+  for (const budget of [1, 2]) {
+    let calls = 0;
+    const engine = chat(piFixture(), "fixture", async () =>
+      completion('{"findings":[]}', ++calls === 1 ? "length" : "stop"),
+    );
+    const warnings: unknown[] = [];
+    const result = reviewBatches(input, engine, budget, undefined, (error) => warnings.push(error));
+    if (budget === 1) await assert.rejects(result, /No bounded review batches/);
+    else assert.deepEqual((await result).gaps, ["batched-review"]);
+    assert.equal(warnings.length, 1);
+    assert.ok(warnings[0] instanceof OutputLimitError);
+    assert.equal(calls, budget);
+  }
+});
+
+test("hosted Pi uses HTTP status for a single bounded retry and ignores provider error text", async () => {
+  for (const status of [408, 500, 502, 503, 504, 429, 401, 403, 400]) {
+    const transient = status === 408 || status >= 500;
+    let calls = 0;
+    const signal = AbortSignal.timeout(4000);
+    const engine = retryReviewRequest(
+      chat(piFixture(), "fixture", async () => {
+        if (++calls === 1)
+          return Response.json({ error: { message: "private HTTP 503" } }, { status });
+        return completion("done", "stop");
+      }),
+      async (deadline) => {
+        assert.equal(deadline, signal);
+      },
+    );
+    const answer = engine("Review", "{}", signal);
+    if (transient) assert.equal(await answer, "done");
+    else
+      await assert.rejects(answer, (error) => {
+        assert.match(reviewFailureMessage(error), new RegExp(`HTTP ${status}\\.`));
+        assert.doesNotMatch(String(error), /private/);
+        return true;
+      });
+    assert.equal(calls, transient ? 2 : 1);
+  }
+});
+
+test("Pi cancels rejected response bodies and stops after two failed requests", async () => {
+  const model = piCatalog("anthropic")[0];
+  assert.ok(model);
+  let cancellations = 0;
+  const engine = retryReviewRequest(
+    chat(
+      route("pi/anthropic", model),
+      "fixture",
+      async () =>
+        new Response(
+          new ReadableStream({
+            cancel() {
+              cancellations++;
+            },
+          }),
+          { status: 503 },
+        ),
+    ),
+    async () => {},
+  );
+  await assert.rejects(engine("review", "{}", AbortSignal.timeout(4000)), /HTTP 503/);
+  assert.equal(cancellations, 2);
 });

@@ -1,0 +1,28 @@
+name: HexyBot upstream tracking
+description: Inspect a registered public source and optionally build a local review commit
+inputs:
+  prepare:
+    description: Set to true to prepare a local commit when changes are available
+    required: false
+    default: "false"
+outputs:
+  commit:
+    description: Local commit ID, empty for report-only runs or when already current
+    value: ${{ steps.plan.outputs.commit }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 64
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: "24"
+        package-manager-cache: false
+    - id: plan
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PREPARE: ${{ inputs.prepare }}
+      run: node "$GITHUB_ACTION_PATH/../scripts/upstream.ts"

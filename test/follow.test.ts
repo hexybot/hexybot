@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { nextStep } from "../src/follow.ts";
 
@@ -65,6 +66,29 @@ test("follow-up distinguishes reviewer, manager and approval decisions", () => {
     ],
   ];
   for (const [expected, pr, p] of cases) assert.equal(nextStep(pr, p), expected);
+});
+
+test("pending reviews cannot replace submitted votes or clear a change request", () => {
+  const pending = { ...review, state: "PENDING" };
+  const requested = { ...review, state: "CHANGES_REQUESTED" };
+  assert.equal(
+    nextStep(
+      { ...approved, reviews: [...approved.reviews, requested, pending] },
+      { ...external, approvals: 0 },
+    ),
+    "changes-requested",
+  );
+  assert.equal(
+    nextStep(
+      { ...approved, reviews: [...approved.reviews, pending, { ...pending, user: bot }] },
+      external,
+    ),
+    "ready-for-human",
+  );
+  assert.equal(
+    nextStep({ ...normal, reviews: [review, { ...pending, user: bot }] }, external),
+    "wait-review",
+  );
 });
 
 test("unknown mergeability and current owner feedback prevent premature readiness", () => {
@@ -227,6 +251,7 @@ test("optional bot notes surface conversation-only reports without accepting vot
         ...(ownerApproved ? [review] : []),
         { user: bot, commit_id: sha, state: "COMMENTED", id: 71, body: "private" },
         { ...review, user: bot, id: 72, body: "" },
+        { ...review, user: bot, state: "PENDING", id: 73, body: "draft" },
       ]);
     if (path.endsWith("/comments"))
       return Response.json([{ user: bot, commit_id: "b".repeat(40) }]);
@@ -243,7 +268,10 @@ test("optional bot notes surface conversation-only reports without accepting vot
   assert.match(result.coverage ?? "", /Quota.*#issuecomment-8/);
   assert.match(result.coverage ?? "", /Requirements.*#issuecomment-9/);
   assert.match(result.coverage ?? "", /Bot 22.*0 review/);
-  assert.doesNotMatch(result.coverage ?? "", /everyone|private|approved|issuecomment-1/);
+  assert.doesNotMatch(
+    result.coverage ?? "",
+    /everyone|private|approved|issuecomment-1|pullrequestreview-73/,
+  );
   ownerApproved = true;
   assert.equal((await run([20, 21, 22])).step, "ready-for-human");
   await assert.rejects(run([20, 20]));
@@ -251,15 +279,21 @@ test("optional bot notes surface conversation-only reports without accepting vot
   assert.match((await run([20])).coverage ?? "", /incomplete/i);
 });
 
-test("both follow-up workflows use the published revision with resolved thread and advisory reporting", async () => {
+test("follow-up, recovery and remediation use the reviewed timer and repeat detection revision", async () => {
   const { readFileSync } = await import("node:fs");
   const { parse } = await import("yaml");
-  for (const file of ["examples/follow.yml", ".github/workflows/follow.yml"]) {
+  for (const file of [
+    "examples/follow.yml",
+    ".github/workflows/follow.yml",
+    "examples/follow-recovery.yml",
+    "examples/remediation.yml",
+    ".github/workflows/remediation.yml",
+  ]) {
     const workflow = parse(readFileSync(file, "utf8"));
-    const step = workflow.jobs.follow.steps.find(
+    const step = (workflow.jobs.follow ?? workflow.jobs.fix).steps.find(
       (entry: { with?: { repository?: string } }) => entry.with?.repository === "hexybot/hexybot",
     );
-    assert.equal(step?.with?.ref, "48e3b6ab73eb33ad16ef5e757f655f4597df64f4", file);
+    assert.equal(step?.with?.ref, "ed3c3b0e9d17c9be17ddf607aeb11054f04da7c3", file);
   }
 });
 
@@ -302,6 +336,20 @@ test("follow-up names blocking checks and links only uniquely matched runs", asy
     };
     return follow("org/example", 5, "fake", rules, request);
   };
+  const { followSummary } = await import("../src/follow.ts");
+  for (const conclusion of ["cancelled", "stale", "neutral", "skipped"]) {
+    const stopped = { ...ci, conclusion };
+    const result = await run([stopped, api]);
+    assert.equal(result.step, "wait-ci");
+    assert.match(followSummary(5, result), /Next responsible role.*PR author/);
+    for (const other of [
+      { ...stopped, head_sha: "b".repeat(40) },
+      { ...stopped, app: { id: 21 } },
+      { ...stopped, status: "in_progress" },
+    ]) {
+      assert.match(followSummary(5, await run([other, api])), /Next responsible role.*Required CI/);
+    }
+  }
   const fallback = "https://github.com/org/example/pull/5/checks";
   const cases = [
     [[{ ...ci, conclusion: "failure" }, api], "fix-ci", "CI", /failed/i, 12],
@@ -362,4 +410,13 @@ test("follow-up identifies who can move the current revision forward", async () 
   });
   assert.match(summary, /Next responsible role.*PR author/);
   assert.match(summary, new RegExp(sha.slice(0, 12)));
+});
+
+test("optional recovery runs one read-only batch and obsolete automatic reviews cancel per PR", () => {
+  const scan = readFileSync("examples/follow-recovery.yml", "utf8");
+  assert.match(scan, /HEXYBOT_FOLLOW_RECOVERY/);
+  assert.match(scan, /isTracked/);
+  assert.doesNotMatch(scan, /write|sleep |pull_request_target/);
+  const review = readFileSync(".github/workflows/hexybot.yml", "utf8");
+  assert.match(review, /group: hexybot-review-.*github.event.pull_request.number.*github.run_id/);
 });

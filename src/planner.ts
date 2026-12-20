@@ -1,8 +1,9 @@
-import { allowed, isMode, type Mode, planned, simulate, supports } from "./decision.ts";
+import { allowed, compatible, isMode, type Mode, planned, simulate } from "./decision.ts";
 import { object, requireValue as ok } from "./github/rest.ts";
 import type { Profile } from "./profiles.ts";
 import { quotaError } from "./provider-credentials.ts";
 import { type Engine, ReviewFailure } from "./review.ts";
+import { ReviewBlocked } from "./review-errors.ts";
 import { shadow } from "./shadow.ts";
 import type { Plan } from "./teams.ts";
 import { TransientRequestError } from "./transient.ts";
@@ -51,13 +52,7 @@ export async function choose(
 ) {
   options = { ...options, plans: allowed(options.plans, data) };
   ok(options.plans.length);
-  ok(
-    supports(
-      options.planner?.card,
-      String(object(data).task),
-      Buffer.byteLength(JSON.stringify(data)),
-    ),
-  );
+  ok(compatible(options.planner?.card, data));
   const menu = preview(options);
   let selected = options.plans[0];
   if (isMode(mode) && !planned(mode)) {
@@ -119,10 +114,12 @@ export async function choose(
       received = true;
       ok(Buffer.byteLength(answer) <= 1024);
       const decision = object(JSON.parse(answer));
+      if (decision.refusal) throw new ReviewBlocked("refused");
       ok(Object.keys(decision).length === 1 && typeof decision.scenario === "string");
       selected = options.plans.find((p) => p.name === decision.scenario);
       ok(selected);
     } catch (error) {
+      if (error instanceof ReviewBlocked) throw error;
       if (!received && !(error instanceof TransientRequestError) && !signal.aborted) throw error;
       const fallback = options.plans.find((p) => p.mode === "solo" && p.name === options.recovery);
       if (!fallback) {

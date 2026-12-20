@@ -54,7 +54,7 @@ import { indexFor, knowledge } from "./knowledge.ts";
 import { hint, plans, track } from "./linked.ts";
 import { isTask, type Task } from "./models.ts";
 import { deliver, statusText } from "./notifications.ts";
-import { proposalText } from "./proposal.ts";
+import { overrideAdvice, proposalText } from "./proposal.ts";
 import { CancelledDraftError, type Job, type Queue } from "./queue.ts";
 import { replacement, securityEngine, securityPaths, verifyAlert } from "./security-updates.ts";
 
@@ -770,7 +770,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
             actor,
             version: input.version,
             waiting: proposal.id,
-            message: `I didn’t start a draft. Edit the issue and request \`@hexybot triage\` for a different scope.\n\nTo authorize the **original request in full**, an owner can use \`@hexybot approve-original ${ref}\`.`,
+            message: `I didn’t start a draft. Edit the issue and request \`@hexybot triage\` for a different scope.\n\n${overrideAdvice(ref)}`,
           },
         },
       ]);
