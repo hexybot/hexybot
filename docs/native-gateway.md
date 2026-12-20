@@ -263,3 +263,32 @@ filters or publisher identity for missing checks. Inspect stopped checks
 before rerunning. Treat optional reviews as advisory and follow the
 [reviewer availability rules](../CONTRIBUTING.md#reviewer-availability).
 No timer approves, repairs, retries a write, or merges a PR.
+
+### Opt in to draft repairs from a trusted runner
+
+The CLI remains read-only on GitHub. An embedded runner can pass an
+`InboxRepair` as the seventh argument to `syncPulls`. Use a persistent
+private SQLite database. Supply the same installation and repository in
+the approval policy, one to three rounds and an optional numeric Actions
+workflow ID. CI repair requires `repairBaseline`, Actions read access
+and a failed required GitHub Actions check from that workflow. Review
+repair requires a current change request from a configured bot reviewer.
+
+The runner's `authorize` callback must check the original publication
+receipt, current issue eligibility, budget and policy against the exact
+branch and head. Throw on missing or stale evidence. Its `execute` callback
+must pass the supplied options, including authorization, into `draft`
+with a scoped credential and trusted verifier. Revoke credentials after use.
+Never delegate either callback to the model.
+
+For CI, the runner matches the configured workflow against all failed
+required Actions checks. It selects the latest attempt for one matching suite
+and confirms it against the live run. Multiple matching suites, conflicting run IDs
+or an incomplete listing return `ambiguous` and require inspection.
+
+A repair result of `skipped` means no eligible execution. `executed`
+means the executor returned. Refresh the PR for the new head. The runner
+records the attempt before execution, so even an interrupted push leaves
+that head `held` on replay. An executor exception returns `unavailable`
+with `repair: "uncertain"` and the attempted head. Inspect the branch and reconcile the receipt
+manually after an uncertain write. Remove the hook to stop new repairs.

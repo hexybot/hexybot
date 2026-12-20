@@ -8,6 +8,7 @@ import {
   type nextStep,
 } from "./follow.ts";
 import { GitHubStatusError, object, requireValue as ok, positiveId, Rest } from "./github/rest.ts";
+import { type InboxRepair, repairPull, UncertainRepair } from "./inbox-repair.ts";
 import { checkTransientStatus, TransientRequestError } from "./transient.ts";
 
 type Policy = Parameters<typeof follow>[3] & {
@@ -43,6 +44,7 @@ export async function syncPulls(
   token: string,
   request: typeof fetch = fetch,
   now = Date.now(),
+  repair?: InboxRepair,
 ) {
   const { origin, installation, repo, repoId, branch, author } = policy;
   const endpoint = new URL(origin);
@@ -214,6 +216,7 @@ export async function syncPulls(
             sha: string;
             step: ReturnType<typeof nextStep> | "inspect-evidence";
             inspectChecks?: boolean;
+            repair?: string;
           }
         | undefined;
       let missing = false;
@@ -228,11 +231,37 @@ export async function syncPulls(
             sha,
             author,
           });
+          let outcome: string | undefined;
+          if (
+            repair &&
+            live.draft === true &&
+            (result.step === "changes-requested" || result.step === "fix-ci")
+          ) {
+            operation = "repair";
+            outcome = await repairPull(
+              db,
+              repair,
+              {
+                repo,
+                repoId,
+                installation,
+                pr,
+                head: sha,
+                branch,
+                author,
+                reviewers: policy.reviewers,
+                readToken: token,
+                request,
+              },
+              result.step === "fix-ci" ? (result.failedSuites ?? []) : undefined,
+            );
+          }
           missing = result.missingCheck === true;
           decision = {
             pr,
             sha,
             step: result.step,
+            ...(outcome ? { repair: outcome } : {}),
             ...(result.inspectChecks ? { inspectChecks: true } : {}),
           };
         } catch (error) {
@@ -265,9 +294,13 @@ export async function syncPulls(
       db.prepare("DELETE FROM pending_pulls WHERE tenant=? AND pr=?").run(tenant, pr);
       if (decision) decisions.push(decision);
     } catch (error) {
-      const failure = unavailable(operation, error);
+      const cause = error instanceof UncertainRepair ? error.cause : error;
+      const failure = {
+        ...unavailable(operation, cause),
+        ...(error instanceof UncertainRepair ? { repair: "uncertain", sha: error.head } : {}),
+      };
       if (timed && operation !== "storage") {
-        pause(error);
+        pause(cause);
         const retry = schedule(pr, "", failure.reason, 900);
         db.prepare("DELETE FROM pending_pulls WHERE tenant=? AND pr=?").run(tenant, pr);
         decisions.push({ pr, ...failure, ...retry, actor: "Operator" });

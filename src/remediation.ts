@@ -16,7 +16,7 @@ type Input = {
   goal: string;
   update?: boolean;
   rounds?: number;
-  ci?: { run: number; attempt: number; workflow: number };
+  ci?: { run: number; attempt: number; workflow: number; suite?: number };
   readToken: string;
   request?: typeof fetch;
   execute: (
@@ -101,6 +101,7 @@ export async function remedy(input: Input) {
       const check = await get(`/actions/runs/${run}`);
       ok(
         check.id === run &&
+          (input.ci.suite === undefined || check.check_suite_id === input.ci.suite) &&
           check.run_attempt === attempt &&
           check.workflow_id === workflow &&
           check.head_sha === head &&
