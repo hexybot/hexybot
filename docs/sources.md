@@ -920,8 +920,16 @@ operator may list its exact intermediate `commit` and complete `paths`
 in a `sourceChanges` array. Only edits to existing regular JS/TS files
 under `src/` qualify, up to 16 per commit. Review their independence
 before pinning. The worker rejects overlap with the draft, unlisted
-edits, mode changes and merges. The last commit must still update only
-the workflow. Checks on the draft cover its original source tree.
+edits, mode changes and merges. The final workflow commit must still update only the workflow.
+
+If a reviewed pnpm update landed immediately afterward, the separate
+top-level `pnpmAdvance` option pins the exact current draft `head` and
+the new base `next`. Keep the original workflow pin intact. The new commit
+must change both existing root files `pnpm-lock.yaml` and
+`pnpm-workspace.yaml` and nothing else. The draft must leave both intact.
+Verification dispatches use the new base. Historical skipped draft checks
+can defer a ready-only gate, but a successful gate must use the new base.
+Use only with a required PR gate that tests the merge result. Checks on the draft cover its original source tree.
 The candidate
 must retain the original workflow. The worker verifies both trees, checks
 the new base, and reconstructs the expected squash tree independently.

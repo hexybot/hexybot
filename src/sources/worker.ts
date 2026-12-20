@@ -62,6 +62,7 @@ type Scope = {
 };
 export type Policy = Repository & {
   workflowAdvance?: WorkflowAdvance;
+  pnpmAdvance?: { head: string; next: string };
   promoteDrafts?: string[];
   requestReview?: string[];
   planReviewCommand?: string;
@@ -303,6 +304,11 @@ export async function reconcile(
       return;
     return { ...pin, head };
   };
+  const history = (pin: WorkflowAdvance, base: string) => ({
+    previous: [base, ...(pin.via ?? []), ...(c.pnpmAdvance ? [pin.next] : [])],
+    requireCurrentGate: c.pnpmAdvance !== undefined,
+    path: pin.path,
+  });
   const readMerge = async (key: string, url: string, binding: Tracker) => {
     const pr = Number(url.split("/").at(-1));
     ok(positiveId(pr) && url === "https://github.com/" + c.repo + "/pull/" + pr);
@@ -322,7 +328,7 @@ export async function reconcile(
     const pin = advanceFor(key, head);
     const advanced =
       pin?.head === head && binding.mergeController === "github"
-        ? await workflowAdvance(pin, { head, tree, base: row.base }, api.get)
+        ? await workflowAdvance(pin, { head, tree, base: row.base }, api.get, c.pnpmAdvance)
         : undefined;
     const base = advanced?.base ?? row.base;
     const merged = await confirmedMerge(
@@ -349,9 +355,8 @@ export async function reconcile(
         advanced && c.workflowAdvance
           ? {
               head,
-              previous: [row.base, ...(c.workflowAdvance.via ?? [])],
+              ...history(c.workflowAdvance, String(row.base)),
               next: base,
-              path: c.workflowAdvance.path,
             }
           : undefined,
       proof: digest([key, binding, url, head, base, tree, receipt, merged]),
@@ -986,11 +991,12 @@ export async function reconcile(
       );
       const advance = advanceFor(key, head);
       if (advance && advance.head === head && binding.mergeController === "github") {
-        ok(typeof base === "string" && repo.head === advance.next);
-        const next = (await workflowAdvance(advance, { head, base, tree }, api.get)).base;
-        const previousBases = [base, ...(advance.via ?? [])];
-        ok([next, ...previousBases].some((value) => value === object(pull.base).sha));
-        verifiedAdvance = { head, previous: previousBases, next, path: advance.path };
+        ok(typeof base === "string" && repo.head === (c.pnpmAdvance?.next ?? advance.next));
+        const next = (await workflowAdvance(advance, { head, base, tree }, api.get, c.pnpmAdvance))
+          .base;
+        const evidence = history(advance, base);
+        ok([next, ...evidence.previous].some((value) => value === object(pull.base).sha));
+        verifiedAdvance = { head, next, ...evidence };
         base = next;
       }
       const requestReview =

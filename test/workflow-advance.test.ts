@@ -9,8 +9,14 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
     next = "3".repeat(40),
     path = ".github/workflows/check.yml";
   const data = new Map<string, unknown>();
-  function tree(app: string, workflow: string, separate = "9") {
+  function tree(app: string, workflow: string, separate = "9", dep = "6", workspace = dep) {
     const files = [
+      ...["pnpm-lock.yaml", "pnpm-workspace.yaml"].map((path, i) => ({
+        path,
+        mode: "100644" as const,
+        sha: (i ? workspace : dep).repeat(40),
+        bytes: Buffer.alloc(0),
+      })),
       {
         path: "src/other.ts",
         mode: "100644" as const,
@@ -59,6 +65,27 @@ test("a pinned workflow-only advance preserves the candidate, and rejects unrela
       async (p) => data.get(p),
     );
   assert.deepEqual(await chain(), { base: last, tree: tree("c", "f") });
+  const deps = "5".repeat(40);
+  const dependency = {
+    sha: deps,
+    parents: [{ sha: last }],
+    tree: { sha: tree("a", "f", "9", "7") },
+  };
+  data.set("/git/commits/" + deps, dependency);
+  const upgrade = (sha = candidate, expected = head) =>
+    workflowAdvance(
+      { head, next: last, path, via: [next] },
+      { head, base, tree: sha },
+      async (p) => data.get(p),
+      { head: expected, next: deps },
+    );
+  assert.deepEqual(await upgrade(), { base: deps, tree: tree("c", "f", "9", "7") });
+  await assert.rejects(upgrade(candidate, base));
+  await assert.rejects(upgrade(tree("c", "b", "9", "8")));
+  dependency.tree.sha = tree("a", "f", "8", "7");
+  await assert.rejects(upgrade());
+  dependency.tree.sha = tree("a", "f", "9", "7", "6");
+  await assert.rejects(upgrade());
   await assert.rejects(check(tree("c", "e")));
   change.tree.sha = tree("e", "d");
   await assert.rejects(check());

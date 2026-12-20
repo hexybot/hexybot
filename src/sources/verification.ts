@@ -94,7 +94,13 @@ type Context = {
   request: typeof fetch;
   authorize: () => Promise<void>;
   requireCaptures?: boolean;
-  verifiedAdvance?: { head: string; previous: string[]; next: string; path: string };
+  verifiedAdvance?: {
+    requireCurrentGate?: boolean;
+    head: string;
+    previous: string[];
+    next: string;
+    path: string;
+  };
   onEvidence?: (urls: string[]) => void;
   onSkippedDraft?: (sha: string, base: unknown, attempt: string) => void;
   // Read-only reconciliation after the squash parent and tree were confirmed.
@@ -243,6 +249,10 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
                 p.number === pr &&
                 (p.base?.sha === snapshot.base ||
                   (ctx.verifiedAdvance &&
+                    (!ctx.verifiedAdvance.requireCurrentGate ||
+                      (initial.draft === true &&
+                        suite.deferSkippedDraftRun === true &&
+                        r.conclusion === "skipped")) &&
                     ctx.verifiedAdvance.previous.some((value) => value === p.base?.sha) &&
                     unchangedWorkflow(r.path, ctx.verifiedAdvance.path))),
             ),

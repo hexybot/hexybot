@@ -195,6 +195,7 @@ export async function workflowAdvance(
   pin: WorkflowAdvance,
   original: { head: string; base: string; tree: string },
   get: (path: string) => Promise<unknown>,
+  pnpm?: { head: string; next: string },
 ) {
   const { head, next, path } = pin;
   ok(
@@ -209,6 +210,10 @@ export async function workflowAdvance(
       via.every((x) => typeof x === "string" && /^[a-f0-9]{40}$/.test(x)),
   );
   const steps = [...via, next];
+  if (pnpm !== undefined) {
+    ok(pnpm?.head === head && typeof pnpm.next === "string" && /^[a-f0-9]{40}$/.test(pnpm.next));
+    steps.push(pnpm.next);
+  }
   ok(new Set([original.base, ...steps]).size === steps.length + 1);
   const changes = new Map<string, string[]>();
   if (pin.sourceChanges !== undefined) {
@@ -227,6 +232,7 @@ export async function workflowAdvance(
       changes.set(entry.commit, entry.paths);
     }
   }
+  if (pnpm) changes.set(pnpm.next, ["pnpm-lock.yaml", "pnpm-workspace.yaml"]);
   const prior = object(await get("/git/commits/" + original.base));
   const before = object(prior.tree).sha;
   ok(prior.sha === original.base && typeof before === "string" && /^[a-f0-9]{40}$/.test(before));
@@ -268,5 +274,5 @@ export async function workflowAdvance(
     ok(treeHash(old.values()) === after);
     parent = sha;
   }
-  return { base: next, tree: treeHash(candidate.values()) };
+  return { base: parent, tree: treeHash(candidate.values()) };
 }
