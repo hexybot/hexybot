@@ -25,6 +25,7 @@ import {
   type WorkflowAdvance,
   workflowAdvance,
 } from "./completion.ts";
+import { formatEngine } from "./format.ts";
 import { github, type Repository } from "./github.ts";
 import { type Mirror, mirrorClaims } from "./mirrors.ts";
 import { type Coordination, type Decision, guard, revokeMissing, setup } from "./ownership.ts";
@@ -258,6 +259,7 @@ export async function reconcile(
  CREATE TABLE IF NOT EXISTS label_watch(key TEXT PRIMARY KEY,source TEXT,issue TEXT,head TEXT,binding TEXT);
  CREATE TABLE IF NOT EXISTS merge_intents(key TEXT PRIMARY KEY,receipt TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS completion_writes(key TEXT PRIMARY KEY,proof TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS format_heads(key TEXT PRIMARY KEY, policy TEXT, head TEXT);
  CREATE TABLE IF NOT EXISTS repair_sources(key TEXT PRIMARY KEY,head TEXT,base TEXT,binding TEXT);
  CREATE TABLE IF NOT EXISTS published_trees(key TEXT PRIMARY KEY, tree TEXT, revision TEXT, reported INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS source_paths(path TEXT PRIMARY KEY, job TEXT NOT NULL);
@@ -273,6 +275,18 @@ export async function reconcile(
   const claim = mirrorClaims(db, c.trackers ?? {}, c.mirrors ?? [], (source, id) =>
     taskKey({ source, id, revision: "" }),
   );
+  const advanceFor = (key: string, head: string) => {
+    const pin = c.workflowAdvance;
+    if (!pin || pin.head === head) return pin;
+    if (
+      !pin.formatRepair ||
+      !db
+        .prepare("SELECT 1 FROM format_heads WHERE key=? AND policy=? AND head=?")
+        .get(key, digest(pin), head)
+    )
+      return;
+    return { ...pin, head };
+  };
   const readMerge = async (key: string, url: string, binding: Tracker) => {
     const pr = Number(url.split("/").at(-1));
     ok(positiveId(pr) && url === "https://github.com/" + c.repo + "/pull/" + pr);
@@ -289,9 +303,10 @@ export async function reconcile(
         positiveId(binding.cancelAuthor),
     );
     const { head, tree, receipt } = row;
+    const pin = advanceFor(key, head);
     const advanced =
-      c.workflowAdvance?.head === head && binding.mergeController === "github"
-        ? await workflowAdvance(c.workflowAdvance, { head, tree, base: row.base }, api.get)
+      pin?.head === head && binding.mergeController === "github"
+        ? await workflowAdvance(pin, { head, tree, base: row.base }, api.get)
         : undefined;
     const base = advanced?.base ?? row.base;
     const merged = await confirmedMerge(
@@ -953,7 +968,7 @@ export async function reconcile(
           receipt.revision === task.revision &&
           object(pull.head).sha === head,
       );
-      const advance = c.workflowAdvance;
+      const advance = advanceFor(key, head);
       if (advance && advance.head === head && binding.mergeController === "github") {
         ok(typeof base === "string" && repo.head === advance.next);
         const next = (await workflowAdvance(advance, { head, base, tree }, api.get)).base;
@@ -1010,6 +1025,7 @@ export async function reconcile(
         if (step === "fix-ci" || step === "changes-requested") {
           ok(positiveId(pull.commits) && pull.commits <= rounds);
           await returnToDraft({
+            previousBase: verifiedAdvance?.previous,
             repo: c.repo,
             repoId,
             pr,
@@ -1264,7 +1280,17 @@ export async function reconcile(
         return;
       }
       if (step !== "fix-ci" && step !== "changes-requested") return;
-      ok(base === receipt.base && base === repo.head && object(pull.base).sha === base);
+      const formatter =
+        verifiedAdvance && step === "fix-ci" && c.workflowAdvance?.head === head
+          ? advance?.formatRepair
+          : undefined;
+      ok(
+        base === repo.head &&
+          (formatter
+            ? scope.paths.includes(formatter.path) &&
+              !advance?.sourceChanges?.some((change) => change.paths.includes(formatter.path))
+            : base === receipt.base && object(pull.base).sha === base),
+      );
       const signal = AbortSignal.timeout(900000);
       const { paths, image, check, contextPaths, revisions, buildPaths, regression } = scope;
       const budget = () =>
@@ -1330,7 +1356,13 @@ export async function reconcile(
               additionalChecks: regression ? [regression] : undefined,
               signal,
               request,
-              engine: interruptible(makeEngine(), options.authorize),
+              // The formatting engine reproduces a noncanonical file and checks
+              // idempotence. Both versions must still pass the behavioral sandbox.
+              repairBaseline: formatter ? false : options.repairBaseline,
+              engine: interruptible(
+                formatter ? formatEngine(formatter) : makeEngine(),
+                options.authorize,
+              ),
               token: secret(env, "HEXYBOT_SOURCE_WRITE"),
               outcome: (r) => {
                 publication = r.publication;
@@ -1346,6 +1378,12 @@ export async function reconcile(
             );
             db.exec("BEGIN IMMEDIATE");
             try {
+              if (formatter)
+                db.prepare("INSERT INTO format_heads(key,policy,head) VALUES(?,?,?)").run(
+                  key,
+                  digest(c.workflowAdvance),
+                  publication.head,
+                );
               owner.receipt(publication.head);
               db.prepare("UPDATE label_watch SET head=? WHERE key=? AND head=?").run(
                 publication.head,

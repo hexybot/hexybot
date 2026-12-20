@@ -1,4 +1,6 @@
 import { object, requireValue as ok, positiveId, Rest } from "../github/rest.ts";
+import type { Formatter } from "./format.ts";
+import { promotionBase } from "./promotion.ts";
 import type { Rule } from "./select.ts";
 
 export function authorizedTag(history: unknown, actors: string[], rule: Rule) {
@@ -56,6 +58,7 @@ type Target = {
   author: number;
 };
 type WriteTarget = Target & {
+  previousBase?: string[];
   authorize: () => Promise<void>;
   token: string;
   request: typeof fetch;
@@ -68,7 +71,7 @@ async function readyPull(t: WriteTarget) {
       await api.json("/graphql", {
         query: `query($owner:String!,$name:String!,$pr:Int!){
  repository(owner:$owner,name:$name){databaseId isPrivate pullRequest(number:$pr){
- id state isDraft headRefOid baseRefOid baseRefName headRefName headRepository{databaseId}
+ id state isDraft headRefOid baseRefOid baseRef{target{oid}} baseRefName headRefName headRepository{databaseId}
  author{... on Bot{databaseId}} reviewDecision mergeStateStatus autoMergeRequest{enabledAt} isInMergeQueue
  reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved}}
  }}}`,
@@ -87,7 +90,7 @@ async function readyPull(t: WriteTarget) {
       p.state === "OPEN" &&
       p.isDraft === false &&
       p.headRefOid === t.sha &&
-      p.baseRefOid === t.base &&
+      promotionBase(p, t.base, t.previousBase) &&
       p.baseRefName === t.branch &&
       p.headRefName === "hexybot/draft-" + t.key.slice(0, 32) &&
       object(p.headRepository).databaseId === t.repoId &&
@@ -178,6 +181,7 @@ export async function confirmedMerge(
 import { loadTree, treeHash } from "../drafts/tree.ts";
 
 export type WorkflowAdvance = {
+  formatRepair?: Formatter;
   head: string;
   next: string;
   path: string;
