@@ -329,6 +329,25 @@ without discarding holds. Keep source names and installation databases stable.
   branches without a recorded commit on upgrade. Never delete the database
   to clear a hold.
 
+### Wait for another ticket editing the same file
+
+Tracker workers sharing one installation database reserve exact editable paths
+when starting a new draft. A second ticket reports `waiting-paths` with
+`draft-running` and spends no attempt or daily budget. The next poll can
+claim the files when the first attempt finishes or its 30-minute lease expires.
+Use the same worker version across the installation.
+
+For other open same-repository PRs targeting the default branch with a
+`hexybot/draft-` prefix and 32 lowercase hexadecimal digits, a new draft
+also checks changed files, including previous names. Overlap reports
+`draft-overlap` and clears automatically on a fresh scan. More than 20
+such comparisons in one scan or an incomplete comparison blocks drafting.
+Existing ticket holds still need their normal handoff.
+
+This coordinates initial tracker drafts. Separate databases, repairs, manual
+edits and changes between the last read and publication can still race.
+Keep branch protection and independent verification enabled.
+
 ### Respond to a hold
 
 Private JSON summaries include the source, ticket, action, reason and next

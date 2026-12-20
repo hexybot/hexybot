@@ -208,6 +208,7 @@ export function guard(
         match,
         expected: s.expected,
         published: ctx.published,
+        checkDrafts: !ctx.published && !s.expected,
         paths: scope.paths,
         linkedBranch: link?.branch,
         previous: link?.pull ? [...s.pulls, link.pull] : s.pulls,
@@ -248,6 +249,7 @@ export function guard(
       const grace = s.since + (config.graceMinutes ?? 15) * 60000;
       if (
         !active.length &&
+        !scan.draftOverlap &&
         (merged || targetChanged || s.verified) &&
         ctx.probe &&
         config.mode !== "observe"
@@ -282,6 +284,7 @@ export function guard(
           edited ? undefined : token,
         );
       }
+      if (scan.draftOverlap) return wait("waiting-paths", "draft-overlap", now + interval);
       if (now < grace && link?.handoff !== token)
         return wait("waiting-grace", "new-trigger", grace, token);
       if (weak && !s.held) {
