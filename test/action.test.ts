@@ -762,7 +762,10 @@ test("hosted council publishes surviving findings as incomplete", async () => {
   assert.match(published?.[0] ?? "", /Missing guard/);
   assert.match(published?.[0] ?? "", /failed/);
   assert.equal(published?.[1], false);
-  await assert.rejects(phase({ ...reason, worker: () => async () => "invalid" }));
+  const unknown = await phase({ ...reason, worker: () => async () => "invalid" });
+  await phase({ ...work, step: "publish", report: unknown });
+  assert.match(published?.[0] ?? "", /Unrecognized provider response/);
+  assert.equal(published?.[1], false);
 });
 
 test("a failed hosted review publishes a revision-bound notice", async () => {
@@ -1119,5 +1122,171 @@ test("hosted routing applies the selected reviewer deadline to initial solo call
     });
     assert.deepEqual(batches, [initial, initial]);
     await phase({ ...work, step: "publish", api: large, report: batched });
+  }
+});
+
+test("hosted refusal stops recovery and publishes only local checks on the authorized head", async () => {
+  const { chat } = await import("../src/review.ts");
+  const plan = adaptive(4, ["default", "deep"]);
+  if (plan.mode !== "adaptive") throw Error();
+  const work = {
+    ...run,
+    hostedRecovery: true,
+    router: { ...plan.router, recovery: "deep", maxCalls: 3 },
+  };
+  const client = {
+    ...api,
+    files: async () => [{ path: "a.ts", patch: "@@ -0,0 +1 @@\n+[10,2].sort()" }],
+  };
+  const packet = await phase({ ...work, step: "prepare", api: client });
+  for (const choice of [
+    { finish_reason: "length", message: { refusal: "private" } },
+    { finish_reason: "content_filter" },
+  ]) {
+    const calls: string[] = [];
+    const report = await phase({
+      ...work,
+      step: "reason",
+      packet,
+      engine: async () => assert.fail(),
+      worker: (m) => async (s, d, t) => {
+        calls.push(m.profile);
+        if (calls.length === 1) return '{"scenario":"default"}';
+        return chat(config, "fake", async () => Response.json({ choices: [choice] }))(s, d, t);
+      },
+    });
+    assert.deepEqual(calls, ["default", "default"]);
+    const publish = { ...work, step: "publish" as const, report };
+    await assert.rejects(phase({ ...publish, api: { ...client, files: api.files } }), /Stale/);
+    let posted = "";
+    await phase({
+      ...publish,
+      api: {
+        ...client,
+        publish: async (_c, _a, body, _inline, complete) => {
+          assert.equal(complete, false);
+          posted = body;
+        },
+      },
+    });
+    assert.match(posted, /Review incomplete/);
+    assert.match(posted, /numeric-sort/);
+    assert.match(posted, /human review/i);
+    assert.doesNotMatch(posted, /private/);
+  }
+});
+
+test("review capability limits apply to every file before planning or recovery", async () => {
+  const { allowed, cards } = await import("../src/decision.ts");
+  const plan = adaptive(4, ["default", "deep"]);
+  if (plan.mode !== "adaptive") throw Error();
+  const card = cards(
+    { default: { reviewAreas: ["documentation"] } },
+    new Map([["default", true]]),
+  ).default;
+  const choices = plan.router.plans.map((p) => ({
+    ...p,
+    members: p.members.map((m) => (m.profile === "default" ? { ...m, card } : m)),
+  }));
+  const routes = (...paths: string[]) =>
+    allowed(choices, { task: "review", files: paths.map((path) => ({ path })) }).map((p) => p.name);
+  assert.deepEqual(routes("README.md"), ["default", "deep"]);
+  assert.deepEqual(routes("README.md", "auth.ts"), ["deep"]);
+});
+
+test("a blocked council member cannot trigger an advisor or be called back for verification", async () => {
+  const { ReviewBlocked } = await import("../src/review-errors.ts");
+  const members = council(
+    catalog(
+      config,
+      Object.fromEntries(
+        ["peer", "advisor"].map((name) => [name, { ...config, secret: "HEXYBOT_MODEL_KEY" }]),
+      ),
+    ),
+    ["default", "peer", "advisor"],
+  );
+  const work = { ...run, members, advisor: true, hostedRecovery: true, verify: true };
+  const packet = await phase({ ...work, step: "prepare", api });
+  const calls: string[] = [];
+  const report = await phase({
+    ...work,
+    step: "reason",
+    packet,
+    engine: async () => assert.fail(),
+    worker: (m) => async () => {
+      calls.push(m.profile);
+      if (m.profile !== "peer") throw new ReviewBlocked("refused");
+      return JSON.stringify({
+        findings: [
+          {
+            path: "file",
+            line: 1,
+            title: "Candidate",
+            severity: "low",
+            evidence: "Empty input throws",
+            suggestion: "Handle empty input",
+          },
+        ],
+      });
+    },
+  });
+  assert.deepEqual(calls, ["default", "peer"]);
+  let posted = "";
+  await phase({
+    ...work,
+    step: "publish",
+    report,
+    api: {
+      ...api,
+      publish: async (_c, _a, body, _inline, complete) => {
+        assert.equal(complete, false);
+        posted = body;
+      },
+    },
+  });
+  assert.match(posted, /human review/i);
+  assert.doesNotMatch(posted, /Candidate/);
+});
+
+test("ordinary transport and formatting failures still reach the approved solo backup", async () => {
+  const { chat } = await import("../src/review.ts");
+  const plan = adaptive(4, ["default", "deep"]);
+  if (plan.mode !== "adaptive") throw Error();
+  const work = {
+    ...run,
+    hostedRecovery: true,
+    router: { ...plan.router, recovery: "deep", maxCalls: 3 },
+  };
+  const packet = await phase({ ...work, step: "prepare", api });
+  const transports: (typeof fetch)[] = [
+    async () => {
+      throw new TypeError("private network detail");
+    },
+    async () => new Response(null, { status: 204 }),
+    async () => new Response("invalid JSON"),
+    async () => new Response(null, { status: 507 }),
+    async () =>
+      Response.json({
+        choices: [
+          { finish_reason: "stop", message: { content: 'Here is the review:\n{"findings":[]}' } },
+        ],
+      }),
+  ];
+  for (const transport of transports) {
+    const calls: string[] = [];
+    const report = await phase({
+      ...work,
+      step: "reason",
+      packet,
+      engine: async () => assert.fail(),
+      worker: (m) => async (s, d, t) => {
+        calls.push(m.profile);
+        if (calls.length === 1) return '{"scenario":"default"}';
+        if (m.profile === "deep") return '{"findings":[]}';
+        return chat(config, "fake", transport)(s, d, t);
+      },
+    });
+    assert.deepEqual(calls, ["default", "default", "deep"]);
+    await phase({ ...work, step: "publish", report, api });
   }
 });

@@ -17,6 +17,7 @@ import { phase } from "./phases.ts";
 import { reviewName } from "./profiles.ts";
 import { recipeAction } from "./recipes/action.ts";
 import { chat, retryReviewRequest, reviewFailureMessage, route } from "./review.ts";
+import { OutputLimitError, ReviewBlocked } from "./review-errors.ts";
 import { setup } from "./teams.ts";
 
 function required(key: string) {
@@ -279,6 +280,44 @@ async function main() {
             Number(required("GITHUB_REPOSITORY_ID")),
           )
         : base;
+    const measured =
+      (
+        route: import("./review.ts").Route,
+        base: import("./review.ts").Engine,
+      ): import("./review.ts").Engine =>
+      async (...args) => {
+        const start = performance.now();
+        let outcome = "response";
+        try {
+          const answer = await base(...args);
+          try {
+            if (JSON.parse(answer)?.refusal) outcome = "refused";
+          } catch {
+            outcome = "invalid-json";
+          }
+          return answer;
+        } catch (error) {
+          outcome =
+            error instanceof ReviewBlocked
+              ? error.kind
+              : error instanceof OutputLimitError
+                ? "truncated"
+                : error instanceof Error && error.name === "TimeoutError"
+                  ? "timeout"
+                  : "failed";
+          throw error;
+        } finally {
+          console.log(
+            JSON.stringify({
+              event: "review-request",
+              provider: route.provider,
+              model: route.model,
+              outcome,
+              elapsedMs: Math.round(performance.now() - start),
+            }),
+          );
+        }
+      };
     const report = await phase({
       ...run,
       step,
@@ -289,10 +328,11 @@ async function main() {
             "/repos/" + required("GITHUB_REPOSITORY"),
           )
         ).data,
-      engine: retryReviewRequest(apply(engine)),
+      engine: retryReviewRequest(measured(config, apply(engine))),
       reviewerFailed: (error) => console.warn(`::warning::${reviewFailureMessage(error)}`),
       available: (member) => !!process.env[member.secret]?.trim(),
-      worker: (member) => retryReviewRequest(apply(hostedChat(member, required(member.secret)))),
+      worker: (member) =>
+        retryReviewRequest(measured(member, apply(hostedChat(member, required(member.secret))))),
       packet: required("INPUT_PACKET"),
     });
     appendFileSync(required("GITHUB_OUTPUT"), `report=${report}\n`);

@@ -75,7 +75,30 @@ export function simulate(plans: Plan[], mode: string, input: unknown) {
   return { signals, ranking, recommended: ranking[0]?.scenario };
 }
 
+const areas = [
+  "security",
+  "dependencies",
+  "infrastructure",
+  "tests",
+  "documentation",
+  "source",
+] as const;
+type Area = (typeof areas)[number];
+function reviewArea(path: string): Area {
+  if (/(?:auth|crypto|permission|session|token|security|credential)/i.test(path)) return "security";
+  if (
+    /(?:^|\/)(?:package(?:-lock)?\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lock|requirements.*\.txt|go\.mod|Cargo\.(?:toml|lock))$/i.test(
+      path,
+    )
+  )
+    return "dependencies";
+  if (/(?:^|\/)(?:tests?|__tests__)\/|\.(?:test|spec)\./i.test(path)) return "tests";
+  if (/\.(?:mdx?|rst)$/i.test(path)) return "documentation";
+  if (/(?:^|\/)Dockerfile|\.(?:ya?ml|tf|toml|json)$/i.test(path)) return "infrastructure";
+  return "source";
+}
 export type Card = {
+  reviewAreas?: Area[];
   role?: keyof typeof briefs;
   tasks?: string[];
   maxBytes?: number;
@@ -83,12 +106,25 @@ export type Card = {
   latencyMs?: number;
   quality?: number;
 };
-export function cards(raw: unknown, pool: ReadonlyMap<string, unknown>): Record<string, Card> {
+export function cards(
+  raw: unknown,
+  pool: ReadonlyMap<string, unknown>,
+  adaptive = true,
+): Record<string, Card> {
   const entries = Object.entries(object(raw === undefined ? {} : raw));
   for (const [key, value] of entries) {
     ok(pool.has(key));
     for (const [k, v] of Object.entries(object(value))) {
       if (k === "role") ok(typeof v === "string" && Object.hasOwn(briefs, v));
+      else if (k === "reviewAreas")
+        ok(
+          adaptive &&
+            Array.isArray(v) &&
+            v.length > 0 &&
+            v.length <= areas.length &&
+            new Set(v).size === v.length &&
+            v.every((a) => areas.includes(a)),
+        );
       else if (k === "tasks")
         ok(
           Array.isArray(v) &&
@@ -111,10 +147,18 @@ export function cards(raw: unknown, pool: ReadonlyMap<string, unknown>): Record<
 export function supports(card: Card | undefined, task: string, bytes: number) {
   return (!card?.tasks || card.tasks.includes(task)) && bytes <= (card?.maxBytes ?? Infinity);
 }
+export function compatible(card: Card | undefined, input: unknown) {
+  const { task, files } = object(input);
+  return (
+    supports(card, String(task), Buffer.byteLength(JSON.stringify(input))) &&
+    (task !== "review" ||
+      !card?.reviewAreas ||
+      (Array.isArray(files) &&
+        files.every((f) => card.reviewAreas?.includes(reviewArea(String(object(f).path))))))
+  );
+}
 export function allowed(plans: Plan[], input: unknown) {
-  const task = String(object(input).task);
-  const bytes = Buffer.byteLength(JSON.stringify(input));
-  return plans.filter((p) => p.members.every((m) => supports(m.card, task, bytes)));
+  return plans.filter((p) => p.members.every((m) => compatible(m.card, input)));
 }
 export function recoveryName(raw: unknown, plans: Plan[], mode: string) {
   if (raw === undefined) return;

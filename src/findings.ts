@@ -29,6 +29,9 @@ const fail = (): never => {
   throw new Error("Invalid findings");
 };
 const gapMessages = {
+  refused: "A provider declined a request.",
+  permission: "A provider denied access.",
+  unclassified: "A provider response could not be classified.",
   "missing-source": "Source required to verify the change was missing.",
   "missing-caller": "A caller or consumer required to verify the change was missing.",
   "batched-review": "The diff was reviewed in batches with limited cross-file context.",
@@ -279,9 +282,11 @@ function coverage(snapshot: Snapshot, display: ReviewDisplay) {
     steps.push("Check how changes in different batches interact.");
   if (gaps.includes("missing-batch")) steps.push("Inspect the unreviewed hunks separately.");
   if (gaps.includes("truncated-diff")) steps.push("Inspect the full diff.");
+  const blocked = gaps.some((g) => g === "refused" || g === "permission" || g === "unclassified");
+  if (blocked) steps.push("Request human review of the remaining scope.");
   if (display.failedReviewers) {
     limits.push(`${count(display.failedReviewers, "reviewer")} failed.`);
-    steps.push("Request a fresh review for another pass.");
+    if (!blocked) steps.push("Request a fresh review for another pass.");
   }
   if (display.insufficient) {
     limits.push(

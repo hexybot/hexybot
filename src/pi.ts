@@ -5,7 +5,12 @@ const { builtinModels } = await import("@earendil-works/pi-ai/providers/all");
 
 import { recordModelUsage } from "./model-usage.ts";
 import type { Engine } from "./review.ts";
-import { OutputLimitError, ReviewFailure } from "./review-errors.ts";
+import {
+  OutputLimitError,
+  providerFailure,
+  ReviewBlocked,
+  ReviewFailure,
+} from "./review-errors.ts";
 import { checkTransientStatus, TransientStatusError } from "./transient.ts";
 
 const models = builtinModels();
@@ -29,6 +34,7 @@ export function piChat(
   return async (systemPrompt, content, signal, reserve) => {
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(85_000)]);
     let reserving = false;
+    let usedTool = false;
     try {
       const gateway = activeTools.getStore();
       const messages: Message[] = [
@@ -69,7 +75,7 @@ export function piChat(
         if (status) {
           // A transport retry restarts the engine, including any completed tool turns.
           if (turn === 0) checkTransientStatus(status);
-          throw new ReviewFailure(`Model provider returned HTTP ${status}.`);
+          throw providerFailure(status, usedTool);
         }
         if (response.stopReason === "length")
           throw new OutputLimitError("Model provider reached its output token limit.");
@@ -83,6 +89,7 @@ export function piChat(
             throw Error();
           messages.push(response);
           for (const call of calls) {
+            usedTool = true;
             const text = gateway.call(call.name, call.arguments);
             messages.push({
               role: "toolResult",
@@ -112,7 +119,8 @@ export function piChat(
         throw error;
       if ([deadline.reason, error].some((e) => e instanceof Error && e.name === "TimeoutError"))
         throw new DOMException("Pi model request timed out.", "TimeoutError");
-      throw new Error("Pi model request failed or returned incomplete output.");
+      if (usedTool) throw new ReviewBlocked("unclassified");
+      throw new ReviewFailure("Pi model request failed or returned incomplete output.");
     }
   };
 }

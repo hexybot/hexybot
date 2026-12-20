@@ -6,6 +6,7 @@ import { requireValue as ok } from "../github/rest.ts";
 import { capacity, Exhausted } from "../provider-credentials.ts";
 import { providerNetwork } from "../proxy.ts";
 import type { Engine, Usage } from "../review.ts";
+import { ReviewBlocked } from "../review-errors.ts";
 import { TransientRequestError } from "../transient.ts";
 import { Deferred, nextOpen } from "./capacity.ts";
 import type { GatewayProfile } from "./models.ts";
@@ -384,6 +385,7 @@ export function dispatchEngine(
         return answer;
       } catch (error) {
         signal.throwIfAborted();
+        if (error instanceof ReviewBlocked) result = error.kind;
         if (error instanceof Exhausted) {
           result = "exhausted";
           for (const sibling of chosen.group) {
@@ -406,7 +408,7 @@ export function dispatchEngine(
           .prepare("UPDATE inference SET result=? WHERE tenant=? AND response=?")
           .run(result, tenant, row);
         monitor?.(result, start, costMicros);
-        if (result !== "failed" && result !== "exhausted") save(q, slot, model, h);
+        if (result === "ok" || result === "unavailable") save(q, slot, model, h);
       }
     }
   };

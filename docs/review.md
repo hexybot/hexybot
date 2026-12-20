@@ -301,6 +301,37 @@ partial result. Read the heading and coverage line before relying on it.
   **Reviewed** can still appear when a protected file was excluded.
 - **Review skipped** means no eligible lines reached the reviewer.
 
+## When a reviewer declines
+
+The hosted Action treats an explicit provider refusal, a content filter stop
+or a reviewer’s nonempty JSON `refusal` field as a blocked request. Access
+denials and unrecognized responses have separate messages. The Action never
+sends a blocked request to a recovery model. A refusal takes precedence over
+an output limit. Providers that discard refusal metadata can leave only an
+unclassified failure. Free text is never used as a policy decision.
+
+Independent batches and council votes can still finish. A blocked council
+member does not trigger the optional advisor. If the lead is blocked and a
+second pass is required, peer candidates remain unverified and unpublished.
+A team needs its final synthesis. Raw worker notes cannot become findings.
+
+**Review incomplete** requires human review. The publisher rechecks the
+authorized revision and runs the built-in offline rules on selected
+JavaScript and TypeScript additions. Only rule names and counts appear in
+the fallback summary. No checkout, dependency installation or execution of
+PR code is required. A clean scan cannot mark the review complete.
+
+Inspect the remaining changes on the named commit. For a permissions issue,
+check the configured provider credentials. For a declined request, resolve
+the concern with a maintainer. An authorized maintainer can resume with
+`/hexybot review` after resolving the cause. This starts a fresh review
+against the current head. Incomplete results never serve as a baseline for
+skipping earlier changes.
+
+The reason job logs a `review-request` JSON event with provider, model,
+elapsed milliseconds and outcome per request. A response can still fail
+schema validation. Events omit prompts, answers and provider error text.
+
 ## Scope and failure behavior
 
 Offline CI review accepts up to 1,000 changed files, analyzes each JavaScript and TypeScript file with its own 48 KiB budget, and reports up to 50 findings in total. Repeated diagnostics share one suggested fix and list each affected location. The count includes every reported occurrence.

@@ -13,6 +13,7 @@ import { specialist } from "./perspectives.ts";
 import { details } from "./presentation.ts";
 import { type Profile, select } from "./profiles.ts";
 import { type Engine, ReviewFailure, review } from "./review.ts";
+import { ReviewBlocked } from "./review-errors.ts";
 export function council(profiles: Map<string, Profile>, names: unknown) {
   ok(
     Array.isArray(names) &&
@@ -41,11 +42,13 @@ export async function collect(
     for (const gap of values) gaps.add(gap);
     reportGaps?.(values);
   };
+  let blocked: ReviewBlocked | undefined;
   async function attempt(index: number, run: () => Promise<Finding[]>) {
     try {
       return await run();
     } catch (error) {
       if (!failed) throw error;
+      if (error instanceof ReviewBlocked) blocked = error;
       failed(index, error);
       return null;
     }
@@ -57,6 +60,8 @@ export async function collect(
       ),
     ),
   );
+  if (blocked && votes.every((v) => v === null)) throw blocked;
+  if (third && blocked) return [...votes, null];
   if (third) {
     const location = ({ path, line }: Finding) => JSON.stringify([path, line]);
     const counts = new Map<string, number>();
@@ -90,7 +95,7 @@ export async function collect(
     votes.push(extra?.filter((f) => !disputed.size || disputed.has(location(f))) ?? null);
   }
   if (votes.every((vote) => vote === null))
-    throw new ReviewFailure("All council reviewers failed.");
+    throw blocked ?? new ReviewFailure("All council reviewers failed.");
   return votes;
 }
 
