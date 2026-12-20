@@ -481,10 +481,21 @@ test("Slack accepts multiline commands, file_share attachments, and flexible bot
     text: "<@U100> criterion Modal closes cleanly\ton Escape",
     files: [
       { id: "F1", name: "bug.png", mimetype: "image/png", permalink: "https://files.slack.com/F1" },
+      {
+        id: "F2",
+        name: "spoof.png",
+        mimetype: "image/png",
+        permalink: "https://evilslack.com/F2",
+      },
     ],
   });
   await chat.drain();
   assert.match(replies.at(-1) ?? "", /1 criteria/);
+  const saved = JSON.parse(
+    String(db.prepare("SELECT data FROM team_threads LIMIT 1").get()?.data),
+  ) as { attachments?: { id: string; url?: string }[] };
+  assert.equal(saved.attachments?.find((a) => a.id === "F1")?.url, "https://files.slack.com/F1");
+  assert.equal(saved.attachments?.find((a) => a.id === "F2")?.url, undefined);
   // Unmapped user with valid signature returns {} (HTTP 200) without enqueuing
   assert.deepEqual(push({ type: "message", user: "U999", text: "hexy status" }), {});
   assert.equal(

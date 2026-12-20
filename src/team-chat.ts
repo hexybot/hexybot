@@ -660,7 +660,9 @@ export function teamChat(
             if (typeof fileObj.permalink === "string") {
               try {
                 const parsed = https(fileObj.permalink);
-                if (parsed.hostname.endsWith("slack.com")) safeUrl = parsed.href;
+                if (parsed.hostname === "slack.com" || parsed.hostname.endsWith(".slack.com")) {
+                  safeUrl = parsed.href;
+                }
               } catch {
                 // Ignore non-HTTPS or malformed attachment URLs.
               }
@@ -1003,22 +1005,26 @@ export function teamChat(
   async function handleNaturalConversation(m: Message, d: Discussion | undefined, who: Role) {
     const queryText = d ? `${d.title} ${m.command}` : m.command;
     let relatedIssues: LinearIssueInfo[] = [];
-    try {
-      const searchTerm = queryText
-        .split(/\s+/)
-        .filter((w) => w.length >= 4)
-        .slice(0, 3)
-        .join(" ");
-      if (searchTerm) relatedIssues = await desk.search(searchTerm, 5);
-    } catch {
-      // Search is advisory; proceed without blocking conversation.
+    if (!restricted) {
+      try {
+        const searchTerm = queryText
+          .split(/\s+/)
+          .filter((w) => w.length >= 4)
+          .slice(0, 3)
+          .join(" ");
+        if (searchTerm) relatedIssues = await desk.search(searchTerm, 5);
+      } catch {
+        // Search is advisory; proceed without blocking conversation.
+      }
     }
     const repoPlans = [];
-    for (const repo of hooks?.repos ?? []) {
-      try {
-        repoPlans.push(discoverRepoScope(queryText, repo));
-      } catch {
-        // Skip unavailable repo snapshots.
+    if (!restricted) {
+      for (const repo of hooks?.repos ?? []) {
+        try {
+          repoPlans.push(discoverRepoScope(queryText, repo));
+        } catch {
+          // Skip unavailable repo snapshots.
+        }
       }
     }
     const proposal = await scopeConversation({

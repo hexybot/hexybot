@@ -9,7 +9,7 @@ import test from "node:test";
 import { destinations } from "../src/automation/notifications.ts";
 import { digest } from "../src/core.ts";
 import { chatAccepted, teamChat, teamChatHub } from "../src/team-chat.ts";
-import { discoverRepoScope, scopeConversation } from "../src/team-chat-ai.ts";
+import { discoverRepoScope, formatProposalReply, scopeConversation } from "../src/team-chat-ai.ts";
 import { startTeamChatServer } from "../src/team-chat-server.ts";
 import {
   connectMattermostWebSocket,
@@ -448,11 +448,11 @@ test("AI conversational scoping uses repo discovery + Linear search and stays st
     mkdirSync(join(dir, "src/feedback"), { recursive: true });
     writeFileSync(
       join(dir, "src/feedback/modal.ts"),
-      "export function renderFeedbackModal() { return 'keyboard submit'; }\n",
+      "// Multibyte UTF-8 — 日本語 🚀\nexport function renderFeedbackModal() { return 'keyboard submit'; }\n",
     );
     writeFileSync(
       join(dir, "src/feedback/modal.test.ts"),
-      "import { renderFeedbackModal } from './modal.ts';\nrenderFeedbackModal();\n",
+      "// More UTF-8 — テスト ✅\nimport { renderFeedbackModal } from './modal.ts';\nrenderFeedbackModal();\n",
     );
     const git = (args: string[]) =>
       execFileSync("git", ["-C", dir, ...args], {
@@ -479,6 +479,18 @@ test("AI conversational scoping uses repo discovery + Linear search and stays st
     });
     assert.ok(discovered.code.includes("src/feedback/modal.ts"));
     assert.ok(discovered.tests.includes("src/feedback/modal.test.ts"));
+
+    // Restricted audience hides both candidate surfaces and LLM-chosen relatedMatch identifiers
+    const restrictedReply = formatProposalReply(
+      {
+        reply: "Scoped summary.",
+        relatedMatch: { identifier: "DEV-12", reason: "Internal issue title" },
+      },
+      [discovered],
+      true,
+    );
+    assert.doesNotMatch(restrictedReply, /DEV-12/);
+    assert.doesNotMatch(restrictedReply, /src\/feedback\/modal\.ts/);
 
     // Verify model output containing a secret falls back safely
     const safeFallback = await scopeConversation({

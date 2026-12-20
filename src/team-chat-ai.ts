@@ -70,9 +70,9 @@ export function discoverRepoScope(report: string, target: RepoTarget): RepoDisco
   let pos = 0;
   const files = selected.map(({ path, sha, bytes }) => {
     const end = data.indexOf(10, pos);
-    ok(end >= pos && data.toString("utf8", pos, end) === `${sha} blob ${bytes}`);
+    ok(end >= pos && data.subarray(pos, end).toString("utf8") === `${sha} blob ${bytes}`);
     pos = end + 1;
-    const content = data.toString("utf8", pos, pos + bytes);
+    const content = data.subarray(pos, pos + bytes).toString("utf8");
     pos += bytes;
     ok(data[pos++] === 10);
     return { path, content };
@@ -218,7 +218,7 @@ export function formatProposalReply(
   restrictedAudience = false,
 ) {
   const lines = [proposal.reply];
-  if (proposal.relatedMatch) {
+  if (!restrictedAudience && proposal.relatedMatch) {
     lines.push(
       `Related issue: ${proposal.relatedMatch.identifier} — ${proposal.relatedMatch.reason} (use \`hexy attach ${proposal.relatedMatch.identifier}\` to link).`,
     );
