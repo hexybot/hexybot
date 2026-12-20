@@ -18,3 +18,4 @@ export class TransientStatusError extends TransientRequestError {
 export function checkTransientStatus(status: number) {
   if ([408, 429, 500, 502, 503, 504].includes(status)) throw new TransientStatusError(status);
 }
+export class ConnectionFailure extends TransientRequestError {}

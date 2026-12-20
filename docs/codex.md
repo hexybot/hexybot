@@ -8,6 +8,10 @@ Set `HEXYBOT_CODEX_REASONING_EFFORT=medium` in the CLI or gateway process to req
 
 The installed model catalog determines which of `off`, `minimal`, `low`, `medium`, `high`, `xhigh` and `max` are available. For example, `gpt-6.3-astra` accepts `medium` and rejects `off`. An empty, unknown or unsupported value stops engine creation before a model request. Choose a level supported by every configured Codex model in the process. Higher effort may increase latency and subscription usage.
 
+## Interpret response diagnostics
+
+The gateway provider table and Action request logs distinguish explicit refusals, content filtering, output limits, access denial, invalid JSON, recognized connection failures and timeouts when the provider exposes those signals. Filtering still blocks review recovery. Invalid JSON means the reply could not be parsed when JSON was expected. A parseable reply must still pass task validation. Some providers flatten refusal text into a normal message, so a missing refusal signal does not prove the model completed a review.
+
 ## Sign in from the private panel
 
 For a local trial on a Mac or Linux host with Node 24 and [frozen dependencies](review.md#build-once), run `node scripts/codex-panel.ts` from the trusted checkout. Open the printed loopback URL in a browser on that machine. Use username `operator` and copy the password from the printed private file. Choose **Models** in the setup navigation. The standalone panel closes after 30 minutes or Ctrl+C and removes the password file on normal exit. It allows up to three live tests per launch. It works without a GitHub App and uses the same unnamed local login as the CLI. The login persists after the panel closes.

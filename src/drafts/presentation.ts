@@ -65,6 +65,8 @@ function issueSubject(value: string | undefined) {
 
 export function reviewRequest(style: Personality = "friendly") {
   switch (style) {
+    case "direct":
+      return "Check the diff against the request and verify required CI before merging.";
     case "concise":
       return "Review the diff and confirm required CI before merging.";
     case "professional":

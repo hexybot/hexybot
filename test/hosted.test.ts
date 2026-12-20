@@ -46,6 +46,7 @@ function fixture(body = comment.body) {
       write: async () => ({ token: "write", appId: undefined }),
       engine: async (system) => {
         assert.match(system, /one focused question/);
+        assert.match(system, /ordinary implementation choices/);
         calls++;
         return '{"recommendation":"clarify","message":"Which shipping options are affected?"}';
       },

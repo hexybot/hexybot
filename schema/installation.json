@@ -125,7 +125,7 @@
         "inline": { "type": "boolean" }
       }
     },
-    "personality": { "enum": ["friendly", "concise", "professional", "mentor"] },
+    "personality": { "enum": ["friendly", "concise", "professional", "mentor", "direct"] },
     "repo": {
       "$ref": "#/$defs/repo"
     },
