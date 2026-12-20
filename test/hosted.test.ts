@@ -29,7 +29,7 @@ function fixture(body = comment.body) {
   const live = { ...comment, body };
   let calls = 0;
   const messages: { body: string; user: { type: string; login: string } }[] = [];
-  const state = { issue, permission: "write" };
+  const state = { issue, permission: "write", starts: 0 };
   const run = () =>
     hostedTriage({
       actor: "maintainer",
@@ -37,6 +37,10 @@ function fixture(body = comment.body) {
       repoId: 8,
       event: { ...event, comment: live },
       eventName: "issue_comment",
+      started: async (authorize) => {
+        await authorize();
+        state.starts++;
+      },
       readToken: "read",
       write: async () => ({ token: "write", appId: undefined }),
       engine: async (system) => {
@@ -73,6 +77,7 @@ test("hosted triage publishes once, reconciles a lost response and skips duplica
   await f.run();
   await f.run();
   assert.equal(f.calls(), 1);
+  assert.equal(f.state.starts, 1);
   assert.equal(f.messages.length, 1);
   assert.match(
     f.messages[0]?.body ?? "",
@@ -88,6 +93,7 @@ test("hosted triage rejects read-only requesters and changed issue content befor
   f.state.issue = { ...issue, body: "edited" };
   await assert.rejects(f.run());
   assert.equal(f.calls(), 0);
+  assert.equal(f.state.starts, 0);
   assert.equal(f.messages.length, 0);
 });
 

@@ -61,7 +61,7 @@ function human(user: Record<string, unknown>, login: string): boolean {
   return user.type === "User" && sameName(user.login, login) && positiveId(user.id);
 }
 
-function sameAuthorization(first: Authorization, second: Authorization): boolean {
+export function sameAuthorization(first: Authorization, second: Authorization): boolean {
   return (
     first.authority === second.authority &&
     first.number === second.number &&
@@ -352,7 +352,7 @@ export class GitHub {
       if (
         typeof markdown !== "string" ||
         typeof bodyText !== "string" ||
-        /<!-- hexybot-(?:review|finding|topic|reply):/i.test(markdown) ||
+        /<!-- hexybot-(?:review|finding|topic|reply|progress):/i.test(markdown) ||
         riskyText.test(markdown) ||
         riskyText.test(bodyText)
       )
@@ -530,17 +530,23 @@ export class GitHub {
       const newSha = pin.exec(after)?.[1];
       if (!oldSha || !newSha || oldSha === newSha) return "other";
       let actions = 0,
-        refs = 0;
+        refs = 0,
+        mixed = false;
       const expected = before.replace(
         /^( {8}uses: hexybot\/hexybot@| {10}repository: hexybot\/hexybot\n {10}ref: )([0-9a-f]{40})$/gm,
         (line, prefix: string, value: string) => {
-          if (value !== oldSha) return line;
+          if (value !== oldSha) {
+            mixed = true;
+            return line;
+          }
           if (prefix.includes("uses:")) actions++;
           else refs++;
           return prefix + newSha;
         },
       );
-      return actions === 4 && refs === 2 && expected === after ? "pins" : "other";
+      return !mixed && (actions === 4 || actions === 6) && refs === 2 && expected === after
+        ? "pins"
+        : "other";
     } catch {
       return "unavailable";
     }

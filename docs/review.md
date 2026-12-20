@@ -421,10 +421,13 @@ separately in **Files changed**. A failed review records no coverage.
 For changes to `.github/workflows/hexybot.yml`, the publisher reads the
 workflow at the authorized base and head commits. It compares the file bytes
 without executing either file or sending the contents to the model. It
-recognizes a synchronized change to the four Action pins and two checkout
-references in the standard template. Other edits and unavailable comparisons
+recognizes a synchronized change to the six Action pins and two checkout
+references in the standard template or the four Action pins and two checkouts
+in earlier installations. Other edits and unavailable comparisons
 need manual inspection. This check does not verify the pinned code, grant
 approval or count as full coverage.
+
+For the optional status comment and animation controls, see [Job activity](communication.md#job-activity).
 
 A zero finding count applies only to the reviewed lines. No repository-wide reasoning, automatic merge or build verification is implied. For local reviews the exit codes are `0` for an advisory result or successful preview, `1` for operational failure and `2` for invalid arguments.
 

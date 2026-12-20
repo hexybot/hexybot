@@ -72,10 +72,11 @@ export class Rest {
           comments?: import("../findings.ts").InlineComment[];
         },
     signal = AbortSignal.timeout(15_000),
+    method: "POST" | "PATCH" = "POST",
   ): Promise<{ data: unknown; next: boolean; cursor?: string }> {
     try {
       const response = await this.request(origin + path, {
-        method: body ? "POST" : "GET",
+        method: body ? method : "GET",
         redirect: "error",
         signal,
         headers: {
@@ -86,7 +87,10 @@ export class Rest {
         },
         body: body && JSON.stringify(body),
       });
-      if (response.status !== (body && !("query" in body) && !body.event ? 201 : 200)) {
+      if (
+        response.status !==
+        (body && method === "POST" && !("query" in body) && !body.event ? 201 : 200)
+      ) {
         void response.body?.cancel().catch(() => {});
         if (!body) {
           const retryAt = rateLimitRetryAt(response);
@@ -94,7 +98,7 @@ export class Rest {
             throw new TransientRequestError("GitHub read rate limit reached.", retryAt);
           checkTransientStatus(response.status);
         }
-        throw new GitHubStatusError(response.status, body ? "comment POST" : "API read");
+        throw new GitHubStatusError(response.status, body ? "comment " + method : "API read");
       }
       requireValue(response.body);
       const reader = response.body.getReader();

@@ -6,15 +6,16 @@ import { digest } from "./core.ts";
 import { mintAppToken, revokeAppToken } from "./github/app.ts";
 import { authority, canReview } from "./github/authority.ts";
 import { conversationPolicy, conversationRequest } from "./github/conversation.ts";
+import { jobProgress } from "./github/job-progress.ts";
 import { acknowledge } from "./github/reactions.ts";
 import { GitHubStatusError, object, requireValue as ok, Rest, sameName } from "./github/rest.ts";
-import { GitHub, ReviewAuthorizationError } from "./github.ts";
+import { GitHub, ReviewAuthorizationError, sameAuthorization } from "./github.ts";
 import { hostedTriage } from "./hosted.ts";
 import { planKnowledge, repositorySettings } from "./knowledge/index.ts";
 import { guided } from "./learning.ts";
 import { offline } from "./offline.ts";
 import { readPersonality } from "./personality.ts";
-import { phase } from "./phases.ts";
+import { phase, preparedReview } from "./phases.ts";
 import { isHandle, reviewName } from "./profiles.ts";
 import { recipeAction } from "./recipes/action.ts";
 import { chat, retryReviewRequest, reviewFailureMessage, route } from "./review.ts";
@@ -96,6 +97,9 @@ async function main() {
       return { token: appToken };
     };
     let finish: (() => Promise<void>) | undefined;
+    const update = jobProgress("triage", event.issue?.number, async () => (await write()).token);
+    let recheck: (() => Promise<void>) | undefined;
+    let completed = false;
 
     try {
       if (step === "conversation") {
@@ -140,6 +144,10 @@ async function main() {
         return;
       }
       await hostedTriage({
+        started: async (authorize) => {
+          recheck = authorize;
+          await update("triage", authorize);
+        },
         compliance: process.env.HEXYBOT_COMPLIANCE === "true",
         style,
         peer: peerGrant(process.env.HEXYBOT_TRIAGE_BOTS),
@@ -167,7 +175,9 @@ async function main() {
         },
         write,
       });
+      completed = true;
     } finally {
+      if (recheck) await update(completed ? "finished" : "stopped", recheck);
       await finish?.();
       if (appToken)
         await revokeAppToken(appToken).catch(() =>
@@ -249,6 +259,7 @@ async function main() {
   };
 
   const run = {
+    motion: process.env.HEXYBOT_MOTION !== "false",
     hostedRecovery: true,
     compliance: process.env.HEXYBOT_COMPLIANCE === "true" || undefined,
     knowledge,
@@ -262,6 +273,33 @@ async function main() {
     team: plan.mode === "team" ? plan.name : undefined,
     id: required("GITHUB_RUN_ID"),
   };
+  if (step === "progress" || step === "finish") {
+    const prepared = preparedReview(required("INPUT_PACKET"));
+    if (!prepared) return;
+    const api = new GitHub(required("INPUT_GITHUB-TOKEN"), fetch);
+    const authorize = async () => ok(sameAuthorization(await api.authorize(ctx), prepared));
+    let token: string | undefined;
+    try {
+      await authorize();
+      const update = jobProgress(
+        "review",
+        prepared.number,
+        async () => (token ??= await mint(Number(required("GITHUB_REPOSITORY_ID")))),
+      );
+      const stopped = process.env["INPUT_REVIEW-FAILED"] === "true";
+      await update(
+        step === "progress" ? "review" : stopped ? "stopped" : "finished",
+        authorize,
+        prepared.head,
+      );
+    } finally {
+      if (token)
+        await revokeAppToken(token).catch(() =>
+          console.warn("App token revocation could not be confirmed."),
+        );
+    }
+    return;
+  }
   if (step === "reason") {
     const hostedChat = (route: import("./review.ts").Route, key: string) =>
       chat(route, key, fetch, undefined, process.env, "hosted-review");

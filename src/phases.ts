@@ -77,6 +77,7 @@ function compatibility(input: Snapshot, node: unknown): Finding | undefined {
   };
 }
 type Action = {
+  motion?: boolean;
   knowledge?: KnowledgePlan;
   hostedRecovery?: boolean;
   compliance?: boolean;
@@ -123,6 +124,11 @@ function encode(value: unknown) {
 function decode(value: string) {
   if (!value || value.length > 96000) throw new Error("Invalid action input.");
   return JSON.parse(Buffer.from(value, "base64").toString("utf8"));
+}
+
+export function preparedReview(value: string): Authorization | undefined {
+  const { auth, files } = decode(value);
+  return Array.isArray(files) && files.length ? auth : undefined;
 }
 
 const maxFeedbackBytes = 8 * 1024;
@@ -538,6 +544,7 @@ async function execute(task: Action): Promise<string> {
     head: auth.head,
     maxBytes: reviewBudget(ctx, auth),
   };
+  const motion = task.motion !== false && !ctx.since && !checks;
   const attribution = selected ? `${task.router?.mode} → ${selected.name}` : "";
   if (members && !expected && (selected ? selected.mode === "council" : !task.team)) {
     if (!Array.isArray(report.votes) || report.votes.length !== members.length)
@@ -574,6 +581,7 @@ async function execute(task: Action): Promise<string> {
       {
         style,
         insufficient,
+        motion,
         workflowComparison,
         failedReviewers: failed.length,
         gaps,
@@ -607,6 +615,7 @@ async function execute(task: Action): Promise<string> {
     style,
     github,
     workflowComparison,
+    motion,
     runtimeOnly: !!expected,
     insufficient,
     gaps,

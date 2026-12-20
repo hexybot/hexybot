@@ -5,7 +5,7 @@ branding:
   color: yellow
 inputs:
   phase:
-    description: Run offline, app-check, wip, recipes, triage, conversation, or prepare, reason and publish for PR reviews
+    description: Run offline, app-check, wip, recipes, triage, conversation, or prepare, reason and publish for PR reviews with optional progress and finish
     required: true
   provider:
     description: API provider (command-code or openai)

@@ -29,7 +29,7 @@ type Request = {
   approval?: string;
   qaEvidence?: string;
   quorum?: number;
-  started?: () => Promise<void>;
+  started?: (authorize: () => Promise<void>) => Promise<void>;
   decision?: { base: string; title: string; body: string | null; comment: number };
   gateway?: { base: string; comment: number; actor: string };
   repair?: { base: string; rule: Repair };
@@ -366,13 +366,18 @@ export async function hostedDraft(input: Request) {
       );
   };
   await check(approved);
-  const authorize = async () => {
+  const recheck = async () => {
     const current = await live();
     ok(!current.waiting && current.approval === approved.approval);
-    await check(current);
+    return current;
+  };
+  const authorize = async () => {
+    await check(await recheck());
   };
   const recovery = input.recovery?.(approved.approval);
-  await input.started?.();
+  await input.started?.(async () => {
+    await recheck();
+  });
   await input.prepareImage(config.image);
   await authorize();
   const settings = input.compliance ? await repositoryPolicy(get, approved.base) : undefined;

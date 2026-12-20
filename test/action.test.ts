@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { phase } from "../src/phases.ts";
+import { phase, preparedReview } from "../src/phases.ts";
 
 const auth = { number: 4, commentId: 52, head: "a".repeat(40), base: "b".repeat(40) };
 const ctx = { repo: "test/project", event: {}, actor: "trusted", triggeringActor: "trusted" };
@@ -10,6 +10,7 @@ const run = { id: "1", ctx, config };
 const api = { authorize: async () => auth, files: async () => raw, publish: async () => {} };
 test("phase boundaries bind data to the run, route, snapshot and validated lines", async () => {
   const packet = await phase({ ...run, step: "prepare", api });
+  assert.deepEqual(preparedReview(packet), auth);
   const engine = async () => JSON.stringify({ findings: [] });
   const report = await phase({ ...run, step: "reason", engine, packet });
   let posted = "";
@@ -30,6 +31,9 @@ test("phase boundaries bind data to the run, route, snapshot and validated lines
   assert.equal(posted, "");
   await phase(publication);
   assert.match(posted, /advisory review/i);
+  assert.match(posted, /flutter-light/);
+  await phase({ ...publication, motion: false });
+  assert.doesNotMatch(posted, /picture/);
 });
 test("empty snapshots skip billing and report omissions", async () => {
   const noFiles = {
@@ -37,6 +41,7 @@ test("empty snapshots skip billing and report omissions", async () => {
     files: async () => [{ path: ".env", patch: "@@ -0,0 +1 @@\n+secret" }],
   };
   const packet = await phase({ ...run, step: "prepare", api: noFiles });
+  assert.equal(preparedReview(packet), undefined);
   assert.doesNotMatch(Buffer.from(packet, "base64").toString(), /secret|\.env/);
   const report = await phase({
     ...run,
@@ -1017,7 +1022,7 @@ test("protected workflow comparison stays in publish and never grants coverage",
   assert.equal(calls, 0);
   await phase({ ...run, step: "publish", api: client, report });
   assert.equal(calls, 1);
-  assert.match(body, /Only the six HexyBot pins changed/);
+  assert.match(body, /Only the HexyBot pins changed/);
   assert.doesNotMatch(body, /private-setting/);
 });
 

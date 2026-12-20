@@ -151,8 +151,11 @@ export async function reviewChecks(repo: Repo, read: Reader, quick = false) {
       );
       const { parse } = await import("yaml");
       const jobs = object(object(parse(Buffer.from(file.content, "base64").toString("utf8"))).jobs);
-      const references = ["prepare", "reason", "publish", "triage"].flatMap((stage) => {
-        if (stage === "triage" && !Object.hasOwn(jobs, stage)) return [];
+      const stages = ["prepare", "reason", "publish"];
+      if (Object.hasOwn(jobs, "triage")) stages.push("triage");
+      if (Object.hasOwn(jobs, "progress") || Object.hasOwn(jobs, "finish"))
+        stages.push("progress", "finish");
+      const references = stages.flatMap((stage) => {
         const steps = object(jobs[stage]).steps;
         ok(Array.isArray(steps) && steps.length <= 100);
         const refs = steps.flatMap((value, index) => {

@@ -18,6 +18,8 @@ env:
   HEXYBOT_PERSONALITY: ${{ vars.HEXYBOT_PERSONALITY }}
   HEXYBOT_AUTO_REVIEW: ${{ vars.HEXYBOT_AUTO_REVIEW }}
   HEXYBOT_INLINE_BOT_ID: ${{ vars.HEXYBOT_APP_ID && vars.HEXYBOT_INLINE_BOT_ID || '' }}
+  HEXYBOT_MOTION: ${{ vars.HEXYBOT_MOTION }}
+  HEXYBOT_PROGRESS: ${{ vars.HEXYBOT_PROGRESS }}
   HEXYBOT_REACTIONS: ${{ vars.HEXYBOT_REACTIONS }}
   PROVIDER: ${{ vars.HEXYBOT_PROVIDER || 'command-code' }}
   HEXYBOT_ORCHESTRATION: ${{ vars.HEXYBOT_ORCHESTRATION }}
@@ -124,6 +126,43 @@ jobs:
             id=$(tail -n 1 <<< "$response" | jq -er 'select(.content == "eyes") | .id')
             if [[ "$id" =~ ^[1-9][0-9]*$ ]]; then echo "eyes=$id" >> "$GITHUB_OUTPUT"; fi
           fi
+
+  progress:
+    needs: prepare
+    if: >-
+      needs.prepare.result == 'success' && vars.HEXYBOT_PROGRESS == 'true' &&
+      vars.HEXYBOT_APP_ID != '' && vars.HEXYBOT_BOT_ID != '' &&
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id))
+    environment: hexybot-publish
+    env:
+      HEXYBOT_BOT_ID: ${{ vars.HEXYBOT_BOT_ID }}
+      HEXYBOT_REVIEW_BOTS: ${{ vars.HEXYBOT_REVIEW_BOTS }}
+      HEXYBOT_ORG_READ_TOKEN: ${{ secrets.HEXYBOT_ORG_READ_TOKEN }}
+      HEXYBOT_DISABLE: ${{ vars.HEXYBOT_DISABLE }}
+    concurrency:
+      group: hexybot-progress-${{ github.event.issue.number || github.event.pull_request.number }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    continue-on-error: true
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - env:
+          HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
+          HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
+          HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
+        uses: hexybot/hexybot@a6b057601380dcc1e8fb64bb49db096dfc1d70a4
+        with:
+          phase: progress
+          provider: ${{ env.PROVIDER }}
+          model: ${{ env.MODEL }}
+          github-token: ${{ github.token }}
+          packet: ${{ needs.prepare.outputs.packet }}
 
   reason:
     environment: hexybot-reason
@@ -272,6 +311,44 @@ jobs:
           reaction=confused
           if [[ "$REVIEW_OK" == true ]]; then reaction=+1; fi
           gh api --silent "repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT/reactions" -f content="$reaction"
+
+  finish:
+    needs: [prepare, progress, reason, publish]
+    if: >-
+      always() && needs.prepare.result == 'success' && vars.HEXYBOT_PROGRESS == 'true' &&
+      vars.HEXYBOT_APP_ID != '' && vars.HEXYBOT_BOT_ID != '' &&
+      startsWith(vars.HEXYBOT_REPOSITORIES, '[') &&
+      endsWith(vars.HEXYBOT_REPOSITORIES, ']') &&
+      contains(fromJSON(vars.HEXYBOT_REPOSITORIES || '[]'), format('{0}/{1}', github.repository_owner_id, github.repository_id))
+    environment: hexybot-publish
+    env:
+      HEXYBOT_BOT_ID: ${{ vars.HEXYBOT_BOT_ID }}
+      HEXYBOT_REVIEW_BOTS: ${{ vars.HEXYBOT_REVIEW_BOTS }}
+      HEXYBOT_ORG_READ_TOKEN: ${{ secrets.HEXYBOT_ORG_READ_TOKEN }}
+      HEXYBOT_DISABLE: ${{ vars.HEXYBOT_DISABLE }}
+    concurrency:
+      group: hexybot-progress-${{ github.event.issue.number || github.event.pull_request.number }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    continue-on-error: true
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - env:
+          HEXYBOT_APP_ID: ${{ vars.HEXYBOT_APP_ID }}
+          HEXYBOT_INSTALLATION_ID: ${{ vars.HEXYBOT_INSTALLATION_ID }}
+          HEXYBOT_APP_PRIVATE_KEY: ${{ secrets.HEXYBOT_APP_PRIVATE_KEY }}
+        uses: hexybot/hexybot@a6b057601380dcc1e8fb64bb49db096dfc1d70a4
+        with:
+          phase: finish
+          provider: ${{ env.PROVIDER }}
+          model: ${{ env.MODEL }}
+          github-token: ${{ github.token }}
+          review-failed: ${{ needs.publish.result != 'success' || needs.reason.result != 'success' }}
+          packet: ${{ needs.prepare.outputs.packet }}
 
   triage:
     env:

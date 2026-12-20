@@ -117,6 +117,9 @@ jobs:
           HEXYBOT_ISSUE: ${{ inputs.issue }}
           HEXYBOT_APPROVAL: ${{ inputs.approval }}
           HEXYBOT_APPROVALS: ${{ vars.HEXYBOT_APPROVALS }}
+          HEXYBOT_MOTION: ${{ vars.HEXYBOT_MOTION }}
+          HEXYBOT_PROGRESS: ${{ vars.HEXYBOT_PROGRESS }}
+          HEXYBOT_BOT_ID: ${{ vars.HEXYBOT_BOT_ID }}
           HEXYBOT_REACTIONS: ${{ vars.HEXYBOT_REACTIONS }}
           HEXYBOT_PROVIDER: ${{ vars.HEXYBOT_PROVIDER }}
           HEXYBOT_MODEL: ${{ vars.HEXYBOT_MODEL }}

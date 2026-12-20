@@ -11,6 +11,7 @@ import {
 } from "./core.ts";
 import { shaPattern } from "./drafts/tree.ts";
 import { reviewByteLimit } from "./github/review-body.ts";
+import { jobPicture } from "./job-art.ts";
 import { usageText } from "./knowledge/index.ts";
 import type { Personality } from "./personality.ts";
 import { count, details, githubAlert, noFindings, safeText } from "./presentation.ts";
@@ -146,6 +147,7 @@ export function validateFindings(value: unknown, snapshot: Snapshot): Finding[] 
 
 export type InlineComment = { path: string; line: number; side: "RIGHT"; body: string };
 export type ReviewDisplay = {
+  motion?: boolean;
   workflowComparison?: "pins" | "other" | "unavailable";
   style?: Personality;
   runtimeOnly?: boolean;
@@ -250,11 +252,11 @@ function coverage(snapshot: Snapshot, display: ReviewDisplay) {
       );
     if (display.workflowComparison === "pins") {
       limits.push(
-        "Compared with the base workflow. Only the six HexyBot pins changed, all to the same commit ID.",
+        "Compared with the base workflow. Only the HexyBot pins changed, all to the same commit ID.",
       );
       steps.push("Verify the pinned code before merging.");
     } else if (display.workflowComparison === "other") {
-      limits.push("The workflow differs from a coordinated six-pin update.");
+      limits.push("The workflow differs from a coordinated pin update.");
       steps.push("Inspect the workflow diff, including permissions and credentials.");
     } else if (display.workflowComparison === "unavailable") {
       limits.push("The base and proposed workflow could not be compared.");
@@ -370,7 +372,7 @@ function formatReview(
     : incomplete
       ? "## Review incomplete"
       : rich
-        ? "## ⬡ HexyBot advisory review"
+        ? `## ${!findings.length && display.motion !== false ? jobPicture("flutter") : "⬡"} HexyBot advisory review`
         : "## HexyBot advisory review";
   const anchors = new Set<string>();
   const key = (f: Finding) => JSON.stringify([f.path, f.line]);

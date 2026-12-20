@@ -766,6 +766,11 @@ test("review feedback is scoped to the authorized revision and selected lines", 
           isMinimized: false,
         },
         {
+          body: "<!-- hexybot-progress:review:91:1:closed -->\n\nReview run finished",
+          bodyText: "Review run finished",
+          isMinimized: false,
+        },
+        {
           body: "Previous review. <!-- hexybot-review:synthetic -->",
           bodyText: "Previous review.",
           isMinimized: false,
@@ -923,39 +928,46 @@ test("publication reserves space for the receipt and scope before fitting the re
 
 test("publisher compares pinned workflow text at authorized revisions without trusting the proposal", async () => {
   const path = ".github/workflows/hexybot.yml";
-  const template =
-    ("        uses: hexybot/hexybot@" + base + "\n").repeat(4) +
-    ("          repository: hexybot/hexybot\n          ref: " + base + "\n").repeat(2);
-  const pins = template.replaceAll(base, head);
-  for (const [proposal, expected] of [
-    [pins, "pins"],
-    [pins.replace(head, base), "other"],
-    [pins + "permissions: write-all\n", "other"],
-    [pins.replaceAll(head, "main"), "other"],
-    [undefined, "unavailable"],
-  ] as const) {
-    const seen: string[] = [];
-    const api = new GitHub("synthetic", async (url) => {
-      seen.push(String(url));
-      const text = String(url).endsWith(base) ? template : proposal;
-      return text
-        ? Response.json({
-            path,
-            type: "file",
-            encoding: "base64",
-            size: text.length,
-            content: Buffer.from(text).toString("base64"),
-          })
-        : new Response(null, { status: 404 });
-    });
-    assert.equal(
-      await api.compareReviewWorkflow(ctx, { head, base, number: 7, commentId: 23 }),
-      expected,
-    );
-    assert.deepEqual(
-      seen,
-      [base, head].map((ref) => `https://api.github.com/repos/${repo}/contents/${path}?ref=${ref}`),
-    );
+  for (const actions of [4, 6, "mixed"] as const) {
+    const template =
+      ("        uses: hexybot/hexybot@" + base + "\n").repeat(actions === "mixed" ? 4 : actions) +
+      (actions === "mixed"
+        ? ("        uses: hexybot/hexybot@" + "c".repeat(40) + "\n").repeat(2)
+        : "") +
+      ("          repository: hexybot/hexybot\n          ref: " + base + "\n").repeat(2);
+    const pins = template.replaceAll(base, head);
+    for (const [proposal, expected] of [
+      [pins, actions === "mixed" ? "other" : "pins"],
+      [pins.replace(head, base), "other"],
+      [pins + "permissions: write-all\n", "other"],
+      [pins.replaceAll(head, "main"), "other"],
+      [undefined, "unavailable"],
+    ] as const) {
+      const seen: string[] = [];
+      const api = new GitHub("synthetic", async (url) => {
+        seen.push(String(url));
+        const text = String(url).endsWith(base) ? template : proposal;
+        return text
+          ? Response.json({
+              path,
+              type: "file",
+              encoding: "base64",
+              size: text.length,
+              content: Buffer.from(text).toString("base64"),
+            })
+          : new Response(null, { status: 404 });
+      });
+      assert.equal(
+        await api.compareReviewWorkflow(ctx, { head, base, number: 7, commentId: 23 }),
+        expected,
+      );
+      assert.deepEqual(
+        seen,
+        [base, head].map(
+          (ref) => `https://api.github.com/repos/${repo}/contents/${path}?ref=${ref}`,
+        ),
+      );
+    }
   }
 });
 

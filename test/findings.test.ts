@@ -495,3 +495,25 @@ test("inline index keeps escaped titles on one table row and suggestions in the 
   assert.match(threads[0]?.body ?? "", /^🔴 /);
   assert.match(threads[0]?.body ?? "", /\x60\x60\x60suggestion\nreturn 1;/);
 });
+
+test("only a complete clean GitHub review gets the one-shot greeting", () => {
+  const render = (options = {}) =>
+    renderComment(complete, [], undefined, undefined, undefined, { github, ...options });
+  const clean = render();
+  assert.match(
+    clean,
+    /^## <picture>.*flutter-dark\.gif.*flutter-light\.gif.*alt="".*<\/picture> HexyBot advisory review/,
+  );
+  assert.match(clean, /Tests weren’t run|didn’t run tests/);
+  for (const text of [
+    render({ motion: false }),
+    render({ runtimeOnly: true }),
+    render({ gaps: ["missing-batch"] }),
+    render({ insufficient: 1 }),
+    renderComment(snapshot, [], undefined, undefined, undefined, { github }),
+    renderComment(complete, [finding], undefined, [], undefined, { github }),
+    renderComment(complete, []),
+    renderComment({ ...complete, files: [] }, [], undefined, undefined, undefined, { github }),
+  ])
+    assert.doesNotMatch(text, /picture|\.gif/);
+});

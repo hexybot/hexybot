@@ -98,6 +98,9 @@ jobs:
           HEXYBOT_REPAIR: ${{ vars.HEXYBOT_REPAIR }}
           HEXYBOT_AUTO_BUGS: ${{ vars.HEXYBOT_AUTO_BUGS }}
           HEXYBOT_APPROVALS: ${{ vars.HEXYBOT_APPROVALS }}
+          HEXYBOT_MOTION: ${{ vars.HEXYBOT_MOTION }}
+          HEXYBOT_PROGRESS: ${{ vars.HEXYBOT_PROGRESS }}
+          HEXYBOT_BOT_ID: ${{ vars.HEXYBOT_BOT_ID }}
           HEXYBOT_REACTIONS: ${{ vars.HEXYBOT_REACTIONS }}
           HEXYBOT_PROVIDER: ${{ vars.HEXYBOT_PROVIDER }}
           HEXYBOT_MODEL: ${{ vars.HEXYBOT_MODEL }}

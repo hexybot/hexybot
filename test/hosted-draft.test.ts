@@ -22,6 +22,7 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
     body: "Fix minimum",
     author: owner,
     base,
+    starts: 0,
     writes: 0,
     private: true,
     beforeWrite: () => {},
@@ -132,6 +133,10 @@ function fixture(quorum = 1, team?: import("../src/teams.ts").Plan, maxCalls = 1
         state.writes++;
         return "write";
       },
+      started: async (authorize) => {
+        await authorize();
+        state.starts++;
+      },
       prepareImage: async () => {},
       engine: async () => assert.fail("mock publisher decides when to call engine"),
       publish: async (opts) => {
@@ -152,13 +157,16 @@ test("preview cannot mint a write token and stale approvals stop before any writ
   assert.equal(preview.base, base);
   assert.ok(preview.approval);
   assert.equal(state.writes, 0);
+  assert.equal(state.starts, 0);
   assert.equal((await run(preview.approval)).url, "https://github.com/example/repo/pull/9");
+  assert.equal(state.starts, 1);
   for (const change of ["body", "base", "permission"] as const) {
     const f = fixture();
     const proposal = await f.run();
     f.state[change] = change === "permission" ? "read" : "d".repeat(40);
     await assert.rejects(f.run(proposal.approval));
     assert.equal(f.state.writes, 0);
+    assert.equal(f.state.starts, 0);
   }
 });
 

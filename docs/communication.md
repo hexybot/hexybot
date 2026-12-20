@@ -174,6 +174,44 @@ Use `plain`, `lowercase`, `conventional` or `bracketed`. For a feature, the last
 
 ## What a contributor sees
 
+### Job activity
+
+Hexy sorts messages during issue triage, writes code while implementing or
+revising a change, scans files during checks, gathers changes during review
+and sends a paper plane while preparing a draft PR. In the operator dashboard,
+a small local animation marks running jobs. The text gives the actual stage.
+The motion plays briefly and never measures progress.
+
+The [review workflow](../examples/review.yml) uses a small wing flutter in
+the heading of a complete GitHub review with no findings. Findings, skipped
+work, partial reviews and warnings stay static. Set the Actions variable
+`HEXYBOT_MOTION=false` to keep GitHub messages text-only. The artwork uses
+fixed, public URLs with no request data. Clients that honor reduced-motion
+media queries can select a still frame.
+
+#### Optional GitHub progress comments
+
+Set the repository Actions variable `HEXYBOT_PROGRESS=true` to publish
+progress on the original issue or PR. Configure the GitHub App credentials
+and set `HEXYBOT_BOT_ID` to the App bot’s **numeric user ID**. The App needs
+issue write access for triage and [hosted drafts](drafts.md) or pull request
+write access for reviews. Install the updated templates, including
+[issue intake](../examples/issue-intake.yml) for issue approvals and
+[hosted draft](../examples/hosted-draft.yml) for manual dispatch.
+A preview or an external tracker ticket never starts a progress comment.
+
+- HexyBot edits one App-owned comment per job type. It links to the workflow
+  attempt and switches to text when the run ends. The actual review or
+  draft remains separate. Only the underlying job can report a result.
+- Two optional review jobs use the publish environment. They add runner time
+  and can require environment approvals. The reasoning job gets no App key.
+  Triage and drafts update the note from the existing job.
+- Progress is best effort. If permissions change, a run is forcibly cancelled,
+  or the comment list is too long to verify, the last update may remain.
+  Check the linked run for its current state.
+- Remove `HEXYBOT_PROGRESS` to stop future updates. This leaves existing
+  comments in place. Reaction settings are independent.
+
 ### Reviews and replies
 
 Lead with the most serious concrete problem. “An empty cart makes checkout divide by zero. Return zero before calculating the average and test an empty cart.” For a serious risk, skip the greeting. “This retry can charge a customer twice. Reuse the payment key and test a delayed response.”
