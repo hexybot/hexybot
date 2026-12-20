@@ -279,15 +279,21 @@ test("optional bot notes surface conversation-only reports without accepting vot
   assert.match((await run([20])).coverage ?? "", /incomplete/i);
 });
 
-test("both follow-up workflows use the published revision with resolved thread and advisory reporting", async () => {
+test("follow-up, recovery and remediation use the reviewed timer and repeat detection revision", async () => {
   const { readFileSync } = await import("node:fs");
   const { parse } = await import("yaml");
-  for (const file of ["examples/follow.yml", ".github/workflows/follow.yml"]) {
+  for (const file of [
+    "examples/follow.yml",
+    ".github/workflows/follow.yml",
+    "examples/follow-recovery.yml",
+    "examples/remediation.yml",
+    ".github/workflows/remediation.yml",
+  ]) {
     const workflow = parse(readFileSync(file, "utf8"));
-    const step = workflow.jobs.follow.steps.find(
+    const step = (workflow.jobs.follow ?? workflow.jobs.fix).steps.find(
       (entry: { with?: { repository?: string } }) => entry.with?.repository === "hexybot/hexybot",
     );
-    assert.equal(step?.with?.ref, "053c85dd2eaa604356d0cd1cc803d93af9cfc7bb", file);
+    assert.equal(step?.with?.ref, "ed3c3b0e9d17c9be17ddf607aeb11054f04da7c3", file);
   }
 });
 
