@@ -5,7 +5,7 @@ Use GitHub Actions for the first pilot. The issue describes the requested change
 ## Install and verify
 
 1. Choose a disposable repository and a synthetic issue with two or fewer editable paths. Start with the [pilot readiness checks](readiness.md) and [draft preflight](drafts.md#check-repository-size-before-enrollment).
-2. Set up the [verified draft workflow](drafts.md#run-a-draft-entirely-on-github-actions) and [PR follow-up](scenarios.md#follow-another-reviewer). Check both pins. The follow-up template pinned to `053c85d` names blocking checks and identifies stopped runs that need a decision. Update installed copies explicitly.
+2. Set up the [verified draft workflow](drafts.md#run-a-draft-entirely-on-github-actions) and [PR follow-up](scenarios.md#follow-another-reviewer). Check both pins. The follow-up template pinned to `ed3c3b0` names blocking checks and identifies stopped runs that need a decision. Update installed copies explicitly.
 3. Dispatch a preview. Record the selected scope, base revision and approved checks. Approve that exact preview and verify that the run opens one draft with the tested revisions and checks.
 4. Let the draft's CI run. Ask an independent eligible owner to review the current head. Confirm the follow-up run reports the correct next step. Use manual dispatch after resolving or reopening a thread, or if a delivery was missed. The summary reflects the run's observations and identifies the role or system that can move the current revision forward. Check live review and CI status in GitHub and use its native merge protections for the final decision.
 
@@ -126,10 +126,12 @@ when the inbox is available. No job sleeps awaiting a review.
 Automatic reviews in `all` mode cancel superseded runs for the same PR.
 Manual requests remain separate. Reuse successful current-revision
 checks and inspect failed jobs before rerunning. Keep automatic repairs
-within the configured round cap. On engine revisions with repeat detection,
-automatic updates stop when every requesting bot already made the same
+within the configured round cap. With the ed3c3b0 pin, automatic
+updates stop when every requesting bot already made the same
 request on an earlier head. Inspect the remaining concerns manually.
-Installed remediation workflows need an updated reviewed engine pin.
+Update existing remediation workflows explicitly. Check the update and round
+settings before upgrading. When enabled, automatic updates use a repository-scoped
+App token to write to the managed draft branch.
 
 With a repository-scoped `GH_TOKEN` that can read Actions and PRs, run
 `node scripts/pr-usage.ts owner/repo 42` after jobs settle. The report
