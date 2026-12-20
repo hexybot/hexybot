@@ -74,6 +74,9 @@ export class Queue {
     CREATE TABLE IF NOT EXISTS observations(tenant TEXT,pr INTEGER,topic TEXT,outcome TEXT,at INTEGER,PRIMARY KEY(tenant,pr,topic));
     CREATE TABLE IF NOT EXISTS extension_events(tenant TEXT,name TEXT,result TEXT,start INTEGER,duration INTEGER,micros INTEGER);
   CREATE TABLE IF NOT EXISTS work(tenant TEXT, id TEXT, kind TEXT, revision TEXT, payload TEXT, status TEXT, attempt INTEGER, lease TEXT, until INTEGER, created INTEGER, PRIMARY KEY(tenant,id));
+  CREATE TABLE IF NOT EXISTS work_recovery(tenant TEXT,id TEXT,safeLease TEXT,recoveredAt INTEGER,PRIMARY KEY(tenant,id));
+  CREATE TRIGGER IF NOT EXISTS delete_work_recovery AFTER DELETE ON work BEGIN
+    DELETE FROM work_recovery WHERE tenant=OLD.tenant AND id=OLD.id; END;
   CREATE TABLE IF NOT EXISTS work_failures(tenant TEXT,id TEXT,message TEXT,PRIMARY KEY(tenant,id));
   CREATE TRIGGER IF NOT EXISTS clear_retried_work_failure AFTER UPDATE OF status ON work
     WHEN OLD.status='failed' AND NEW.status='queued' BEGIN
@@ -422,8 +425,9 @@ export class Queue {
   list(status?: string) {
     return this.db
       .prepare(
-        `SELECT w.id,w.kind,w.status,w.attempt,w.revision,w.created,w.until,f.message AS failure
+        `SELECT w.id,w.kind,w.status,w.attempt,w.revision,w.created,w.until,r.recoveredAt,f.message AS failure
          FROM work w LEFT JOIN work_failures f ON w.status='failed' AND f.tenant=w.tenant AND f.id=w.id
+         LEFT JOIN work_recovery r ON r.tenant=w.tenant AND r.id=w.id
          WHERE w.tenant=? AND (? IS NULL OR w.status=?) ORDER BY w.created DESC`,
       )
       .all(this.p.tenant, status ?? null, status ?? null);
@@ -501,7 +505,19 @@ export class Queue {
       calls: used("model"),
     };
   }
-  writeAttempt() {
+  writeAttempt(job?: Job) {
+    if (job) {
+      // Commit the boundary before dispatch, even if the response never arrives.
+      return this.tx(() => {
+        this.guard(job);
+        this.db
+          .prepare(
+            "UPDATE work_recovery SET safeLease=NULL WHERE tenant=? AND id=? AND safeLease=?",
+          )
+          .run(this.p.tenant, job.id, job.lease);
+        this.charge("writes", this.p.tracking.writesPerDay);
+      });
+    }
     ok(!this.stopped());
     this.charge("writes", this.p.tracking.writesPerDay);
   }
@@ -600,11 +616,35 @@ export class Queue {
       if (this.stopped()) return;
       const now = Date.now(),
         tenant = this.p.tenant;
-      this.db
-        .prepare(
-          "UPDATE work SET status='failed',lease='' WHERE tenant=? AND status='running' AND until<=?",
-        )
-        .run(tenant, now);
+      const expired = this.db
+        .prepare(`SELECT w.id, w.revision, w.attempt, w.lease=r.safeLease AS safe, c.publishing
+        FROM work w LEFT JOIN work_recovery r USING(tenant,id)
+        LEFT JOIN checkpoints c USING(tenant,id)
+        WHERE w.tenant=? AND w.status='running' AND w.until<=?`)
+        .all(tenant, now);
+      for (const { id, revision, attempt, safe, publishing } of expired) {
+        ok(typeof id === "string");
+        const resume =
+          safe &&
+          !publishing &&
+          revision === this.p.revision &&
+          Number(attempt) < this.p.maxAttempts;
+        this.db
+          .prepare("UPDATE work SET status=?,lease='',until=0 WHERE tenant=? AND id=?")
+          .run(resume ? "queued" : "failed", tenant, id);
+        if (resume)
+          this.db
+            .prepare("UPDATE work_recovery SET recoveredAt=? WHERE tenant=? AND id=?")
+            .run(now, tenant, id);
+        else
+          this.db
+            .prepare("INSERT OR REPLACE INTO work_failures VALUES(?,?,?)")
+            .run(
+              tenant,
+              id,
+              "Worker interrupted. Check external changes, policy and attempt limits before retrying.",
+            );
+      }
       const row = this.db
         .prepare(
           `SELECT w.id FROM work w WHERE w.tenant=? AND w.revision=? AND w.status='queued' AND w.until<=?
@@ -621,6 +661,12 @@ export class Queue {
         )
         .run(randomUUID(), now + 900000, tenant, id);
       const job = this.get(id);
+      // Legacy workers and jobs with other delivery paths have no safe lease.
+      if (job && ["draft", "triage", "question", "comment"].includes(job.kind))
+        this.db
+          .prepare(`INSERT INTO work_recovery(tenant,id,safeLease) VALUES(?,?,?)
+          ON CONFLICT(tenant,id) DO UPDATE SET safeLease=excluded.safeLease`)
+          .run(tenant, id, job.lease);
       if (job && ["draft", "triage", "question"].includes(job.kind))
         this.alert(job.id, job.payload.number, "started");
       return job;

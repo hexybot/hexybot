@@ -395,10 +395,28 @@ The [draft verifier](drafts.md) checks both the original and changed tree. A fai
 
 ## Operate and recover
 
+For a redeploy, send SIGTERM and let active jobs finish. Keep the SQLite
+directory (including its WAL), policy and state secret across releases.
+Check the dashboard or `admin status` before and after switching versions.
+Queued work resumes on startup. Owner decisions and holds stay in place.
+
+After a forced stop, the next queue poll after the 15-minute lease expires
+can requeue triage, questions, comments and drafts under the same task ID.
+The dashboard and `admin status` report the last automatic requeue time
+(`recoveredAt` in Unix milliseconds). A retry requires the same policy,
+remaining attempts and no repository write attempt or publication in progress.
+Matching draft checkpoints survive. An unfinished model call may repeat and
+previous spending still counts.
+
+Other interrupted jobs, including notifications, jobs from versions without
+recovery tracking and attempts that started a GitHub write (even a reaction),
+show a failure for inspection. Check GitHub and any delivery destination
+before retrying. A lost response can hide a successful write.
+
 - `maxCalls` caps daily model calls across tasks. `perReporter` limits daily intake per reporter or command author. Reservations persist through failures and reset at UTC midnight. `maxAttempts` limits attempts including the first. A call cap does not guarantee a dollar cap. Set an account limit with your provider.
 - Set `notify` to `slack`, `mattermost` or `webhook` and inject an HTTPS `HEXYBOT_NOTIFY_URL`. The default is `none`. Chat messages carry a task ID and status only. Generic receivers also get a stable delivery ID. Deduplicate on `Idempotency-Key`. A lost acknowledgement can cause a repeated chat message. Notification retries do not re-run inference. No inbound chat approvals are accepted.
 - Set [stage-specific model profiles and credentials](orchestration.md#choose-the-model-by-task) to route triage and drafts independently. See [retry and restart](orchestration.md#resume-a-draft-or-start-over) for recovery.
-- Use `admin pending` to recover a reference and `admin status` to identify failed jobs. A worker that loses its lease leaves the job eligible for manual retry after 15 minutes. Inspect any partial GitHub effects first. Up to 100 existing issue comments are searched for an App-authored marker. Longer threads require manual handling.
+- Use `admin pending` to recover a reference and `admin status` to identify failed jobs. Inspect partial GitHub effects before a manual retry. Up to 100 existing issue comments are searched for an App-authored marker. Longer threads require manual handling.
 - `pause` stops new claims and blocks the next authorization check. `resume` reopens the installation if enabled. `rollback` pauses and cancels unfinished work, including held drafts. It leaves branches, PRs and comments intact. Revert the configuration or executable separately. In-flight external requests can still complete.
 - `export` includes private queue data. Treat the output as confidential. `delete` requires a paused installation and the exact `installation/repoId` confirmation. It removes that tenant's queue and counters, including replay protection. Retire webhook secrets and old backups before reuse. It cannot erase data already delivered externally.
 

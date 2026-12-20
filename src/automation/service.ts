@@ -437,7 +437,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
         ["POST", "PATCH", "PUT", "DELETE"].includes(init.method) &&
         String(url).startsWith("https://api.github.com/repos/")
       )
-        q.writeAttempt();
+        q.writeAttempt(job);
       return (deps.request ?? fetch)(url, init);
     };
   const guard = () => {
