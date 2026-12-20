@@ -94,6 +94,7 @@ type Context = {
   request: typeof fetch;
   authorize: () => Promise<void>;
   requireCaptures?: boolean;
+  verifiedAdvance?: { head: string; previous: string; next: string; path: string };
   onEvidence?: (urls: string[]) => void;
   onSkippedDraft?: (sha: string, base: unknown, attempt: string) => void;
   // Read-only reconciliation after the squash parent and tree were confirmed.
@@ -121,6 +122,12 @@ async function captureLink({ api, repo }: Context, run: Record<string, unknown>,
     // Optional evidence must never decide the job verdict.
   }
 }
+function unchangedWorkflow(path: unknown, changed: string) {
+  if (typeof path !== "string") return false;
+  const file = /^(\.github\/workflows\/[\w.-]+\.ya?ml)(?:@[\w.-]+(?:\/[\w.-]+)*)?$/.exec(path)?.[1];
+  return !!file && file !== changed;
+}
+
 export async function verifyPull(suites: Suite[], ctx: Context) {
   const { db, repo, api, pr, tree, env, request, authorize } = ctx;
   ok(positiveId(pr) && /^[a-f0-9]{40}$/.test(tree));
@@ -146,9 +153,15 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
     );
     const commit = object(await api.get(`/git/commits/${head.sha}`));
     ok(object(commit.tree).sha === tree);
+    let base = ctx.merged?.base ?? object(pull.base).sha;
+    if (ctx.verifiedAdvance) {
+      const { head: expected, previous, next } = ctx.verifiedAdvance;
+      ok(head.sha === expected && (base === previous || base === next));
+      base = next;
+    }
     return {
       sha: head.sha,
-      base: ctx.merged?.base ?? object(pull.base).sha,
+      base,
       count: pull.changed_files,
     };
   }
@@ -170,6 +183,7 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
       if (!row) {
         if (ctx.merged) return "dispatch-uncertain";
         const { branch, head } = await api.identity();
+        if (ctx.verifiedAdvance) ok(head === ctx.verifiedAdvance.next);
         const token = secret(env, "HEXYBOT_ACTIONS_WRITE");
         await authorize();
         ok(digest(await current()) === digest(snapshot));
@@ -207,7 +221,11 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
       if (!positiveId(row.run)) return "dispatch-uncertain";
       run = object(await api.get(`/actions/runs/${row.run}`));
       ok(run.id === row.run && run.event === "workflow_dispatch");
-      if (run.head_sha !== row.base) return "dispatch-ref-changed";
+      if (
+        run.head_sha !== row.base ||
+        (ctx.verifiedAdvance && row.base !== ctx.verifiedAdvance.next)
+      )
+        return "dispatch-ref-changed";
     } else {
       const runs = object(
         await api.get(`${prefix}/runs?event=pull_request&head_sha=${snapshot.sha}&per_page=100`),
@@ -220,7 +238,14 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
             r.event === "pull_request" &&
             r.head_sha === snapshot.sha &&
             Array.isArray(r.pull_requests) &&
-            r.pull_requests.some((p) => p.number === pr && p.base?.sha === snapshot.base),
+            r.pull_requests.some(
+              (p) =>
+                p.number === pr &&
+                (p.base?.sha === snapshot.base ||
+                  (ctx.verifiedAdvance &&
+                    p.base?.sha === ctx.verifiedAdvance.previous &&
+                    unchangedWorkflow(r.path, ctx.verifiedAdvance.path))),
+            ),
         )
         .sort((a, b) => Number(b.run_number) - Number(a.run_number))[0];
       if (!latest) {

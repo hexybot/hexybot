@@ -780,3 +780,19 @@ If this notice loses its receipt, follow the same recovery steps for
 Keep both mappings and the database. For intentional reassignment, stop
 the old route and reconcile outstanding work before changing the mapping.
 This does not coordinate independent workers with separate databases.
+
+### Verify a workflow-only base change
+
+For a GitHub-managed merge, an operator can pin one reviewed workflow
+upgrade in the repository policy with `workflowAdvance`. Supply the exact
+bot PR commit in `head`, the new default-branch commit in `next`, and the
+existing workflow file in `path`. Use this when a verification workflow
+lands after the bot opened its draft. The new commit must be a direct
+child of the recorded base and change only that workflow. The candidate
+must retain the original workflow. The worker verifies both trees, checks
+the new base, and reconstructs the expected squash tree independently.
+The PR head and original receipts stay intact. GitHub may record the
+previous base on PR runs for an unchanged gate workflow. The worker accepts
+that exact base only for a different workflow path and still selects the
+latest matching run. Dispatches must use the new base. Keep the pin until tracker
+completion is confirmed. Automatic repair onto a changed base is disabled.

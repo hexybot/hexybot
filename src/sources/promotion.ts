@@ -6,6 +6,7 @@ type Target = {
   pr: number;
   sha: string;
   base: string;
+  previousBase?: string;
   branch: string;
   key: string;
   token: string;
@@ -13,6 +14,14 @@ type Target = {
   authorize: () => Promise<void>;
   beforeReady?: () => void;
 };
+
+export function promotionBase(pull: Record<string, unknown>, base: string, previous?: string) {
+  if (previous === undefined) return pull.baseRefOid === base;
+  return (
+    (pull.baseRefOid === base || pull.baseRefOid === previous) &&
+    object(object(pull.baseRef).target).oid === base
+  );
+}
 
 // GitHub has no expected-head parameter for this mutation. Check the live
 // node immediately before it and leave merging to repository protections.
@@ -26,7 +35,7 @@ export async function promote(target: Target) {
       await api.json("/graphql", {
         query: `query($owner:String!,$name:String!,$pr:Int!){
       repository(owner:$owner,name:$name){databaseId isPrivate pullRequest(number:$pr){
-        id state isDraft headRefOid baseRefOid headRefName baseRefName headRepository{databaseId}
+        id state isDraft headRefOid baseRefOid baseRef{target{oid}} headRefName baseRefName headRepository{databaseId}
         reviewDecision reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved}}
       }}
     }`,
@@ -47,7 +56,7 @@ export async function promote(target: Target) {
       pull.state === "OPEN" &&
       pull.isDraft === true &&
       pull.headRefOid === sha &&
-      pull.baseRefOid === base &&
+      promotionBase(pull, base, target.previousBase) &&
       pull.baseRefName === branch &&
       pull.headRefName === `hexybot/draft-${key.slice(0, 32)}` &&
       object(pull.headRepository).databaseId === repoId &&
