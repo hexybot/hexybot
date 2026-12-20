@@ -274,10 +274,17 @@ function fixture(
 
 test("publishes the verified tree once and replays the existing draft", async () => {
   const { options, verify, checked, writes, changed } = fixture();
+  let attempts = 0;
+  options.beforePull = (sha: string) => {
+    assert.match(sha, /^[a-f0-9]{40}$/);
+    assert.equal(writes.at(-1), "/git/refs");
+    attempts++;
+  };
   const expected = { url: "https://github.com/owner/repo/pull/1", tree: changed.tree };
   await assert.rejects(runDraft({ ...options, resumeCommit: "f".repeat(40) }, verify));
   assert.deepEqual(writes, []);
   assert.deepEqual(await runDraft(options, verify), expected);
+  assert.equal(attempts, 1);
   options.engine = async () => assert.fail("replay invoked the engine");
   assert.deepEqual(await runDraft(options, verify), expected);
   assert.deepEqual(checked, ["before\n", "after\n", "before\n", "after\n"]);

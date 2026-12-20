@@ -26,15 +26,30 @@ export async function cancellations(
   const feed = tracker(source, c, env, request);
   for (const row of db
     .prepare(
-      "SELECT w.*,s.url FROM label_watch w JOIN source_jobs s USING(key) WHERE w.source=? AND w.binding=? AND s.state='published'",
+      "SELECT w.*,s.state,s.attempts,s.url FROM label_watch w JOIN source_jobs s USING(key) WHERE w.source=? AND w.binding=? AND s.state IN ('published','failed','running')",
     )
     .all(source, cancelBinding(c))) {
     const issue = String(row.issue);
     if (active.has(issue)) continue;
     const item = { source, id: issue };
     try {
-      const url = String(row.url),
-        pr = Number(url.split("/").at(-1));
+      if (!(await feed.untagged(issue))) continue;
+      const ref = `hexybot/draft-${String(row.key).slice(0, 32)}`;
+      let url = String(row.url);
+      if (row.url === null) {
+        // Creation may have succeeded even if the response was lost.
+        const query = new URLSearchParams({
+          state: "all",
+          head: `${repo.split("/")[0]}:${ref}`,
+          per_page: "2",
+        });
+        const matches = await api.get(`/pulls?${query}`);
+        ok(Array.isArray(matches) && matches.length === 1);
+        const number = object(matches[0]).number;
+        ok(positiveId(number));
+        url = `https://github.com/${repo}/pull/${number}`;
+      }
+      const pr = Number(url.split("/").at(-1));
       ok(positiveId(pr) && url === `https://github.com/${repo}/pull/${pr}`);
       const path = `/pulls/${pr}`;
       async function state() {
@@ -48,6 +63,7 @@ export async function cancellations(
             user.type === "Bot" &&
             user.id === c.cancelAuthor,
         );
+        if (row.url === null) ok(object(pull.head).ref === ref);
         if (pull.state === "closed") {
           ok(typeof pull.merged === "boolean");
           return pull.merged ? "completed" : "cancelled";
@@ -58,11 +74,10 @@ export async function cancellations(
             pull.merged === false &&
             object(head.repo).id === repoId &&
             head.sha === row.head &&
-            head.ref === `hexybot/draft-${String(row.key).slice(0, 32)}`,
+            head.ref === ref,
         );
         return "open";
       }
-      if (!(await feed.untagged(issue))) continue;
       let result = await state();
       if (result === "open") {
         if (!(await feed.untagged(issue))) continue;
@@ -86,10 +101,19 @@ export async function cancellations(
         }
       }
       ok(result !== "open" && current());
-      db.prepare("UPDATE source_jobs SET state=? WHERE key=? AND state='published' AND url=?").run(
-        result,
-        String(row.key),
-        url,
+      ok(
+        db
+          .prepare(
+            "UPDATE source_jobs SET state=?,url=? WHERE key=? AND state=? AND attempts=? AND url IS ?",
+          )
+          .run(
+            result,
+            url,
+            String(row.key),
+            String(row.state),
+            Number(row.attempts),
+            row.url ?? null,
+          ).changes,
       );
       results.push({ ...item, url, action: result });
     } catch {

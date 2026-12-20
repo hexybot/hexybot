@@ -1493,7 +1493,8 @@ test("only a current tracker receipt can advance a published draft after review"
 });
 
 test("Linear untag closes only the recorded bot head and a merge always wins", async (t) => {
-  for (const race of ["open", "merged", "edited", "retag", "incomplete", "racing-merge"]) {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  for (const race of ["open", "lost", "merged", "edited", "retag", "incomplete", "racing-merge"]) {
     const db = new DatabaseSync(":memory:");
     t.after(() => db.close());
     const pageInfo = { hasNextPage: false };
@@ -1509,6 +1510,7 @@ test("Linear untag closes only the recorded bot head and a merge always wins", a
     let branch = "",
       writes = 0,
       reads = 0,
+      lookups = 0,
       closed = race === "merged";
     const url = "https://github.com/org/product/pull/8";
     const request = fake(item, true, (path, init) => {
@@ -1522,6 +1524,12 @@ test("Linear untag closes only the recorded bot head and a merge always wins", a
           },
         };
       }
+      if (path.includes("/pulls?state=all") && race === "lost") {
+        assert.equal(new URL(path).searchParams.get("head"), "org:" + branch);
+        if (++lookups === 1) return [];
+        if (lookups === 2) return [{ number: 8 }, { number: 9 }];
+        return [{ number: 8 }];
+      }
       if (path.endsWith("/pulls/8")) {
         if (init?.method === "PATCH") {
           assert.deepEqual(JSON.parse(String(init.body)), { state: "closed" });
@@ -1532,7 +1540,7 @@ test("Linear untag closes only the recorded bot head and a merge always wins", a
         return {
           number: 8,
           state: closed ? "closed" : "open",
-          merged: closed && race !== "open",
+          merged: closed && race.includes("merge"),
           user: { id: 7, type: "Bot" },
           head: { ref: branch, repo: { id: 1 }, sha: race === "edited" ? "b".repeat(40) : head },
           base: { repo: { id: 1 }, ref: "main" },
@@ -1555,6 +1563,13 @@ test("Linear untag closes only the recorded bot head and a merge always wins", a
           publish: async (o) => {
             branch = "hexybot/draft-" + o.taskId;
             o.recordCommit?.(head);
+            if (race === "lost") {
+              o.beforePull?.(head);
+              row.labels.nodes = [];
+              t.mock.timers.tick(30000);
+              await new Promise((resolve) => setImmediate(resolve));
+              throw Error("response lost after GitHub accepted");
+            }
             await o.outcome?.({
               result: "published",
               candidatesChecked: 1,
@@ -1565,14 +1580,19 @@ test("Linear untag closes only the recorded bot head and a merge always wins", a
           },
         },
       );
-    assert.equal((await run())[0]?.action, "published");
+    assert.equal((await run())[0]?.action, race === "lost" ? "cancel-blocked" : "published");
     row.labels.nodes = [];
+    if (race === "lost") {
+      assert.equal((await run())[0]?.action, "cancel-blocked");
+      assert.equal((await run())[0]?.action, "cancel-blocked");
+      assert.equal(writes, 0);
+    }
     if (race === "incomplete") row.labels.pageInfo = { hasNextPage: true };
     const result = await run();
-    if (race === "open") assert.equal(result[0]?.action, "cancelled");
+    if (race === "open" || race === "lost") assert.equal(result[0]?.action, "cancelled");
     if (race.includes("merge")) assert.equal(result[0]?.action, "completed");
     await run();
-    assert.equal(writes, ["open", "racing-merge"].includes(race) ? 1 : 0, race);
+    assert.equal(writes, ["open", "lost", "racing-merge"].includes(race) ? 1 : 0, race);
   }
 });
 

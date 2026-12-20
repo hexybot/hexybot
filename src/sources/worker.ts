@@ -819,6 +819,19 @@ export async function reconcile(
           "UPDATE source_jobs SET state=?,url=?,until_ms=? WHERE key=? AND attempts=? AND state='running'",
         )
         .run(state, url ?? null, now() + 900000, key, attempt);
+    const watch =
+      binding?.cancelAuthor && owner && repo.private && coordination.mode === "enforce"
+        ? (head: string) => {
+            ok(current() && /^[a-f0-9]{40}$/.test(head));
+            db.prepare("INSERT OR REPLACE INTO label_watch VALUES(?,?,?,?,?)").run(
+              key,
+              source,
+              issue,
+              head,
+              cancelBinding(binding),
+            );
+          }
+        : undefined;
     let draftOutcome: DraftOutcome | undefined;
     try {
       ok(current());
@@ -877,6 +890,7 @@ export async function reconcile(
         repo: c.repo,
         taskId: key.slice(0, 32),
         recordCommit: owner?.receipt,
+        beforePull: watch,
         goal,
         base: task.parent?.sha ?? repo.head,
         paths: scope.paths,
@@ -907,22 +921,10 @@ export async function reconcile(
           tree,
           task.revision,
         );
-        if (
-          binding?.cancelAuthor &&
-          owner &&
-          draftOutcome?.publication &&
-          repo.private &&
-          coordination.mode === "enforce"
-        ) {
+        if (watch && draftOutcome?.publication) {
           const pub = draftOutcome.publication;
-          ok(pub.url === url && pub.tree === tree && /^[a-f0-9]{40}$/.test(pub.head));
-          db.prepare("INSERT INTO label_watch VALUES(?,?,?,?,?)").run(
-            key,
-            source,
-            issue,
-            pub.head,
-            cancelBinding(binding),
-          );
+          ok(pub.url === url && pub.tree === tree);
+          watch(pub.head);
         }
         if (rules && owner && draftOutcome?.publication) {
           const published = draftOutcome.publication;
@@ -961,6 +963,11 @@ export async function reconcile(
         });
       }
     } catch (error) {
+      if (untagged && watch && db.prepare("SELECT 1 FROM label_watch WHERE key=?").get(key)) {
+        finish("failed");
+        summary.push({ ...item, action: "cancel-blocked", draftOutcome });
+        continue;
+      }
       if (untagged && !draftOutcome?.publication && finish("cancelled").changes) {
         summary.push({ ...item, action: "cancelled", draftOutcome });
         continue;

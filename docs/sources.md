@@ -501,6 +501,11 @@ requesting closure. It reads GitHub again after the request. If a merge
 wins the race, the local result is `completed`. It never reverts a merge
 or deletes a branch. A changed open head requires operator inspection.
 
+The worker records the expected commit before sending a PR creation
+request. If GitHub accepts it but the reply is lost, a later poll looks
+up the exact branch. Zero or multiple matches leave the job
+`cancel-blocked` for another check. Inspect persistent blocks manually.
+
 Cancellation is best effort. GitHub and Linear cannot commit changes
 atomically. A push already in flight can finish, and a label removed
 and restored between checks can go unnoticed. Only drafts published with
