@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { shaPattern } from "../src/drafts/tree.ts";
 import { requireValue as ok } from "../src/github/rest.ts";
-import { areaFor, planDelivery, trustedAreas } from "../src/sources/plan.ts";
+import { planDelivery, selectBlobs, trustedAreas } from "../src/sources/plan.ts";
 
 const [repo, commit, policy, report] = process.argv.slice(2);
-ok(repo && commit && /^[a-f0-9]{40}$/.test(commit) && policy && report);
+ok(repo && commit && shaPattern.test(commit) && policy && report);
 const areas = trustedAreas(JSON.parse(readFileSync(policy, "utf8")));
 const git = (args: string[], input = "") =>
   execFileSync("git", ["--no-lazy-fetch", "--no-replace-objects", "-C", repo, ...args], {
@@ -12,21 +13,12 @@ const git = (args: string[], input = "") =>
     maxBuffer: 72 * 1024 * 1024,
     stdio: ["pipe", "pipe", "pipe"],
   });
-const selected = [];
-let total = 0,
-  omitted = 0;
-for (const item of git(["ls-tree", "-rlz", commit]).toString().split("\0")) {
-  const match = /^100(?:644|755) blob ([0-9a-f]{40}) +(\d+)\t(.+)$/.exec(item);
-  if (!match?.[3] || !areaFor(match[3], areas)) continue;
-  const bytes = Number(match[2]);
-  if (bytes > 256 * 1024) {
-    omitted++;
-    continue;
-  }
-  total += bytes;
-  ok(total <= 64 * 1024 * 1024 && selected.length < 10000);
-  selected.push({ path: match[3], sha: match[1], bytes });
-}
+ok(
+  git(["rev-parse", "--verify", `${commit}^{commit}`])
+    .toString()
+    .trim() === commit,
+);
+const { selected, omitted } = selectBlobs(git(["ls-tree", "-rlz", commit]).toString(), areas);
 const data = git(["cat-file", "--batch"], selected.map((f) => `${f.sha}\n`).join(""));
 let pos = 0;
 const files = selected.map(({ path, sha, bytes }) => {

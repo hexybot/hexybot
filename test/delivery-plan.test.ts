@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { planDelivery } from "../src/sources/plan.ts";
+import { planDelivery, selectBlobs } from "../src/sources/plan.ts";
 
 const policy = [{ root: "src/", checks: ["ui", "relaunch"] }];
 const files = [
@@ -55,4 +55,37 @@ test("an adjacent test is related even without a static import", () => {
     { path: "src/View.spec.ts", content: "render()" },
   ]);
   assert.deepEqual(result.related, [{ path: "src/View.spec.ts", via: "src/View.ts", test: true }]);
+});
+
+test("an over-budget blob is omitted without consuming space for later files", () => {
+  const row = (i: number, bytes: number) =>
+    `100644 blob ${"a".repeat(40)} ${bytes}\tsrc/file${i}.ts\0`;
+  const limit = 256 * 1024;
+  const listing =
+    Array.from({ length: 255 }, (_, i) => row(i, limit)).join("") +
+    row(255, limit - 1) +
+    row(256, 2) +
+    row(257, 1) +
+    row(258, limit + 1);
+  const { selected, omitted } = selectBlobs(listing, policy);
+  assert.equal(selected.length, 257);
+  assert.equal(selected.at(-1)?.path, "src/file257.ts");
+  assert.equal(omitted, 2);
+  assert.equal(
+    selected.reduce((sum, file) => sum + file.bytes, 0),
+    64 * 1024 * 1024,
+  );
+  const many = selectBlobs(Array.from({ length: 10002 }, (_, i) => row(i, 1)).join(""), policy);
+  assert.equal(many.selected.length, 10000);
+  assert.equal(many.omitted, 2);
+});
+
+test("selection recognizes full Git SHA-256 blob IDs and ignores abbreviated IDs", () => {
+  const sha = "b".repeat(64);
+  const listing = [sha, sha.slice(0, 42)]
+    .map((id, i) => `100644 blob ${id} 12\tsrc/item${i}.ts\0`)
+    .join("");
+  assert.deepEqual(selectBlobs(listing, policy).selected, [
+    { path: "src/item0.ts", sha, bytes: 12 },
+  ]);
 });

@@ -547,7 +547,9 @@ This heuristic can miss indirect behavior, aliases, dynamic imports and
 terms in other languages. It includes up to ten likely implementation
 files, six tests and 24 related files. Large targets exceed 32 KiB and
 oversize targets exceed 48 KiB. Files over 256 KiB are counted and omitted.
-The planner stops above 10,000 selected files or 64 MiB of selected content.
+In Git tree order, files that would exceed 10,000 selected files or 64 MiB
+of content also increment `omitted`. Later smaller files can still fit.
+If `omitted` is nonzero, narrow the enrolled roots to check missed areas.
 Replan when the commit or report changes.
 
 ## Require tracker acceptance checks

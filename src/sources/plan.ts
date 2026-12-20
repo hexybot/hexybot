@@ -179,3 +179,22 @@ export function planDelivery(report: string, input: unknown, files: Source[]) {
     checks: [...new Set(code.flatMap((r) => r.area.checks))],
   };
 }
+
+export function selectBlobs(listing: string, areas: Area[]) {
+  const selected = [];
+  let total = 0,
+    omitted = 0;
+  for (const item of listing.split("\0")) {
+    const match = /^100(?:644|755) blob ([0-9a-f]{40}(?:[0-9a-f]{24})?) +(\d+)\t(.+)$/.exec(item);
+    if (!match?.[3] || !areaFor(match[3], areas)) continue;
+    const bytes = Number(match[2]);
+    ok(Number.isSafeInteger(bytes));
+    if (bytes > 256 * 1024 || total + bytes > 64 * 1024 * 1024 || selected.length >= 10000) {
+      omitted++;
+      continue;
+    }
+    total += bytes;
+    selected.push({ path: match[3], sha: match[1], bytes });
+  }
+  return { selected, omitted };
+}
