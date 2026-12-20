@@ -544,7 +544,7 @@ needs pull request comment access. Inspect GitHub before recovering a
 
 Add a private source to both `requestReview` and `promoteDrafts` only if
 your repository enforces the required checks and approvals on merge.
-Promotion alone ends when the draft is ready. The optional Linear completion
+Promotion alone ends when the draft is ready. The optional tracker completion
 policy below can also merge. Use only one merge controller.
 
 The repair workflow ID must match the single pull request verification
@@ -643,9 +643,31 @@ Investigate `completion-blocked` before changing the ticket. Pause the worker be
 and `mergeController`. This stops worker merges. It does not cancel
 repository automation. Keep the database for recovery.
 
+## Finish an It’s a Plan issue after merge
+
+Use the same private repository, repair rules, review request, promotion,
+verification and merge controller as the [Linear completion
+policy](#finish-a-linear-issue-after-merge). On the Plan binding set
+`labelActors` to trusted Plan user IDs, `cancelAuthor` to the GitHub App
+bot user ID and `doneState` to the numeric ID of a completed column as a
+string. Keep `statusComment` enabled and omit `qaState`.
+
+Apply the trigger last. HexyBot checks the newest 100 history entries for
+the issue and requires an authorized trigger addition. Only the same actor
+can finish routing it by adding the configured repository label or moving
+it into the configured intake column after tagging. Comment edits and
+deletions do not invalidate the trigger. Reapply the trigger after other
+changes or if its history is no longer visible.
+
+After verified merge the worker updates the progress comment, checks the
+destination column in the bound project and moves the issue. If the write
+response is lost, it confirms the completed column and merge receipt before
+finishing. Enabling completion does not grant authority over old drafts
+without a matching publication receipt.
+
 ## Cancel by removing the Linear trigger label
 
-For label-only Linear intake in a private repository, set `cancelAuthor`
+For label-only Linear or Plan intake in a private repository, set `cancelAuthor`
 on the tracker to the GitHub bot's numeric user ID. Use enforced
 coordination, persistent storage and a dedicated installation. This
 setting excludes delegation and ready-only triggers. Keep the scoped
@@ -653,7 +675,7 @@ pull request writer available even when discovery finds zero issues.
 
 During draft creation and repair the worker checks the label every
 30 seconds and signals cancellation to running inference and verification.
-On subsequent polls it checks missing tickets directly against Linear.
+On subsequent polls it checks missing tickets directly against the tracker.
 A missing list entry, changed state or incomplete label response alone
 cannot authorize closing a PR. The worker rechecks the label, bot identity,
 repository, base branch and exact recorded branch and commit before
@@ -666,7 +688,7 @@ request. If GitHub accepts it but the reply is lost, a later poll looks
 up the exact branch. Zero or multiple matches leave the job
 `cancel-blocked` for another check. Inspect persistent blocks manually.
 
-Cancellation is best effort. GitHub and Linear cannot commit changes
+Cancellation is best effort. GitHub and the tracker cannot commit changes
 atomically. A push already in flight can finish, and a label removed
 and restored between checks can go unnoticed. Only drafts published with
 this setting have cancellation receipts. A cancelled job stays terminal

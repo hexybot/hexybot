@@ -1733,6 +1733,8 @@ for (const outcome of [
   "fast-github",
   "lost-handoff-github",
   "offline-github",
+  "plan-github",
+  "plan-lost-handoff-github",
 ])
   test(`only a current tracker receipt can advance a published draft after review (${outcome})`, async (t) => {
     const db = new DatabaseSync(":memory:");
@@ -1743,6 +1745,7 @@ for (const outcome of [
     let branch = "",
       sha = head,
       writes = 0;
+    const plan = outcome.startsWith("plan-");
     const native = outcome.endsWith("github");
     const offline = outcome === "offline-github";
     let localChecks = 0,
@@ -1763,6 +1766,46 @@ for (const outcome of [
     let reviewed = false,
       requests = 0;
     const request = fake(row, true, (path, init) => {
+      if (plan && path.startsWith("https://plan.test/")) {
+        if (path.includes("/projects/APP/issues?")) return done ? [] : [{ id: 5 }];
+        if (path.endsWith("/projects/APP"))
+          return { project: { id: 2 }, columns: [{ id: 9, stateType: "completed" }] };
+        if (path.includes("/issues/5/feed?"))
+          return {
+            items: [
+              {
+                id: 7,
+                kind: "activity",
+                issueId: 5,
+                action: "label_add",
+                actorUserId: "owner",
+                payload: { to: { id: 3 } },
+              },
+            ],
+            nextCursor: null,
+          };
+        if (path.endsWith("/comments") || path.endsWith("/comments/11"))
+          return { kind: "comment", id: 11, issueId: 5 };
+        assert(path.endsWith("/issues/5"));
+        if (init?.method === "PATCH") {
+          assert.ok(merged && gatePassed);
+          assert.deepEqual(JSON.parse(String(init.body)), { columnId: 9 });
+          done++;
+          if (outcome === "plan-lost-handoff-github") throw Error("lost Plan response");
+        }
+        return {
+          ...row,
+          id: 5,
+          description: row.updatedAt,
+          projectId: 2,
+          columnId: done ? (doneState === "done" ? 9 : 10) : 6,
+          assigneeUserId: null,
+          delegateUserId: null,
+          archivedAt: null,
+          shareToken: null,
+          labelIds: [3],
+        };
+      }
       if (complete && path === "https://api.linear.app/graphql") {
         const pageInfo = { hasNextPage: false };
         const ticket = {
@@ -1987,6 +2030,18 @@ for (const outcome of [
                     writeEnv: "WRITE",
                     labelActors: ["owner"],
                     doneState: "done",
+                    ...(plan
+                      ? {
+                          kind: "itsaplan" as const,
+                          tenant: "APP",
+                          endpoint: "https://plan.test",
+                          project: "2",
+                          state: "6",
+                          label: "3",
+                          ignore: "4",
+                          doneState: "9",
+                        }
+                      : {}),
                     ...(offline ? { offlineDraftCheck: true as const } : {}),
                     mergeController: native ? ("github" as const) : ("worker" as const),
                   },
@@ -2145,7 +2200,7 @@ for (const outcome of [
         assert.equal(dispatches, 1);
         assert.equal(done, 0);
         db.exec("ROLLBACK TO missing_receipt; RELEASE missing_receipt");
-        if (outcome === "lost-handoff-github") {
+        if (outcome.endsWith("lost-handoff-github")) {
           assert.equal((await run())[0]?.action, "completion-blocked");
           assert.equal(done, 1);
           assert.equal(db.prepare("SELECT state FROM source_jobs").get()?.state, "published");
