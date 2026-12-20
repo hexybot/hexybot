@@ -205,6 +205,8 @@ function setup(
   const calls = {
     messages: [] as string[],
     reactions: [] as string[],
+    failCleanup: false,
+    retryAt: 0,
     notices: [] as string[],
     drafts: 0,
     interrupt: false,
@@ -234,6 +236,7 @@ function setup(
     const path = String(url).replace("https://api.github.com/repos/org/repo", "");
     if (path.includes("/reactions")) {
       calls.reactions.push(init?.method + " " + path);
+      if (calls.failCleanup && init?.method === "DELETE") throw Error("Reaction unavailable");
       return init?.method === "POST"
         ? Response.json({ id: 64, content: "eyes" }, { status: 201 })
         : new Response(null, { status: 204 });
@@ -369,6 +372,7 @@ function setup(
       },
       token: async () => "synthetic",
       engine: async (system, data) => {
+        if (calls.retryAt) throw new TransientRequestError("Retry provider", calls.retryAt);
         assert.match(
           system,
           context && !system.includes("recommendation")
@@ -2065,4 +2069,24 @@ test("gateway triage acknowledges the issue and a draft acknowledges its exact a
     `POST /issues/comments/${comment.id}/reactions`,
     `DELETE /issues/comments/${comment.id}/reactions/64`,
   ]);
+});
+
+test("failed reaction removal preserves a gateway reply and the provider's retry deadline", async (t) => {
+  for (const transient of [false, true]) {
+    const { q, calls, extra, send, drain } = setup(t);
+    extra.HEXYBOT_REACTIONS = "true";
+    calls.failCleanup = true;
+    if (transient) calls.retryAt = Date.now() + 120000;
+    const id = send();
+    assert.ok(id);
+    await drain();
+    assert.equal(calls.reactions.at(-1), "DELETE /issues/5/reactions/64");
+    if (transient) {
+      assert.equal(q.get(id)?.status, "queued");
+      assert.equal(q.db.prepare("SELECT until FROM work WHERE id=?").get(id)?.until, calls.retryAt);
+    } else {
+      assert.equal(q.get(id)?.status, "waiting");
+      assert.equal(calls.messages.length, 1);
+    }
+  }
 });

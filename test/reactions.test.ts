@@ -46,7 +46,10 @@ test("review acknowledgements are isolated from read-only preparation and infere
     assert.equal(jobs.acknowledge.needs, "prepare");
     assert.deepEqual(jobs.acknowledge.permissions, { issues: "write" });
     assert.match(jobs.acknowledge.if, /HEXYBOT_REACTIONS/);
-    assert.match(jobs.acknowledge.if, /issue_comment/);
+    assert.match(
+      jobs.acknowledge.if,
+      /needs.prepare.result == 'success' \|\| \(github.event_name == 'issue_comment' && needs.prepare.result == 'failure'\)/,
+    );
     assert.match(jobs.acknowledge.steps[0].run, /eyes/);
     assert.match(jobs.publish.if, /needs.prepare.result == 'success'/);
     assert.match(

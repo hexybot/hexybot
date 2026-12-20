@@ -104,6 +104,7 @@ async function main() {
   );
   try {
     const result = await hostedDraft({
+      appId: Number(process.env.HEXYBOT_APP_ID),
       progress: async (stage, tree) => {
         try {
           appendFileSync(required("GITHUB_STEP_SUMMARY"), draftProgress(stage, tree));

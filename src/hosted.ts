@@ -7,6 +7,7 @@ import {
 import { guidance } from "./compliance/catalog.ts";
 import { repositoryPolicy } from "./compliance/github.ts";
 import { digest, instructionOverride, riskyText, unsafeChar, unsafeGuidance } from "./core.ts";
+import { issueComments } from "./github/issue-comments.ts";
 import { type PeerGrant, permittedPeer } from "./github/peers.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "./github/rest.ts";
 import { type Personality, personality } from "./personality.ts";
@@ -116,9 +117,8 @@ export async function hostedTriage(input: Input) {
   };
   const marker = `<!-- hexybot-triage:${peer ? `peer-${user.id}` : commentId}:${pin} -->`;
   const published = async () => {
-    const comments = await api.json(`${path}/comments?per_page=100`);
-    ok(!comments.next && Array.isArray(comments.data));
-    return comments.data.map(object).some((c) => {
+    const comments = await issueComments(api, path, appId);
+    return comments.some((c) => {
       const author = object(c.user);
       return (
         author.type === "Bot" &&

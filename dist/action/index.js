@@ -3152,6 +3152,34 @@ function conversationRequest(event, data, scope2) {
   };
 }
 
+// src/github/issue-comments.ts
+init_rest();
+async function issueComments(api, target, appId, signal) {
+  const path = target + "/comments?per_page=100";
+  const first = await api.json(path, void 0, signal);
+  requireValue(Array.isArray(first.data) && first.data.length <= 100);
+  const comments = first.data.map(object);
+  if (!first.next) return comments;
+  requireValue(comments.length === 100 && positiveId(appId));
+  const second = await api.json(path + "&page=2", void 0, signal);
+  requireValue(
+    !second.next && Array.isArray(second.data) && second.data.length >= 1 && second.data.length <= 2
+  );
+  comments.push(...second.data.map(object));
+  const ids = comments.map((c) => c.id);
+  requireValue(ids.every(positiveId) && new Set(ids).size === comments.length);
+  const progress = /* @__PURE__ */ new Set();
+  for (const c of comments) {
+    const kind2 = typeof c.body === "string" && /^<!-- hexybot-progress:(triage|draft|review):[1-9]\d*:[1-9]\d*:(?:active|closed) -->\r?\n/.exec(
+      c.body
+    )?.[1];
+    if (kind2 && c.performed_via_github_app && object(c.performed_via_github_app).id === appId && object(c.user).type === "Bot")
+      progress.add(kind2);
+  }
+  requireValue(comments.length - progress.size <= 100);
+  return comments;
+}
+
 // src/conversation.ts
 init_rest();
 
@@ -3202,6 +3230,7 @@ async function respond(turn, options) {
   };
   const read = async (url, client = api) => object((await client.json(url)).data);
   async function list3(url, client = api) {
+    if (url === issuePath + "/comments") return issueComments(client, issuePath, appId);
     const page = await client.json(url + "?per_page=100");
     requireValue(!page.next && Array.isArray(page.data) && page.data.length <= 100);
     return page.data.map(object);
@@ -3554,13 +3583,8 @@ function jobProgress(kind2, number, token, env = process.env, request = fetch) {
       const key = `<!-- hexybot-progress:${kind2}:`;
       const end = stage === "finished" || stage === "stopped";
       const client = new Rest(await token(), request);
-      const { data, next } = await client.json(
-        target + "/comments?per_page=100",
-        void 0,
-        AbortSignal.timeout(5e3)
-      );
-      requireValue(Array.isArray(data) && !next && data.length <= 100);
-      const found = data.map(object).filter((c) => {
+      const data = await issueComments(client, target, app, AbortSignal.timeout(5e3));
+      const found = data.filter((c) => {
         if (typeof c.body !== "string" || !c.body.startsWith(key)) return false;
         const author = object(c.user);
         if (author.type !== "Bot") return false;
@@ -3590,7 +3614,7 @@ function jobProgress(kind2, number, token, env = process.env, request = fetch) {
       const title = end ? `${job} ${labels[stage]}` : labels[stage];
       const body = [marker, art, `**${title}**${commit} · ${link}`].filter(Boolean).join("\n\n");
       if (note2?.body === body) return;
-      await authorize();
+      if (!end) await authorize();
       if (!note2) attemptedCreation = true;
       await client.json(
         note2 ? path + "/comments/" + note2.id : target + "/comments",
@@ -5304,9 +5328,8 @@ async function hostedTriage(input) {
   };
   const marker = `<!-- hexybot-triage:${peer ? `peer-${user.id}` : commentId}:${pin} -->`;
   const published = async () => {
-    const comments = await api.json(`${path}/comments?per_page=100`);
-    requireValue(!comments.next && Array.isArray(comments.data));
-    return comments.data.map(object).some((c) => {
+    const comments = await issueComments(api, path, appId);
+    return comments.some((c) => {
       const author = object(c.user);
       return author.type === "Bot" && (appId ? c.performed_via_github_app && object(c.performed_via_github_app).id === appId : author.login === "github-actions[bot]") && typeof c.body === "string" && c.body.endsWith(marker);
     });
@@ -7898,7 +7921,14 @@ async function main() {
     const authorize = async () => requireValue(sameAuthorization(await api.authorize(ctx), prepared));
     let token;
     try {
-      await authorize();
+      if (step === "progress") await authorize();
+      else {
+        const repo = object(event.repository);
+        const target = object(automatic ? event.pull_request : event.issue);
+        requireValue(
+          sameName(repo.full_name, ctx.repo) && repo.id === Number(required("GITHUB_REPOSITORY_ID")) && object(repo.owner).id === Number(required("GITHUB_REPOSITORY_OWNER_ID")) && prepared.number === target.number && prepared.base === required("GITHUB_SHA") && (automatic ? prepared.commentId === 0 && prepared.head === object(target.head).sha : !!target.pull_request && prepared.commentId === object(event.comment).id)
+        );
+      }
       const update = jobProgress(
         "review",
         prepared.number,

@@ -1,4 +1,5 @@
 import { type Activity, jobPicture, scenes } from "../job-art.ts";
+import { issueComments } from "./issue-comments.ts";
 import { object, requireValue as ok, positiveId, Rest, sameName } from "./rest.ts";
 
 type Job = "review" | "triage" | "draft";
@@ -46,13 +47,8 @@ export function jobProgress(
       const key = `<!-- hexybot-progress:${kind}:`;
       const end = stage === "finished" || stage === "stopped";
       const client = new Rest(await token(), request);
-      const { data, next } = await client.json(
-        target + "/comments?per_page=100",
-        undefined,
-        AbortSignal.timeout(5000),
-      );
-      ok(Array.isArray(data) && !next && data.length <= 100);
-      const found = data.map(object).filter((c) => {
+      const data = await issueComments(client, target, app, AbortSignal.timeout(5000));
+      const found = data.filter((c) => {
         if (typeof c.body !== "string" || !c.body.startsWith(key)) return false;
         const author = object(c.user);
         if (author.type !== "Bot") return false;
@@ -86,7 +82,9 @@ export function jobProgress(
       const title = end ? `${job} ${labels[stage]}` : labels[stage];
       const body = [marker, art, `**${title}**${commit} · ${link}`].filter(Boolean).join("\n\n");
       if (note?.body === body) return;
-      await authorize();
+      // Freshness can be the reason the job stopped. A terminal update can
+      // only replace the active App note for this exact run and attempt.
+      if (!end) await authorize();
       if (!note) attemptedCreation = true;
       await client.json(
         note ? path + "/comments/" + note.id : target + "/comments",

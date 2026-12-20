@@ -29,9 +29,10 @@ function fixture(body = comment.body) {
   const live = { ...comment, body };
   let calls = 0;
   const messages: { body: string; user: { type: string; login: string } }[] = [];
-  const state = { issue, permission: "write", starts: 0 };
+  const state = { issue, permission: "write", starts: 0, progress: false, extraPage: false };
   const run = () =>
     hostedTriage({
+      appId: state.progress ? 42 : undefined,
       actor: "maintainer",
       repo: "example/repo",
       repoId: 8,
@@ -64,6 +65,26 @@ function fixture(body = comment.body) {
               user: { login: "github-actions[bot]", type: "Bot" },
             });
             throw new Error("lost response");
+          }
+          if (state.progress) {
+            if (url.searchParams.get("page") === "2")
+              return Response.json(
+                messages.map((m) => ({ ...m, id: 101, performed_via_github_app: { id: 42 } })),
+                state.extraPage ? { headers: { link: '<next>; rel="next"' } } : {},
+              );
+            const note = {
+              id: 100,
+              user: { type: "Bot", id: 85 },
+              performed_via_github_app: { id: 42 },
+              body: "<!-- hexybot-progress:triage:91:1:active -->\n\nWorking",
+            };
+            return Response.json(
+              [
+                ...Array.from({ length: 99 }, (_, i) => ({ id: i + 1, body: "Comment", user })),
+                note,
+              ],
+              messages.length ? { headers: { link: '<next>; rel="next"' } } : {},
+            );
           }
           return Response.json(messages);
         }
@@ -227,4 +248,16 @@ test("human issue triage authorizes each exact live command independently of PR 
     await f.run();
     assert.equal(f.messages.length, 1);
   }
+});
+
+test("triage finds its receipt beyond a progress note and refuses an incomplete list", async () => {
+  const f = fixture();
+  f.state.progress = true;
+  await f.run();
+  await f.run();
+  assert.equal(f.messages.length, 1);
+  assert.equal(f.calls(), 1);
+  f.state.extraPage = true;
+  await assert.rejects(f.run());
+  assert.equal(f.calls(), 1);
 });

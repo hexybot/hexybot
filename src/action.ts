@@ -286,7 +286,23 @@ async function main() {
     const authorize = async () => ok(sameAuthorization(await api.authorize(ctx), prepared));
     let token: string | undefined;
     try {
-      await authorize();
+      if (step === "progress") await authorize();
+      else {
+        // Bind cleanup to the original event. A changed live head, base or
+        // command must prevent publication without stranding the active note.
+        const repo = object(event.repository);
+        const target = object(automatic ? event.pull_request : event.issue);
+        ok(
+          sameName(repo.full_name, ctx.repo) &&
+            repo.id === Number(required("GITHUB_REPOSITORY_ID")) &&
+            object(repo.owner).id === Number(required("GITHUB_REPOSITORY_OWNER_ID")) &&
+            prepared.number === target.number &&
+            prepared.base === required("GITHUB_SHA") &&
+            (automatic
+              ? prepared.commentId === 0 && prepared.head === object(target.head).sha
+              : !!target.pull_request && prepared.commentId === object(event.comment).id),
+        );
+      }
       const update = jobProgress(
         "review",
         prepared.number,

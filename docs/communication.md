@@ -55,7 +55,8 @@ Only new, unedited comments from humans with current write access qualify.
 PRs must be open, in the same repository and target the default branch.
 HexyBot checks the request, permissions, thread and revisions again before
 posting. A newer comment in the same thread stops the answer. The lookup
-requires a complete page of at most 100 comments per list. An excerpt must
+requires a complete list of at most 100 comments. Verified App progress notes
+on the issue or PR have a separate allowance. An excerpt must
 match at least eight characters. Follow-up cues are primarily English.
 
 A conversation can post one advisory comment. It cannot authorize work,
@@ -209,6 +210,13 @@ A preview or an external tracker ticket never starts a progress comment.
   Triage and drafts update the note from the existing job.
 - Automatic repairs, owner approvals and manual drafts share one queue per
   issue. Automatic repairs also run one at a time across the repository.
+- A new push, an edited request or a changed base can stop a job. Cleanup
+  can still replace that attempt’s own active note with a static run link.
+  It cannot start a note, close a later attempt or publish a result.
+- Triage, approval checks, conversation replies and progress updates can
+  read a second page for up to two distinct progress notes from the configured
+  App. Ordinary comments still have a limit of 100. An incomplete list or
+  duplicate comment IDs across pages stop the lookup.
 - Progress is best effort. If permissions change, a run is forcibly cancelled,
   or the comment list is too long to verify, the last update may remain.
   Check the linked run for its current state.

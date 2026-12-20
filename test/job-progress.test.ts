@@ -209,3 +209,137 @@ test("an ambiguous creation cannot cause another POST in the same draft", async 
   await update("verifying", authorize);
   assert.equal(posts, 1);
 });
+
+test("stale work can retire only its own active note and cannot publish another stage", async () => {
+  for (const [kind, stage, reason] of [
+    ["draft", "verifying", "Default branch advanced"],
+    ["triage", "triage", "Issue edited"],
+    ["review", "review", "PR head changed"],
+  ] as const) {
+    const f = fixture();
+    const update = jobProgress(kind, 7, async () => "mock", f.env, f.request);
+    const stale = async () => {
+      throw new Error(reason);
+    };
+    await update(stage, f.authorize);
+    await update(stage === "verifying" ? "publishing" : stage, stale, "a".repeat(40));
+    assert.equal(f.writes.length, 1);
+    await update("stopped", stale);
+    assert.deepEqual(f.writes, [
+      "POST /repos/org/demo/issues/7/comments",
+      "PATCH /repos/org/demo/issues/comments/100",
+    ]);
+    assert.match(String(f.comments[0]?.body), /91:1:closed -->[\s\S]+run stopped/);
+    assert.doesNotMatch(String(f.comments[0]?.body), /picture|gif|approved/i);
+    await update("finished", stale);
+    assert.equal(f.writes.length, 2);
+  }
+});
+
+test("review finish retires its own note after the live PR head changes", async (t) => {
+  const { generateKeyPairSync } = await import("node:crypto");
+  const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const f = fixture();
+  const base = "b".repeat(40),
+    head = "a".repeat(40);
+  const dir = mkdtempSync(join(tmpdir(), "hexy-finish-"));
+  const eventPath = join(dir, "event.json");
+  const oldEnv = process.env,
+    oldFetch = globalThis.fetch,
+    exit = process.exitCode;
+  t.after(() => {
+    process.env = oldEnv;
+    globalThis.fetch = oldFetch;
+    process.exitCode = exit;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const owner = { id: 41 },
+    repository = { id: 12, full_name: "org/demo", owner, default_branch: "main" };
+  const sender = { id: 8, type: "User", login: "maintainer" };
+  const pr = {
+    number: 7,
+    state: "open",
+    draft: false,
+    head: { repo: repository, sha: head },
+    base: { repo: repository, sha: base, ref: "main" },
+    changed_files: 1,
+  };
+  writeFileSync(
+    eventPath,
+    JSON.stringify({ action: "opened", sender, repository, pull_request: pr }),
+  );
+  const auth = { base, head, number: 7, commentId: 0 };
+  const packet = Buffer.from(JSON.stringify({ auth, files: [{ path: "file.ts" }] })).toString(
+    "base64",
+  );
+  process.env = {
+    ...f.env,
+    GITHUB_REPOSITORY_ID: "12",
+    GITHUB_REPOSITORY_OWNER_ID: "41",
+    GITHUB_EVENT_NAME: "pull_request_target",
+    GITHUB_EVENT_PATH: eventPath,
+    GITHUB_SHA: base,
+    GITHUB_WORKFLOW_SHA: base,
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_ACTOR: sender.login,
+    GITHUB_TRIGGERING_ACTOR: sender.login,
+    HEXYBOT_AUTO_REVIEW: "all",
+    HEXYBOT_INSTALLATION_ID: "3",
+    HEXYBOT_APP_PRIVATE_KEY: generateKeyPairSync("rsa", { modulusLength: 2048 })
+      .privateKey.export({ format: "pem", type: "pkcs8" })
+      .toString(),
+    INPUT_PROVIDER: "command-code",
+    INPUT_PHASE: "finish",
+    INPUT_PACKET: packet,
+    "INPUT_GITHUB-TOKEN": "reader",
+    "INPUT_REVIEW-FAILED": "true",
+  };
+  const update = jobProgress("review", 7, async () => "mock", f.env, f.request);
+  await update("review", f.authorize, head);
+  let revoked = 0;
+  globalThis.fetch = async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    if (path.endsWith("/permission")) return Response.json({ user: sender, permission: "write" });
+    if (path.endsWith("/pulls/7"))
+      return Response.json({ ...pr, head: { ...pr.head, sha: "c".repeat(40) } });
+    if (path === "/app/installations/3/access_tokens")
+      return Response.json({ token: "mock" }, { status: 201 });
+    if (path === "/installation/token") {
+      revoked++;
+      return new Response(null, { status: 204 });
+    }
+    return f.request(url, init);
+  };
+  const entry = new URL(
+    oldEnv.TEST_DIST ? "../dist/action/index.js" : "../src/action.ts",
+    import.meta.url,
+  );
+  await import(entry.href + "?stale-review-finish");
+  assert.match(String(f.comments[0]?.body), /Review run stopped/);
+  assert.doesNotMatch(String(f.comments[0]?.body), /picture/);
+  assert.equal(revoked, 1);
+  assert.ok(!process.exitCode);
+});
+
+test("a progress note displaced by later discussion can still be closed with a complete read", async () => {
+  const f = fixture();
+  await f.update("baseline", f.authorize);
+  const first = Array.from({ length: 100 }, (_, i) => ({ id: 300 + i, body: "Comment" }));
+  const update = jobProgress(
+    "draft",
+    7,
+    async () => "mock",
+    f.env,
+    async (url, init) => {
+      if (init?.method === "GET" && !new URL(String(url)).searchParams.has("page"))
+        return Response.json(first, {
+          headers: { link: '<https://api.github.com/next>; rel="next"' },
+        });
+      return f.request(url, init);
+    },
+  );
+  await update("stopped", f.authorize);
+  assert.match(String(f.comments[0]?.body), /Draft run stopped/);
+});
