@@ -762,7 +762,10 @@ work only, since policy changes invalidate existing draft receipts.
 For GitHub-managed merges, promotion keeps the draft evidence on the ticket
 and reports that checks are pending. The worker evaluates the gate on the
 next poll because GitHub may still show the skipped draft run immediately
-after promotion.
+after promotion. If GitHub reports both a skipped draft gate and a failed
+ready gate, the worker checks the two runs against the configured workflow,
+PR, repository, branch and commit. Only a newer failure may trigger repair.
+Duplicate checks never establish a passing gate.
 
 After promotion the worker returns failed CI or requested changes to draft
 for bounded repair. Worker-managed merging still requires independent
