@@ -25,7 +25,13 @@ import {
   verificationEvidence,
 } from "./status.ts";
 import { type Tracker, tracker } from "./trackers.ts";
-import { type Suite, suiteExecution, verifyPull } from "./verification.ts";
+import {
+  type Suite,
+  suiteExecution,
+  validateSuites,
+  verifiedSuites,
+  verifyPull,
+} from "./verification.ts";
 
 type Scope = {
   largeTargets?: boolean;
@@ -151,18 +157,39 @@ export async function reconcile(
   const limit = daily === "unlimited" ? Number.POSITIVE_INFINITY : daily;
   for (const [name, config] of Object.entries(c.trackers ?? {})) {
     ok(!reserved.includes(id(name)));
-    if (config.doneState !== undefined)
+    if (config.doneState !== undefined || config.mergeController !== undefined) {
+      const rule = c.repairs?.[name];
       ok(
-        repo.private &&
+        config.doneState &&
+          (config.mergeController === "github" || config.mergeController === "worker") &&
+          repo.private &&
           c.verification?.length &&
           c.verification.every((s) => s.evidence === true) &&
           Array.isArray(c.requestReview) &&
           c.requestReview.includes(name) &&
           Array.isArray(c.promoteDrafts) &&
           c.promoteDrafts.includes(name) &&
-          c.repairs?.[name]?.reviewers.length &&
-          c.repairs[name]?.author === config.cancelAuthor,
+          rule &&
+          positiveId(rule.author) &&
+          rule.author === config.cancelAuthor &&
+          Array.isArray(rule.reviewers) &&
+          rule.reviewers.length &&
+          rule.reviewers.every((id) => positiveId(id) && id !== rule.author) &&
+          positiveId(rule.workflow) &&
+          Array.isArray(rule.checks) &&
+          rule.checks.length &&
+          rule.checks.every((check) => positiveId(check.app)) &&
+          positiveId(rule.rounds) &&
+          rule.rounds <= 3,
       );
+      validateSuites(c.verification);
+      promotionSuites(
+        c.verification,
+        rule.workflow,
+        rule.checks.map((check) => check.name),
+        true,
+      );
+    }
     if (config.qaState !== undefined) ok(c.verification?.length);
     feeds.set(name, {
       list: () => tracker(name, config, env, request, true).list(),
@@ -488,6 +515,22 @@ export async function reconcile(
             api.get,
             repo.head,
           );
+          if (binding.mergeController === "github") {
+            ok(
+              c.verification &&
+                (await verifiedSuites(c.verification, {
+                  db,
+                  repo: c,
+                  api,
+                  pr,
+                  tree: row.tree,
+                  env,
+                  request,
+                  authorize: eligible,
+                  merged: { sha: row.head, base: row.base, commit: merged },
+                })),
+            );
+          }
           const client = tracker(source, binding, env, request);
           const body = "HexyBot · Verified and merged " + url + " at " + merged + ".";
           await updateStatus(db, digest([key, binding.kind]), body, now(), eligible, (comment) =>
@@ -746,6 +789,13 @@ export async function reconcile(
         { repoId, author, sha: head, branch },
       );
       const step = result.draftReview ?? result.step;
+      const rememberMerge = () => {
+        ok(typeof base === "string" && current());
+        db.prepare("INSERT OR REPLACE INTO merge_intents VALUES(?,?)").run(
+          key,
+          intentHash(url, head, base, tree),
+        );
+      };
       if (binding.doneState && pull.draft === false) {
         ok(
           requestReview &&
@@ -784,26 +834,20 @@ export async function reconcile(
           await status("repairing", url);
           return "redrafted" as const;
         }
-        if (step !== "ready-for-human") return;
-        let proof: string[] = [];
-        const verified = await verifyPull(c.verification, {
-          db,
-          repo: c,
-          api,
-          pr,
-          tree,
-          env,
-          request,
-          authorize,
-          onEvidence: (links) => {
-            proof = links;
-          },
-        });
+        // An existing repository workflow owns the merge as soon as we promote.
+        if (binding.mergeController === "github" || step !== "ready-for-human") return;
+        ok(binding.mergeController === "worker");
         if (
-          verified !== "passed" ||
-          proof.filter((x) => x.includes("/attempts/")).length !== c.verification.length ||
-          proof.filter((x) => x.includes("/artifacts/")).length !==
-            c.verification.filter((s) => s.capture).length
+          !(await verifiedSuites(c.verification, {
+            db,
+            repo: c,
+            api,
+            pr,
+            tree,
+            env,
+            request,
+            authorize,
+          }))
         )
           return;
         await mergeVerified({
@@ -828,10 +872,7 @@ export async function reconcile(
             );
             ok(latest.step === "ready-for-human");
             await authorize();
-            db.prepare("INSERT OR REPLACE INTO merge_intents VALUES(?,?)").run(
-              key,
-              intentHash(url, head, base, tree),
-            );
+            rememberMerge();
           },
         });
         return "merged-awaiting-confirmation" as const;
@@ -909,8 +950,7 @@ export async function reconcile(
           const fresh = await api.identity();
           ok(current() && fresh.private && fresh.head === base && fresh.branch === branch);
         };
-        let links: string[] = [];
-        const verified = await verifyPull(suites, {
+        const links = await verifiedSuites(suites, {
           db,
           repo: c,
           api,
@@ -919,16 +959,8 @@ export async function reconcile(
           env,
           request,
           authorize,
-          onEvidence: (urls) => {
-            links = urls;
-          },
         });
-        if (
-          verified !== "passed" ||
-          links.filter((link) => link.includes("/attempts/")).length !== suites.length ||
-          links.filter((link) => link.includes("/artifacts/")).length !==
-            suites.filter((s) => s.capture).length
-        ) {
+        if (!links) {
           summary.push({ ...item, url, action: "promotion-waiting" });
           return;
         }
@@ -956,6 +988,7 @@ export async function reconcile(
           },
         );
         await promote({
+          beforeReady: binding.mergeController === "github" ? rememberMerge : undefined,
           repo: c.repo,
           repoId,
           pr,

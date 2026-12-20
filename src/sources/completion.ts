@@ -58,7 +58,7 @@ async function readyPull(t: WriteTarget) {
         query: `query($owner:String!,$name:String!,$pr:Int!){
  repository(owner:$owner,name:$name){databaseId isPrivate pullRequest(number:$pr){
  id state isDraft headRefOid baseRefOid baseRefName headRefName headRepository{databaseId}
- author{... on Bot{databaseId}} reviewDecision mergeStateStatus
+ author{... on Bot{databaseId}} reviewDecision mergeStateStatus autoMergeRequest{enabledAt} isInMergeQueue
  reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved}}
  }}}`,
         variables: { owner, name, pr: t.pr },
@@ -106,6 +106,8 @@ export async function mergeVerified(t: WriteTarget) {
   ok(
     (p.reviewDecision === null || p.reviewDecision === "APPROVED") &&
       p.mergeStateStatus === "CLEAN" &&
+      p.autoMergeRequest === null &&
+      p.isInMergeQueue === false &&
       object(threads.pageInfo).hasNextPage === false &&
       Array.isArray(threads.nodes) &&
       threads.nodes.every((n) => object(n).isResolved === true),

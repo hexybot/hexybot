@@ -23,10 +23,10 @@ export function suiteExecution({
   return execution;
 }
 
-export function choose(suites: Suite[], files: Record<string, unknown>[]) {
-  ok(Array.isArray(suites) && suites.length > 0 && suites.length <= 20 && files.length > 0);
+export function validateSuites(suites: Suite[]) {
+  ok(Array.isArray(suites) && suites.length > 0 && suites.length <= 20);
   ok(new Set(suites.map((s) => s.workflow)).size === suites.length);
-  return suites.filter((s) => {
+  for (const s of suites) {
     ok(
       positiveId(s.workflow) &&
         (s.deferSkippedDraftRun === undefined ||
@@ -42,6 +42,12 @@ export function choose(suites: Suite[], files: Record<string, unknown>[]) {
         s.paths.length &&
         s.paths.every((x) => typeof x === "string" && x.trim()),
     );
+  }
+}
+export function choose(suites: Suite[], files: Record<string, unknown>[]) {
+  ok(files.length > 0);
+  validateSuites(suites);
+  return suites.filter((s) => {
     return files.some((file) =>
       [file.filename, file.previous_filename].some(
         (path) => typeof path === "string" && s.paths.some((pattern) => matchesGlob(path, pattern)),
@@ -59,6 +65,8 @@ type Context = {
   request: typeof fetch;
   authorize: () => Promise<void>;
   onEvidence?: (urls: string[]) => void;
+  // Read-only reconciliation after the squash parent and tree were confirmed.
+  merged?: { sha: string; base: string; commit: string };
 };
 // Only link an opt-in bundle from the reviewed dispatch workflow. Never fetch
 // its contents or publish names, redirect URLs or arbitrary workflow output.
@@ -87,19 +95,31 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
   ok(positiveId(pr) && /^[a-f0-9]{40}$/.test(tree));
   const path = `/pulls/${pr}`;
   const initial = object(await api.get(path));
-  if (initial.state === "closed") return initial.merged === true ? "merged" : "closed";
+  if (!ctx.merged && initial.state === "closed")
+    return initial.merged === true ? "merged" : "closed";
   async function current(input?: Record<string, unknown>) {
     const pull = input ?? object(await api.get(path));
     const head = object(pull.head);
+    if (ctx.merged)
+      ok(
+        pull.state === "closed" &&
+          pull.merged === true &&
+          pull.merge_commit_sha === ctx.merged.commit &&
+          head.sha === ctx.merged.sha,
+      );
+    else ok(pull.state === "open");
     ok(
-      pull.state === "open" &&
-        object(head.repo).id === repo.repoId &&
+      object(head.repo).id === repo.repoId &&
         typeof head.sha === "string" &&
         /^[a-f0-9]{40}$/.test(head.sha),
     );
     const commit = object(await api.get(`/git/commits/${head.sha}`));
     ok(object(commit.tree).sha === tree);
-    return { sha: head.sha, base: object(pull.base).sha, count: pull.changed_files };
+    return {
+      sha: head.sha,
+      base: ctx.merged?.base ?? object(pull.base).sha,
+      count: pull.changed_files,
+    };
   }
   const snapshot = await current(initial);
   const files = await api.get(`${path}/files?per_page=100`);
@@ -116,6 +136,7 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
       const key = digest([repo.repoId, pr, snapshot, suiteExecution(suite)]);
       const row = db.prepare("SELECT * FROM suite_runs WHERE key=?").get(key);
       if (!row) {
+        if (ctx.merged) return "dispatch-uncertain";
         const { branch, head } = await api.identity();
         const token = secret(env, "HEXYBOT_ACTIONS_WRITE");
         await authorize();
@@ -263,4 +284,21 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
   ok(digest(await current()) === digest(snapshot));
   ctx.onEvidence?.(evidence);
   return states.includes("failed") ? "failed" : states.includes("waiting") ? "waiting" : "passed";
+}
+
+export async function verifiedSuites(suites: Suite[], ctx: Omit<Context, "onEvidence">) {
+  let links: string[] = [];
+  const result = await verifyPull(suites, {
+    ...ctx,
+    onEvidence: (urls) => {
+      links = urls;
+    },
+  });
+  if (
+    result === "passed" &&
+    links.filter((link) => link.includes("/attempts/")).length === suites.length &&
+    links.filter((link) => link.includes("/artifacts/")).length ===
+      suites.filter((s) => s.capture).length
+  )
+    return links;
 }

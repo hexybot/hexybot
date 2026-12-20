@@ -580,16 +580,32 @@ Add these fields to the binding using your own IDs.
   "cancelAuthor": 12345,
   "statusComment": true,
   "writeEnv": "LINEAR_WRITE",
-  "doneState": "team-completed-state-id"
+  "doneState": "team-completed-state-id",
+  "mergeController": "github"
 }
 ```
 
 Use the same bot ID for cancellation and repairs. Set `evidence: true` on
 every verification suite. A single PR suite must pass on the draft itself.
 For a ready-only gate, configure separate dispatched verification as above.
-The GitHub writer needs permission to merge. The Linear writer needs
-permission to comment and update issues. Omit `qaState`. Done means the
-verified change landed, without making a claim about production deployment.
+Before intake, the worker checks the repair workflow ID and check names
+against the PR suite. The Linear writer needs permission to comment and
+update issues. Omit `qaState`. Done means the verified change landed,
+without making a claim about production deployment.
+
+Choose one merge controller per binding. Label attribution alone never
+enables merging.
+
+- Use `github` when repository automation already queues a squash merge on
+  promotion. HexyBot records the verified draft before marking it ready
+  and never calls the merge API. GitHub must enforce your merge rules
+  independently. The repository can merge between polls, even if the
+  ticket later changes. HexyBot rechecks the workflows on the merged PR
+  and uses existing dispatch receipts only. Missing evidence blocks Done.
+- Use `worker` only if no other automation owns the merge. Give the GitHub
+  writer merge permission. HexyBot refuses a direct merge if native
+  auto-merge or a merge queue already owns the PR. It cannot detect a
+  competing workflow that has yet to act.
 
 Route the issue and set its intake state before applying the trigger label.
 The last relevant history entry must show an allowed actor adding that label.
@@ -606,7 +622,8 @@ confirms the squash parent, tested tree and default branch ancestry before
 updating the progress comment and moving the ticket to Done. A lost merge
 response uses the same local receipt. Investigate `completion-blocked`
 before changing the ticket. Pause the worker before removing `doneState`
-to disable further merges. Keep the database for recovery.
+and `mergeController`. This stops worker merges. It does not cancel
+repository automation. Keep the database for recovery.
 
 ## Cancel by removing the Linear trigger label
 

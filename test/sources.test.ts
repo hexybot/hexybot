@@ -1702,7 +1702,15 @@ test("source drafts use the operator's named Codex login without an API key and 
   }
 });
 
-for (const outcome of ["sent", "timeout", "disabled", "promote", "complete"])
+for (const outcome of [
+  "sent",
+  "timeout",
+  "disabled",
+  "promote",
+  "complete",
+  "github",
+  "fast-github",
+])
   test(`only a current tracker receipt can advance a published draft after review (${outcome})`, async (t) => {
     const db = new DatabaseSync(":memory:");
     t.after(() => db.close());
@@ -1712,7 +1720,10 @@ for (const outcome of ["sent", "timeout", "disabled", "promote", "complete"])
     let branch = "",
       sha = head,
       writes = 0;
-    const complete = outcome === "complete";
+    const native = outcome.endsWith("github");
+    const complete = outcome === "complete" || native;
+    let gatePassed = true,
+      dispatches = 0;
     const promotion = outcome === "promote" || complete;
     let merged = false,
       done = 0,
@@ -1773,7 +1784,7 @@ for (const outcome of ["sent", "timeout", "disabled", "promote", "complete"])
           event: "pull_request",
           head_sha: sha,
           status: "completed",
-          conclusion: "success",
+          conclusion: gatePassed ? "success" : "failure",
           run_attempt: 1,
           run_number: 1,
           pull_requests: [{ number: 8, base: { sha: head } }],
@@ -1793,7 +1804,10 @@ for (const outcome of ["sent", "timeout", "disabled", "promote", "complete"])
         }
         if (path.includes("/files?")) return [{ filename: "lib.ts" }];
         if (path.includes("/runs?")) return { workflow_runs: [] };
-        if (path.endsWith("/dispatches")) return { workflow_run_id: 20 };
+        if (path.endsWith("/dispatches")) {
+          dispatches++;
+          return { workflow_run_id: 20 };
+        }
         if (path.endsWith("/runs/20"))
           return {
             id: 20,
@@ -1857,6 +1871,8 @@ for (const outcome of ["sent", "timeout", "disabled", "promote", "complete"])
                   state: "OPEN",
                   isDraft: !ready,
                   author: { databaseId: 7 },
+                  autoMergeRequest: native ? { enabledAt: "yesterday" } : null,
+                  isInMergeQueue: false,
                   mergeStateStatus: "CLEAN",
                   id: "P",
                   headRefOid: sha,
@@ -1935,6 +1951,7 @@ for (const outcome of ["sent", "timeout", "disabled", "promote", "complete"])
                     writeEnv: "WRITE",
                     labelActors: ["owner"],
                     doneState: "done",
+                    mergeController: native ? ("github" as const) : ("worker" as const),
                   },
                 },
               }
@@ -2026,7 +2043,27 @@ for (const outcome of ["sent", "timeout", "disabled", "promote", "complete"])
       artifact = true;
       assert.equal((await run())[0]?.action, "marked-ready");
       assert.ok(ready);
-      if (complete) {
+      if (native) {
+        if (outcome === "github") {
+          await run();
+          assert.equal(merges, 0);
+          assert.equal(done, 0);
+        }
+        merged = true;
+        gatePassed = false;
+        assert.equal((await run())[0]?.action, "completion-blocked");
+        assert.equal(done, 0);
+        gatePassed = true;
+        db.exec("SAVEPOINT missing_receipt; DELETE FROM suite_runs");
+        assert.equal((await run())[0]?.action, "completion-blocked");
+        assert.equal(dispatches, 1);
+        assert.equal(done, 0);
+        db.exec("ROLLBACK TO missing_receipt; RELEASE missing_receipt");
+        assert.equal((await run())[0]?.action, "completed");
+        await run();
+        assert.equal(done, 1);
+        assert.equal(merges, 0);
+      } else if (complete) {
         assert.equal((await run())[0]?.action, "repair-blocked");
         assert.equal(merges, 1);
         assert.equal(done, 0);
@@ -2619,6 +2656,7 @@ test("Linear completion rechecks the trigger actor and requires a completed team
       writeEnv: "WRITE",
       labelActors: ["owner"],
       doneState: "done",
+      mergeController: "github",
     },
     { ...env, WRITE: "write" },
     async (_, init) => {
@@ -2654,4 +2692,60 @@ test("Linear completion rechecks the trigger actor and requires a completed team
   assert.equal(writes, 0);
   await source.handoff(item.id, async () => {});
   assert.equal(writes, 1);
+});
+
+test("completion rejects incomplete merge and verification policies before reading the tracker", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const binding: Tracker = {
+    ...config,
+    kind: "linear",
+    scope: "t",
+    writeEnv: "WRITE",
+    statusComment: true,
+    doneState: "done",
+    cancelAuthor: 7,
+    labelActors: ["owner"],
+    mergeController: "github",
+  };
+  const rule = {
+    author: 7,
+    owners: [12],
+    reviewers: [8],
+    checks: [{ app: 10, name: "CI" }],
+    rounds: 1,
+    workflow: 11,
+  };
+  const policy: Policy = {
+    ...settings,
+    installation: "9",
+    coordination: { mode: "enforce" },
+    trackers: { qa: binding },
+    requestReview: ["qa"],
+    promoteDrafts: ["qa"],
+    repairs: { qa: rule },
+    verification: [{ workflow: 11, evidence: true, paths: ["**"], jobs: ["CI"] }],
+  };
+  let reads = 0;
+  const run = (patch: Partial<Policy>) =>
+    reconcile({ ...policy, ...patch }, db, {
+      env,
+      request: fake(item, true, () => {
+        reads++;
+        throw Error("too early");
+      }),
+      current: () => true,
+    });
+  for (const patch of [
+    { repairs: { qa: { ...rule, workflow: undefined } } },
+    { repairs: { qa: { ...rule, workflow: 12 } } },
+    { repairs: { qa: { ...rule, reviewers: [7] } } },
+    { repairs: { qa: { ...rule, checks: [] } } },
+    { trackers: { qa: { ...binding, mergeController: undefined } } },
+    { verification: [] },
+    { requestReview: [] },
+    { promoteDrafts: [] },
+  ])
+    await assert.rejects(run(patch));
+  assert.equal(reads, 0);
 });

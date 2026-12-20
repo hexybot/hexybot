@@ -20,6 +20,7 @@ export type Tracker = Rule & {
   statusComment?: boolean;
   qaState?: string;
   doneState?: string;
+  mergeController?: "github" | "worker";
   labelActors?: string[];
   publicLabel?: string;
 };
@@ -54,9 +55,10 @@ export function tracker(
         !c.readyOnly &&
         !c.agent,
     );
-  if (c.doneState !== undefined)
+  if (c.doneState !== undefined || c.mergeController !== undefined)
     ok(
       linear &&
+        (c.mergeController === "github" || c.mergeController === "worker") &&
         c.labelActors &&
         c.statusComment &&
         c.cancelAuthor &&

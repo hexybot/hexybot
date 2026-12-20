@@ -51,6 +51,8 @@ test("merge pins the verified head and refuses stale, blocked or incomplete evid
     headRepository: { databaseId: 3 },
     author: { databaseId: 4 },
     reviewDecision: "APPROVED",
+    autoMergeRequest: null,
+    isInMergeQueue: false,
     mergeStateStatus: "CLEAN",
     reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [] },
   };
@@ -84,6 +86,9 @@ test("merge pins the verified head and refuses stale, blocked or incomplete evid
     { isDraft: true },
     { reviewDecision: "CHANGES_REQUESTED" },
     { mergeStateStatus: "BLOCKED" },
+    { autoMergeRequest: { enabledAt: "yesterday" } },
+    { isInMergeQueue: true },
+    { autoMergeRequest: undefined },
     { reviewThreads: { nodes: [{ isResolved: false }], pageInfo: { hasNextPage: false } } },
   ])
     await assert.rejects(run(patch));

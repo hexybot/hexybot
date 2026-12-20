@@ -11,6 +11,7 @@ type Target = {
   token: string;
   request: typeof fetch;
   authorize: () => Promise<void>;
+  beforeReady?: () => void;
 };
 
 // GitHub has no expected-head parameter for this mutation. Check the live
@@ -55,6 +56,7 @@ export async function promote(target: Target) {
       Array.isArray(threads.nodes) &&
       threads.nodes.every((t) => object(t).isResolved === true),
   );
+  target.beforeReady?.();
   const updated = object(
     (
       await api.json("/graphql", {
