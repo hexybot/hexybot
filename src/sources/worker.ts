@@ -310,7 +310,12 @@ export async function reconcile(
       base,
       ...(pin.via ?? []),
       ...(c.pnpmAdvance
-        ? [pin.next, c.pnpmAdvance.next, ...(c.pnpmAdvance.sourceCommits ?? [])].slice(0, -1)
+        ? [
+            pin.next,
+            c.pnpmAdvance.next,
+            ...(c.pnpmAdvance.sourceCommits ?? []),
+            ...(c.pnpmAdvance.disjointCommits ?? []),
+          ].slice(0, -1)
         : []),
     ],
     requireCurrentGate: c.pnpmAdvance !== undefined,
@@ -1001,7 +1006,10 @@ export async function reconcile(
         ok(
           typeof base === "string" &&
             repo.head ===
-              (c.pnpmAdvance?.sourceCommits?.at(-1) ?? c.pnpmAdvance?.next ?? advance.next),
+              (c.pnpmAdvance?.disjointCommits?.at(-1) ??
+                c.pnpmAdvance?.sourceCommits?.at(-1) ??
+                c.pnpmAdvance?.next ??
+                advance.next),
         );
         const next = (await workflowAdvance(advance, { head, base, tree }, api.get, c.pnpmAdvance))
           .base;
