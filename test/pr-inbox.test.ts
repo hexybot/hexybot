@@ -186,3 +186,91 @@ test("pending reads rotate fairly across failures and stop on transient errors",
   assert.equal(reads.at(-1), 22);
   assert.equal(db.prepare("SELECT count(*) AS n FROM pending_pulls").get()?.n, 25);
 });
+
+test("persistent timers coalesce hints, recover missing events and retire closed PRs", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  let now = 10000000,
+    hints = true,
+    closed = false,
+    reads = 0,
+    limited = false,
+    fail = false;
+  const head = { sha: "a".repeat(40), repo: { id: 2 }, ref: `hexybot/draft-${"a".repeat(32)}` };
+  const request: typeof fetch = async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    if (path.startsWith("/inbox")) {
+      if (JSON.parse(String(init?.body)).ack.length) hints = false;
+      return Response.json(hints ? ["e", "f"].map((c) => ({ pr: 7, hash: c.repeat(64) })) : []);
+    }
+    const pull = {
+      number: 7,
+      state: closed ? "closed" : "open",
+      user: { id: 5, type: "Bot" },
+      head,
+      base: { repo: { id: 2 }, ref: "main", sha: "b".repeat(40) },
+      draft: true,
+      mergeable: true,
+    };
+    if (path.endsWith("/pulls")) return Response.json([]);
+    if (path.endsWith("/pulls/7")) {
+      reads++;
+      if (limited) return new Response(null, { status: 429, headers: { "retry-after": "600" } });
+      return fail ? new Response(null, { status: 503 }) : Response.json(pull);
+    }
+    if (path.endsWith("/check-runs")) return Response.json({ total_count: 0, check_runs: [] });
+    return Response.json([]);
+  };
+  const run = () =>
+    syncPulls(
+      db,
+      {
+        repo: "test/example",
+        repoId: 2,
+        installation: 1,
+        branch: "main",
+        author: 5,
+        origin: "https://inbox.test",
+        owners: [9],
+        approvals: 1,
+        reviewers: [],
+        checks: [{ name: "CI", app: 10 }],
+        timers: true,
+      },
+      "d".repeat(64),
+      "read",
+      request,
+      now,
+    );
+  const first = await run();
+  assert.equal(first.length, 1);
+  assert.equal(first[0]?.step, "wait-ci");
+  assert.equal((first[0] as { due?: number; escalate?: boolean }).due, now + 300000);
+  const count = reads;
+  assert.deepEqual(await run(), []);
+  assert.equal(reads, count);
+  now += 1800000;
+  assert.equal(((await run())[0] as { due?: number; escalate?: boolean }).escalate, true);
+  head.sha = "c".repeat(40);
+  hints = true;
+  assert.equal(((await run())[0] as { due?: number; escalate?: boolean }).escalate, false);
+  fail = true;
+  now += 300000;
+  assert.equal(((await run())[0] as { due?: number; escalate?: boolean }).due, now + 60000);
+  assert.deepEqual(await run(), []);
+  now += 60000;
+  assert.equal(((await run())[0] as { due?: number; escalate?: boolean }).due, now + 120000);
+  fail = false;
+  limited = true;
+  now += 120000;
+  assert.equal((await run())[0]?.step, "unavailable");
+  const before = reads;
+  hints = true;
+  await run();
+  assert.equal(reads, before);
+  now = Date.now() + 700000;
+  limited = false;
+  closed = true;
+  assert.deepEqual(await run(), []);
+  assert.equal(db.prepare("SELECT * FROM pull_timers").get(), undefined);
+});

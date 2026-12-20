@@ -106,13 +106,22 @@ async function pollInbox(req: Request, tenant: string, env: Env) {
     if (!req.body) return reply(400);
     const raw = await readBody(req.body);
     if (!raw || raw.length > 4096) return reply(413);
-    let ack: unknown;
+    let ack: unknown, timers: unknown;
     try {
-      ack = object(JSON.parse(raw.toString())).ack;
+      ({ ack, timers = [] } = object(JSON.parse(raw.toString())));
     } catch {
       return reply(400);
     }
     if (
+      !Array.isArray(timers) ||
+      timers.length > 20 ||
+      !timers.every(
+        (pair) =>
+          Array.isArray(pair) &&
+          pair.length === 2 &&
+          positiveId(pair[0]) &&
+          (pair[1] === 0 || (positiveId(pair[1]) && pair[1] <= Date.now() + 7200000)),
+      ) ||
       !Array.isArray(ack) ||
       ack.length > 50 ||
       !ack.every((x) => typeof x === "string" && /^[a-f0-9]{64}$/.test(x))
@@ -121,7 +130,7 @@ async function pollInbox(req: Request, tenant: string, env: Env) {
     return await env.RECEIPTS.getByName(tenant).fetch(
       new Request("https://receipt.internal/poll", {
         method: "POST",
-        body: JSON.stringify({ ack }),
+        body: JSON.stringify({ ack, timers }),
       }),
     );
   } catch {
@@ -252,15 +261,17 @@ export async function nativeIntake(req: Request, env: Env) {
 
 export class ReceiptStore {
   private readonly sql: Sql;
+  private readonly wake?: (time: number) => Promise<void>;
   private readonly tenant?: string;
   private readonly env?: Env;
   private readonly transport: typeof fetch;
   constructor(
-    ctx: { storage: { sql: Sql }; id?: { name?: string } },
+    ctx: { storage: { sql: Sql; setAlarm?(time: number): Promise<void> }; id?: { name?: string } },
     env?: Env,
     transport: typeof fetch = fetch,
   ) {
     this.sql = ctx.storage.sql;
+    this.wake = ctx.storage.setAlarm?.bind(ctx.storage);
     this.tenant = ctx.id?.name;
     this.env = env;
     this.transport = transport;
@@ -270,7 +281,7 @@ export class ReceiptStore {
       action TEXT NOT NULL,
       received INTEGER NOT NULL
     ); CREATE INDEX IF NOT EXISTS receipts_received ON receipts(received);
-    CREATE TABLE IF NOT EXISTS pr_inbox (
+    CREATE TABLE IF NOT EXISTS pr_timers(pr INTEGER PRIMARY KEY,due INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS pr_due ON pr_timers(due); CREATE TABLE IF NOT EXISTS pr_inbox (
       hash TEXT PRIMARY KEY, pr INTEGER NOT NULL, received INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS pr_pending ON pr_inbox(done,received);
@@ -284,12 +295,38 @@ export class ReceiptStore {
     ); CREATE INDEX IF NOT EXISTS draft_dispatches_started ON draft_dispatches(started);`);
   }
 
+  async alarm() {
+    const now = Date.now();
+    for (const { pr, due } of this.sql
+      .exec("SELECT pr,due FROM pr_timers WHERE due<=? ORDER BY due LIMIT 50", now)
+      .toArray()) {
+      ok(positiveId(pr) && positiveId(due));
+      const hash = createHash("sha256").update(`timer/${pr}/${due}`).digest("hex");
+      this.sql.exec(
+        "INSERT OR IGNORE INTO pr_inbox(hash,pr,received) VALUES(?,?,?)",
+        hash,
+        pr,
+        now,
+      );
+      this.sql.exec("DELETE FROM pr_timers WHERE pr=?", pr);
+    }
+    const next = this.sql
+      .exec("SELECT due FROM pr_timers WHERE due>? ORDER BY due LIMIT 1", 0)
+      .toArray()[0]?.due;
+    if (positiveId(next)) await this.wake?.(Math.max(next, now + 1000));
+  }
+
   async fetch(req: Request) {
     const path = new URL(req.url).pathname;
     if (req.method !== "POST") return reply(404);
     if (path === "/poll") {
-      const { ack } = object(await req.json());
-      ok(Array.isArray(ack));
+      const { ack, timers = [] } = object(await req.json());
+      ok(Array.isArray(ack) && Array.isArray(timers));
+      for (const [pr, due] of timers) {
+        if (due) this.sql.exec("INSERT OR REPLACE INTO pr_timers VALUES(?,?)", pr, due);
+        else this.sql.exec("DELETE FROM pr_timers WHERE pr=?", pr);
+      }
+      if (timers.length || !this.wake) await this.alarm();
       this.sql.exec("DELETE FROM pr_inbox WHERE received < ?", Date.now() - retentionMs);
       for (const hash of ack) this.sql.exec("UPDATE pr_inbox SET done=1 WHERE hash=?", hash);
       return Response.json(

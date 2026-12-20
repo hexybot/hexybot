@@ -1,10 +1,17 @@
 import type { DatabaseSync } from "node:sqlite";
 import { json } from "./connectors/http.ts";
-import { follow, IncompleteFollowEvidence, isTracked } from "./follow.ts";
+import {
+  follow,
+  followActor,
+  IncompleteFollowEvidence,
+  isTracked,
+  type nextStep,
+} from "./follow.ts";
 import { GitHubStatusError, object, requireValue as ok, positiveId, Rest } from "./github/rest.ts";
 import { checkTransientStatus, TransientRequestError } from "./transient.ts";
 
 type Policy = Parameters<typeof follow>[3] & {
+  timers?: boolean;
   origin: string;
   installation: number;
   repo: string;
@@ -35,6 +42,7 @@ export async function syncPulls(
   key: string,
   token: string,
   request: typeof fetch = fetch,
+  now = Date.now(),
 ) {
   const { origin, installation, repo, repoId, branch, author } = policy;
   const endpoint = new URL(origin);
@@ -52,13 +60,14 @@ export async function syncPulls(
       token,
   );
   const tenant = `${installation}/${repoId}`;
-  const poll = async (ack: string[]) => {
+  const updates: number[][] = [];
+  const poll = async (ack: string[], timers?: number[][]) => {
     const response = await request(`${origin}/inbox/${tenant}`, {
       method: "POST",
       redirect: "error",
       signal: AbortSignal.timeout(5000),
       headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-      body: JSON.stringify({ ack }),
+      body: JSON.stringify({ ack, timers }),
     });
     if (!response.ok || response.redirected) {
       void response.body?.cancel().catch(() => {});
@@ -73,6 +82,46 @@ export async function syncPulls(
     "CREATE TABLE IF NOT EXISTS pending_pulls (tenant TEXT, pr INTEGER, PRIMARY KEY(tenant,pr)); CREATE TABLE IF NOT EXISTS pull_scan (tenant TEXT PRIMARY KEY, page INTEGER NOT NULL)",
   );
   const enqueue = db.prepare("INSERT OR IGNORE INTO pending_pulls VALUES(?,?)");
+  const timed = policy.timers === true;
+  db.exec(`CREATE TABLE IF NOT EXISTS pull_timers(tenant TEXT,pr INTEGER,revision TEXT,reason TEXT,since INTEGER,due INTEGER,attempt INTEGER,PRIMARY KEY(tenant,pr));
+  CREATE INDEX IF NOT EXISTS pull_due ON pull_timers(tenant,due);
+  CREATE TABLE IF NOT EXISTS pull_pause(tenant TEXT PRIMARY KEY,until_ms INTEGER);
+  CREATE TABLE IF NOT EXISTS pull_discovery(tenant TEXT PRIMARY KEY,due INTEGER)`);
+  if (timed)
+    db.prepare(
+      "INSERT OR IGNORE INTO pending_pulls SELECT tenant,pr FROM pull_timers WHERE tenant=? AND due<=? ORDER BY due",
+    ).run(tenant, now);
+  function schedule(pr: number, revision: string, reason: string, seconds: number) {
+    const old = db.prepare("SELECT * FROM pull_timers WHERE tenant=? AND pr=?").get(tenant, pr);
+    const same = old?.revision === revision && old.reason === reason;
+    const since = same ? Number(old.since) : now;
+    const attempt = same ? Number(old.attempt) + 1 : 1;
+    const escalate =
+      now - since >= 1800000 && !["draft-ready", "ready-for-human", "wait-owners"].includes(reason);
+    const delay =
+      reason === "transient"
+        ? ([60, 120, 300][attempt - 1] ?? 900)
+        : escalate
+          ? Math.max(900, seconds)
+          : seconds;
+    const due = Math.max(
+      now + 1000 * delay,
+      Number(
+        db.prepare("SELECT until_ms FROM pull_pause WHERE tenant=?").get(tenant)?.until_ms ?? 0,
+      ),
+    );
+    db.prepare("INSERT OR REPLACE INTO pull_timers VALUES(?,?,?,?,?,?,?)").run(
+      tenant,
+      pr,
+      revision,
+      reason,
+      since,
+      due,
+      attempt,
+    );
+    if (due <= now + 7200000) updates.push([pr, due]);
+    return { since, due, attempt, escalate, reason };
+  }
   const decisions = [];
   let operation = "inbox";
   try {
@@ -92,6 +141,16 @@ export async function syncPulls(
   } catch (error) {
     decisions.push(unavailable(operation, error));
   }
+  function pause(error: unknown) {
+    if (!timed || !(error instanceof TransientRequestError) || !error.retryAt) return false;
+    db.prepare("INSERT OR REPLACE INTO pull_pause VALUES(?,?)").run(tenant, error.retryAt);
+    return true;
+  }
+  if (
+    timed &&
+    Number(db.prepare("SELECT until_ms FROM pull_pause WHERE tenant=?").get(tenant)?.until_ms) > now
+  )
+    return decisions;
   const api = new Rest(token, request);
   const root = `/repos/${repo}/pulls`;
   function tracked(value: unknown) {
@@ -106,18 +165,39 @@ export async function syncPulls(
   ok(positiveId(start));
   // Bound each poll without letting a long or failed scan starve pending reads.
   try {
-    for (let n = start; n < start + 10; n++) {
-      operation = "discovery";
-      const page = await api.json(`${root}?state=open&per_page=100&page=${n}`);
-      ok(Array.isArray(page.data));
-      const found = page.data.filter(tracked);
-      operation = "storage";
-      for (const pull of found) enqueue.run(tenant, pull.number);
-      db.prepare("INSERT OR REPLACE INTO pull_scan VALUES(?,?)").run(tenant, page.next ? n + 1 : 1);
-      if (!page.next) break;
-    }
+    const scan = Number(
+      db.prepare("SELECT due FROM pull_discovery WHERE tenant=?").get(tenant)?.due ?? 0,
+    );
+    if (!timed || now >= scan)
+      for (let n = start; n < start + 10; n++) {
+        operation = "discovery";
+        const page = await api.json(`${root}?state=open&per_page=100&page=${n}`);
+        ok(Array.isArray(page.data));
+        const found = page.data.filter(tracked);
+        operation = "storage";
+        for (const pull of found) {
+          const timer =
+            timed &&
+            db
+              .prepare("SELECT revision,due FROM pull_timers WHERE tenant=? AND pr=?")
+              .get(tenant, pull.number);
+          if (!timer || timer.revision !== object(pull.head).sha || Number(timer.due) <= now)
+            enqueue.run(tenant, pull.number);
+        }
+        if (timed)
+          db.prepare("INSERT OR REPLACE INTO pull_discovery VALUES(?,?)").run(
+            tenant,
+            page.next ? now : now + 900000,
+          );
+        db.prepare("INSERT OR REPLACE INTO pull_scan VALUES(?,?)").run(
+          tenant,
+          page.next ? n + 1 : 1,
+        );
+        if (!page.next) break;
+      }
   } catch (error) {
     decisions.push(unavailable(operation, error));
+    if (pause(error)) return decisions;
   }
   for (const row of db
     .prepare("SELECT pr FROM pending_pulls WHERE tenant=? ORDER BY rowid LIMIT 20")
@@ -128,7 +208,15 @@ export async function syncPulls(
       operation = "pull";
       const live = object((await api.json(`${root}/${pr}`)).data);
       ok(live.number === pr);
-      let decision: { pr: number; sha: string; step: string; inspectChecks?: boolean } | undefined;
+      let decision:
+        | {
+            pr: number;
+            sha: string;
+            step: ReturnType<typeof nextStep> | "inspect-evidence";
+            inspectChecks?: boolean;
+          }
+        | undefined;
+      let missing = false;
       if (tracked(live)) {
         const sha = object(live.head).sha;
         ok(typeof sha === "string");
@@ -140,6 +228,7 @@ export async function syncPulls(
             sha,
             author,
           });
+          missing = result.missingCheck === true;
           decision = {
             pr,
             sha,
@@ -152,10 +241,39 @@ export async function syncPulls(
         }
       }
       operation = "storage";
+      if (timed && !decision) {
+        db.prepare("DELETE FROM pull_timers WHERE tenant=? AND pr=?").run(tenant, pr);
+        updates.push([pr, 0]);
+      }
+      if (timed && decision) {
+        const { step, sha, inspectChecks } = decision;
+        const actor =
+          inspectChecks || step === "inspect-evidence" ? "PR author" : followActor(step);
+        const reason = inspectChecks ? "stopped" : missing ? "missing-check" : step;
+        const seconds =
+          step === "wait-mergeability"
+            ? 30
+            : missing
+              ? 300
+              : step === "wait-ci" && !inspectChecks
+                ? 600
+                : step === "wait-review"
+                  ? 900
+                  : 3600;
+        Object.assign(decision, { actor, ...schedule(pr, sha, reason, seconds) });
+      }
       db.prepare("DELETE FROM pending_pulls WHERE tenant=? AND pr=?").run(tenant, pr);
       if (decision) decisions.push(decision);
     } catch (error) {
       const failure = unavailable(operation, error);
+      if (timed && operation !== "storage") {
+        pause(error);
+        const retry = schedule(pr, "", failure.reason, 900);
+        db.prepare("DELETE FROM pending_pulls WHERE tenant=? AND pr=?").run(tenant, pr);
+        decisions.push({ pr, ...failure, ...retry, actor: "Operator" });
+        if (failure.reason === "transient") break;
+        continue;
+      }
       decisions.push({ pr, ...failure });
       if (operation === "storage") break;
       // A replacement gets a new rowid behind the unprocessed entries.
@@ -163,5 +281,11 @@ export async function syncPulls(
       if (failure.reason === "transient") break;
     }
   }
+  if (updates.length)
+    try {
+      await poll([], updates);
+    } catch (error) {
+      decisions.push(unavailable("timers", error));
+    }
   return decisions;
 }

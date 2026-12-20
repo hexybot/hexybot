@@ -30,6 +30,7 @@ function fixture() {
     conclusion: "failure",
     comment: "Fix invalid input",
     reviewer: 23,
+    prior: "",
   };
   const request: typeof fetch = async (url) => {
     const path = new URL(String(url)).pathname;
@@ -52,6 +53,13 @@ function fixture() {
       });
     if (path.endsWith("/pulls/5/reviews"))
       return Response.json([
+        {
+          id: 2,
+          user: { type: "Bot", id: state.reviewer },
+          state: "CHANGES_REQUESTED",
+          commit_id: "b".repeat(40),
+          body: state.prior,
+        },
         {
           id: 3,
           user: { type: "Bot", id: state.reviewer },
@@ -134,4 +142,16 @@ test("automatic managed updates stop at the round cap or on a changed CI result"
   f.state.commits = 3;
   assert.equal(await f.run(true), undefined);
   assert.equal(f.state.paid, 2);
+});
+
+test("identical bot requests across revisions stop automatic repairs but allow an owner decision", async () => {
+  const f = fixture();
+  f.state.rounds = 3;
+  f.state.commits = 2;
+  f.state.prior = f.state.comment;
+  assert.equal(await f.run(true), undefined);
+  assert.equal(f.state.paid, 0);
+  assert.equal(await f.run(), "published");
+  f.state.comment = "Also handle empty input";
+  assert.equal(await f.run(true), "published");
 });

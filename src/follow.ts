@@ -336,6 +336,9 @@ export async function follow(
   return {
     sha,
     ...(coverage ? { coverage } : {}),
+    ...(step === "wait-ci"
+      ? { missingCheck: matchChecks(snapshot, rules.checks).some((x) => !x.run) }
+      : {}),
     ...(checkSummary ? { checkSummary } : {}),
     // Keep stopped jobs advisory. The fix-ci decision can authorize a repair.
     ...(step === "wait-ci" &&
