@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 
 const pins = {
   follow: "ed3c3b0e9d17c9be17ddf607aeb11054f04da7c3",
-  "hosted-draft": "1cc53c389815ff368b534bd6785fb9fe12b1cb05",
+  "hosted-draft": "fd6d22af95f77d03c45de8f096c50b9d668676a7",
 };
 export function pinPlan(
   name: keyof typeof pins,

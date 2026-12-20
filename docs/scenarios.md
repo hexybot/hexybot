@@ -28,7 +28,7 @@ Before copying a workflow, [check its pinned revision](review.md#check-the-workf
 | New or ambiguous bug                                       | Request owner review. Free text cannot select tools, change the verifier or authorize billing                 |
 | Same person votes twice                                    | Count one numeric GitHub user ID                                                                              |
 | A vote is removed, permissions change or the issue changes | Recheck before writes. Stop on loss of quorum or revision drift                                               |
-| More than 100 ordinary comments during quorum verification | Use a dedicated scoped issue. Verified App progress notes are counted separately                               |
+| More than 100 ordinary comments during quorum verification | Use a dedicated scoped issue. Verified App progress notes are counted separately                              |
 | Stale base or failed baseline                              | Block publication. Investigate CI separately                                                                  |
 | Existing task branch after a runner interruption           | Reverify the branch before resuming. The gateway also checkpoints patches                                     |
 | Multiple installations                                     | Keep models, budgets, App tokens, owners and tracker scopes separate per installation                         |
