@@ -128,7 +128,13 @@ jobs:
           fi
           reaction=eyes
           if [[ "$RESULT" == failure ]]; then reaction=confused; fi
-          response=$(gh api --include "repos/$GITHUB_REPOSITORY/$target/reactions" -f content="$reaction")
+          if ! response=$(gh api --include "repos/$GITHUB_REPOSITORY/$target/reactions" -f content="$reaction"); then
+            if [[ "$response" == HTTP/*" 403 "* ]]; then
+              echo "::warning::GitHub denied the optional review reaction. Continuing without it."
+              exit 0
+            fi
+            exit 1
+          fi
           # HTTP 200 means the reaction already existed. Only own a fresh 201.
           if [[ "$reaction" == eyes && "$response" == HTTP/*" 201 "* ]]; then
             id=$(tail -n 1 <<< "$response" | jq -er 'select(.content == "eyes") | .id')

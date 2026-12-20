@@ -152,3 +152,24 @@ test("superseded reviews can remove their own eyes even if publish never runs", 
     }
   }
 });
+
+test("a denied optional PR reaction warns without recording a receipt", async () => {
+  const { parse } = await import("yaml");
+  const { readFileSync } = await import("node:fs");
+  const { spawnSync } = await import("node:child_process");
+  for (const file of [".github/workflows/hexybot.yml", "examples/review.yml"]) {
+    const script = parse(readFileSync(file, "utf8")).jobs.acknowledge.steps[0].run;
+    for (const code of [403, 500]) {
+      const result = spawnSync(
+        "bash",
+        ["-e", "-c", `gh(){ echo 'HTTP/2.0 ${code} Forbidden'; return 1; }\n${script}`],
+        {
+          encoding: "utf8",
+          env: { PULL: "5", GITHUB_REPOSITORY: "org/repo", GITHUB_OUTPUT: "/dev/null" },
+        },
+      );
+      assert.equal(result.status, code === 403 ? 0 : 1);
+      if (code === 403) assert.match(result.stdout, /::warning::/);
+    }
+  }
+});
