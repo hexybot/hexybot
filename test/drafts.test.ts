@@ -284,17 +284,39 @@ test("publishes the verified tree once and replays the existing draft", async ()
   assert.deepEqual(writes, ["/git/blobs", "/git/trees", "/git/commits", "/git/refs", "/pulls"]);
 });
 
-test("replay tolerates an appended Sourcery summary only after the complete verified body", async () => {
+test("replay recognizes reviewer footers only after the complete verified body", async () => {
   const { options, verify, pull, writes } = fixture();
   const published = await runDraft(options, verify);
   const count = writes.length;
   const original = pull.body;
   const summary = "\n\n## Summary by Sourcery\n\nEnhancements:\n- Updated the source.";
   options.engine = async () => assert.fail("replay called the model");
-  pull.body = original + summary;
-  assert.deepEqual(await runDraft(options, verify), published);
-  for (const edited of [original + " edited", marker, original.slice(1)]) {
-    pull.body = edited + summary;
+  const cubic =
+    "\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nUpdated the source.\n\n<!-- End of auto-generated description by cubic. -->";
+  const rabbit =
+    "\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai -->\n\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* Updated the source.\n\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->";
+  for (const suffix of [
+    summary,
+    cubic,
+    rabbit,
+    cubic + rabbit,
+    rabbit + cubic + summary,
+    summary + cubic,
+  ]) {
+    pull.body = original + suffix;
+    assert.deepEqual(await runDraft(options, verify), published);
+    for (const edited of [original + " edited", marker, original.slice(1)]) {
+      pull.body = edited + suffix;
+      await assert.rejects(runDraft(options, verify));
+    }
+  }
+  for (const suffix of [
+    "\n\n## Summary by cubic\n",
+    "\n\n## Summary by CodeRabbit\n",
+    cubic.replace("## Summary by cubic", "other"),
+    rabbit.replace("coderabbit-ai-generated:v1", "other"),
+  ]) {
+    pull.body = original + suffix;
     await assert.rejects(runDraft(options, verify));
   }
   assert.equal(writes.length, count);

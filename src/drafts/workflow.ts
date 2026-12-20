@@ -632,6 +632,22 @@ async function publishCommit(
   return sha;
 }
 
+// Only the complete current description identifies the draft. The first
+// reviewer block starts an untrusted suffix, which may include other bots.
+const reviewerFooters = [
+  "\n\n## Summary by Sourcery\n\n",
+  "\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\n",
+  "\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai -->\n\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n",
+];
+
+function reviewedBody(body: unknown, expected: string) {
+  return (
+    typeof body === "string" &&
+    body.startsWith(expected) &&
+    reviewerFooters.some((prefix) => body.startsWith(prefix, expected.length))
+  );
+}
+
 function pullUrl(
   raw: unknown,
   repo: string,
@@ -652,11 +668,7 @@ function pullUrl(
     base.ref === target &&
       sameName(object(base.repo).full_name, repo) &&
       (pull.body === copy.body ||
-        // Only the full generated body identifies a replay with an external footer.
-        // The footer is untrusted, never parsed or used as verification evidence.
-        (replay &&
-          typeof pull.body === "string" &&
-          pull.body.startsWith(copy.body + "\n\n## Summary by Sourcery\n\n")) ||
+        (replay && reviewedBody(pull.body, copy.body)) ||
         pull.body === copy.previous ||
         pull.body === copy.legacy ||
         pull.body === marker),
