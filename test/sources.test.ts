@@ -1808,6 +1808,8 @@ for (const outcome of [
   "lost-handoff-github",
   "offline-github",
   "plan-github",
+  "plan-command-github",
+  "plan-command-timeout-github",
   "plan-passive-github",
   "plan-lost-handoff-github",
 ])
@@ -1822,6 +1824,8 @@ for (const outcome of [
       writes = 0;
     let planNote = "";
     const plan = outcome.startsWith("plan-");
+    const command = outcome.startsWith("plan-command-");
+    const timeout = outcome.includes("timeout");
     const native = outcome.endsWith("github");
     const offline = outcome.endsWith("offline-github");
     const passive = outcome.includes("passive-") || outcome === "late-github";
@@ -2077,12 +2081,13 @@ for (const outcome of [
       if (path.endsWith("/issues/8/comments") && init?.method === "POST") {
         requests++;
         assert.deepEqual(JSON.parse(String(init.body)), {
-          body:
-            outcome === "person"
+          body: command
+            ? "/review"
+            : outcome === "person"
               ? "@peer Please review this draft."
               : "@review-bot[bot] Please review this draft.",
         });
-        if (outcome === "timeout") throw Error("lost response");
+        if (timeout) throw Error("lost response");
         return Response.json({ id: 33 }, { status: 201 });
       }
       if (path.endsWith("/user/8"))
@@ -2190,6 +2195,7 @@ for (const outcome of [
               }
             : {}),
           installation: "9",
+          ...(command ? { planReviewCommand: "qa" } : {}),
           requestReview: outcome === "disabled" || passive ? [] : ["qa"],
           ...(promotion
             ? {
@@ -2325,13 +2331,10 @@ for (const outcome of [
       assert.equal(requests, 0);
       return;
     }
-    assert.equal(requests, mention ? 1 : 0);
-    if (mention)
-      assert.equal(
-        initial[0]?.action,
-        outcome !== "timeout" ? "review-requested" : "review-uncertain",
-      );
-    if (outcome === "timeout") assert.equal(repeat[0]?.action, "review-uncertain");
+    assert.equal(requests, mention || command ? 1 : 0);
+    if (mention || command)
+      assert.equal(initial[0]?.action, !timeout ? "review-requested" : "review-uncertain");
+    if (timeout) assert.equal(repeat[0]?.action, "review-uncertain");
     if (passive) assert.equal(initial[0]?.action, "promotion-waiting");
     else assert.equal(ready, false);
     reviewed = true;
@@ -3142,6 +3145,8 @@ test("completion rejects incomplete merge and verification policies before readi
       current: () => true,
     });
   for (const patch of [
+    { planReviewCommand: "qa" },
+    { planReviewCommand: "unknown" },
     { repairs: { qa: { ...rule, workflow: undefined } } },
     { repairs: { qa: { ...rule, workflow: 12 } } },
     { repairs: { qa: { ...rule, reviewers: [7] } } },
