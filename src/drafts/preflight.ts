@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { hookTooling } from "./hooks.ts";
 import { loadTree, maxEntries, maxFile, maxFiles, maxTree } from "./tree.ts";
 
 export function selectionLimits(files: { path: string; size: number }[], buildPaths?: string[]) {
@@ -26,6 +27,7 @@ export async function preflight(buildPaths?: string[]) {
     .map((record) => {
       const tab = record.indexOf("\t");
       const [mode, type, hash, size] = record.slice(0, tab).split(/ +/);
+      if (!mode || !type || !hash || !size) throw Error("Invalid Git tree entry.");
       return {
         mode,
         type,
@@ -48,7 +50,11 @@ export async function preflight(buildPaths?: string[]) {
       reasons.push("unsupported-or-sensitive-tree");
     }
   }
+  const manifest = files.find(
+    (f) => f.path === "package.json" && f.type === "blob" && f.mode !== "120000" && f.size <= 32768,
+  );
   return {
+    hookTooling: hookTooling(files, manifest ? git("cat-file", "blob", manifest.sha) : undefined),
     ...(buildPaths ? { materialized: buildPaths.length } : {}),
     eligible: !reasons.length,
     entries: tree.length,

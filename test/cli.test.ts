@@ -354,11 +354,18 @@ test("draft preflight checks the committed tree without exposing source or paths
         "fixture",
       );
     };
+    mkdirSync(join(cwd, ".husky"));
+    writeFileSync(join(cwd, ".husky/pre-commit"), "private content");
+    writeFileSync(join(cwd, ".pre-commit-config.yaml"), "private content");
+    writeFileSync(join(cwd, "package.json"), '{"lint-staged":{"*":"private content"}}');
     writeFileSync(join(cwd, "main.ts"), "private content");
     commit();
+    writeFileSync(join(cwd, "package.json"), "{}");
     const first = run();
     assert.equal(first.status, 0, first.stdout + first.stderr);
     assert.equal(JSON.parse(first.stdout).eligible, true);
+    assert.deepEqual(JSON.parse(first.stdout).hookTooling, ["Husky", "pre-commit", "lint-staged"]);
+    assert.doesNotMatch(first.stdout, /private content|package.json|pre-commit-config/);
     writeFileSync(join(cwd, ".env"), "private content");
     commit();
     const blocked = run();

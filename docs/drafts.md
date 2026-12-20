@@ -317,6 +317,28 @@ categories. Exit code 1 indicates a blocked tree or a failed inspection.
 Eligibility covers metadata only. Blob content, targets, permissions, Docker
 and baseline checks still run during a draft. Review-only use is independent.
 
+## Cover local Git hooks
+
+GitHub API publication skips local Git hooks. Check the preflight report’s
+`hookTooling` list and the draft PR’s verification notes for signals from
+Husky, pre-commit, Lefthook, lint-staged, simple-git-hooks, commitlint and
+`.githooks`. Detection uses common root configuration filenames and selected
+top-level configuration keys in a committed root `package.json` up to 32 KiB.
+Sparse drafts may omit package metadata. Custom locations, local Git settings
+and nested workspaces can escape detection. A match neither proves a hook
+is active nor counts as a passed check. Detection never runs hook commands.
+
+For each hook, identify the rule it enforces. If Husky invokes lint-staged
+to format staged files, put the formatter in the pinned verifier image and
+run its read-only check mode against the source tree. For example, use
+`["prettier", "--check", "src"]` as a
+[path-specific check](gateway.md#path-specific-instructions-and-checks)
+alongside the main test suite for targets under `src/`. Run checks
+that need a Git index, commit message or writable checkout in isolated PR CI
+and require them before merge. For a pre-commit suite, prepare pinned tools
+and hook environments in CI, run `pre-commit run --all-files` and fail on
+rewrites. Keep credentials out of jobs executing repository code.
+
 ## Context and revisions
 
 These optional settings have synthetic coverage. Start with a disposable

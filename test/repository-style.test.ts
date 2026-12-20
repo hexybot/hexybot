@@ -247,3 +247,29 @@ test("follow the default type and keep separate summary and changes sections", a
   const out = draftText({ ...info, format, issueNumber: undefined, issueTitle: undefined });
   assert.match(out.body, /^## Summary\n\nAdd src\/estimate.ts\n\n## Changes\n\n- Created/);
 });
+
+test("drafts separate hook signals from passing checks and omit repository commands", async () => {
+  const { hookTooling } = await import("../src/drafts/hooks.ts");
+  const files = [
+    ".husky/commit-msg",
+    ".githooks/pre-push",
+    "lefthook.yml",
+    ".lintstagedrc.json",
+    "docs/.pre-commit-config.yaml",
+  ].map((path) => ({ path, mode: "100755" }));
+  files.push({ path: ".commitlintrc", mode: "120000" });
+  const tools = hookTooling(
+    files,
+    '{"lint-staged":{},"simple-git-hooks":{"pre-commit":"private command"}}',
+  );
+  assert.deepEqual(tools, ["Husky", "Lefthook", "lint-staged", "simple-git-hooks", "Git hooks"]);
+  assert.deepEqual(
+    hookTooling(files, "{"),
+    tools.filter((t) => t !== "simple-git-hooks"),
+  );
+  const { body } = draftText({ ...info, hookTooling: tools });
+  assert.match(body, /All 2 configured checks passed/);
+  assert.match(body, /Detected Husky, Lefthook.*bypasses local Git hooks/);
+  assert.doesNotMatch(body, /private command/);
+  assert.doesNotMatch(draftText(info).body, /local Git hooks/);
+});
