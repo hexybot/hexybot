@@ -2517,6 +2517,21 @@ var init_findings = __esm({
   }
 });
 
+// src/review-errors.ts
+var ReviewFailure, OutputLimitError;
+var init_review_errors = __esm({
+  "src/review-errors.ts"() {
+    "use strict";
+    ReviewFailure = class extends Error {
+      constructor(message) {
+        super(message);
+      }
+    };
+    OutputLimitError = class extends ReviewFailure {
+    };
+  }
+});
+
 // src/model-usage.ts
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "node:async_hooks";
 function recordModelUsage({ input, output, cacheRead, cacheWrite }, estimatedCostUsd) {
@@ -2562,6 +2577,7 @@ function piChat(provider, id2, key, request = fetch, report3) {
       ];
       for (let turn = 0; ; turn++) {
         deadline.throwIfAborted();
+        let status = 0;
         const response = await models.completeSimple(
           model,
           {
@@ -2570,7 +2586,16 @@ function piChat(provider, id2, key, request = fetch, report3) {
             ...gateway ? { tools } : {}
           },
           {
-            fetch: request,
+            // Pi can fold HTTP failures into a generic stop reason. Keep only the
+            // status and prevent the SDK from consuming provider error bodies.
+            fetch: async (input, init) => {
+              const result2 = await request(input, init);
+              if (result2.ok) return result2;
+              status = result2.status;
+              void result2.body?.cancel().catch(() => {
+              });
+              return Response.json({}, { status });
+            },
             apiKey: key,
             signal: deadline,
             maxTokens: 4096,
@@ -2582,6 +2607,12 @@ function piChat(provider, id2, key, request = fetch, report3) {
         deadline.throwIfAborted();
         const u = response.usage;
         report3?.(u.input + u.cacheRead + u.cacheWrite, u.output);
+        if (status) {
+          if (turn === 0) checkTransientStatus(status);
+          throw new ReviewFailure(`Model provider returned HTTP ${status}.`);
+        }
+        if (response.stopReason === "length")
+          throw new OutputLimitError("Model provider reached its output token limit.");
         if (gateway && response.stopReason === "toolUse" && turn < 4) {
           const calls = response.content.filter((c) => c.type === "toolCall");
           if (!calls.length || calls.length > 4 || Buffer.byteLength(JSON.stringify(response)) > 65536)
@@ -2610,7 +2641,8 @@ function piChat(provider, id2, key, request = fetch, report3) {
         return answer;
       }
     } catch (error) {
-      if (reserving) throw error;
+      if (reserving || error instanceof ReviewFailure || error instanceof TransientStatusError)
+        throw error;
       if ([deadline.reason, error].some((e) => e instanceof Error && e.name === "TimeoutError"))
         throw new DOMException("Pi model request timed out.", "TimeoutError");
       throw new Error("Pi model request failed or returned incomplete output.");
@@ -2623,6 +2655,8 @@ var init_pi = __esm({
     "use strict";
     init_agent_tools();
     init_model_usage();
+    init_review_errors();
+    init_transient();
     ({ builtinModels } = await import("@earendil-works/pi-ai/providers/all"));
     models = builtinModels();
   }
@@ -3993,24 +4027,18 @@ function validateProxy(value) {
 }
 
 // src/review.ts
+init_review_errors();
 init_transient();
-var ReviewFailure = class extends Error {
-  constructor(message) {
-    super(message);
-  }
-};
-var OutputLimitError = class extends ReviewFailure {
-};
 function retryReviewRequest(engine, pause = (signal) => setTimeout(1e3, void 0, { signal })) {
-  return async (system, data, signal) => {
+  return async (system, data, signal, reserve) => {
     try {
-      return await engine(system, data, signal);
+      return await engine(system, data, signal, reserve);
     } catch (error) {
       if (!(error instanceof TransientStatusError) || error.status === 429) throw error;
       signal.throwIfAborted();
       await pause(signal);
       signal.throwIfAborted();
-      return engine(system, data, signal);
+      return engine(system, data, signal, reserve);
     }
   };
 }

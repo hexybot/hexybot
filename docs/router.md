@@ -143,6 +143,14 @@ request. The router call budget counts model steps, including the recovery
 step, while a transport retry can add one HTTP request to a step. The hosted
 review may also use this approved solo route for [large diff batches](review.md#scope-and-failure-behavior).
 
+For Pi API-key reviews, the Action uses the HTTP status to decide whether
+to retry. It discards provider error bodies. If a tool has already run,
+a later HTTP failure stops that request to avoid replaying the tool.
+Pi output marked as truncated is discarded even when it looks like valid
+JSON. An adaptive solo review or batch can use the same [bounded recovery
+rules](review.md#scope-and-failure-behavior) as the other providers.
+The gateway has separate [quota and retry handling](providers.md#recover-from-errors).
+
 For independent approval drafts, set `draftWorkers` to one or two other profiles and `draftPartitions` to disjoint path lists in lead then worker order, for example `[["src/a.ts"],["src/b.ts"]]`. Cover all approved paths exactly once. Use existing files only, without extra context, knowledge, exploration, revisions, reviewers or workflows. Each worker receives a separate file snapshot and proposes full replacements. The parent checks original blobs and ownership, combines edits and runs normal validation and publication checks. Valid worker responses up to 16 KiB can resume on identical input. Workers receive no Git checkout.
 
 ### Escalate verified drafts in the approval gateway
