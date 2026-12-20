@@ -65,6 +65,7 @@ type Context = {
   request: typeof fetch;
   authorize: () => Promise<void>;
   onEvidence?: (urls: string[]) => void;
+  onSkippedDraft?: (sha: string, base: unknown, attempt: string) => void;
   // Read-only reconciliation after the squash parent and tree were confirmed.
   merged?: { sha: string; base: string; commit: string };
 };
@@ -129,6 +130,7 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
   db.exec("CREATE TABLE IF NOT EXISTS suite_runs (key TEXT PRIMARY KEY, run INTEGER, base TEXT)");
   const states = [];
   const evidence: string[] = [];
+  let skippedDraft = false;
   for (const suite of selected) {
     const prefix = `/actions/workflows/${suite.workflow}`;
     let run: Record<string, unknown>;
@@ -251,6 +253,13 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
         );
       })
     ) {
+      // A skipped draft job is never a passing workflow. Report it separately
+      // only for a single, explicitly deferred, fully attributed PR suite.
+      skippedDraft =
+        !ctx.merged &&
+        suites.length === 1 &&
+        suite.deferSkippedDraftRun === true &&
+        suite.evidence === true;
       states.push("waiting");
       continue;
     }
@@ -282,6 +291,7 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
     states.push(passed ? "passed" : "failed");
   }
   ok(digest(await current()) === digest(snapshot));
+  if (skippedDraft && evidence[0]) ctx.onSkippedDraft?.(snapshot.sha, snapshot.base, evidence[0]);
   ctx.onEvidence?.(evidence);
   return states.includes("failed") ? "failed" : states.includes("waiting") ? "waiting" : "passed";
 }

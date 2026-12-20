@@ -157,6 +157,17 @@ export async function reconcile(
   const limit = daily === "unlimited" ? Number.POSITIVE_INFINITY : daily;
   for (const [name, config] of Object.entries(c.trackers ?? {})) {
     ok(!reserved.includes(id(name)));
+    if (config.offlineDraftCheck !== undefined) {
+      const gate = c.verification?.[0];
+      ok(
+        config.offlineDraftCheck === true &&
+          config.mergeController === "github" &&
+          c.verification?.length === 1 &&
+          gate &&
+          gate.deferSkippedDraftRun === true &&
+          !gate.dispatch,
+      );
+    }
     if (config.doneState !== undefined || config.mergeController !== undefined) {
       const rule = c.repairs?.[name];
       ok(
@@ -998,22 +1009,44 @@ export async function reconcile(
           const fresh = await api.identity();
           ok(current() && fresh.private && fresh.head === base && fresh.branch === branch);
         };
+        const context = { db, repo: c, api, pr, tree, env, request, authorize };
+        let skipped: string | undefined;
         const links = await verifiedSuites(suites, {
-          db,
-          repo: c,
-          api,
-          pr,
-          tree,
-          env,
-          request,
-          authorize,
+          ...context,
+          onSkippedDraft: (sha, parent, attempt) => {
+            if (binding.offlineDraftCheck && sha === head && parent === base) skipped = attempt;
+          },
         });
-        if (!links) {
+        let body: string;
+        if (links) {
+          body = `HexyBot verified draft commit \`${head}\`.${verificationEvidence(links)}`;
+        } else if (skipped) {
+          const { image, check, buildPaths, paths, regression } = scope;
+          ok(buildPaths?.length && paths.every((path) => buildPaths.includes(path)));
+          const options = {
+            repo: c.repo,
+            base: head,
+            token: readToken,
+            image,
+            buildPaths,
+            request,
+            authorize,
+            signal: AbortSignal.timeout(180000),
+          };
+          await authorize();
+          if (
+            !(await probe(options, check, verify)) ||
+            (regression && !(await probe(options, regression, verify)))
+          ) {
+            summary.push({ ...item, url, action: "promotion-waiting" });
+            return;
+          }
+          body = `HexyBot reran the offline check on draft commit \`${head}\`. The draft workflow was skipped. A passing run is still required after promotion.${verificationEvidence([skipped])}`;
+        } else {
           summary.push({ ...item, url, action: "promotion-waiting" });
           return;
         }
         const token = secret(env, "HEXYBOT_SOURCE_WRITE");
-        const body = `HexyBot verified draft commit \`${head}\`.${verificationEvidence(links)}`;
         await updateStatus(
           db,
           digest(["draft-proof", repoId, pr, head]),
@@ -1056,6 +1089,16 @@ export async function reconcile(
               { repoId, author, sha: head, branch },
             );
             ok((latest.draftReview ?? latest.step) === "draft-ready");
+            if (skipped) {
+              let confirmed = false;
+              const state = await verifyPull(suites, {
+                ...context,
+                onSkippedDraft: (sha, parent, attempt) => {
+                  confirmed = sha === head && parent === base && attempt === skipped;
+                },
+              });
+              ok(state === "waiting" && confirmed);
+            }
             await authorize();
           },
         });

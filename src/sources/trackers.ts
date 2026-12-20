@@ -20,6 +20,7 @@ export type Tracker = Rule & {
   statusComment?: boolean;
   qaState?: string;
   doneState?: string;
+  offlineDraftCheck?: true;
   mergeController?: "github" | "worker";
   labelActors?: string[];
   publicLabel?: string;
@@ -55,6 +56,8 @@ export function tracker(
         !c.readyOnly &&
         !c.agent,
     );
+  if (c.offlineDraftCheck !== undefined)
+    ok(c.offlineDraftCheck === true && c.mergeController === "github");
   if (c.doneState !== undefined || c.mergeController !== undefined)
     ok(
       (linear || (plan && /^[1-9]\d*$/.test(id(c.doneState)) && positiveId(Number(c.doneState)))) &&

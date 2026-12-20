@@ -537,6 +537,25 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
   assert.ok(suites[0]);
   const readyGate = [{ ...suites[0], deferSkippedDraftRun: true }];
   assert.equal(await verifyPull(readyGate, ctx), "waiting");
+  const deferred: string[] = [];
+  const observedDraft = {
+    ...ctx,
+    onEvidence: undefined,
+    onSkippedDraft: (sha: string, parent: unknown, attempt: string) => {
+      assert.equal(sha, head);
+      assert.equal(parent, head);
+      deferred.push(attempt);
+    },
+  };
+  const withEvidence = [{ ...suites[0], deferSkippedDraftRun: true, evidence: true }];
+  assert.equal(await verifyPull(readyGate, observedDraft), "waiting");
+  assert.deepEqual(deferred, []);
+  assert.equal(await verifyPull(withEvidence, observedDraft), "waiting");
+  assert.deepEqual(deferred, ["https://github.com/org/product/actions/runs/18/attempts/1"]);
+  deferred.length = 0;
+  job.run_attempt = 2;
+  assert.equal(await verifyPull(withEvidence, observedDraft), "failed");
+  job.run_attempt = 1;
   assert.equal(
     await verifyPull([{ ...suites[0], jobs: ["absent"], deferSkippedDraftRun: true }], ctx),
     "failed",
@@ -549,6 +568,8 @@ test("verification waits for matching PR runs, rejects skipped jobs and dispatch
   draft = false;
   run.conclusion = "skipped";
   assert.equal(await verifyPull(readyGate, ctx), "failed");
+  assert.equal(await verifyPull(withEvidence, observedDraft), "failed");
+  assert.deepEqual(deferred, []);
   run.conclusion = "success";
   job.conclusion = "success";
   assert.equal(await verifyPull(suites, ctx), "passed");
@@ -1711,6 +1732,7 @@ for (const outcome of [
   "github",
   "fast-github",
   "lost-handoff-github",
+  "offline-github",
 ])
   test(`only a current tracker receipt can advance a published draft after review (${outcome})`, async (t) => {
     const db = new DatabaseSync(":memory:");
@@ -1722,6 +1744,10 @@ for (const outcome of [
       sha = head,
       writes = 0;
     const native = outcome.endsWith("github");
+    const offline = outcome === "offline-github";
+    let localChecks = 0,
+      hasRun = false,
+      jobSkipped = false;
     const complete = outcome === "complete" || native;
     let gatePassed = true,
       dispatches = 0;
@@ -1788,17 +1814,23 @@ for (const outcome of [
           event: "pull_request",
           head_sha: sha,
           status: "completed",
-          conclusion: gatePassed ? "success" : "failure",
+          conclusion: offline && !ready ? "skipped" : gatePassed ? "success" : "failure",
           run_attempt: 1,
           run_number: 1,
           pull_requests: [{ number: 8, base: { sha: head } }],
         };
-        if (ready && path.includes("/runs?")) return { workflow_runs: [gate] };
+        if ((ready || hasRun) && path.includes("/runs?")) return { workflow_runs: [gate] };
         if (path.endsWith("/runs/21")) return gate;
         if (path.includes("/runs/21/jobs?"))
           return {
             jobs: [
-              { name: "CI", run_id: 21, head_sha: sha, run_attempt: 1, conclusion: "success" },
+              {
+                name: "CI",
+                run_id: 21,
+                head_sha: sha,
+                run_attempt: 1,
+                conclusion: offline && !ready ? (jobSkipped ? "skipped" : "failure") : "success",
+              },
             ],
           };
         if (String(init?.body).includes("mergePullRequest")) {
@@ -1955,6 +1987,7 @@ for (const outcome of [
                     writeEnv: "WRITE",
                     labelActors: ["owner"],
                     doneState: "done",
+                    ...(offline ? { offlineDraftCheck: true as const } : {}),
                     mergeController: native ? ("github" as const) : ("worker" as const),
                   },
                 },
@@ -1965,22 +1998,34 @@ for (const outcome of [
           ...(promotion
             ? {
                 promoteDrafts: ["qa"],
-                verification: [
-                  { workflow: 11, evidence: true, paths: ["**"], jobs: ["CI"] },
-                  {
-                    workflow: 12,
-                    paths: ["**"],
-                    jobs: ["device"],
-                    dispatch: { inputs: {} },
-                    evidence: true,
-                    capture: true,
-                  },
-                ],
+                verification: offline
+                  ? [
+                      {
+                        workflow: 11,
+                        evidence: true,
+                        paths: ["**"],
+                        jobs: ["CI"],
+                        deferSkippedDraftRun: true,
+                      },
+                    ]
+                  : [
+                      { workflow: 11, evidence: true, paths: ["**"], jobs: ["CI"] },
+                      {
+                        workflow: 12,
+                        paths: ["**"],
+                        jobs: ["device"],
+                        dispatch: { inputs: {} },
+                        evidence: true,
+                        capture: true,
+                      },
+                    ],
               }
             : {}),
           dailyLimit,
           coordination: { mode: "enforce", graceMinutes: 0 },
-          drafts: { qa: { ...scope, image: `node@sha256:${"b".repeat(64)}` } },
+          drafts: {
+            qa: { ...scope, buildPaths: ["lib.ts"], image: `node@sha256:${"b".repeat(64)}` },
+          },
           repairs: {
             qa: {
               author: 7,
@@ -1997,6 +2042,17 @@ for (const outcome of [
           env: { ...env, WRITE: "write", HEXYBOT_ACTIONS_WRITE: "dispatcher" },
           request,
           current: () => true,
+          probe: async (options, command) => {
+            assert(offline && reviewed && !ready);
+            assert.equal(options.base, sha);
+            assert.equal(options.token, env.HEXYBOT_SOURCE_READ);
+            assert.deepEqual(options.buildPaths, ["lib.ts"]);
+            assert.deepEqual(command, scope.check);
+            await options.authorize();
+            localChecks++;
+            if (localChecks === 2) hasRun = false;
+            return artifact;
+          },
           publish: async (o) => {
             writes++;
             if (!branch) {
@@ -2044,7 +2100,23 @@ for (const outcome of [
     if (promotion) {
       assert.equal((await run())[0]?.action, "promotion-waiting");
       assert.ok(!proof && !ready);
+      if (offline) {
+        hasRun = true;
+        assert.equal((await run())[0]?.action, "promotion-waiting");
+        assert.equal(localChecks, 0);
+        jobSkipped = true;
+        assert.equal((await run())[0]?.action, "promotion-waiting");
+        assert.equal(localChecks, 1);
+        assert.ok(!proof && !ready);
+      }
       artifact = true;
+      if (offline) {
+        // The matching run disappears during the successful sandbox check.
+        assert.equal((await run())[0]?.action, "repair-blocked");
+        assert.equal(ready, false);
+        assert.equal(db.prepare("SELECT count(*) AS count FROM merge_intents").get()?.count, 0);
+        hasRun = true;
+      }
       assert.equal((await run())[0]?.action, "marked-ready");
       assert.ok(ready);
       if (native) {
@@ -2058,6 +2130,16 @@ for (const outcome of [
         assert.equal((await run())[0]?.action, "completion-blocked");
         assert.equal(done, 0);
         gatePassed = true;
+        if (offline) {
+          assert.equal(localChecks, 3);
+          assert.equal(dispatches, 0);
+          assert.match(String(proof), /offline check/);
+          assert.match(String(proof), /skipped/);
+          assert.equal((await run())[0]?.action, "completed");
+          assert.equal(done, 1);
+          assert.equal(merges, 0);
+          return;
+        }
         db.exec("SAVEPOINT missing_receipt; DELETE FROM suite_runs");
         assert.equal((await run())[0]?.action, "completion-blocked");
         assert.equal(dispatches, 1);
@@ -2758,10 +2840,17 @@ test("completion rejects incomplete merge and verification policies before readi
     { repairs: { qa: { ...rule, reviewers: [7] } } },
     { repairs: { qa: { ...rule, checks: [] } } },
     { trackers: { qa: { ...binding, mergeController: undefined } } },
+    { trackers: { qa: { ...binding, offlineDraftCheck: true } } },
+    {
+      trackers: { qa: { ...binding, offlineDraftCheck: true, mergeController: "worker" } },
+      verification: [
+        { workflow: 11, evidence: true, deferSkippedDraftRun: true, paths: ["**"], jobs: ["CI"] },
+      ],
+    },
     { verification: [] },
     { requestReview: [] },
     { promoteDrafts: [] },
-  ])
+  ] satisfies Partial<Policy>[])
     await assert.rejects(run(patch));
   assert.equal(reads, 0);
 });
