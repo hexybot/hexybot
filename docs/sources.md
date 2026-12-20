@@ -638,13 +638,13 @@ This option does not mark drafts ready, approve or merge them.
 
 ### Choose when to review
 
-The worker reads current GitHub reviews without sending slash commands.
+The worker reads current GitHub reviews silently by default.
 For a private source with repairs enabled, choose one policy.
 
 - To require every configured reviewer bot to approve the current draft,
   include the source in `"requestReview": ["qa"]`. By default this waits
-  silently. Older installations that relied on command comments need
-  automatic draft reviews or a different review policy.
+  silently. The repository must review drafts automatically or receive a
+  request while the draft is open.
 - If the repository starts review when a PR becomes ready, set
   `"reviewOnReady": true` on the tracker binding instead. This requires
   GitHub-managed completion and repository-enforced merge rules. The
@@ -654,6 +654,16 @@ For a private source with repairs enabled, choose one policy.
   mode. Change requests and open inline feedback still block promotion. A current
   change request from any of those bots can trigger bounded repair, even
   after promotion. GitHub enforces required reviews and checks on merge.
+
+For an It's a Plan source with GitHub-managed completion that requires a
+draft review, set `"planReviewCommand": "qa"` at the top level alongside
+`"requestReview": ["qa"]`. Use the actual source name in both settings.
+While waiting for approval, the worker rechecks eligibility, ownership and
+the bot draft, then posts the fixed comment `/review` once per PR head.
+A new commit needs fresh approval. The command and `reviewMention` are
+mutually exclusive and share a durable receipt. A lost response leaves
+`review-uncertain` for inspection and never triggers an automatic resend.
+Remove `planReviewCommand` to resume silent waiting.
 
 For a specific recipient in draft review mode, set `reviewMention` on the
 repair rule to a configured reviewer bot or owner’s numeric GitHub ID.

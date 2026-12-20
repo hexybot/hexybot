@@ -64,6 +64,7 @@ export type Policy = Repository & {
   workflowAdvance?: WorkflowAdvance;
   promoteDrafts?: string[];
   requestReview?: string[];
+  planReviewCommand?: string;
   repairs?: Record<
     string,
     {
@@ -175,6 +176,18 @@ export async function reconcile(
   const daily = c.dailyLimit ?? 6;
   ok(daily === "unlimited" || (Number.isInteger(daily) && daily > 0 && daily <= 100));
   const limit = daily === "unlimited" ? Number.POSITIVE_INFINITY : daily;
+  if (c.planReviewCommand !== undefined) {
+    const name = id(c.planReviewCommand);
+    const target = c.trackers?.[name];
+    ok(
+      typeof name === "string" &&
+        target?.kind === "itsaplan" &&
+        target.mergeController === "github" &&
+        Array.isArray(c.requestReview) &&
+        c.requestReview.includes(name) &&
+        c.repairs?.[name]?.reviewMention === undefined,
+    );
+  }
   for (const [name, config] of Object.entries(c.trackers ?? {})) {
     ok(!reserved.includes(id(name)));
     const rule = c.repairs?.[name];
@@ -1091,7 +1104,13 @@ export async function reconcile(
         });
         return "merged-awaiting-confirmation" as const;
       }
-      if (step === "wait-review" && requestReview && rules.reviewMention !== undefined) {
+      const command = c.planReviewCommand === source;
+      if (
+        step === "wait-review" &&
+        pull.draft === true &&
+        requestReview &&
+        (command || rules.reviewMention !== undefined)
+      ) {
         db.exec(
           "CREATE TABLE IF NOT EXISTS draft_reviews (id TEXT PRIMARY KEY, sent INTEGER NOT NULL)",
         );
@@ -1102,21 +1121,26 @@ export async function reconcile(
           return;
         }
         const token = secret(env, "HEXYBOT_SOURCE_WRITE");
-        const recipient = rules.reviewMention;
-        const account = object(
-          (await new Rest(readToken, request).json(`/user/${recipient}`)).data,
-        );
-        const login = account.login;
-        ok(
-          account.id === recipient &&
-            typeof login === "string" &&
-            ((account.type === "Bot" &&
-              reviewers.includes(recipient) &&
-              /^[a-z0-9][a-z0-9-]{0,38}\[bot\]$/i.test(login)) ||
-              (account.type === "User" &&
-                owners.includes(recipient) &&
-                /^[a-z0-9][a-z0-9-]{0,38}$/i.test(login))),
-        );
+        let body = "/review";
+        if (!command) {
+          const recipient = rules.reviewMention;
+          ok(recipient !== undefined);
+          const account = object(
+            (await new Rest(readToken, request).json(`/user/${recipient}`)).data,
+          );
+          const login = account.login;
+          ok(
+            account.id === recipient &&
+              typeof login === "string" &&
+              ((account.type === "Bot" &&
+                reviewers.includes(recipient) &&
+                /^[a-z0-9][a-z0-9-]{0,38}\[bot\]$/i.test(login)) ||
+                (account.type === "User" &&
+                  owners.includes(recipient) &&
+                  /^[a-z0-9][a-z0-9-]{0,38}$/i.test(login))),
+          );
+          body = `@${login} Please review this draft.`;
+        }
         await eligible();
         await ownership();
         const latest = object(await api.get(`/pulls/${pr}`));
@@ -1143,7 +1167,7 @@ export async function reconcile(
             {
               method: "POST",
               headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-              body: JSON.stringify({ body: `@${login} Please review this draft.` }),
+              body: JSON.stringify({ body }),
             },
           );
           ok(response.status === 201 && positiveId(object(await response.json()).id));
