@@ -21,6 +21,7 @@ export async function scanWork({
   previous,
   issueNumber,
   resume,
+  checkDrafts,
 }: {
   get: Read;
   read: Read;
@@ -34,6 +35,7 @@ export async function scanWork({
   linkedBranch?: string;
   previous: number[];
   issueNumber?: number;
+  checkDrafts?: boolean;
   resume?: (commit: string) => Promise<boolean>;
 }) {
   const active: string[] = [];
@@ -56,6 +58,19 @@ export async function scanWork({
       if (await resume(commit)) expected = commit;
     }
   }
+  async function overlaps(head: string) {
+    const diff = object(await read(`/compare/${target.head}...${head}`));
+    ok(Array.isArray(diff.files) && diff.files.length < 300);
+    return diff.files.some((raw) => {
+      const f = object(raw);
+      return (
+        paths.includes(string(f.filename)) ||
+        (typeof f.previous_filename === "string" && paths.includes(f.previous_filename))
+      );
+    });
+  }
+  let draftOverlap = false;
+  let comparisons = 0;
   const open = new Set<number>();
   const refs = new Set<string>();
   for (const raw of pulls) {
@@ -88,7 +103,19 @@ export async function scanWork({
       open.add(p.number);
       if (local) refs.add(ref);
       active.push(`pr:${p.number}:${sha(h.sha)}:${string(object(p.base).ref)}`);
-    } else if (match.test(ref) || (typeof p.title === "string" && match.test(p.title))) weak = true;
+    } else {
+      if (match.test(ref) || (typeof p.title === "string" && match.test(p.title))) weak = true;
+      if (
+        checkDrafts &&
+        !draftOverlap &&
+        local &&
+        /^hexybot\/draft-[a-f0-9]{32}$/.test(ref) &&
+        string(object(p.base).ref) === target.branch
+      ) {
+        ok(++comparisons <= 20);
+        draftOverlap = await overlaps(sha(h.sha));
+      }
+    }
   }
   ok(tracked.size <= 20);
   for (const n of tracked) {
@@ -112,22 +139,19 @@ export async function scanWork({
     if (name === linkedBranch) active.push(`branch:${head}`);
     else if (match.test(name)) {
       weak = true;
-      const diff = object(await read(`/compare/${target.head}...${head}`));
-      ok(Array.isArray(diff.files) && diff.files.length < 300);
-      if (
-        diff.files.some((raw) => {
-          const f = object(raw);
-          return (
-            paths.includes(string(f.filename)) ||
-            (typeof f.previous_filename === "string" && paths.includes(f.previous_filename))
-          );
-        })
-      )
-        active.push(`overlap:${head}`);
+      if (await overlaps(head)) active.push(`overlap:${head}`);
     }
   }
 
-  return { active, weak, merged, edited, foundOwn, pulls: [...tracked].sort((a, b) => a - b) };
+  return {
+    draftOverlap,
+    active,
+    weak,
+    merged,
+    edited,
+    foundOwn,
+    pulls: [...tracked].sort((a, b) => a - b),
+  };
 }
 // A slow provider must not keep working on a revoked ticket. Join any
 // outstanding check before returning so it cannot race publication or db.close().
