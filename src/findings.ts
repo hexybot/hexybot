@@ -241,8 +241,10 @@ function coverage(snapshot: Snapshot, display: ReviewDisplay, rich: boolean) {
     gaps.length > 0 &&
     gaps.every((g) => g === "missing-source" || g === "missing-caller");
   const partial =
-    rich && !display.runtimeOnly && files && contextOnly
-      ? "Partial review · More context needed"
+    rich && !display.runtimeOnly && files
+      ? contextOnly
+        ? "Partial review · More context needed"
+        : "Partial review"
       : undefined;
   const noteOnly = !!(
     rich &&
@@ -332,8 +334,11 @@ function coverage(snapshot: Snapshot, display: ReviewDisplay, rich: boolean) {
       ).length;
       if (total) limits.push(`${count(total, "file")} ${explanation}.`);
     }
+    if (rich && snapshot.skipped.some(({ reason }) => reason === "credential pattern"))
+      limits.push(
+        "A pattern match alone does not confirm a leak. Check the diff locally with a secret scanner such as Gitleaks.",
+      );
     if (!rich) steps.push("Check the skipped files separately.");
-    if (omissions.length) limits.unshift(omissions.join("\n\n"));
   }
   for (const gap of gaps) {
     if (contextOnly && partial) continue;
@@ -347,7 +352,8 @@ function coverage(snapshot: Snapshot, display: ReviewDisplay, rich: boolean) {
   if (gaps.includes("missing-batch")) steps.push("Inspect the unreviewed hunks separately.");
   if (gaps.includes("truncated-diff")) steps.push("Inspect the full diff.");
   const blocked = gaps.some((g) => g === "refused" || g === "permission" || g === "unclassified");
-  if (blocked) steps.push("Request human review of the remaining scope.");
+  if (blocked || (rich && skipped && !noteOnly && files && !display.runtimeOnly))
+    steps.push("Request human review of the remaining scope.");
   if (display.failedReviewers) {
     limits.push(`${count(display.failedReviewers, "reviewer")} failed.`);
     if (!blocked) steps.push("Request a fresh review for another pass.");
@@ -363,11 +369,11 @@ function coverage(snapshot: Snapshot, display: ReviewDisplay, rich: boolean) {
   return {
     partial,
     noteOnly,
-    incomplete: limits.length > 0 || steps.length > 0,
+    incomplete: omissions.length > 0 || limits.length > 0 || steps.length > 0,
     description: `${gaps.includes("missing-batch") ? "Selected" : "Reviewed"} ${count(lines, "added line")} in ${scope}.`,
     notice:
-      limits.length || steps.length
-        ? [limits.join(" "), steps.length && `**Next step** · ${steps.join(" ")}`]
+      omissions.length || limits.length || steps.length
+        ? [...omissions, limits.join(" "), steps.length && `**Next step** · ${steps.join(" ")}`]
             .filter(Boolean)
             .join("\n\n")
         : "",
@@ -576,6 +582,7 @@ function formatReview(
     expanded = true;
   }
   flushInline();
+  if (fold && !noteOnly) out.unshift(limits);
   if (shown.length) {
     const breakdown = levels.flatMap((level) => {
       const n = visible.filter((row) => row.f.severity === level).length;
@@ -594,7 +601,6 @@ function formatReview(
       out.push(
         details(
           "Coverage details",
-          ...(noteOnly ? [] : [limits]),
           `${commit} · ${description}`,
           ...(display.reviewer?.lines ?? []),
         ),

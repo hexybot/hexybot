@@ -352,10 +352,19 @@ partial result. Read the heading and coverage line before relying on it.
 
 - **Review failed** links to the run. Open `reason` to distinguish a timeout
   from an output limit. Check for an existing review before requesting another.
-- **Review incomplete** lists coverage gaps. **Selected** includes lines from
+- **Partial review** shows coverage gaps and next steps above the fold. **Selected** includes lines from
   batches that failed or were skipped. Those lines may have no result.
   **Reviewed** can still appear when a protected file was excluded.
 - **Review skipped** means no eligible lines reached the reviewer.
+
+Skipped files appear with reasons and links for up to six safe paths.
+HexyBot counts additional or sensitive paths without revealing their names.
+A credential pattern is a screening signal. TypeScript token declarations
+and supported environment lookups can pass while literal values remain
+excluded. Inspect flagged changes locally. For example, with Gitleaks
+installed, run `gitleaks git --redact=100 --log-opts="origin/main..HEAD" .`
+on a branch before merge. A clean scan cannot rule out every secret.
+Never paste the flagged value into a comment.
 
 ## When a reviewer declines
 

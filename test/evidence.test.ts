@@ -100,7 +100,7 @@ test("a fresh verifier filters only validated candidates, binds configuration an
   assert.match(posted, /Zero units/);
   assert.doesNotMatch(posted, /Keep decimals/);
   assert.match(posted, /1 insufficient/);
-  assert.match(posted, /^## Review incomplete/m);
+  assert.match(posted, /^## Partial review/m);
   for (const bad of [
     [yes],
     [yes, yes],
