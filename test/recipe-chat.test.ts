@@ -163,3 +163,68 @@ test("the digest reports weekly totals once per UTC day and ignores bot and edit
   assert.equal(await deliver(log, "chat", route, fake, now), 1);
   assert.match(posts.join(" "), /1 merged.*1 open PR/);
 });
+
+test("Mattermost recipe chat reports digests and answers allowlisted status queries in thread", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const policy = configure({ ...c, recipes: ["weekly"], notify: "digest" });
+  const log = journal(db, policy);
+  log.record(report(policy, sample(7)), now);
+  const channel = "mmchannel123456";
+  const user = "mmuser123456";
+  const route = env({
+    provider: "mattermost",
+    origin: "https://chat.example.test",
+    channel,
+    users: [user],
+    repoId: 7,
+  });
+  const posted: Record<string, unknown>[] = [];
+  const fake: typeof fetch = async (url, init) => {
+    const parsed = new URL(String(url));
+    assert.equal(parsed.origin, "https://chat.example.test");
+    if (init?.method === "POST") {
+      assert.equal(parsed.pathname, "/api/v4/posts");
+      posted.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      return Response.json({ id: "reply1", channel_id: channel });
+    }
+    assert.equal(parsed.pathname, `/api/v4/channels/${channel}/posts`);
+    return Response.json({
+      order: ["pbot", "pedit", "pvalid"],
+      posts: {
+        pbot: {
+          id: "pbot",
+          user_id: user,
+          message: "!hexybot status",
+          create_at: now,
+          delete_at: 0,
+          edit_at: 0,
+          props: { from_bot: "true" },
+        },
+        pedit: {
+          id: "pedit",
+          user_id: user,
+          message: "!hexybot status",
+          create_at: now,
+          delete_at: 0,
+          edit_at: now + 1,
+        },
+        pvalid: {
+          id: "pvalid",
+          user_id: user,
+          message: "!hexybot status",
+          create_at: now,
+          delete_at: 0,
+          edit_at: 0,
+          root_id: "root1",
+        },
+      },
+    });
+  };
+  assert.equal(await deliver(log, "notify", route, fake, now), 1);
+  assert.equal(await deliver(log, "notify", route, fake, now), 0);
+  assert.equal(await deliver(log, "chat", route, fake, now), 1);
+  assert.equal(posted.length, 2);
+  assert.equal(posted[1]?.root_id, "root1");
+  assert.match(String(posted[1]?.message ?? ""), /1 merged.*1 open PR/);
+});

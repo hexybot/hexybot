@@ -133,7 +133,7 @@ Set `HEXYBOT_RECIPE_TOKEN` only on the delivery host. Set `HEXYBOT_RECIPE_CHAT` 
 { "repoId": 7, "provider": "slack", "channel": "C12345", "users": ["U12345"] }
 ```
 
-For Discord, use `discord` and string channel and user IDs of 17 to 20 digits. Restrict channel membership because everyone there can see the replies. Grant the bot channel posting access and, for polling, history and message content access. Use a host scheduler for these one-shot commands.
+For Discord, use `discord` and string channel and user IDs of 17 to 20 digits. For Mattermost, use `mattermost`, add `"origin": "https://chat.example.org"`, and supply Mattermost channel and user IDs with a bot bearer token in `HEXYBOT_RECIPE_TOKEN`. Restrict channel membership because everyone there can see the replies. Grant the bot channel posting access and, for polling, history and message content access. Use a host scheduler for these one-shot commands.
 
 - `recipes chat recipes.json HISTORY.sqlite` reads up to 15 recent messages and answers up to three allowlisted requests from the past ten minutes. Send `!hexybot status` or a selected recipe such as `!hexybot ci`. Replies contain counts and coverage only. Chat grants no approval rights.
 - `recipes notify recipes.json HISTORY.sqlite` defaults to `notify` set to `off`. Choose `digest` for one summary per UTC day or `attention` for distinct sets of findings or incomplete reports each day. Complete weekly and release sections alone do not trigger attention alerts.

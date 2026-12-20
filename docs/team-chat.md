@@ -39,6 +39,8 @@ Mattermost together in one process and share one QA gate database with
       "appTokenEnv": "CHAT_SLACK_APP_TOKEN",
       "socketMode": false,
       "editableCard": true,
+      "reactions": true,
+      "scheduledDigest": { "hourUtc": 9, "daysOfWeek": [1, 2, 3, 4, 5] },
       "members": {
         "U101": "owner",
         "U102": "manager",
@@ -110,12 +112,14 @@ per-channel `signingEnv` and `tokenEnv`) in the process environment.
   [app mentions](https://docs.slack.dev/reference/events/app_mention/) with
   `app_mentions:read`, allow `chat:write` and invite the bot. For plain `hexy`
   commands and screenshot attachments (`file_share`), subscribe to channel
-  message events. Forward signed events to `POST /slack`, interactive Block Kit
-  button callbacks to `POST /slack/actions` and `/hexy` slash commands to
-  `POST /slack/commands`. Or set `"socketMode": true` with an app-level token
-  in `CHAT_SLACK_APP_TOKEN` (`appTokenEnv`). External shared events are
-  rejected. Valid signed events from unmapped users or other channels return
-  HTTP `200` with no queued action.
+  message events. Subscribe to `app_home_opened` to publish a personalized
+  role dashboard via `views.publish`, and grant `reactions:write` when
+  `"reactions": true`. Forward signed events to `POST /slack`, interactive
+  Block Kit button callbacks to `POST /slack/actions` and `/hexy` slash
+  commands to `POST /slack/commands`. Or set `"socketMode": true` with an
+  app-level token in `CHAT_SLACK_APP_TOKEN` (`appTokenEnv`). External shared
+  events are rejected. Valid signed events from unmapped users or other
+  channels return HTTP `200` with no queued action.
 - **Mattermost WebSocket or outgoing webhook:** Set `"websocket": true` and
   `botUsername` to connect over `/api/v4/websocket`, which supports public
   channels, private channels, group messages, direct messages (when
@@ -197,6 +201,22 @@ hexy status
   backed by Linear duplicate search and repository discovery. Model output is
   strictly advisory and never creates issues, authorizes execution or passes QA;
   a mapped member adopts suggestions with `hexy apply-proposal`.
+- **Trackers (Linear or It's a Plan):** Each channel binds to either `linear`
+  or `plan` (`endpoint`, `tenant`, `project`, optional `defaultColumn`,
+  `create`, `authorize`, `executeLabel`, `commentSync`, `tokenEnv` defaulting
+  to `CHAT_PLAN`). Private board/team checks apply to both trackers.
+- **GitHub PR inspection and repository discovery:** Add optional top-level
+  `"github": { "tokenEnv": "CHAT_GITHUB_TOKEN" }` (read-only GitHub token) and
+  `"repos": [{ "name": "app", "path": "/private/repo", "ref": "HEAD", "areas": [...] }]`
+  to a hub configuration so `startTeamChatServer` polls PR check runs and
+  grounds advisory AI scoping automatically.
+- **Reactions, Slack App Home, scheduled digests and cross-provider linking:**
+  Set `"reactions": true` for best-effort `eyes` / `white_check_mark` feedback
+  on Slack and Mattermost. Add `"scheduledDigest": { "hourUtc": 9, "daysOfWeek": [1, 2, 3, 4, 5] }`
+  to post deduplicated channel digests once per UTC slot. When both Slack and
+  Mattermost follow the same issue in one shared SQLite database, `status`
+  reports linked partner threads and QA retest prompts deduplicate across
+  providers so testers are not double-paged.
 - **Polling, PR checks and nudges:** Every five minutes the service checks up
   to 20 linked threads, reporting Linear workflow state-name transitions (such
   as `Ready to fix` to `In Review` to `Ready for QA`), PR CI changes and
@@ -249,5 +269,5 @@ FROM team_events WHERE payload IS NOT NULL OR retries < 0;
 before processing and cancelled cleanly. Failed transient deliveries retry per
 thread without blocking unrelated threads and stop after five attempts.
 
-Run `node --test test/team-chat.test.ts test/team-chat-workflows.test.ts` for
+Run `node --test test/team-chat.test.ts test/team-chat-workflows.test.ts test/team-chat-extras.test.ts` for
 the offline contract and workflow tests.

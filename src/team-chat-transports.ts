@@ -126,6 +126,37 @@ export function renderMattermostAttachments(card: StatusCard, root: string, acti
   return [attachment];
 }
 
+export function renderSlackHomeView(input: {
+  role: string;
+  needsMe: string;
+  blocked: string;
+  active: string;
+}) {
+  return {
+    type: "home",
+    blocks: [
+      {
+        type: "header",
+        text: { type: "plain_text", text: `HexyBot · ${input.role}` },
+      },
+      {
+        type: "section",
+        text: { type: "mrkdwn", text: `*Waiting on you*\n${input.needsMe.slice(0, 2800)}` },
+      },
+      { type: "divider" },
+      {
+        type: "section",
+        text: { type: "mrkdwn", text: `*Blocked*\n${input.blocked.slice(0, 2800)}` },
+      },
+      { type: "divider" },
+      {
+        type: "section",
+        text: { type: "mrkdwn", text: `*Active work*\n${input.active.slice(0, 2800)}` },
+      },
+    ],
+  };
+}
+
 export function parseSlackInteraction(
   raw: string,
   headers: IncomingHttpHeaders,

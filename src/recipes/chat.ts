@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { https } from "../connectors/http.ts";
 import { digest } from "../core.ts";
 import { object, requireValue as ok } from "../github/rest.ts";
 import { type Config, catalog, type Recipe, type Report } from "./index.ts";
@@ -60,16 +61,28 @@ export async function deliver(
   now = Date.now(),
 ) {
   const { config } = log;
-  const { repoId, provider, channel, users } = object(JSON.parse(env.HEXYBOT_RECIPE_CHAT ?? "{}"));
+  const { repoId, provider, channel, users, origin } = object(
+    JSON.parse(env.HEXYBOT_RECIPE_CHAT ?? "{}"),
+  );
   const token = env.HEXYBOT_RECIPE_TOKEN;
   const slack = provider === "slack";
-  ok(repoId === config.repoId && token?.trim() && (slack || provider === "discord"));
-  ok(typeof channel === "string" && (slack ? /^[CG][A-Z0-9]{4,30}$/ : /^\d{17,20}$/).test(channel));
+  const mattermost = provider === "mattermost";
+  ok(repoId === config.repoId && token?.trim() && (slack || mattermost || provider === "discord"));
+  const mmOrigin = mattermost ? https(origin).origin : "";
+  if (mattermost) ok(origin === mmOrigin);
+  ok(
+    typeof channel === "string" &&
+      (slack ? /^[CG][A-Z0-9]{4,30}$/ : mattermost ? /^[a-z0-9]{10,64}$/ : /^\d{17,20}$/).test(
+        channel,
+      ),
+  );
   ok(
     Array.isArray(users) &&
       users.length <= 50 &&
       users.every(
-        (u) => typeof u === "string" && (slack ? /^U[A-Z0-9]{4,30}$/ : /^\d{17,20}$/).test(u),
+        (u) =>
+          typeof u === "string" &&
+          (slack ? /^U[A-Z0-9]{4,30}$/ : mattermost ? /^[a-z0-9]{10,64}$/ : /^\d{17,20}$/).test(u),
       ),
   );
   const last = log.history()[0];
@@ -81,7 +94,7 @@ export async function deliver(
       redirect: "error",
       signal: AbortSignal.timeout(8000),
       headers: {
-        Authorization: (slack ? "Bearer " : "Bot ") + token,
+        Authorization: (slack || mattermost ? "Bearer " : "Bot ") + token,
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
@@ -133,6 +146,12 @@ export async function deliver(
         unfurl_links: false,
         unfurl_media: false,
       });
+    else if (mattermost)
+      await api(`${mmOrigin}/api/v4/posts`, {
+        channel_id: channel,
+        message: text,
+        ...(thread ? { root_id: thread } : {}),
+      });
     else
       await api(discord, {
         content: text,
@@ -154,6 +173,39 @@ export async function deliver(
         ["notify", Math.floor(now / day), config.notify === "digest" ? null : counts],
         counts,
       );
+    return sent;
+  }
+  if (mattermost) {
+    const result = object(await api(`${mmOrigin}/api/v4/channels/${channel}/posts?per_page=15`));
+    const order = result.order;
+    const posts = object(result.posts);
+    ok(Array.isArray(order) && order.length <= 15);
+    for (const pid of order) {
+      if (typeof pid !== "string" || !Object.hasOwn(posts, pid)) continue;
+      const post = object(posts[pid]);
+      const props =
+        post.props && typeof post.props === "object" && !Array.isArray(post.props)
+          ? (post.props as Record<string, unknown>)
+          : undefined;
+      if (
+        post.delete_at !== 0 ||
+        post.edit_at !== 0 ||
+        props?.from_bot === "true" ||
+        props?.from_webhook === "true"
+      )
+        continue;
+      const authorId = post.user_id;
+      if (typeof authorId !== "string" || !users.includes(authorId)) continue;
+      const text = post.message;
+      const at = Number(post.create_at);
+      if (typeof text !== "string" || !Number.isFinite(at) || at > now || now - at > 600000)
+        continue;
+      const key = /^!hexybot (status|[a-z]+)$/.exec(text)?.[1];
+      const counts = last.counts.filter((r) => key === "status" || key === r.id);
+      const root = typeof post.root_id === "string" && post.root_id ? post.root_id : pid;
+      if (counts.length) await send(["reply", pid], counts, root);
+      if (sent >= 3) break;
+    }
     return sent;
   }
   const result = await api(
