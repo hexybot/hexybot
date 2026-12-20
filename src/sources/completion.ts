@@ -186,7 +186,7 @@ export type PnpmAdvance = {
   sourceCommits?: string[];
   disjointCommits?: string[];
   tooling?: { commit: string; paths: string[] }[];
-  sharedLine?: { commit: string; path: string; line: number; suffixCommit?: string };
+  sharedLine?: { commit: string; path: string; line: number; suffixCommit?: string | string[] };
 };
 
 async function sharedBlob(
@@ -274,6 +274,7 @@ export async function workflowAdvance(
       via.length <= 4 &&
       via.every((x) => typeof x === "string" && /^[a-f0-9]{40}$/.test(x)),
   );
+  const suffixCommits = new Set<string>();
   const tooling = new Map<string, Set<string>>();
   const steps = [...via, next];
   if (pnpm !== undefined) {
@@ -318,7 +319,16 @@ export async function workflowAdvance(
       }
     }
     if (pnpm.sharedLine?.suffixCommit !== undefined) {
-      ok(tooling.get(pnpm.sharedLine.suffixCommit)?.has(pnpm.sharedLine.path));
+      const value = pnpm.sharedLine.suffixCommit;
+      const pins = Array.isArray(value) ? value : [value];
+      ok(pins.length > 0 && pins.length <= tail.length);
+      let previousIndex = -1;
+      for (const commit of pins) {
+        const index = tail.indexOf(commit);
+        ok(index > previousIndex && tooling.get(commit)?.has(pnpm.sharedLine.path));
+        suffixCommits.add(commit);
+        previousIndex = index;
+      }
     }
     steps.push(pnpm.next, ...commits, ...tail);
   }
@@ -365,7 +375,7 @@ export async function workflowAdvance(
     const source = disjoint || pnpm?.sourceCommits?.includes(sha);
     let paths = changes.get(sha) ?? [path];
     const updated = await loadTree(get, after, paths);
-    const suffix = pnpm?.sharedLine?.suffixCommit === sha;
+    const suffix = suffixCommits.has(sha);
     const shared = pnpm?.sharedLine?.commit === sha || suffix ? pnpm?.sharedLine : undefined;
     if (source) {
       paths = [...updated.keys()].filter((name) => updated.get(name)?.sha !== old.get(name)?.sha);
