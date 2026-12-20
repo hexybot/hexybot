@@ -122,7 +122,7 @@ test("only hosted Command Code DeepSeek V4.1 Flash requests extra output space a
     [model, undefined, 4096],
     ["other", "hosted-review", 4096],
   ] as const) {
-    let body: { max_tokens?: number; thinking?: unknown } = {};
+    let body: { max_tokens?: number; thinking?: unknown; reasoning_effort?: unknown } = {};
     const engine = chat(
       { provider: "command-code", model: name },
       "synthetic",
@@ -138,7 +138,8 @@ test("only hosted Command Code DeepSeek V4.1 Flash requests extra output space a
     );
     await review(input, engine);
     assert.equal(body.max_tokens, expected);
-    assert.deepEqual(body.thinking, expected === 8192 ? { type: "disabled" } : undefined);
+    assert.equal(body.reasoning_effort, expected === 8192 ? "off" : undefined);
+    assert.equal(body.thinking, undefined);
   }
 });
 
@@ -156,7 +157,7 @@ test("hosted Flash batches request non-thinking output within the four-call budg
       calls++;
       const request = JSON.parse(String(init?.body));
       // Simulate a model that exhausts the output budget before returning its JSON.
-      const complete = request.thinking?.type === "disabled";
+      const complete = request.reasoning_effort === "off";
       return Response.json({
         choices: [
           {

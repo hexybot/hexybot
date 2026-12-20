@@ -4231,7 +4231,8 @@ function chat(config, key, transport2 = fetch, record2, env = process.env, scope
           stream: false,
           ...cmd ? {
             max_tokens: hostedFlash ? 8192 : 4096,
-            ...hostedFlash && { thinking: { type: "disabled" } }
+            // Command Code ignores DeepSeek’s native thinking toggle on this route.
+            ...hostedFlash && { reasoning_effort: "off" }
           } : {
             max_completion_tokens: 4096,
             store: false,
