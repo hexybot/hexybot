@@ -5,6 +5,7 @@ import { limit } from "../src/connectors/http.ts";
 import { requireValue as ok } from "../src/github/rest.ts";
 import { wake } from "../src/sources/wake.ts";
 import { reconcile } from "../src/sources/worker.ts";
+import { chatAccepted } from "../src/team-chat.ts";
 
 process.umask(0o077);
 const [file, path, mode] = process.argv.slice(2);
@@ -28,6 +29,16 @@ async function run(scheduled = false) {
     if (mode === "--observe") policy.coordination = { ...policy.coordination, mode: "observe" };
     const summary = await reconcile(policy, db, {
       scheduled,
+      acceptance: (ticket) => {
+        const { HEXYBOT_CHAT_CONFIG: config, HEXYBOT_CHAT_DB: database } = process.env;
+        ok(config && database);
+        const chat = new DatabaseSync(database, { readOnly: true, timeout: 3000 });
+        try {
+          return chatAccepted(chat, JSON.parse(readFileSync(config, "utf8")), ticket);
+        } finally {
+          chat.close();
+        }
+      },
       env: process.env,
       request: fetch,
       current: () => read() === raw,
@@ -44,6 +55,7 @@ async function run(scheduled = false) {
           "verification-dispatch-uncertain",
           "verification-failed",
           "verification-unmapped",
+          "invalid-acceptance-policy",
           "blocked",
           "unavailable-or-incomplete",
           "history-incomplete",

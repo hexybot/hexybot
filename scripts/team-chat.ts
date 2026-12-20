@@ -11,7 +11,27 @@ const port = Number(process.env.CHAT_PORT ?? 8490);
 ok(file && path && path !== ":memory:" && Number.isInteger(port) && port >= 1024 && port <= 65535);
 const db = new DatabaseSync(path, { timeout: 5000 });
 const config = JSON.parse(readFileSync(file, "utf8"));
-const chat = teamChat(db, config, process.env, fetch);
+const sourcePath = process.env.CHAT_SOURCE_DB;
+const chat = teamChat(
+  db,
+  config,
+  process.env,
+  fetch,
+  sourcePath
+    ? (ticket) => {
+        const source = new DatabaseSync(sourcePath, { readOnly: true, timeout: 3000 });
+        try {
+          const rows = source
+            .prepare(`SELECT q.build FROM qa_requests q JOIN source_jobs s USING(key)
+    WHERE s.state='published' AND q.organization=? AND q.team=? AND q.project=? AND q.issue=? AND q.scopeHash=? LIMIT 2`)
+            .all(ticket.organization, ticket.team, ticket.project, ticket.issue, ticket.scopeHash);
+          if (rows.length === 1) return String(rows[0]?.build);
+        } finally {
+          source.close();
+        }
+      }
+    : undefined,
+);
 const run = async (poll = false) => {
   try {
     if (poll) await chat.poll();

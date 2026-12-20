@@ -70,6 +70,7 @@ export function stale(rows: Row[], head: string, now: number, hours = 12, rules?
   );
 }
 export type Task = {
+  scopeHash?: string;
   source: string;
   id: string;
   revision: string;

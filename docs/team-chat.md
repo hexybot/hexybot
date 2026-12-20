@@ -119,6 +119,56 @@ up to 20 criteria, 20 notes and 10,000 characters of combined detail.
   to their original threads. It flags completion before QA acceptance.
   Different workflow states of the same type do not trigger an update.
 
+### Notify a role contact
+
+Add an optional `"contacts": {"designer": "U3", "graphics": "U4", "developer": "U5", "qa": "U2"}`
+to the channel configuration. Replace each example with a provider user
+ID already listed in `members` for that role. An explicit assignment
+mentions that contact in the thread. A failed retest alerts the developer
+and a worker retest request alerts QA. Missing or mismatched contacts
+leave a plain reply. Mattermost needs permission to read the selected
+user profile to resolve its current username. Contacts never grant roles
+or tracker permissions.
+
+## Require QA before the worker closes Linear
+
+This optional gate applies to private Linear projects using the
+[verified completion workflow](sources.md#finish-a-linear-issue-after-merge).
+Use one chat service and one worker in a single trusted installation.
+Set `"chatQA": true` on the Linear tracker binding **before** starting a
+ticket. Only enable this for a project where every enrolled ticket is
+created through the mapped chat service. The existing tag policy and
+repository authorization still apply.
+
+1. Give the worker read-only access to the channel configuration and chat
+   database through `HEXYBOT_CHAT_CONFIG` and `HEXYBOT_CHAT_DB`. Each
+   variable holds an absolute local path. The worker needs no chat tokens.
+2. To post retest requests, set `CHAT_SOURCE_DB` on the chat service to the
+   corresponding source worker database path. Grant read-only access.
+   Both databases contain private installation data. Do not mount them
+   across trust boundaries or grant either service write access to the
+   other database.
+3. After verified merge the source worker reports `awaiting-qa`. On its
+   next poll the chat service asks the originating thread to test the
+   merge commit. A developer confirms the installed build includes the
+   requested commit before entering `hexy build` with that SHA. QA reports
+   each numbered result against that same SHA.
+4. The worker checks the current chat configuration, exact issue, title,
+   description, private team, project, organization and verified merge SHA.
+   It requires one matching thread and an active QA reviewer for every pass.
+   A pause, failed retest or unsettled request in the Slack thread holds
+   completion. Mattermost checks the whole channel because the webhook
+   post still needs to be resolved to a thread. Inspect held messages before retrying. A rejected revision
+   stays rejected even after selecting another build. A change to the
+   ticket body, including formatting changes, requires reconciliation.
+
+This gates the source worker's Done transition. The worker checks again
+immediately before writing. A concurrent external change can still race
+the tracker write. Other integrations can close issues independently.
+No automatic rollback, reopening or release is implied. To disable the
+gate, stop enrollment and reconcile in-flight tickets before changing the
+binding. Keep the databases for recovery.
+
 ## Operate and recover
 
 Use a private encrypted volume and restrict backups. SQLite stores draft

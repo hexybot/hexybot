@@ -15,6 +15,7 @@ const common = {
   channel: key,
   bot: key,
   members: z.record(key, role),
+  contacts: z.partialRecord(role, key).optional(),
   linear: z.strictObject({
     organization: key,
     team: key,
@@ -39,7 +40,10 @@ type Discussion = {
   paused?: boolean;
   build?: string;
   passed?: number[];
+  requested?: string;
+  reviewers?: Record<number, string>;
   failed?: boolean;
+  rejected?: string[];
 };
 type Message = { grant: string; user: string; root: string; post: string; command: string };
 function same(a: string, b: string) {
@@ -83,19 +87,9 @@ function summary(d: Discussion) {
 }
 const help =
   "Use hexy scope <title>, criterion <expected result>, note <detail>, plan, assign <role>, create, attach <UUID>, status, pause, resume, build <revision>, pass <number> <revision> or fail <number> <revision>.";
-export function teamChat(
-  db: DatabaseSync,
-  input: unknown,
-  env: NodeJS.ProcessEnv,
-  request: typeof fetch,
-) {
-  const c = settings.parse(input);
-  const signing = secret(env, "CHAT_SIGNING"),
-    token = secret(env, "CHAT_TOKEN");
+function chatTenant(c: z.infer<typeof settings>) {
   const origin = c.provider === "mattermost" ? https(c.origin).origin : "https://slack.com";
-  if (c.provider === "mattermost") ok(c.origin === origin);
-  const desk = linearDesk(c.linear, env, request);
-  const tenant = digest([
+  return digest([
     c.provider,
     origin,
     c.workspace,
@@ -106,6 +100,77 @@ export function teamChat(
     c.linear.team,
     c.linear.project,
   ]);
+}
+
+function description(d: Discussion) {
+  return [
+    "Acceptance criteria",
+    ...d.criteria.map((v, i) => i + 1 + ". " + v),
+    ...d.notes.map((n) => n.role + " — " + n.text),
+  ].join("\n");
+}
+
+export type Acceptance = {
+  organization: string;
+  team: string;
+  project: string;
+  issue: string;
+  build: string;
+  scopeHash: string;
+};
+export function chatAccepted(db: DatabaseSync, input: unknown, ticket: Acceptance) {
+  const c = settings.parse(input);
+  if (
+    c.linear.organization !== ticket.organization ||
+    c.linear.team !== ticket.team ||
+    c.linear.project !== ticket.project
+  )
+    return false;
+  const tenant = chatTenant(c);
+  // A queued retest may revoke a prior pass. Hold completion until the
+  // inbox settles, including deliveries held for operator inspection.
+  const rows = db
+    .prepare(`SELECT data FROM team_threads WHERE tenant=? AND json_extract(data,'$.issue')=?
+ AND json_array_length(data,'$.criteria')>0
+ AND NOT EXISTS(SELECT 1 FROM team_events WHERE tenant=? AND payload IS NOT NULL
+ AND (?='mattermost' OR json_extract(payload,'$.root')=team_threads.root)) LIMIT 2`)
+    .all(tenant, ticket.issue, tenant, c.provider);
+  if (rows.length !== 1) return false;
+  const d: Discussion = JSON.parse(String(rows[0]?.data));
+  return (
+    !!d.identifier &&
+    d.build === ticket.build &&
+    !d.failed &&
+    !d.paused &&
+    d.criteria.length > 0 &&
+    digest([d.title, description(d)]) === ticket.scopeHash &&
+    d.criteria.every((_, idx) => {
+      const user = d.reviewers?.[idx + 1];
+      return (
+        !!user &&
+        user !== c.bot &&
+        Object.hasOwn(c.members, user) &&
+        c.members[user] === "qa" &&
+        d.passed?.includes(idx + 1)
+      );
+    })
+  );
+}
+
+export function teamChat(
+  db: DatabaseSync,
+  input: unknown,
+  env: NodeJS.ProcessEnv,
+  request: typeof fetch,
+  requestQA?: (ticket: Omit<Acceptance, "build">) => string | undefined,
+) {
+  const c = settings.parse(input);
+  const signing = secret(env, "CHAT_SIGNING"),
+    token = secret(env, "CHAT_TOKEN");
+  const origin = c.provider === "mattermost" ? https(c.origin).origin : "https://slack.com";
+  if (c.provider === "mattermost") ok(c.origin === origin);
+  const desk = linearDesk(c.linear, env, request);
+  const tenant = chatTenant(c);
   const member = (user: string) => {
     ok(user !== c.bot && Object.hasOwn(c.members, user));
     return role.parse(c.members[user]);
@@ -184,13 +249,37 @@ export function teamChat(
       ),
     );
   }
-  async function reply(root: string, message: string) {
+  async function reply(root: string, message: string, route?: Role) {
+    const contact = route && c.contacts?.[route];
+    let mention = "";
+    if (
+      contact &&
+      Object.hasOwn(c.members, contact) &&
+      contact !== c.bot &&
+      c.members[contact] === route
+    ) {
+      if (c.provider === "slack") {
+        if (/^[UW][A-Z0-9]+$/.test(contact)) mention = `<@${contact}> `;
+      } else {
+        const profile = await api(`/api/v4/users/${contact}`);
+        const username = profile.username;
+        if (
+          profile.id === contact &&
+          profile.delete_at === 0 &&
+          typeof username === "string" &&
+          /^[a-z0-9][a-z0-9._-]{0,63}$/.test(username) &&
+          !["all", "here", "channel", "everyone"].includes(username)
+        )
+          mention = `@${username} `;
+      }
+    }
+    if (mention) message = mention + message;
     if (c.provider === "slack") {
       const result = await api("/api/chat.postMessage", {
         channel: c.channel,
         thread_ts: root,
         text: message,
-        mrkdwn: false,
+        mrkdwn: !!mention,
         unfurl_links: false,
         unfurl_media: false,
       });
@@ -258,6 +347,7 @@ export function teamChat(
       if (!d.criteria.includes(arg)) d.criteria.push(arg);
       d.build = undefined;
       d.passed = [];
+      d.reviewers = {};
     } else if (verb === "note" && arg && !d.issue && d.notes.length < 20) {
       if (
         d.criteria.join("").length + d.notes.map((n) => n.text).join("").length + arg.length >
@@ -283,16 +373,7 @@ export function teamChat(
         save(m.root, d);
       }
       const issue =
-        (await desk.lookup(d.issue)) ??
-        (await desk.create(
-          d.issue,
-          d.title,
-          [
-            "Acceptance criteria",
-            ...d.criteria.map((v, i) => `${i + 1}. ${v}`),
-            ...d.notes.map((n) => `${n.role} — ${n.text}`),
-          ].join("\n"),
-        ));
+        (await desk.lookup(d.issue)) ?? (await desk.create(d.issue, d.title, description(d)));
       Object.assign(d, issue);
     } else if (
       verb === "build" &&
@@ -302,9 +383,11 @@ export function teamChat(
       d.criteria.length &&
       /^[a-f0-9]{40}$/.test(arg)
     ) {
+      if (d.rejected?.includes(arg)) return "A failed retest needs a new build.";
       if (d.build !== arg) {
         d.build = arg;
         d.passed = [];
+        d.reviewers = {};
         d.failed = false;
       }
     } else if ((verb === "pass" || verb === "fail") && who === "qa" && d.build && !d.paused) {
@@ -314,13 +397,21 @@ export function teamChat(
         return "Check the criterion number and current build.";
       if (verb === "fail") {
         d.failed = true;
+        d.rejected = [...new Set([...(d.rejected ?? []), d.build])];
         d.passed = [];
+        d.reviewers = {};
         d.assigned = "developer";
-      } else if (!d.failed) d.passed = [...new Set([...(d.passed ?? []), i])];
-      else return "A failed retest needs a new build.";
+      } else if (!d.failed) {
+        d.passed = [...new Set([...(d.passed ?? []), i])];
+        d.reviewers = { ...d.reviewers, [i]: m.user };
+      } else return "A failed retest needs a new build.";
     } else return `Unavailable for this role or stage. ${help}`;
     save(m.root, d);
-    return summary(d);
+    if (verb === "fail")
+      return `Handoff to developer. Criterion ${Number(arg.split(" ")[0])} failed. Investigate before submitting a new build.\n${summary(d)}`;
+    return verb === "assign"
+      ? `Handoff to ${d.assigned}. Review hexy plan in this thread.\n${summary(d)}`
+      : summary(d);
   }
   let busy = false;
   async function drain() {
@@ -360,7 +451,8 @@ export function teamChat(
             response,
             Number(row.seq),
           );
-          await reply(m.root, response);
+          const handoff = role.safeParse(/^Handoff to (\w+)\./.exec(response)?.[1]);
+          await reply(m.root, response, handoff.success ? handoff.data : undefined);
           db.prepare("UPDATE team_events SET payload=NULL,response=NULL WHERE seq=?").run(
             Number(row.seq),
           );
@@ -400,6 +492,31 @@ export function teamChat(
             Object.assign(d, found);
             await reply(root, summary(d));
             save(root, d);
+          }
+          if (
+            found &&
+            requestQA &&
+            d.criteria.length &&
+            found.state !== "completed" &&
+            found.state !== "canceled"
+          ) {
+            const revision = requestQA({
+              organization: c.linear.organization,
+              team: c.linear.team,
+              project: c.linear.project,
+              issue: d.issue,
+              scopeHash: digest([d.title, description(d)]),
+            });
+            if (revision && revision !== d.requested) {
+              ok(/^[0-9a-f]{40}$/.test(revision));
+              await reply(
+                root,
+                `QA requested for merged commit ${revision}. Confirm an installable build contains it, then use hexy build ${revision} and retest each criterion in hexy plan.`,
+                "qa",
+              );
+              d.requested = revision;
+              save(root, d);
+            }
           }
         } catch {
           console.error("Team chat could not refresh a linked issue.");

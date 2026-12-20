@@ -197,6 +197,9 @@ function github({
   };
 }
 
+export const newTestPath = (path: string) =>
+  /^[a-zA-Z0-9_-][\w/-]*\.(?:test|spec)\.[jt]sx?$/.test(path);
+
 function approvedPaths(options: Options): Set<string> {
   const { repo, base, taskId, goal, paths, image, check, token } = options;
   requireValue(
@@ -238,7 +241,8 @@ function approvedPaths(options: Options): Set<string> {
       create.every(
         (p) =>
           allowed.has(p) &&
-          /^[a-zA-Z0-9_-][\w/-]*\.(?:ts|tsx|js|jsx|py|rs|go|toml|json|md|txt)$/.test(p),
+          (newTestPath(p) ||
+            /^[a-zA-Z0-9_-][\w/-]*\.(?:ts|tsx|js|jsx|py|rs|go|toml|json|md|txt)$/.test(p)),
       ),
   );
   requireValue(
@@ -938,11 +942,21 @@ export async function prepareDraft(
   await requireFresh(api, target, base, primary);
   const { tree: baseTree } = await commitTree(api, base);
   if (options.buildPaths) {
-    requireValue(!options.createPaths?.length && !options.deletePaths?.length);
+    requireValue(!options.deletePaths?.length && (options.createPaths ?? []).every(newTestPath));
+    requireValue(
+      options.buildPaths.length <= maxFiles &&
+        new Set(options.buildPaths).size === options.buildPaths.length,
+    );
     for (const path of [...allowed, ...(options.contextPaths ?? [])])
       requireValue(options.buildPaths.includes(path));
   }
-  const baseline = await loadTree(api, baseTree, options.buildPaths);
+  // Keep every omitted blob in the hash. Only the explicitly new files
+  // may be absent from the baseline selection. Replay needs their contents.
+  const baseline = await loadTree(
+    api,
+    baseTree,
+    options.buildPaths?.filter((path) => !options.createPaths?.includes(path)),
+  );
   const keys = new Set([...baseline.keys()].map((p) => p.toLowerCase()));
   for (const path of allowed) {
     if (options.createPaths?.includes(path)) {
@@ -1134,6 +1148,8 @@ export async function prepareDraft(
   }
   const rejectedTrees = new Set<string>();
   for (let n = attempt.rung; ; n++) {
+    if (options.buildPaths)
+      requireValue((options.createPaths ?? []).every((path) => attempt.candidate.has(path)));
     changes(
       baseline,
       attempt.candidate,
@@ -1357,7 +1373,12 @@ export async function prepareDraft(
     if (report) report.publication = { url, tree, head: commit };
     return { url, tree };
   };
-  return { tree, files: candidate as ReadonlyMap<string, File>, publish };
+  return {
+    tree,
+    baseline: baseline as ReadonlyMap<string, File>,
+    files: candidate as ReadonlyMap<string, File>,
+    publish,
+  };
 }
 
 // Read only the pinned default tree. No model, patch or write credentials.

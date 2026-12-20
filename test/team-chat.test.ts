@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { teamChat } from "../src/team-chat.ts";
+import { digest } from "../src/core.ts";
+import { chatAccepted, teamChat } from "../src/team-chat.ts";
 
 for (const provider of ["slack", "mattermost"] as const)
   test(`${provider} scopes a thread, recovers after lost create, and reports changes`, async () => {
@@ -13,7 +14,8 @@ for (const provider of ["slack", "mattermost"] as const)
       channel: "C1",
       bot: "B1",
       ...(provider === "mattermost" ? { origin: "https://chat.test" } : { app: "A1" }),
-      members: { U1: "owner", U2: "qa", U3: "designer" },
+      members: { U1: "owner", U2: "qa", U3: "designer", U4: "graphics", U5: "developer" },
+      contacts: { graphics: "U4", developer: "U5", designer: "U4" },
       linear: { organization: "org", team: "team", project: "project", create: true },
     };
     const env = { CHAT_SIGNING: "signing", CHAT_TOKEN: "api", CHAT_LINEAR: "linear" };
@@ -21,11 +23,16 @@ for (const provider of ["slack", "mattermost"] as const)
       creates = 0,
       state = "backlog",
       number = 0;
+    let scopeHash = "";
     const replies: string[] = [];
     const posts = new Map<string, object>();
     const request: typeof fetch = async (url, init) => {
       const path = new URL(String(url)).pathname;
       assert.equal(init?.redirect, "error");
+      if (path === "/api/v4/users/U5")
+        return Response.json({ id: "U5", username: "engineer", delete_at: 0 });
+      if (path === "/api/v4/users/U4")
+        return Response.json({ id: "U4", username: "artist", delete_at: 0 });
       if (path.startsWith("/api/v4/posts/"))
         return Response.json(posts.get(path.split("/").at(-1) ?? "") ?? {});
       const body = JSON.parse(String(init?.body));
@@ -41,6 +48,7 @@ for (const provider of ["slack", "mattermost"] as const)
         if (body.query.includes("issueCreate")) {
           creates++;
           const input = body.variables.input;
+          scopeHash = digest([input.title, input.description]);
           assert.equal(input.projectId, "project");
           assert.match(input.description, /Account is visible/);
           assert.match(input.description, /designer.*transparent/);
@@ -61,7 +69,13 @@ for (const provider of ["slack", "mattermost"] as const)
         ts: "124.000000",
       });
     };
-    const start = () => teamChat(db, config, env, request);
+    let requested: string | undefined;
+    const start = () =>
+      teamChat(db, config, env, request, (ticket) => {
+        assert.equal(ticket.issue, issue?.id);
+        assert.equal(ticket.scopeHash, scopeHash);
+        return requested;
+      });
     let chat = start();
     function event(command: string, user = "U1", channel = "C1") {
       number++;
@@ -119,9 +133,13 @@ for (const provider of ["slack", "mattermost"] as const)
     await chat.drain();
     assert.equal(creates, 0);
     chat = start();
+    event("assign designer")();
+    await chat.drain();
+    assert.doesNotMatch(replies.at(-1) ?? "", /@/);
     event("assign graphics")();
     await chat.drain();
     assert.match(replies.at(-1) ?? "", /graphics/);
+    assert.ok(replies.at(-1)?.includes(provider === "slack" ? "<@U4>" : "@artist"));
     event("note New transparent artwork", "U3")();
     await chat.drain();
     event("plan")();
@@ -136,6 +154,12 @@ for (const provider of ["slack", "mattermost"] as const)
     await chat.drain();
     assert.equal(creates, 1);
     assert.match(replies.at(-1) ?? "", /DEV-42/);
+    requested = "d".repeat(40);
+    await chat.poll();
+    assert.match(replies.at(-1) ?? "", /QA requested.*dddd/);
+    const asked = replies.length;
+    await chat.poll();
+    assert.equal(replies.length, asked);
     state = "completed";
     await chat.poll();
     assert.match(replies.at(-1) ?? "", /completed/i);
@@ -157,15 +181,46 @@ for (const provider of ["slack", "mattermost"] as const)
     event(`pass 1 ${build}`, "U2")();
     await chat.drain();
     assert.match(replies.at(-1) ?? "", /QA passed/);
+    const ticket = {
+      organization: "org",
+      team: "team",
+      project: "project",
+      issue: String(issue?.id),
+      build,
+      scopeHash,
+    };
+    assert.ok(chatAccepted(db, config, ticket));
+    db.exec(
+      `INSERT INTO team_threads(tenant,root,data) SELECT tenant,'observer',json_set(data,'$.criteria',json('[]')) FROM team_threads`,
+    );
+    assert.ok(chatAccepted(db, config, ticket));
+    db.exec("DELETE FROM team_threads WHERE root='observer'");
+    for (const change of [
+      { build: "b".repeat(40) },
+      { scopeHash: "wrong" },
+      { organization: "other" },
+      { team: "other" },
+      { project: "other" },
+      { issue: "other" },
+    ])
+      assert.equal(chatAccepted(db, config, { ...ticket, ...change }), false);
+    assert.equal(chatAccepted(db, { ...config, channel: "C2" }, ticket), false);
+    assert.equal(chatAccepted(db, { ...config, members: { U2: "developer" } }, ticket), false);
     event(`fail 1 ${build}`, "U2")();
+    assert.equal(chatAccepted(db, config, ticket), false);
     await chat.drain();
     assert.match(replies.at(-1) ?? "", /QA failed/);
+    assert.ok(replies.at(-1)?.includes(provider === "slack" ? "<@U5>" : "@engineer"));
+    assert.equal(chatAccepted(db, config, ticket), false);
     event(`pass 1 ${build}`, "U2")();
     await chat.drain();
     assert.match(replies.at(-1) ?? "", /new build/);
     event(`build ${"c".repeat(40)}`)();
     await chat.drain();
     assert.match(replies.at(-1) ?? "", /0\/1/);
+    event(`build ${build}`)();
+    await chat.drain();
+    assert.match(replies.at(-1) ?? "", /failed retest/);
     event("pause")();
     await chat.drain();
     state = "started";
