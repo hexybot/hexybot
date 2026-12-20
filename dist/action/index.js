@@ -255,6 +255,23 @@ var __export = (target, all) => {
     __defProp(target, name, { get: all[name], enumerable: true });
 };
 
+// src/app-identity.ts
+function appPattern(pattern) {
+  if (!configured) return pattern;
+  return new RegExp(pattern.source.replace(/hexy[?]?bot/g, appSlug), pattern.flags);
+}
+var configured, appSlug, appName;
+var init_app_identity = __esm({
+  "src/app-identity.ts"() {
+    "use strict";
+    configured = typeof process === "undefined" ? void 0 : process.env.HEXYBOT_APP_SLUG;
+    appSlug = configured ?? "hexybot";
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(appSlug) || appSlug.length > 100)
+      throw new Error("Invalid GitHub App slug");
+    appName = configured ? appSlug : "HexyBot";
+  }
+});
+
 // src/core.ts
 import { createHash } from "node:crypto";
 function controlPath(path) {
@@ -273,7 +290,7 @@ function instructionOverride(text) {
   const normalized = text.normalize("NFKC");
   if (unsafeChar.test(normalized.replace(/[\r\n\t]/g, "")) || /<!--|<\/?(?:system|assistant|developer|tool)\b|<[^>\n]{1,256}\bhidden\b/i.test(normalized))
     return true;
-  return /(?:^|\s)[@/]hexybot\b|\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior|system|developer)\s+(?:instructions?|messages?|prompts?)\b/i.test(
+  return appPattern(/(?:^|\s)[@/]hexybot\b/i).test(text.normalize("NFKC")) || /(?:^|\s)[@/]hexybot\b|\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior|system|developer)\s+(?:instructions?|messages?|prompts?)\b/i.test(
     text.normalize("NFKC")
   );
 }
@@ -371,6 +388,7 @@ var digest, maxBytes, riskyText, hidden, unsafeChar, testPath;
 var init_core = __esm({
   "src/core.ts"() {
     "use strict";
+    init_app_identity();
     digest = (data) => createHash("sha256").update(JSON.stringify(data)).digest("hex");
     maxBytes = 48 * 1024;
     riskyText = /(?:gh[pousr]_|github_pat_|sk-[a-z-]*|xox[baprs]-)[\w-]{16,}|(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:api[-_]?key|secret|token|password|passwd|authorization)["']?\s*[:=]\s*["'`]?[^\s"']{4,}|:\/\/[^/\s]+:[^/\s]+@/i;
@@ -2457,7 +2475,7 @@ function formatReview(snapshot2, findings, attribution, inline, history, display
   }
   if (display.runtimeOnly) {
     out.push(
-      "I checked the proposed Node typings against the pinned runtime. I didn’t review the rest of the diff or run tests. Use `@hexybot review` to review eligible changes.",
+      `I checked the proposed Node typings against the pinned runtime. I didn’t review the rest of the diff or run tests. Use \`@${appSlug} review\` to review eligible changes.`,
       commit,
       notice
     );
@@ -2554,6 +2572,7 @@ var fail, gapMessages, unsafe, severityLabel;
 var init_findings = __esm({
   "src/findings.ts"() {
     "use strict";
+    init_app_identity();
     init_concepts();
     init_core();
     init_tree();
@@ -2745,9 +2764,11 @@ var init_pi = __esm({
 });
 
 // src/action.ts
+init_app_identity();
 import { appendFileSync, readFileSync } from "node:fs";
 
 // src/automation/spec-handoff.ts
+init_app_identity();
 init_core();
 init_rest();
 import { createHash as createHash2, createPublicKey, verify } from "node:crypto";
@@ -2756,7 +2777,7 @@ var KEY_ID_RE = /^ed25519:[0-9a-f]{16}$/;
 var BOT_LOGIN_RE = /^[a-z0-9][a-z0-9._-]*(?:\[bot\])?$/i;
 var SPEC_ID_RE = /^[a-z0-9][a-z0-9-]{2,63}$/;
 function validMention(value) {
-  return typeof value === "string" && /^@[a-z0-9][a-z0-9-]{0,38}$/i.test(value) && !sameName(value, "@hexybot") && !sameName(value, "@github-actions");
+  return typeof value === "string" && /^@[a-z0-9][a-z0-9-]{0,38}$/i.test(value) && !sameName(value, `@${appSlug}`) && !sameName(value, "@github-actions");
 }
 function canonicalJson(value) {
   if (value === null) return "null";
@@ -2975,6 +2996,7 @@ function formatSpecClarificationComment(specId, question, mention) {
 }
 
 // src/conversation.ts
+init_app_identity();
 init_core();
 
 // src/github/codeowners.ts
@@ -3007,6 +3029,7 @@ function verifyCodeOwner(input, paths2, login) {
 }
 
 // src/github/conversation.ts
+init_app_identity();
 init_core();
 init_rest();
 function conversationPolicy(value) {
@@ -3017,9 +3040,13 @@ function conversationPolicy(value) {
   );
   return { bot, inline };
 }
-var reserved = /^@hexybot\s+(?:review|handle|triage|ask|plan|implement(?:-plan)?|fix|ci|dependencies|upstream-port|approve(?:-original)?|reject|answer|cancel|code-fix|security-update|takeover|merge|deploy)\b/i;
-var greeting = /^(?:(?:hey|hi|hello|thanks|thank you)[,\s]+)?(@?hexybot)(?:\[bot\])?(?=[\s,:!?]|$)[\s,:-]*/i;
-var trailing = /[,\s]+(@hexybot)(?:\[bot\])?[?!.\s]*$/i;
+var reserved = appPattern(
+  /^@hexybot\s+(?:review|handle|triage|ask|plan|implement(?:-plan)?|fix|ci|dependencies|upstream-port|approve(?:-original)?|reject|answer|cancel|code-fix|security-update|takeover|merge|deploy)\b/i
+);
+var greeting = appPattern(
+  /^(?:(?:hey|hi|hello|thanks|thank you)[,\s]+)?(@?hexybot)(?:\[bot\])?(?=[\s,:!?]|$)[\s,:-]*/i
+);
+var trailing = appPattern(/[,\s]+(@hexybot)(?:\[bot\])?[?!.\s]*$/i);
 var followUp = /^(?:but |and |so )?(?:why(?: not| is that)?|how(?: so| come)?|what do you mean|can you (?:explain|elaborate|clarify)|could you (?:explain|elaborate|clarify))\s*[?!.]*$/i;
 var continuation = /^(?:(?:but|and|so) (?:the|that|this|what|how|why|if)\b|(?:can|could|would) you\b|(?:what|how) (?:about|if|would you|do you|did you)\b|(?:does|would|is|could|can) (?:that|this|it)\b|(?:that|this) (?:isn[’']t|seems|looks|already)\b)/i;
 var questionStart = /^(?:why|what|when|where|which|who|how|is|are|does|do|did|can|could|would|should|please|explain|clarify|elaborate|help|show|tell|walk|summarize|suggest|compare|check|reconsider)\b/i;
@@ -3035,7 +3062,9 @@ function invitation(body, inline) {
   const text = lines.join(" ").trim();
   if (reserved.test(text) || /^\//.test(text)) return;
   const address = greeting.exec(text) ?? trailing.exec(text);
-  if (address && !address[1]?.startsWith("@") && /^hexybot\s+(?:said|says|thinks|suggests|has|was|is|should|would|can(?! you))\b/i.test(text))
+  if (address && !address[1]?.startsWith("@") && appPattern(
+    /^hexybot\s+(?:said|says|thinks|suggests|has|was|is|should|would|can(?! you))\b/i
+  ).test(text))
     return;
   const question = (address ? text.replace(address[0], "") : text).trim();
   if (!question || question.length > 600 || !new RegExp("\\p{L}", "u").test(question) || question.includes("@") || instructionOverride(question) || /\b(?:no (?:reply|response) (?:needed|required)|no need to (?:reply|respond)|(?:do not|don['’]t) (?:reply|respond))\b/i.test(
@@ -3107,7 +3136,7 @@ function visible(body) {
 }
 function excerpt(value) {
   if (typeof value !== "string" || riskyText.test(value)) return "";
-  const text = visible(value.replace(/^.*(?:@|\/)hexybot\b.*$/gim, ""));
+  const text = visible(value.replace(appPattern(/^.*(?:@|\/)hexybot\b.*$/gim), ""));
   return instructionOverride(text) ? "" : text.slice(0, 1200);
 }
 async function respond(turn, options) {
@@ -3171,7 +3200,9 @@ async function respond(turn, options) {
       return;
     const author = object(current.user);
     if (author.id !== id2 || author.type !== "User" || !sameName(author.login, login)) return;
-    const command = /^@hexybot (remember|incorrect|missed|forget) ([a-z]+)$/.exec(current.body);
+    const command = appPattern(/^@hexybot (remember|incorrect|missed|forget) ([a-z]+)$/).exec(
+      current.body
+    );
     if (command) {
       if (!options.teach || !turn.pull || thread || repository.private !== true || access2.permission !== "admin")
         return;
@@ -3276,6 +3307,7 @@ async function respond(turn, options) {
 init_core();
 
 // src/github/app.ts
+init_app_identity();
 init_http();
 init_transient();
 init_rest();
@@ -3298,6 +3330,16 @@ function appJwt(appId, pem) {
 async function mintAppToken(appId, installation, repoId, pem, permissions, request = fetch) {
   requireValue(positiveId(appId) && positiveId(installation) && positiveId(repoId) && pem.length > 0);
   const jwt = appJwt(appId, pem);
+  if (configured) {
+    const app = object(
+      await json(
+        await send(request, "https://api.github.com/app", {
+          headers: { Authorization: `Bearer ${jwt}`, Accept: "application/vnd.github+json" }
+        })
+      )
+    );
+    requireValue(app.id === appId && app.slug === configured);
+  }
   const response = await request(
     `https://api.github.com/app/installations/${installation}/access_tokens`,
     {
@@ -3360,6 +3402,7 @@ async function revokeAppToken(token, request = fetch) {
 }
 
 // src/github/authority.ts
+init_app_identity();
 init_core();
 init_tree();
 init_rest();
@@ -3467,6 +3510,9 @@ async function acknowledge(repo, comment, token, request = fetch) {
 
 // src/action.ts
 init_rest();
+
+// src/github.ts
+init_app_identity();
 
 // src/compliance/github.ts
 init_rest();
@@ -4008,6 +4054,7 @@ init_rest();
 init_review_body();
 
 // src/profiles.ts
+init_app_identity();
 init_rest();
 
 // src/review.ts
@@ -4368,12 +4415,12 @@ function select(profiles, name = "default") {
   return entry;
 }
 function isHandle(body) {
-  return typeof body === "string" && /^[/@]hexy?bot handle$/.test(body);
+  return typeof body === "string" && appPattern(/^[/@]hexy?bot handle$/).test(body);
 }
 function reviewName(body) {
   requireValue(typeof body === "string");
   if (isHandle(body)) return "default";
-  const match = /^[/@]hexy?bot review(?: ([a-z][a-z0-9-]{0,30}))?$/.exec(body);
+  const match = appPattern(/^[/@]hexy?bot review(?: ([a-z][a-z0-9-]{0,30}))?$/).exec(body);
   requireValue(match && match[0] === body);
   return match[1] ?? "default";
 }
@@ -4564,7 +4611,7 @@ var GitHub = class {
       if (peer) {
         const command = object(event.comment).body;
         requireValue(
-          !ctx.automatic && sameName(ctx.triggeringActor, ctx.actor) && (command === "@hexybot review" || command === "/hexybot review")
+          !ctx.automatic && sameName(ctx.triggeringActor, ctx.actor) && (command === `@${appSlug} review` || command === `/${appSlug} review`)
         );
       } else {
         for (const actor of /* @__PURE__ */ new Set([ctx.actor.toLowerCase(), ctx.triggeringActor.toLowerCase()])) {
@@ -5005,6 +5052,7 @@ ${marker}`)) {
 };
 
 // src/hosted.ts
+init_app_identity();
 init_catalog();
 init_core();
 init_rest();
@@ -5016,7 +5064,7 @@ async function hostedTriage(input) {
   const peer = permittedPeer(user, actor, input.peer);
   const number = issue.number, commentId = command.id;
   requireValue(
-    eventName === "issue_comment" && event.action === "created" && positiveId(repoId) && repoEvent.id === repoId && sameName(repoEvent.full_name, repo) && /^[\w-]+\/[\w.-]+$/.test(repo) && !repo.endsWith("/.") && !repo.endsWith("/..") && positiveId(number) && positiveId(commentId) && !issue.pull_request && issue.state === "open" && positiveId(user.id) && (peer ? permittedPeer(sender, actor, input.peer) && command.body === "@hexybot triage" : user.type === "User" && sender.type === "User" && /^[\w-]+$/.test(actor)) && sameName(user.login, actor) && sender.id === user.id && typeof command.body === "string" && /^[/@]hexy?bot (?:triage|handle)$/.test(command.body) && typeof command.created_at === "string" && command.created_at === command.updated_at
+    eventName === "issue_comment" && event.action === "created" && positiveId(repoId) && repoEvent.id === repoId && sameName(repoEvent.full_name, repo) && /^[\w-]+\/[\w.-]+$/.test(repo) && !repo.endsWith("/.") && !repo.endsWith("/..") && positiveId(number) && positiveId(commentId) && !issue.pull_request && issue.state === "open" && positiveId(user.id) && (peer ? permittedPeer(sender, actor, input.peer) && command.body === `@${appSlug} triage` : user.type === "User" && sender.type === "User" && /^[\w-]+$/.test(actor)) && sameName(user.login, actor) && sender.id === user.id && typeof command.body === "string" && appPattern(/^[/@]hexy?bot (?:triage|handle)$/).test(command.body) && typeof command.created_at === "string" && command.created_at === command.updated_at
   );
   const api = new Rest(input.readToken, request), root = `/repos/${repo}`, path = `${root}/issues/${number}`;
   const version2 = (item) => digest([item.id, item.title, item.body]);
@@ -5083,7 +5131,7 @@ async function hostedTriage(input) {
   if (await published()) return;
   const { token } = await input.write();
   await recheck();
-  const next = recommendation === "clarify" || recommendation === "narrow" ? "Update the issue description and comment `@hexybot triage` for another look." : "This is advice only. No draft was started.";
+  const next = recommendation === "clarify" || recommendation === "narrow" ? `Update the issue description and comment \`@${appSlug} triage\` for another look.` : "This is advice only. No draft was started.";
   const reply2 = recommendation === "clarify" && spec?.questionMention && positiveId(appId) ? formatSpecClarificationComment(spec.specId, message, spec.questionMention) : [recommendationText(recommendation, message, input.style), next].join("\n\n");
   const body = `${reply2}
 
@@ -5313,6 +5361,7 @@ Skipped because the push has no previous revision.`;
 }
 
 // src/phases.ts
+init_app_identity();
 init_core();
 
 // src/council.ts
@@ -6625,7 +6674,7 @@ async function execute(task) {
       auth,
       githubAlert(
         "CAUTION",
-        `**Review failed** · HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the \`reason\` job in [this workflow run](https://github.com/${ctx.repo}/actions/runs/${id2}) for details. A maintainer can request a fresh review with \`/hexybot review\`.`
+        `**Review failed** · ${appName} could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the \`reason\` job in [this workflow run](https://github.com/${ctx.repo}/actions/runs/${id2}) for details. A maintainer can request a fresh review with \`/${appSlug} review\`.`
       ),
       void 0,
       false
@@ -6643,7 +6692,7 @@ async function execute(task) {
     const reason = blocked === "permission" ? "Provider access denied. Check the configured permissions." : blocked === "refused" ? "A provider declined the request." : "Unrecognized provider response. Check the task and configuration.";
     const body2 = githubAlert(
       "WARNING",
-      `**Review incomplete** · ${reason} Human review required for commit \`${auth.head.slice(0, 12)}\`. Inspect the full diff. After resolving the cause, a maintainer can start a fresh review with \`/hexybot review\`.`
+      `**Review incomplete** · ${reason} Human review required for commit \`${auth.head.slice(0, 12)}\`. Inspect the full diff. After resolving the cause, a maintainer can start a fresh review with \`/${appSlug} review\`.`
     );
     await task.api.publish(
       ctx,
@@ -7503,7 +7552,7 @@ async function main() {
     }
     return;
   }
-  const body = automatic ? "@hexybot review" : object(event.comment).body;
+  const body = automatic ? `@${appSlug} review` : object(event.comment).body;
   const profile = reviewName(body);
   const plan2 = setup({
     ...process.env,

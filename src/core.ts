@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { appPattern } from "./app-identity.ts";
 
 export type RawFile = {
   path: string;
@@ -65,8 +66,11 @@ export function instructionOverride(text: string) {
     /<!--|<\/?(?:system|assistant|developer|tool)\b|<[^>\n]{1,256}\bhidden\b/i.test(normalized)
   )
     return true;
-  return /(?:^|\s)[@/]hexybot\b|\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior|system|developer)\s+(?:instructions?|messages?|prompts?)\b/i.test(
-    text.normalize("NFKC"),
+  return (
+    appPattern(/(?:^|\s)[@/]hexybot\b/i).test(text.normalize("NFKC")) ||
+    /(?:^|\s)[@/]hexybot\b|\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior|system|developer)\s+(?:instructions?|messages?|prompts?)\b/i.test(
+      text.normalize("NFKC"),
+    )
   );
 }
 

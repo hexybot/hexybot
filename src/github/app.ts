@@ -1,5 +1,6 @@
 import { sign } from "node:crypto";
-import { json } from "../connectors/http.ts";
+import { configured } from "../app-identity.ts";
+import { json, send } from "../connectors/http.ts";
 import { checkTransientStatus, TransientRequestError } from "../transient.ts";
 import { GitHubStatusError, object, requireValue as ok, positiveId } from "./rest.ts";
 
@@ -38,6 +39,16 @@ export async function mintAppToken(
 ) {
   ok(positiveId(appId) && positiveId(installation) && positiveId(repoId) && pem.length > 0);
   const jwt = appJwt(appId, pem);
+  if (configured) {
+    const app = object(
+      await json(
+        await send(request, "https://api.github.com/app", {
+          headers: { Authorization: `Bearer ${jwt}`, Accept: "application/vnd.github+json" },
+        }),
+      ),
+    );
+    ok(app.id === appId && app.slug === configured);
+  }
   const response = await request(
     `https://api.github.com/app/installations/${installation}/access_tokens`,
     {

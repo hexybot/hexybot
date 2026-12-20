@@ -1,3 +1,4 @@
+import { appPattern } from "../app-identity.ts";
 import { digest, instructionOverride, riskyText, unsafeChar } from "../core.ts";
 import { object, requireValue as ok, positiveId, sameName } from "./rest.ts";
 
@@ -13,11 +14,13 @@ export function conversationPolicy(value: unknown) {
 }
 export type ConversationPolicy = ReturnType<typeof conversationPolicy>;
 
-const reserved =
-  /^@hexybot\s+(?:review|handle|triage|ask|plan|implement(?:-plan)?|fix|ci|dependencies|upstream-port|approve(?:-original)?|reject|answer|cancel|code-fix|security-update|takeover|merge|deploy)\b/i;
-const greeting =
-  /^(?:(?:hey|hi|hello|thanks|thank you)[,\s]+)?(@?hexybot)(?:\[bot\])?(?=[\s,:!?]|$)[\s,:-]*/i;
-const trailing = /[,\s]+(@hexybot)(?:\[bot\])?[?!.\s]*$/i;
+const reserved = appPattern(
+  /^@hexybot\s+(?:review|handle|triage|ask|plan|implement(?:-plan)?|fix|ci|dependencies|upstream-port|approve(?:-original)?|reject|answer|cancel|code-fix|security-update|takeover|merge|deploy)\b/i,
+);
+const greeting = appPattern(
+  /^(?:(?:hey|hi|hello|thanks|thank you)[,\s]+)?(@?hexybot)(?:\[bot\])?(?=[\s,:!?]|$)[\s,:-]*/i,
+);
+const trailing = appPattern(/[,\s]+(@hexybot)(?:\[bot\])?[?!.\s]*$/i);
 const followUp =
   /^(?:but |and |so )?(?:why(?: not| is that)?|how(?: so| come)?|what do you mean|can you (?:explain|elaborate|clarify)|could you (?:explain|elaborate|clarify))\s*[?!.]*$/i;
 const continuation =
@@ -48,7 +51,9 @@ export function invitation(body: string, inline: boolean) {
   if (
     address &&
     !address[1]?.startsWith("@") &&
-    /^hexybot\s+(?:said|says|thinks|suggests|has|was|is|should|would|can(?! you))\b/i.test(text)
+    appPattern(
+      /^hexybot\s+(?:said|says|thinks|suggests|has|was|is|should|would|can(?! you))\b/i,
+    ).test(text)
   )
     return;
   const question = (address ? text.replace(address[0], "") : text).trim();

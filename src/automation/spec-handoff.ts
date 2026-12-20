@@ -1,4 +1,5 @@
 import { createHash, createPublicKey, verify } from "node:crypto";
+import { appSlug } from "../app-identity.ts";
 import { instructionOverride, riskyText, unsafeChar } from "../core.ts";
 import { object, requireValue as ok, positiveId, sameName } from "../github/rest.ts";
 
@@ -23,7 +24,7 @@ function validMention(value: unknown): value is string {
   return (
     typeof value === "string" &&
     /^@[a-z0-9][a-z0-9-]{0,38}$/i.test(value) &&
-    !sameName(value, "@hexybot") &&
+    !sameName(value, `@${appSlug}`) &&
     !sameName(value, "@github-actions")
   );
 }

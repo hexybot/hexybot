@@ -1,3 +1,4 @@
+import { appSlug } from "./app-identity.ts";
 import { policy } from "./automation/policy.ts";
 import { signedSpec } from "./automation/spec-handoff.ts";
 import { guidance } from "./compliance/catalog.ts";
@@ -207,7 +208,7 @@ export async function hostedDraft(input: Request) {
       command = comment.body;
       ok(
         comment.id === d.comment &&
-          (quorum > 1 || comment.body === "@hexybot approve") &&
+          (quorum > 1 || comment.body === `@${appSlug} approve`) &&
           comment.issue_url === `https://api.github.com/repos/${repo}/issues/${input.issue}` &&
           comment.created_at === comment.updated_at &&
           user.type === "User" &&
@@ -270,10 +271,10 @@ export async function hostedDraft(input: Request) {
       ...(evidence ? [["qa-evidence-v1", digest(evidence)]] : []),
     ]);
     const approval = operator ? digest(["local-operator-v2", operator.id, task]) : task;
-    if (gateway) ok(base === gateway.base && gatewayCommand === `@hexybot approve ${approval}`);
+    if (gateway) ok(base === gateway.base && gatewayCommand === `@${appSlug} approve ${approval}`);
     if (quorum > 1 && (input.decision || gateway)) {
       if (gateway) command = gatewayCommand;
-      ok(command === `@hexybot approve ${approval}`);
+      ok(command === `@${appSlug} approve ${approval}`);
       const page = await rest.json(`/repos/${repo}/issues/${input.issue}/comments?per_page=100`);
       ok(!page.next && Array.isArray(page.data));
       const votes = new Map<number, string>();

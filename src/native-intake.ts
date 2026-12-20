@@ -1,4 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { appPattern } from "./app-identity.ts";
 import { json } from "./connectors/http.ts";
 import { AppInstallationAccessError, mintAppToken, revokeAppToken } from "./github/app.ts";
 import { freshApprovalComment } from "./github/approval-comment.ts";
@@ -30,7 +31,7 @@ type Route = {
   draft?: DraftRoute;
   inboxKey?: string;
 };
-const approval = /^@hexybot approve [a-f0-9]{64}$/;
+const approval = appPattern(/^@hexybot approve [a-f0-9]{64}$/);
 const issues = new Set(["opened", "edited", "reopened"]);
 const retentionMs = 7 * 24 * 60 * 60 * 1000;
 const maxBody = 1024 * 1024;

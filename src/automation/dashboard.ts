@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { appSlug } from "../app-identity.ts";
 import { instructionOverride, riskyText, unsafeChar, unsafeGuidance } from "../core.ts";
 import { requireValue as ok, positiveId } from "../github/rest.ts";
 import { browseScript, head, htmlText, icon, navigation, search, topBar } from "./admin-ui.ts";
@@ -402,7 +403,7 @@ export function dashboard(
     <ol>
     <li><b>Policy loaded</b> · <a href="#configuration">Check the mode, routes and limits</a> before sending a task.</li>
     <li><b>Verify model access</b> · ${models ? `Open <a href="${root}/codex">Models</a> and use Test connection for a supported login or agent. Each test uses one call. ` : ""}Check API keys on the host. A configured route alone does not verify access.</li>
-    <li><b>Check delivery</b> · ${!current.enabled || health.paused ? "Resolve the queue status before testing." : current.githubIssues === false ? "GitHub issue intake is off. Check the configured work source on the host." : current.mode === "triage" ? `Ask a policy owner to comment <code>@hexybot triage</code> on a <a href="${link}/issues">synthetic issue</a>. This uses model quota and may post a reply. Refresh to see the job.` : "Test in triage mode on a disposable repository before allowing code writes."}</li>
+    <li><b>Check delivery</b> · ${!current.enabled || health.paused ? "Resolve the queue status before testing." : current.githubIssues === false ? "GitHub issue intake is off. Check the configured work source on the host." : current.mode === "triage" ? `Ask a policy owner to comment <code>@${appSlug} triage</code> on a <a href="${link}/issues">synthetic issue</a>. This uses model quota and may post a reply. Refresh to see the job.` : "Test in triage mode on a disposable repository before allowing code writes."}</li>
     </ol></div>`;
   const activity = `<div class="sheet">${
     rows

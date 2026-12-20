@@ -1,3 +1,4 @@
+import { appPattern, appSlug } from "./app-identity.ts";
 import {
   formatSpecClarificationComment,
   signedSpec,
@@ -55,12 +56,12 @@ export async function hostedTriage(input: Input) {
       issue.state === "open" &&
       positiveId(user.id) &&
       (peer
-        ? permittedPeer(sender, actor, input.peer) && command.body === "@hexybot triage"
+        ? permittedPeer(sender, actor, input.peer) && command.body === `@${appSlug} triage`
         : user.type === "User" && sender.type === "User" && /^[\w-]+$/.test(actor)) &&
       sameName(user.login, actor) &&
       sender.id === user.id &&
       typeof command.body === "string" &&
-      /^[/@]hexy?bot (?:triage|handle)$/.test(command.body) &&
+      appPattern(/^[/@]hexy?bot (?:triage|handle)$/).test(command.body) &&
       typeof command.created_at === "string" &&
       command.created_at === command.updated_at,
   );
@@ -168,7 +169,7 @@ export async function hostedTriage(input: Input) {
   await recheck();
   const next =
     recommendation === "clarify" || recommendation === "narrow"
-      ? "Update the issue description and comment `@hexybot triage` for another look."
+      ? `Update the issue description and comment \`@${appSlug} triage\` for another look.`
       : "This is advice only. No draft was started.";
   const reply =
     recommendation === "clarify" && spec?.questionMention && positiveId(appId)

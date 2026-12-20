@@ -1,3 +1,4 @@
+import { appSlug } from "./app-identity.ts";
 import { repositoryPolicy } from "./compliance/github.ts";
 import {
   instructionOverride,
@@ -140,7 +141,7 @@ export class GitHub {
         requireValue(
           !ctx.automatic &&
             sameName(ctx.triggeringActor, ctx.actor) &&
-            (command === "@hexybot review" || command === "/hexybot review"),
+            (command === `@${appSlug} review` || command === `/${appSlug} review`),
         );
       } else {
         for (const actor of new Set([ctx.actor.toLowerCase(), ctx.triggeringActor.toLowerCase()])) {

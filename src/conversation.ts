@@ -1,3 +1,4 @@
+import { appPattern } from "./app-identity.ts";
 import {
   digest,
   escapeMessage,
@@ -46,7 +47,7 @@ function visible(body: string) {
 }
 function excerpt(value: unknown) {
   if (typeof value !== "string" || riskyText.test(value)) return "";
-  const text = visible(value.replace(/^.*(?:@|\/)hexybot\b.*$/gim, ""));
+  const text = visible(value.replace(appPattern(/^.*(?:@|\/)hexybot\b.*$/gim), ""));
   return instructionOverride(text) ? "" : text.slice(0, 1200);
 }
 
@@ -169,7 +170,9 @@ export async function respond(turn: ConversationRequest, options: Options) {
       return;
     const author = object(current.user);
     if (author.id !== id || author.type !== "User" || !sameName(author.login, login)) return;
-    const command = /^@hexybot (remember|incorrect|missed|forget) ([a-z]+)$/.exec(current.body);
+    const command = appPattern(/^@hexybot (remember|incorrect|missed|forget) ([a-z]+)$/).exec(
+      current.body,
+    );
     if (command) {
       if (
         !options.teach ||

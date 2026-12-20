@@ -1,3 +1,4 @@
+import { appSlug } from "./app-identity.ts";
 import { object, requireValue as ok, positiveId, Rest } from "./github/rest.ts";
 import { GitHub } from "./github.ts";
 import { phase } from "./phases.ts";
@@ -25,7 +26,7 @@ export function syntheticReview(config: unknown, token: string, request: typeof 
         object(item.user).id === actor,
     );
     const comment = object(
-      (await rest.json(`${root}/issues/${n}/comments`, { body: "@hexybot review" })).data,
+      (await rest.json(`${root}/issues/${n}/comments`, { body: `@${appSlug} review` })).data,
     );
     track(comment);
     const user = object(comment.user);

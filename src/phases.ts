@@ -1,3 +1,4 @@
+import { appName, appSlug } from "./app-identity.ts";
 import { feedback, inspectPatch, reviewScope, validateScope } from "./compliance/index.ts";
 import { type CallerHint, digest, type RawFile, type Snapshot, snapshot } from "./core.ts";
 import { collect, summarize } from "./council.ts";
@@ -458,7 +459,7 @@ async function execute(task: Action): Promise<string> {
       auth,
       githubAlert(
         "CAUTION",
-        `**Review failed** · HexyBot could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the \`reason\` job in [this workflow run](https://github.com/${ctx.repo}/actions/runs/${id}) for details. A maintainer can request a fresh review with \`/hexybot review\`.`,
+        `**Review failed** · ${appName} could not finish reviewing commit \`${auth.head.slice(0, 12)}\`. See the \`reason\` job in [this workflow run](https://github.com/${ctx.repo}/actions/runs/${id}) for details. A maintainer can request a fresh review with \`/${appSlug} review\`.`,
       ),
       undefined,
       false,
@@ -487,7 +488,7 @@ async function execute(task: Action): Promise<string> {
           : "Unrecognized provider response. Check the task and configuration.";
     const body = githubAlert(
       "WARNING",
-      `**Review incomplete** · ${reason} Human review required for commit \`${auth.head.slice(0, 12)}\`. Inspect the full diff. After resolving the cause, a maintainer can start a fresh review with \`/hexybot review\`.`,
+      `**Review incomplete** · ${reason} Human review required for commit \`${auth.head.slice(0, 12)}\`. Inspect the full diff. After resolving the cause, a maintainer can start a fresh review with \`/${appSlug} review\`.`,
     );
     await task.api.publish(
       ctx,

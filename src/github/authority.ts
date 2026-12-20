@@ -1,3 +1,4 @@
+import { appSlug } from "../app-identity.ts";
 import { controlPath, digest } from "../core.ts";
 import { safePath, secretPath } from "../drafts/tree.ts";
 import { codeOwners } from "./codeowners.ts";
@@ -158,7 +159,7 @@ export async function authorizeTakeover(
       typeof head === "string" &&
       sha.test(head) &&
       head !== tip &&
-      item.body === `@hexybot takeover ${head} ${tip}`,
+      item.body === `@${appSlug} takeover ${head} ${tip}`,
   );
   const files = await get(`/pulls/${pr}/files?per_page=100`);
   ok(
