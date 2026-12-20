@@ -1821,3 +1821,35 @@ test("larger explicitly approved drafts stay bounded on generation and replay", 
     assert.deepEqual(await runDraft(options, verify), result);
   }
 });
+
+test("a sparse draft can add a specifically authorized sibling test without exposing excluded blobs", async () => {
+  const { prepareDraft } = await import("../src/drafts/workflow.ts");
+  for (const name of [
+    "source.test.tsx",
+    "source.spec.ts",
+    "source.ts",
+    "source.config.ts",
+    "nested/source.test.ts",
+    "credentials.ts",
+  ]) {
+    const f = fixture(true);
+    f.options.paths = [path, name];
+    f.options.createPaths = [name];
+    f.options.buildPaths = [path, name];
+    f.options.engine = async () =>
+      JSON.stringify({ edits: [{ path: name, before: null, content: "export {};\n" }] });
+    let checks = 0;
+    const run = () =>
+      prepareDraft(f.options, async (root) => {
+        await assert.rejects(readFile(join(root, "credentials.ts")), { code: "ENOENT" });
+        if (++checks === 1) await assert.rejects(readFile(join(root, name)), { code: "ENOENT" });
+        else assert.equal(await readFile(join(root, name), "utf8"), "export {};\n");
+      });
+    if (name === "source.test.tsx" || name === "source.spec.ts") {
+      const prepared = await run();
+      assert.equal(checks, 2);
+      assert.equal(prepared.files.get("credentials.ts")?.excluded, true);
+    } else await assert.rejects(run);
+    assert.deepEqual(f.writes, []);
+  }
+});

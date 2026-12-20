@@ -517,14 +517,75 @@ and eligibility after reading the destination and before writing. Review
 downstream project automations before enabling this. Tracker APIs can race
 concurrent edits and a state change removes the issue from intake.
 
+## Plan a change from a report
+
+Run the [read-only planner](../scripts/delivery-plan.ts) on a trusted local
+clone. Keep the configuration and report in private files. Select disjoint
+source directories and check IDs once per repository. For example, save
+the following as `areas.json`.
+
+```json
+[
+  { "root": "src/", "checks": ["preserve-answer"] },
+  { "root": "test/", "checks": ["preserve-answer"] }
+]
+```
+
+```sh
+node scripts/delivery-plan.ts /private/project "$(git -C /private/project rev-parse HEAD)" /private/areas.json /private/report.txt
+```
+
+The planner reads regular source blobs from the specified Git revision
+without checking out or running the project. It ranks likely code and
+tests by matching report terms against paths and content. It follows two
+levels of relative JavaScript and TypeScript imports within the approved
+directories. Review the returned paths privately. A proposed sibling test
+is a suggestion. A check ID names a trusted verifier selected by the
+operator. Neither grants edit or execution access.
+
+This heuristic can miss indirect behavior, aliases, dynamic imports and
+terms in other languages. It includes up to ten likely implementation
+files, six tests and 24 related files. Large targets exceed 32 KiB and
+oversize targets exceed 48 KiB. Files over 256 KiB are counted and omitted.
+The planner stops above 10,000 selected files or 64 MiB of selected content.
+Replan when the commit or report changes.
+
+## Require tracker acceptance checks
+
+In a private repository, a tracker draft scope may specify one to three
+distinct `criteria`. Each check must come from the trusted installation
+policy and run independently of the proposed test code. Do not derive
+commands from an issue, chat message or model response. To allow a new
+test, include its exact path in `paths` and `newTests` and supply criteria.
+
+```json
+{
+  "paths": ["src/answer.ts", "src/answer.test.ts"],
+  "newTests": ["src/answer.test.ts"],
+  "buildPaths": ["src/answer.ts", "src/answer.test.ts"],
+  "image": "local/verify@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "check": ["/trusted/base"],
+  "criteria": [{ "id": "preserve-answer", "check": ["/trusted/answer"] }]
+}
+```
+
+The worker checks the candidate and subsequent managed repairs. A skipped
+draft workflow that uses offline verification also reruns every criterion
+on the published head. A failing check blocks that promotion path. Invalid
+scope settings can report `invalid-acceptance-policy`. These checks
+cover the named engineering behaviors. Device acceptance and release
+authorization remain separate decisions.
+
 ## Sparse draft checks
 
-For a large repository set `buildPaths` in the draft scope to the exact existing
+For a large repository set `buildPaths` in the draft scope to the exact
 files needed to run its offline checks, including every editable and context
 path. The verifier hashes the complete Git manifest and fetches only selected
 blobs. It preserves all excluded hashes when deriving the candidate tree.
-The same blob and byte budgets apply to selected content. Sparse mode rejects
-creation, deletion, sensitive selections and truncated manifests. The limit is
+The same blob and byte budgets apply to selected content. Include every
+approved new test in `buildPaths`. The baseline omits those files and the
+candidate must contain them. Sparse mode rejects other creation, deletion,
+sensitive selections and truncated manifests. The limit is
 50,000 manifest entries. A sparse check proves only the selected scope.
 Require full integration suites before merging. `contextPaths` gives the model
 additional read-only context and `revisions` bounds candidate corrections.

@@ -1,10 +1,16 @@
 import type { DatabaseSync } from "node:sqlite";
+import { acceptanceCriteria } from "../automation/workflows.ts";
 import { codex, vault } from "../codex.ts";
 import { https, id, secret, send } from "../connectors/http.ts";
 import { digest } from "../core.ts";
 import { draft } from "../drafts/index.ts";
 import { verify } from "../drafts/sandbox.ts";
-import { type DraftOutcome, RepeatedCandidate, targetPasses } from "../drafts/workflow.ts";
+import {
+  type DraftOutcome,
+  newTestPath,
+  RepeatedCandidate,
+  targetPasses,
+} from "../drafts/workflow.ts";
 import { follow } from "../follow.ts";
 import { object, requireValue as ok, positiveId, Rest } from "../github/rest.ts";
 import { interruptible } from "../github/work.ts";
@@ -40,6 +46,8 @@ import {
 } from "./verification.ts";
 
 type Scope = {
+  criteria?: ReturnType<typeof acceptanceCriteria>;
+  newTests?: string[];
   largeTargets?: boolean;
   requireTarget?: boolean;
   buildPaths?: string[];
@@ -426,6 +434,24 @@ export async function reconcile(
         ? c.ticketDrafts[source]
         : undefined;
     if (tickets && Object.hasOwn(tickets, issue)) scope = tickets[issue];
+    if (scope?.criteria !== undefined || scope?.newTests !== undefined) {
+      try {
+        ok(external && repo.private);
+        const criteria = acceptanceCriteria(scope.criteria);
+        ok(criteria.length);
+        if (scope.newTests !== undefined) {
+          ok(
+            Array.isArray(scope.newTests) &&
+              scope.newTests.length > 0 &&
+              new Set(scope.newTests).size === scope.newTests.length &&
+              scope.newTests.every((path) => scope?.paths.includes(path) && newTestPath(path)),
+          );
+        }
+      } catch {
+        summary.push({ ...item, action: "invalid-acceptance-policy" });
+        continue;
+      }
+    }
     if (scope?.requireTarget !== undefined) {
       ok(typeof scope.requireTarget === "boolean" && external);
       if (scope.requireTarget) {
@@ -546,7 +572,9 @@ export async function reconcile(
                       token: secret(env, "HEXYBOT_SOURCE_READ"),
                       base: repo.head,
                       image: scope.image,
-                      buildPaths: scope.buildPaths,
+                      buildPaths: scope.buildPaths?.filter(
+                        (path) => !scope.newTests?.includes(path),
+                      ),
                       request,
                       signal: AbortSignal.timeout(180000),
                       authorize: eligible,
@@ -1123,6 +1151,12 @@ export async function reconcile(
             summary.push({ ...item, url, action: "promotion-waiting" });
             return;
           }
+          for (const criterion of scope.criteria ?? []) {
+            if (!(await probe(options, criterion.check, verify))) {
+              summary.push({ ...item, url, action: "promotion-waiting" });
+              return;
+            }
+          }
           body = `HexyBot reran the offline check on draft commit \`${head}\`. The draft workflow was skipped. A passing run is still required after promotion.${verificationEvidence([skipped])}`;
         } else {
           summary.push({ ...item, url, action: "promotion-waiting" });
@@ -1243,6 +1277,7 @@ export async function reconcile(
             const saved = await runDraft({
               ...options,
               largeTargets,
+              criteria: scope.criteria,
               buildPaths,
               progress: (phase) => {
                 if (phase === "baseline") beforePublish = true;
@@ -1515,6 +1550,8 @@ export async function reconcile(
         check: scope.check,
         image: scope.image,
         buildPaths: scope.buildPaths,
+        createPaths: scope.newTests,
+        criteria: scope.criteria,
         regression: scope.regression,
         repairBaseline: action === "repair",
         parent: task.parent && {

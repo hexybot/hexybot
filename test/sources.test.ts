@@ -1826,6 +1826,7 @@ for (const outcome of [
           ? 8
           : undefined;
     let changes = false;
+    let criterionChecks = 0;
     let localChecks = 0,
       hasRun = false,
       jobSkipped = false;
@@ -2215,6 +2216,9 @@ for (const outcome of [
           drafts: {
             qa: {
               ...scope,
+              ...(outcome === "passive-offline-github" || outcome === "late-github"
+                ? { criteria: [{ id: "behavior", check: ["behavior"] }] }
+                : {}),
               ...(outcome === "late-github" ? { regression: ["probe"] } : {}),
               buildPaths: ["lib.ts"],
               image: `node@sha256:${"b".repeat(64)}`,
@@ -2242,10 +2246,15 @@ for (const outcome of [
             assert.equal(options.base, sha);
             assert.equal(options.token, env.HEXYBOT_SOURCE_READ);
             assert.deepEqual(options.buildPaths, ["lib.ts"]);
+            if (command[0] === "behavior") {
+              assert.equal(outcome, "passive-offline-github");
+              await options.authorize();
+              return ++criterionChecks > 1;
+            }
             assert.deepEqual(command, scope.check);
             await options.authorize();
             localChecks++;
-            if (localChecks === 2) hasRun = false;
+            if (localChecks === (outcome === "passive-offline-github" ? 3 : 2)) hasRun = false;
             return artifact;
           },
           publish: async (o) => {
@@ -2260,6 +2269,7 @@ for (const outcome of [
               o.recordCommit?.(sha);
             } else {
               if (outcome === "late-github") {
+                assert.deepEqual(o.criteria, [{ id: "behavior", check: ["behavior"] }]);
                 assert.equal(o.regression, undefined);
                 assert.deepEqual(o.additionalChecks, [["probe"]]);
               }
@@ -2327,6 +2337,12 @@ for (const outcome of [
       }
       artifact = true;
       if (offline) {
+        if (outcome === "passive-offline-github") {
+          assert.equal((await run())[0]?.action, "promotion-waiting");
+          assert.equal(criterionChecks, 1);
+          assert.equal(ready, false);
+          hasRun = true;
+        }
         // The matching run disappears during the successful sandbox check.
         assert.equal((await run())[0]?.action, "repair-blocked");
         assert.equal(ready, false);
@@ -2366,7 +2382,7 @@ for (const outcome of [
         assert.equal(done, 0);
         gatePassed = true;
         if (offline) {
-          assert.equal(localChecks, 3);
+          assert.equal(localChecks, outcome === "passive-offline-github" ? 4 : 3);
           assert.equal(dispatches, 0);
           assert.match(String(proof), /offline check/);
           assert.match(String(proof), /skipped/);
@@ -2602,7 +2618,15 @@ test("a private Plan ticket can use its own approved files without widening the 
     },
     drafts: { plan: scope },
     ticketDrafts: {
-      plan: { "5": { ...scope, paths: ["view.tsx", "view.test.tsx"], largeTargets: true } },
+      plan: {
+        "5": {
+          ...scope,
+          paths: ["view.tsx", "view.test.tsx"],
+          largeTargets: true,
+          newTests: ["view.test.tsx"],
+          criteria: [{ id: "visible", check: ["test-visibility"] }],
+        },
+      },
     },
   };
   for (const id of [5, 6]) {
@@ -2632,6 +2656,11 @@ test("a private Plan ticket can use its own approved files without widening the 
       ),
       publish: async (options) => {
         received = [options.paths, options.largeTargets];
+        assert.deepEqual(options.createPaths, id === 5 ? ["view.test.tsx"] : undefined);
+        assert.deepEqual(
+          options.criteria,
+          id === 5 ? [{ id: "visible", check: ["test-visibility"] }] : undefined,
+        );
         return { url: "https://github.com/org/product/pull/1", tree: head };
       },
     });
@@ -3293,4 +3322,32 @@ test("unrelated open HexyBot drafts defer overlapping work until the change leav
   data.files = ["other.ts"];
   assert.equal((await run())?.action, "published");
   db.close();
+});
+
+test("tracker creation requires private scope, approved test names and independent checks", async () => {
+  const criteria = [{ id: "behavior", check: ["trusted"] }];
+  for (const fields of [
+    { newTests: ["lib.test.ts"] },
+    { criteria: [] },
+    { criteria, newTests: ["lib.ts"] },
+    { criteria, newTests: ["outside.spec.ts"] },
+    { criteria: [...criteria, ...criteria] },
+  ]) {
+    const db = new DatabaseSync(":memory:");
+    try {
+      const result = await reconcile(
+        { ...settings, drafts: { qa: { ...scope, paths: ["lib.ts", "lib.test.ts"], ...fields } } },
+        db,
+        {
+          env,
+          current: () => true,
+          request: fake(item),
+          publish: async () => assert.fail("unexpected draft"),
+        },
+      );
+      assert.equal(result[0]?.action, "invalid-acceptance-policy");
+    } finally {
+      db.close();
+    }
+  }
 });

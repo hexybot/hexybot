@@ -44,6 +44,7 @@ async function run(scheduled = false) {
           "verification-dispatch-uncertain",
           "verification-failed",
           "verification-unmapped",
+          "invalid-acceptance-policy",
           "blocked",
           "unavailable-or-incomplete",
           "history-incomplete",

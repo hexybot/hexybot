@@ -84,7 +84,9 @@ signal. Dispose of a runner if it loses Docker connectivity during cleanup.
 
 In approval mode, list each proposed new file in both `paths` and
 `createPaths`. The file must be absent and its parent directory must
-exist. New files use a null preimage and mode 100644. Use simple names
+exist. A [sparse draft](sources.md#sparse-draft-checks) can create only
+explicit `.test` or `.spec` files ending in `.ts`, `.tsx`, `.js` or `.jsx`.
+New files use a null preimage and mode 100644. Use simple names
 ending in `.ts`, `.tsx`, `.js`, `.jsx`, `.py`, `.rs`, `.go`, `.toml`, `.json`,
 `.md` or `.txt`. Never authorize changes to a verifier, its dependencies
 or files controlling workflow behavior.
