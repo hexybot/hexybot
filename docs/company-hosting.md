@@ -21,6 +21,15 @@ gateway for the browser dashboard and persistent task queues. Enable one
 dispatch path for the pilot repository so duplicate deliveries across
 separate services cannot start competing runs.
 
+## Use your own bot identity
+
+1. In your GitHub organization settings, open **Developer settings → GitHub Apps → New GitHub App**. Choose a unique name and upload the company avatar. Use the HTTPS webhook, callback, events and permissions in the [gateway guide](gateway.md). Restrict installation to your organization for a private deployment.
+2. Install on a disposable repository. Copy the slug from the App URL. For example, an App at `github.com/apps/pilot-engineer` uses `HEXYBOT_APP_SLUG=pilot-engineer`. Set this in the trusted Node process environment alongside the App credentials, never in repository content. Restart after changes.
+3. With the policy below and App credentials loaded, run `node dist/cli.js inspect app /srv/hexy/policy.json`. Confirm the installation, permissions and events. A custom identity also checks the App ID and slug against GitHub before each installation token request. A mismatch stops the request.
+4. Start the gateway in triage mode. Ask an owner to comment `@pilot-engineer triage` on a synthetic issue. Check the author and signed reply instructions. Confirm `@hexybot triage` does not queue a second task. Revoke access and verify work stops before expanding.
+
+One process serves one App. Use separate credentials, storage and processes for other Apps. Omit the variable for the original commands. Stable branch names, labels and replay markers keep their existing names. For Actions, update workflow event filters to match your slug and pass the variable to every phase. The example workflows use the default identity.
+
 ## Prepare one installation
 
 1. Have a company GitHub organization owner register and install a dedicated

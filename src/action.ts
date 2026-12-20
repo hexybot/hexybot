@@ -1,4 +1,5 @@
 import { appendFileSync, readFileSync } from "node:fs";
+import { appSlug } from "./app-identity.ts";
 import { parseTrustedSpecBotsEnv } from "./automation/spec-handoff.ts";
 import { respond } from "./conversation.ts";
 import { digest } from "./core.ts";
@@ -175,7 +176,7 @@ async function main() {
     }
     return;
   }
-  const body = automatic ? "@hexybot review" : object(event.comment).body;
+  const body = automatic ? `@${appSlug} review` : object(event.comment).body;
   const profile = reviewName(body);
   const plan = setup({
     ...process.env,

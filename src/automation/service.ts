@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { activeTools, approvedTools, nextTurn } from "../agent-tools.ts";
+import { appName, appPattern, appSlug } from "../app-identity.ts";
 import { guidance } from "../compliance/catalog.ts";
 import { repositoryPolicy } from "../compliance/github.ts";
 import { draftSource } from "../connectors/source.ts";
@@ -81,8 +82,9 @@ type Deps = {
   current?: () => boolean;
   draftFinished?: (operationId: string, attempt: number, report: DraftOutcome) => void;
 };
-const command =
-  /^@hexybot (triage|implement|fix|ci|dependencies|upstream-port|approve|approve-original|reject|answer|cancel)(?: ([a-f0-9]{32}\.[a-f0-9]{32})(?: (.{1,600}))?)?$/;
+const command = appPattern(
+  /^@hexybot (triage|implement|fix|ci|dependencies|upstream-port|approve|approve-original|reject|answer|cancel)(?: ([a-f0-9]{32}\.[a-f0-9]{32})(?: (.{1,600}))?)?$/,
+);
 
 export function verifyDelivery(body: Buffer, signature: string, key: string) {
   ok(key.length >= 32 && body.length <= 1_048_576 && /^sha256=[0-9a-f]{64}$/.test(signature));
@@ -331,7 +333,7 @@ export function receiveVerified(q: Queue, delivery: Delivery, signal?: () => voi
     !issue.pull_request &&
     repo.private === true &&
     c.body.trim() ===
-      `@hexybot ${q.p.codeFix ? "code-fix" : "security-update"} ${rule.alert} ${rule.base}`
+      `@${appSlug} ${q.p.codeFix ? "code-fix" : "security-update"} ${rule.alert} ${rule.base}`
   ) {
     const actor = { id: user.id, comment: c.id, hash: digest(c.body) };
     return q.enqueue(
@@ -341,7 +343,7 @@ export function receiveVerified(q: Queue, delivery: Delivery, signal?: () => voi
       user.id,
     );
   }
-  const question = /^@hexybot (ask|plan) (.{1,600})$/.exec(c.body.trim());
+  const question = appPattern(/^@hexybot (ask|plan) (.{1,600})$/).exec(c.body.trim());
   if (question && q.p.contextPaths?.length) {
     ok(!riskyText.test(c.body) && !unsafeChar.test(c.body));
     const actor = { id: user.id, comment: c.id, hash: digest(c.body) };
@@ -353,16 +355,15 @@ export function receiveVerified(q: Queue, delivery: Delivery, signal?: () => voi
     );
   }
   if (issue.pull_request) return;
-  const annotated =
-    /^@hexybot implement-plan ([a-f0-9]{32}\.[a-f0-9]{32})(?: step ([1-6]) (.{1,240}))?$/.exec(
-      c.body.trim(),
-    );
+  const annotated = appPattern(
+    /^@hexybot implement-plan ([a-f0-9]{32}\.[a-f0-9]{32})(?: step ([1-6]) (.{1,240}))?$/,
+  ).exec(c.body.trim());
   const planRef = annotated?.[1];
   if (planRef && q.p.mode === "approval") {
     const actor = { id: user.id, comment: c.id, hash: digest(c.body) };
     return requestPlan(q, q.verify(planRef), input, actor, user.id, annotated?.[2], annotated?.[3]);
   }
-  const assignment = /^@hexybot (implement|fix) (.{1,600})$/.exec(c.body.trim());
+  const assignment = appPattern(/^@hexybot (implement|fix) (.{1,600})$/).exec(c.body.trim());
   if (assignment) {
     const instruction = assignment[2];
     ok(
@@ -411,7 +412,7 @@ async function notify(q: Queue, job: Job, deps: Deps, request: typeof fetch) {
   const body =
     q.p.notify === "webhook"
       ? { id: job.id, task, status }
-      : { text: `${statusText(String(status))} · HexyBot task ${task}` };
+      : { text: `${statusText(String(status))} · ${appName} task ${task}` };
   q.guard(job);
   const response = await request(url, {
     method: "POST",
@@ -770,7 +771,7 @@ async function execute(q: Queue, job: Job, deps: Deps) {
             actor,
             version: input.version,
             waiting: proposal.id,
-            message: `I didn’t start a draft. Edit the issue and request \`@hexybot triage\` for a different scope.\n\n${overrideAdvice(ref)}`,
+            message: `I didn’t start a draft. Edit the issue and request \`@${appSlug} triage\` for a different scope.\n\n${overrideAdvice(ref)}`,
           },
         },
       ]);
@@ -1161,10 +1162,10 @@ async function execute(q: Queue, job: Job, deps: Deps) {
     const canOffer = input.verb === "plan" && !pulls && p.mode === "approval";
     const checkbox =
       canOffer && p.planCheckbox && positiveId(deps.appId)
-        ? `\n\n**Ask HexyBot to run** · Only the original plan requester\n\n${planAction}\n\nUses the triage budget. Drafting requires separate approval.`
+        ? `\n\n**Ask ${appName} to run** · Only the original plan requester\n\n${planAction}\n\nUses the triage budget. Drafting requires separate approval.`
         : "";
     const offer = canOffer
-      ? `\n\nThe owner who asked for this plan can request a proposal with \`@hexybot implement-plan ${q.sign(job.id)}\`. To annotate one numbered step, append \` step 2 your note\`. Drafting requires separate approval.`
+      ? `\n\nThe owner who asked for this plan can request a proposal with \`@${appSlug} implement-plan ${q.sign(job.id)}\`. To annotate one numbered step, append \` step 2 your note\`. Drafting requires separate approval.`
       : "";
     q.finish(
       job,

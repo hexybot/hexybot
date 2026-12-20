@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { appName } from "../app-identity.ts";
 import { type Icon, icon, mark } from "./console-art.ts";
 import { adminStyle } from "./console-style.ts";
 import { type decisions, inbox } from "./inbox.ts";
@@ -16,7 +17,7 @@ export function htmlText(value: unknown) {
 export const pagePolicy =
   "default-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 export function head(title: string, refresh?: number) {
-  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${refresh ? `<meta http-equiv="refresh" content="${refresh}">` : ""}<title>${htmlText(title)} · HexyBot</title><style>${adminStyle}</style>`;
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${refresh ? `<meta http-equiv="refresh" content="${refresh}">` : ""}<title>${htmlText(title)} · ${appName}</title><style>${adminStyle}</style>`;
 }
 
 // No credentials or repository content are interpolated into the script. Without it
@@ -94,7 +95,7 @@ export function search(label: string, placeholder: string, states: string[] = []
 
 export function topBar(github: boolean, local = false) {
   return `<a class="skip" href="#main">Skip to content</a><header class="top">
-  <a class="brand" href="/operator"><img alt="" src="${mark}">HexyBot</a>
+  <a class="brand" href="/operator"><img alt="" src="${mark}">${appName}</a>
   <span class="quiet-link descriptor">${icon("server")}${local ? "Local setup" : "Self-hosted"}</span>
   <a class="quiet-link" rel="noreferrer" href="https://github.com/hexybot/hexybot/blob/main/docs/gateway.md">${icon("book")}Docs</a>
   ${github ? `<form method="post" action="/operator/logout"><button aria-label="Sign out of GitHub session">${icon("sign-out")}Sign out</button></form>` : ""}</header>`;

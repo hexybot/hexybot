@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { appName } from "../app-identity.ts";
 import { head, htmlText, icon, pagePolicy } from "./admin-ui.ts";
 import { mark } from "./console-art.ts";
 
@@ -20,7 +21,7 @@ export function signInPage(host: string, error = "", local = false) {
   </style><header class="between"><b class="row">${icon("server")}Self-hosted</b>
   <a class="quiet-link" rel="noreferrer" href="https://github.com/hexybot/hexybot/blob/main/docs/gateway.md#github-sign-in-for-repository-administrators">${icon("book")}Setup guide</a></header>
   <main><div class="box"><img src="${mark}" width="84" height="84" alt="">
-  <h1>Sign in to HexyBot</h1>
+  <h1>Sign in to ${appName}</h1>
   <p class="instance">${icon("shield")}<bdi>${htmlText(host)}</bdi></p>
   ${error ? `<p class="bad" role="alert">${htmlText(error)}</p>` : ""}
   ${

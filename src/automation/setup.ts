@@ -1,3 +1,4 @@
+import { appSlug } from "../app-identity.ts";
 import { object, requireValue as ok, positiveId } from "../github/rest.ts";
 import { adminStyle, localNav } from "./admin-ui.ts";
 import { policy } from "./policy.ts";
@@ -117,7 +118,7 @@ node "$HEXYBOT" init --github</pre>
  <pre>HEXYBOT_REPOSITORIES = ["${ownerId}/${repoId}"]
 HEXYBOT_PROVIDER = ${provider}</pre>
  <ol start="3"><li>Restrict <a href="${settings}/environments">hexybot-prepare, hexybot-reason and hexybot-publish</a> to the protected default branch. Put a limited <code>HEXYBOT_MODEL_KEY</code> in hexybot-reason. Private repositories on GitHub Free lack organization secrets and protected environments. Use the App gateway for isolation or upgrade before following this protected workflow. Repository secrets are visible to a broader set of workflows.</li>
- <li>For human PRs, configure the <a href="${docs}/review.md#protect-review-credentials">organization review grant and read token</a> in prepare and publish. Merge the inspected workflow and comment <code>/hexybot review</code> on a same-repository test PR.</li></ol><a class="primary" href="https://github.com/${repo}/actions">Check workflow runs ↗</a></div>`;
+ <li>For human PRs, configure the <a href="${docs}/review.md#protect-review-credentials">organization review grant and read token</a> in prepare and publish. Merge the inspected workflow and comment <code>/${appSlug} review</code> on a same-repository test PR.</li></ol><a class="primary" href="https://github.com/${repo}/actions">Check workflow runs ↗</a></div>`;
 }
 export function setupPage(
   form: URLSearchParams,

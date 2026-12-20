@@ -1,3 +1,4 @@
+import { appSlug } from "./app-identity.ts";
 import { digest, instructionOverride, riskyText, snapshot, unsafeChar } from "./core.ts";
 import { follow } from "./follow.ts";
 import { authorizeTakeover, type Scope } from "./github/authority.ts";
@@ -349,11 +350,11 @@ export function pendingTakeover(rows: unknown, head: string, base: string, now =
   let actor: unknown;
   for (const raw of rows) {
     const row = object(raw);
-    if (row.body === "@hexybot cancel" && row.user && object(row.user).id === actor) {
+    if (row.body === `@${appSlug} cancel` && row.user && object(row.user).id === actor) {
       candidate = undefined;
       continue;
     }
-    if (row.body !== `@hexybot takeover ${head} ${base}`) continue;
+    if (row.body !== `@${appSlug} takeover ${head} ${base}`) continue;
     if (candidate !== undefined) return;
     const age = now - Date.parse(String(row.created_at));
     if (

@@ -1,3 +1,4 @@
+import { appSlug } from "./app-identity.ts";
 import { concepts } from "./concepts.ts";
 import {
   addedRows,
@@ -404,7 +405,7 @@ function formatReview(
 
   if (display.runtimeOnly) {
     out.push(
-      "I checked the proposed Node typings against the pinned runtime. I didn’t review the rest of the diff or run tests. Use `@hexybot review` to review eligible changes.",
+      `I checked the proposed Node typings against the pinned runtime. I didn’t review the rest of the diff or run tests. Use \`@${appSlug} review\` to review eligible changes.`,
       commit,
       notice,
     );

@@ -33,7 +33,7 @@ export async function inspectApp(p: Policy, env: NodeJS.ProcessEnv, request: typ
       ),
     );
   const app = await get("/app");
-  ok(app.id === appId);
+  ok(app.id === appId && (env.HEXYBOT_APP_SLUG === undefined || app.slug === env.HEXYBOT_APP_SLUG));
   const installation = await get(`/repos/${p.repo}/installation`);
   ok(installation.app_id === appId && installation.id === p.installation);
   const hook = await get("/app/hook/config");

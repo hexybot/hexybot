@@ -1,9 +1,10 @@
+import { appSlug } from "../app-identity.ts";
 import { details, githubAlert, recommendationText, safeText } from "../presentation.ts";
 import type { Policy } from "./policy.ts";
 
 // Only the queue supplies the signed reference. Without an answer the prefix is inert.
 function command(ref: string, verb: "approve" | "approve-original" | "answer" | "reject") {
-  return ["```text", `@hexybot ${verb} ${ref}`, "```"].join("\n");
+  return ["```text", `@${appSlug} ${verb} ${ref}`, "```"].join("\n");
 }
 
 export function overrideAdvice(ref: string) {
@@ -101,7 +102,7 @@ export function proposalText(
       );
     else
       body.push(
-        "For a different scope, edit the issue and request fresh triage with `@hexybot triage`. No draft has started.",
+        `For a different scope, edit the issue and request fresh triage with \`@${appSlug} triage\`. No draft has started.`,
         overrideAdvice(ref),
       );
   } else body.push("This is advice only. No draft was started.");

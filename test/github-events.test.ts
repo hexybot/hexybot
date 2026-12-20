@@ -350,7 +350,12 @@ test("App inspection distinguishes requested permissions from active grants and 
     assert.match(new Headers(init?.headers).get("authorization") ?? "", /^Bearer [\w.-]+$/);
     switch (String(url)) {
       case "https://api.github.com/app":
-        return Response.json({ id: 44, permissions, events: ["issues", "issue_comment", "label"] });
+        return Response.json({
+          id: 44,
+          slug: "pilot-engineer",
+          permissions,
+          events: ["issues", "issue_comment", "label"],
+        });
       case "https://api.github.com/repos/org/web/installation":
         return Response.json(installation);
       case "https://api.github.com/app/hook/config":
@@ -364,7 +369,14 @@ test("App inspection distinguishes requested permissions from active grants and 
         return assert.fail("unexpected request");
     }
   };
-  const result = await inspectApp(policy(config), credentials, request);
+  await assert.rejects(
+    inspectApp(policy(config), { ...credentials, HEXYBOT_APP_SLUG: "other-app" }, request),
+  );
+  const result = await inspectApp(
+    policy(config),
+    { ...credentials, HEXYBOT_APP_SLUG: "pilot-engineer" },
+    request,
+  );
   assert.deepEqual(result.requestedBeyondGrant, [
     "actions",
     "checks",
