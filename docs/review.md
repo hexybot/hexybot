@@ -305,8 +305,11 @@ an automatic revision.
 The template runs `pull_request_target` from the trusted branch. Never change
 the pinned checkout to the PR head or execute PR code. The sender must be a
 human with current write or admin access. Automatic events exclude forks,
-drafts, non-default targets, reruns and stale heads. Some events can fail authorization
-before inference. Disable automatic review by removing the variable.
+drafts, non-default targets, reruns and stale heads. When the live head or
+base differs from the event, HexyBot reads the PR once more after 750 ms.
+Both commits must match the original event. A persistent mismatch stops
+review before inference. Request a fresh review on the current revision
+with `/hexybot review`. Disable automatic review by removing the variable.
 
 On a push, HexyBot narrows to touched files only when the previous head has an
 automatic review that recorded complete coverage on the same base and the

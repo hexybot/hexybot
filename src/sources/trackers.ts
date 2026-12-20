@@ -8,6 +8,7 @@ export type Tracker = Rule & {
   kind: "linear" | "itsaplan" | "qa";
   cancelAuthor?: number;
   project: string;
+  issue?: string;
   scope?: string;
   teamVisibility?: "public" | "private";
   tenant: string;
@@ -30,6 +31,11 @@ export function tracker(
     plan = c.kind === "itsaplan";
   ok(linear || plan || c.kind === "qa");
   for (const field of [name, c.state, c.project, c.tenant, c.label, c.ignore]) id(field);
+  const single = linear && c.project === "unprojected";
+  if (single) id(c.issue);
+  else ok(c.issue === undefined);
+  const bound = (row: Record<string, unknown>) =>
+    single ? row.id === c.issue && row.project === null : record(row.project).id === c.project;
   if (c.publicLabel !== undefined) ok(![c.label, c.ignore, c.route].includes(id(c.publicLabel)));
   if (c.statusComment !== undefined)
     ok(
@@ -150,9 +156,11 @@ export function tracker(
   async function list() {
     const tasks: Task[] = [];
     if (linear) {
-      const query = `query Ready($team:ID!, $project:ID!, $state:ID!, $after:String) {
+      const selector = single ? "$issue" : "$project";
+      const filter = single ? "id:{eq:$issue}" : "project:{id:{eq:$project}}";
+      const query = `query Ready($team:ID!, ${selector}:ID!, $state:ID!, $after:String) {
  organization { id }
- issues(first:50,after:$after,filter:{team:{id:{eq:$team}},project:{id:{eq:$project}},state:{id:{eq:$state}}}) {
+ issues(first:50,after:$after,filter:{team:{id:{eq:$team}},${filter},state:{id:{eq:$state}}}) {
  pageInfo { hasNextPage endCursor } nodes { id identifier title description updatedAt archivedAt trashed
  team { id visibility } project { id } state { id type } assignee { id } delegate { id }
  labels(first:50) { nodes { id } pageInfo { hasNextPage } } } } }`;
@@ -162,7 +170,12 @@ export function tracker(
         const data = record(
           await call("", {
             query,
-            variables: { after, team: id(c.scope), project: c.project, state: c.state },
+            variables: {
+              after,
+              team: id(c.scope),
+              ...(single ? { issue: c.issue } : { project: c.project }),
+              state: c.state,
+            },
           }),
         );
         const page = record(data.issues);
@@ -178,7 +191,7 @@ export function tracker(
                 c.teamVisibility === "private" ||
                 c.teamVisibility === "public") &&
               team.visibility === (c.teamVisibility ?? "private") &&
-              record(row.project).id === c.project &&
+              bound(row) &&
               record(labels.pageInfo).hasNextPage === false &&
               Array.isArray(labels.nodes),
           );
@@ -376,7 +389,7 @@ export function tracker(
     return id(row.id);
   }
   async function untagged(issue: string) {
-    ok(linear && positiveId(c.cancelAuthor));
+    ok(linear && positiveId(c.cancelAuthor) && (!single || issue === c.issue));
     const data = record(
       await call("", {
         query:
@@ -391,7 +404,7 @@ export function tracker(
       row.id === issue &&
         team.id === id(c.scope) &&
         team.visibility === (c.teamVisibility ?? "private") &&
-        record(row.project).id === c.project &&
+        bound(row) &&
         record(labels.pageInfo).hasNextPage === false &&
         Array.isArray(labels.nodes),
     );
