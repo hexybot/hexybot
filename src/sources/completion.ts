@@ -185,6 +185,7 @@ export type PnpmAdvance = {
   next: string;
   sourceCommits?: string[];
   disjointCommits?: string[];
+  tooling?: { commit: string; paths: string[] }[];
   sharedLine?: { commit: string; path: string; line: number };
 };
 
@@ -267,6 +268,7 @@ export async function workflowAdvance(
       via.length <= 4 &&
       via.every((x) => typeof x === "string" && /^[a-f0-9]{40}$/.test(x)),
   );
+  const tooling = new Map<string, Set<string>>();
   const steps = [...via, next];
   if (pnpm !== undefined) {
     ok(pnpm?.head === head && typeof pnpm.next === "string" && /^[a-f0-9]{40}$/.test(pnpm.next));
@@ -293,6 +295,22 @@ export async function workflowAdvance(
         tail.length <= 8 &&
         tail.every((sha) => typeof sha === "string" && /^[a-f0-9]{40}$/.test(sha)),
     );
+    if (pnpm.tooling !== undefined) {
+      ok(Array.isArray(pnpm.tooling) && pnpm.tooling.length <= tail.length);
+      for (const entry of pnpm.tooling) {
+        ok(
+          entry &&
+            tail.includes(entry.commit) &&
+            !tooling.has(entry.commit) &&
+            Array.isArray(entry.paths) &&
+            entry.paths.length > 0 &&
+            entry.paths.length <= 128,
+        );
+        const names = new Set(entry.paths);
+        ok(names.size === entry.paths.length && !names.has(path));
+        tooling.set(entry.commit, names);
+      }
+    }
     steps.push(pnpm.next, ...commits, ...tail);
   }
   ok(new Set([original.base, ...steps]).size === steps.length + 1);
@@ -342,9 +360,24 @@ export async function workflowAdvance(
       paths = [...updated.keys()].filter((name) => updated.get(name)?.sha !== old.get(name)?.sha);
       if (disjoint) for (const name of old.keys()) if (!updated.has(name)) paths.push(name);
       ok(paths.length > 0 && paths.length <= 128);
+      const reviewed = tooling.get(sha);
+      if (reviewed) ok(reviewed.size === paths.length && paths.every((name) => reviewed.has(name)));
       if (shared) ok(paths.includes(shared.path));
       for (const name of paths) {
         if (disjoint) {
+          if (reviewed && updated.has(name)) {
+            if (
+              old.has(name) &&
+              (name === "package.json" || /^\.github\/workflows\/[\w.-]+\.ya?ml$/.test(name))
+            )
+              continue;
+            if (
+              /^(?:(?:AGENTS|TESTING)\.md|docs\/[\w-]+\.md|scripts\/(?:__tests__\/)?[\w.-]+\.[cm]js|maestro\/subflows\/[\w-]+\.yaml)$/.test(
+                name,
+              )
+            )
+              continue;
+          }
           if (/^assets\/(?:[\w -]+\/)*[\w .-]+\.(?:png|jpg)$/.test(name)) continue;
           if (!updated.has(name)) {
             ok(/^src\/(?:[\w-]+\/)*[\w.-]+\.[jt]sx?$/.test(name));
