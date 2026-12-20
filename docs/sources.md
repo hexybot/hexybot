@@ -426,6 +426,11 @@ For a required visual check on specific files, set `capturePaths` on an
 evidence-enabled dispatch suite instead of `capture`. For example,
 `"capturePaths": ["src/screens/**"]` selects the suite when either side of
 a rename matches and requires the artifact before promotion or completion.
+Set `captureInput` to a workflow boolean input name to enable a fixture
+only on matching changes. For example, `"captureInput": "show_fixture"`
+sends `show_fixture=true` alongside the usual inputs and uses a distinct
+dispatch receipt. Leave the workflow input off by default. The input name
+must be distinct from `candidate_sha` and all fixed dispatch inputs.
 Other paths keep their usual checks. A successful job without the bundle
 reports missing evidence on the tracker. The reviewed workflow must exercise
 the changed screen, assert its expected state and upload the capture. The
