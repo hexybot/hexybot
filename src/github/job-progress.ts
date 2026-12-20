@@ -17,6 +17,12 @@ const labels: Record<Update, string> = {
   stopped: "run stopped",
 };
 
+const completionGuidance = {
+  draft: "Maintainers can find the draft in the run summary and check required CI before merging.",
+  review: "PR authors can check the review for findings and gaps in coverage.",
+  triage: "The issue owner can check the recommendation and respond on this issue.",
+};
+
 // One mutable progress note per kind. This is never a review or an approval receipt.
 // The workflows serialize writers for the same target. Re-read ownership on every edit.
 export function jobProgress(
@@ -80,7 +86,15 @@ export function jobProgress(
           ? ` · \`${revision.slice(0, 12)}\``
           : "";
       const title = end ? `${job} ${labels[stage]}` : labels[stage];
-      const body = [marker, art, `**${title}**${commit} · ${link}`].filter(Boolean).join("\n\n");
+      const handoff =
+        stage === "finished"
+          ? completionGuidance[kind]
+          : stage === "stopped"
+            ? "Check the workflow run and any existing results before retrying."
+            : "";
+      const body = [marker, art, `**HexyBot · ${title}**${commit} · ${link}`, handoff]
+        .filter(Boolean)
+        .join("\n\n");
       if (note?.body === body) return;
       // Freshness can be the reason the job stopped. A terminal update can
       // only replace the active App note for this exact run and attempt.

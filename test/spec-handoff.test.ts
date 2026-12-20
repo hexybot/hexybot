@@ -326,6 +326,7 @@ test("intake checks the live publisher, applies only the label and never starts 
     HEXYBOT_REPAIR: "invalid",
   };
   let author = 43;
+  let labels: { name: string }[] = [];
   const writes: unknown[] = [];
   globalThis.fetch = async (url, init) => {
     if (init?.method === "POST") {
@@ -333,12 +334,21 @@ test("intake checks the live publisher, applies only the label and never starts 
       return Response.json({}, { status: 201 });
     }
     assert.equal(String(url), "https://api.github.com/repos/org/repo/issues/5");
-    return Response.json({ ...issue, user: { ...issue.user, id: author } });
+    return Response.json({ ...issue, labels, user: { ...issue.user, id: author } });
   };
   const run = (name: string) => import(`../scripts/intake.ts?${name}`);
   await assert.rejects(run("wrong-author"));
   assert.deepEqual(writes, []);
   author = 42;
+  labels = [{ name: "Question" }];
+  await run("classified-by-maintainer");
+  assert.deepEqual(writes, []);
+  labels = [];
+  writeFileSync(file, JSON.stringify({ ...event, issue: { ...issue, labels: [{ name: "bug" }] } }));
+  await run("classification-removed");
+  assert.deepEqual(writes, []);
+  writeFileSync(file, JSON.stringify(event));
+  labels = [{ name: "docs" }];
   await run("signed");
   assert.deepEqual(writes, [{ labels: ["enhancement"] }]);
   issue.title = "[bug] Handle a missing value";

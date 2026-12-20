@@ -1,5 +1,6 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { parseTrustedSpecBotsEnv, signedSpec } from "../src/automation/spec-handoff.ts";
+import { issueTypes, labels } from "../src/github/ownership.ts";
 import { object, requireValue as ok, positiveId, Rest } from "../src/github/rest.ts";
 import { confirmedBug, intake, intakeQuestion } from "../src/intake.ts";
 
@@ -49,11 +50,8 @@ async function write(method: string, suffix: string, data?: object) {
   await response.body?.cancel();
   ok(response.ok);
 }
-const labels = event.issue.labels.map((l: { name: string }) => l.name);
-if (
-  !labels.includes(result.label) &&
-  !labels.some((name: string) => ["enhancement", "bug", "question"].includes(name))
-)
+// Preserve a maintainer's classification or removal between the event and this read.
+if (![...labels(event.issue), ...labels(issue)].some((name) => issueTypes.includes(name)))
   await write("POST", "/labels", { labels: [result.label] });
 if (result.title !== issue.title && env.HEXYBOT_TIDY_TITLES !== "false")
   await write("PATCH", "", { title: result.title });

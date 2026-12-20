@@ -11,6 +11,11 @@ visibility. It authorizes GitHub's authenticated human sender by numeric user
 ID. GitHub provides the sender outside the dispatch payload. The credential's
 Linear organization and the destination team's ID and privacy must match policy.
 
+The submission does not set a workflow state or labels. The receiving team
+should confirm the issue type, owner and reproduction before applying any
+[trigger or route](communication.md#choose-labels-and-states). Keep new
+submissions outside automatic intake until someone has reviewed them.
+
 ## Configure
 
 1. Copy the example into `.github/workflows/` on the default branch of a

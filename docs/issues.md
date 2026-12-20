@@ -119,6 +119,8 @@ A maintainer may override an incorrect recommendation directly with `accept`. A 
 
 ## Project management is optional
 
+The table and connector methods below describe the proposed design. See [current channels and supported writes](communication.md#choose-the-channel) before connecting a board.
+
 Choose one primary tracker for each work item. Different repositories in the same organization may choose different systems. Keep issue discussion on the origin when possible. Only mirror the minimum permitted status, links and decisions. A user should never need to create the same ticket twice.
 
 | Primary         | Intake                                                                                          | Decision and completion                                                                            |

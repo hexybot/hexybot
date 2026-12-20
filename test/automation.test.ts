@@ -29,6 +29,18 @@ test("strict installation policies reject scope expansion and missing limits", (
     assert.throws(() => policy(invalid));
   assert.equal(policy(config).revision, policy({ ...config }).revision);
 });
+test("standard issue types and ownership holds cannot start automatic drafts", () => {
+  const automatic = {
+    ...config,
+    mode: "automatic",
+    paths: ["src/math.js"],
+    check: ["node", "--test"],
+    image: `node@sha256:${"a".repeat(64)}`,
+  };
+  assert.doesNotThrow(() => policy({ ...automatic, autoLabel: "small-fix" }));
+  for (const autoLabel of ["bug", "enhancement", "question", "hexybot:watch", "hexybot:stop"])
+    assert.throws(() => policy({ ...automatic, autoLabel }));
+});
 test("queues scope duplicates, reservations, leases and signed decisions across restarts", () => {
   const dir = mkdtempSync(join(tmpdir(), "hexy-state-"));
   const p = policy(config),
@@ -601,7 +613,10 @@ test("configured failure notifications can deliver without a GitHub token", asyn
     env: { HEXYBOT_NOTIFY_OPS: "https://hooks.slack.com/services/mock" },
     request: (async (url, init) => {
       assert.equal(String(url), "https://hooks.slack.com/services/mock");
-      assert.match(JSON.parse(String(init?.body)).text, /Task stopped.*#123/);
+      assert.match(
+        JSON.parse(String(init?.body)).text,
+        /Task stopped.*operator.*before retrying.*#123/,
+      );
       return new Response(null, { status: 200 });
     }) satisfies typeof fetch,
   };

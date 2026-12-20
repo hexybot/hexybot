@@ -1,5 +1,6 @@
 import { digest, riskyText, unsafeChar } from "../core.ts";
 import { conversationPolicy } from "../github/conversation.ts";
+import { issueTypes, stopLabel, watchLabel } from "../github/ownership.ts";
 import { object, requireValue as ok, positiveId } from "../github/rest.ts";
 import { readPersonality } from "../personality.ts";
 import { select } from "../profiles.ts";
@@ -199,7 +200,10 @@ export function policy(input: unknown) {
   if (codeOwners) ok(paths.length);
   if (mode !== "triage")
     ok(paths.length && check.length && /^[a-z0-9][\w./:-]*@sha256:[a-f0-9]{64}$/.test(image));
-  if (mode === "automatic") ok(/^[a-z][a-z0-9:-]{1,50}$/.test(autoLabel));
+  if (mode === "automatic") {
+    ok(/^[a-z][a-z0-9:-]{1,50}$/.test(autoLabel));
+    ok(![...issueTypes, watchLabel, stopLabel].includes(autoLabel));
+  }
   let upstream: { repo: string; base: string; head: string } | undefined;
   if (c.upstream !== undefined) {
     const u = object(c.upstream);
