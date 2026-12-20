@@ -294,6 +294,15 @@ export async function reconcile(
       const matches = (await feed.list()).filter((t) => t.id === issue);
       ok(matches.length === 1 && digest(matches[0]) === digest(task) && current());
     };
+    function unconfirmedStatus(error: unknown, qaHeld = false) {
+      const reason =
+        error instanceof MissingCommentReceipt
+          ? qaHeld
+            ? "qa-held-missing-comment-receipt"
+            : "missing-comment-receipt"
+          : undefined;
+      summary.push({ ...item, action: "status-unconfirmed", reason });
+    }
     const assigned = action === "assigned-elsewhere";
     let reserveMirror: (() => boolean) | undefined;
     if (external && binding && c.mirrors?.length) {
@@ -339,8 +348,8 @@ export async function reconcile(
                 return tracker(source, binding, env, request).status(issue, body, comment);
               },
             );
-          } catch {
-            summary.push({ ...item, action: "status-unconfirmed" });
+          } catch (error) {
+            unconfirmedStatus(error);
           }
         }
         continue;
@@ -460,13 +469,7 @@ export async function reconcile(
         );
         return true;
       } catch (error) {
-        const reason =
-          error instanceof MissingCommentReceipt
-            ? event === "passed" && binding.qaState
-              ? "qa-held-missing-comment-receipt"
-              : "missing-comment-receipt"
-            : undefined;
-        summary.push({ ...item, action: "status-unconfirmed", reason });
+        unconfirmedStatus(error, event === "passed" && !!binding.qaState);
         return false;
       }
     }

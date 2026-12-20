@@ -604,6 +604,8 @@ transaction as the job and budget. Discovery alone never claims a pair.
 A second tag does not transfer work, including after restart or completion.
 With status comments enabled, an eligible duplicate gets one notice and the
 owner keeps its progress comment. The duplicate receives no private links.
+If this notice loses its receipt, follow the same recovery steps for
+`missing-comment-receipt` on the copy. The original keeps ownership.
 Keep both mappings and the database. For intentional reassignment, stop
 the old route and reconcile outstanding work before changing the mapping.
 This does not coordinate independent workers with separate databases.

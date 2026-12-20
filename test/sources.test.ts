@@ -2001,6 +2001,7 @@ test("a linked Plan copy defers to tagged or active Linear work and remembers th
   for (const state of [
     "tagged",
     "started",
+    "lostNotice",
     "unknown",
     "free",
     "prior",
@@ -2047,7 +2048,10 @@ test("a linked Plan copy defers to tagged or active Linear work and remembers th
             const issue = {
               id: "original",
               team: { id: "team", visibility: "private" },
-              state: { type: active === "started" ? "started" : "backlog", id: "ready" },
+              state: {
+                type: active === "started" || active === "lostNotice" ? "started" : "backlog",
+                id: "ready",
+              },
               assignee: null,
               delegate: null,
               archivedAt: null,
@@ -2074,6 +2078,7 @@ test("a linked Plan copy defers to tagged or active Linear work and remembers th
           }
           if (url.endsWith("/issues/5/comments")) {
             posts++;
+            if (state === "lostNotice") throw Error("lost private notice response");
             return { kind: "comment", issueId: 5, id: 9 };
           }
           if (url.endsWith("/comments/9")) return { kind: "comment", issueId: 5, id: 9 };
@@ -2134,6 +2139,19 @@ test("a linked Plan copy defers to tagged or active Linear work and remembers th
     if (state === "free" || state === "prior") active = "tagged";
     else if (state === "tagged") active = "free";
     const next = await run();
+    if (state === "lostNotice") {
+      for (const summary of [first, next]) {
+        assert.ok(
+          summary.some(
+            (s) =>
+              s.source === "plan" &&
+              s.action === "status-unconfirmed" &&
+              s.reason === "missing-comment-receipt",
+          ),
+        );
+        assert.doesNotMatch(JSON.stringify(summary), /lost private notice response|qa-held/);
+      }
+    }
     if (state === "free" || state === "prior")
       assert.equal(next.find((x) => x.source === "linear")?.action, "duplicate");
     assert.equal(calls, state === "tagged" || state === "free" || state === "prior" ? 1 : 0);
