@@ -1596,7 +1596,7 @@ for (const outcome of ["sent", "timeout", "disabled", "promote"])
         ];
       if (path.includes("/comments?")) return [];
     });
-    const run = () =>
+    const run = (dailyLimit: Policy["dailyLimit"] = 2) =>
       reconcile(
         {
           ...settings,
@@ -1618,7 +1618,7 @@ for (const outcome of ["sent", "timeout", "disabled", "promote"])
                 ],
               }
             : {}),
-          dailyLimit: 2,
+          dailyLimit,
           coordination: { mode: "enforce", graceMinutes: 0 },
           drafts: { qa: { ...scope, image: `node@sha256:${"b".repeat(64)}` } },
           repairs: {
@@ -1689,7 +1689,12 @@ for (const outcome of ["sent", "timeout", "disabled", "promote"])
       assert.ok(proof && ready);
       return;
     }
-    assert.equal((await run())[0]?.action, "repair-executed");
+    if (outcome === "sent") {
+      db.exec("UPDATE source_budget SET count=100");
+      assert.equal((await run(100))[0]?.action, "repair-budget");
+      assert.equal((await run("unlimited"))[0]?.action, "repair-executed");
+      assert.equal(db.prepare("SELECT count FROM source_budget").get()?.count, 101);
+    } else assert.equal((await run())[0]?.action, "repair-executed");
     assert.equal(db.prepare("SELECT tree FROM published_trees").get()?.tree, next);
     assert.equal((await run())[0]?.action, "repair-budget");
     assert.equal(writes, 2);
@@ -2182,4 +2187,36 @@ test("Linear occupancy respects the project and exact unprojected issue", async 
   issue.project = null;
   await assert.rejects(feed("unprojected", "another").occupied(issue.id));
   assert.equal(await feed("unprojected", "original").occupied(issue.id), true);
+});
+
+test("unlimited intake keeps daily receipts and per-ticket deduplication", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  let writes = 0;
+  const run = async (id: string, dailyLimit?: Policy["dailyLimit"]) =>
+    (
+      await reconcile({ ...settings, dailyLimit }, db, {
+        env,
+        current: () => true,
+        now: () => 1700000000000,
+        request: fake({ ...item, id }),
+        publish: async () => ({
+          url: "https://github.com/org/product/pull/" + ++writes,
+          tree: head,
+        }),
+      })
+    )[0]?.action;
+  assert.equal(await run("first", 1), "published");
+  assert.equal(await run("second", 1), "deferred");
+  assert.equal(await run("second", "unlimited"), "published");
+  assert.equal(await run("second", "unlimited"), "published");
+  assert.equal(writes, 2);
+  db.exec("UPDATE source_budget SET count=100");
+  assert.equal(await run("third"), "deferred");
+  assert.equal(await run("third", 100), "deferred");
+  assert.equal(await run("third", "unlimited"), "published");
+  assert.equal(db.prepare("SELECT count FROM source_budget").get()?.count, 101);
+  for (const invalid of [0, -1, 101, "false", true])
+    await assert.rejects(run("fourth", invalid as Policy["dailyLimit"]));
+  assert.equal(writes, 3);
 });

@@ -62,7 +62,7 @@ export type Policy = Repository & {
   notifyEnv?: string;
   reminderHours?: number;
   maxAttempts?: number;
-  dailyLimit?: number;
+  dailyLimit?: number | "unlimited";
 };
 type Feed = {
   list: () => Promise<Task[]>;
@@ -148,16 +148,11 @@ export async function reconcile(
   const reserved = ["ci", "pullCi", "updates", "secrets", "scanning", "dependencies"];
   const reminder = c.reminderHours;
   if (reminder !== undefined) ok(Number.isInteger(reminder) && reminder >= 1 && reminder <= 720);
-  const max = c.maxAttempts ?? 3,
-    limit = c.dailyLimit ?? 6;
-  ok(
-    Number.isInteger(max) &&
-      max > 0 &&
-      max <= 5 &&
-      Number.isInteger(limit) &&
-      limit > 0 &&
-      limit <= 100,
-  );
+  const max = c.maxAttempts ?? 3;
+  ok(Number.isInteger(max) && max > 0 && max <= 5);
+  const daily = c.dailyLimit ?? 6;
+  ok(daily === "unlimited" || (Number.isInteger(daily) && daily > 0 && daily <= 100));
+  const limit = daily === "unlimited" ? Number.POSITIVE_INFINITY : daily;
   for (const [name, config] of Object.entries(c.trackers ?? {})) {
     ok(!reserved.includes(id(name)));
     if (config.qaState !== undefined) ok(c.verification?.length);
