@@ -12,6 +12,7 @@ import type { Engine } from "../review.ts";
 import { checkPublication } from "../security-scan.ts";
 import { checkTransientStatus } from "../transient.ts";
 import { inspectContext, selectContext } from "./context.ts";
+import { hookTooling } from "./hooks.ts";
 import { draftKind, draftText } from "./presentation.ts";
 import { BuildFailure, RegressionObserved, type Verify } from "./sandbox.ts";
 import { isLock, type Solver, solve } from "./solver.ts";
@@ -1265,7 +1266,11 @@ export async function prepareDraft(
       draftKind(facts),
       options.parent?.update,
     );
-    const copy = draftText({ ...facts, format });
+    const copy = draftText({
+      ...facts,
+      format,
+      hookTooling: hookTooling(baseline.values(), files.get("package.json")),
+    });
     const message = `${copy.headline}\n\n${marker}`;
     for (const text of [message, copy.title, copy.body])
       checkPublication(text, options.token, options.gitWriteToken);
