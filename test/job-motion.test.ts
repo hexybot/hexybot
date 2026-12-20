@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parse } from "yaml";
@@ -40,5 +41,39 @@ test("progress is opt-in and isolated from PR preparation, inference and draft p
       assert.doesNotMatch(JSON.stringify(j.preview ?? j.tidy), /HEXYBOT_PROGRESS/);
       assert.match(JSON.stringify(j.draft), /vars.HEXYBOT_PROGRESS/);
     }
+  }
+});
+
+test("a forbidden review reaction warns without claiming a reaction or hiding other failures", () => {
+  for (const file of [".github/workflows/hexybot.yml", "examples/review.yml"]) {
+    const job = parse(readFileSync(file, "utf8")).jobs.acknowledge;
+    assert.deepEqual(job.permissions, { issues: "write" });
+    const run = (status: number) =>
+      spawnSync(
+        "bash",
+        [
+          "-eo",
+          "pipefail",
+          "-c",
+          `
+      gh(){ echo "HTTP/2.0 ${status} Failure"; return 1; }
+      ${job.steps[0].run}
+    `,
+        ],
+        {
+          env: {
+            PULL: "7",
+            RESULT: "success",
+            GITHUB_REPOSITORY: "org/repo",
+            GITHUB_OUTPUT: "/dev/stdout",
+          },
+          encoding: "utf8",
+        },
+      );
+    const denied = run(403);
+    assert.equal(denied.status, 0);
+    assert.match(denied.stdout, /::warning::/);
+    assert.doesNotMatch(denied.stdout, /eyes=/);
+    assert.equal(run(500).status, 1);
   }
 });

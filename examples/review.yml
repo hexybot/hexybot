@@ -130,7 +130,7 @@ jobs:
           if [[ "$RESULT" == failure ]]; then reaction=confused; fi
           if ! response=$(gh api --include "repos/$GITHUB_REPOSITORY/$target/reactions" -f content="$reaction"); then
             if [[ "$response" == HTTP/*" 403 "* ]]; then
-              echo "::warning::GitHub denied the optional review reaction. Continuing without it."
+              echo "::warning::GitHub denied the optional review reaction. No reaction was recorded."
               exit 0
             fi
             exit 1
