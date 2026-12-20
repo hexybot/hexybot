@@ -158,3 +158,9 @@ test("empty and fully skipped PRs explain missing coverage without inference", a
     assert.match(render(input, result), empty ? /no changed files/ : /no eligible text patches/);
   }
 });
+
+test("discussion excerpts stop before an unterminated HTML marker", async () => {
+  const f = fixture();
+  f.routes["/issues/3/comments"] = [{ body: "Visible evidence <!-- private metadata" }];
+  assert.deepEqual((await f.read()).feedback, [{ body: "Visible evidence" }]);
+});

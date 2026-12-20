@@ -140,7 +140,8 @@ export async function inspect({ api, event, name, actor, repo, repoId, ownerId, 
   const feedback: { body: string }[] = [];
   for (const post of posts.reverse()) {
     if (post.state === "PENDING" || typeof post.body !== "string") continue;
-    const body = post.body.replace(/<!--[\s\S]*?-->/g, "").trim();
+    const marker = post.body.indexOf("<!--");
+    const body = (marker < 0 ? post.body : post.body.slice(0, marker)).trim();
     if (body && scan("comment", body).decision === "allow")
       feedback.push({ body: body.slice(0, 800) });
     if (feedback.length === 12) break;
