@@ -174,3 +174,51 @@ export async function confirmedMerge(
   }
   return sha;
 }
+
+import { loadTree, treeHash } from "../drafts/tree.ts";
+
+export type WorkflowAdvance = { head: string; next: string; path: string };
+
+// The approved candidate stays immutable. Reconstruct the exact squash tree
+// independently, without accepting a provider's synthetic merge result.
+export async function workflowAdvance(
+  pin: WorkflowAdvance,
+  original: { head: string; base: string; tree: string },
+  get: (path: string) => Promise<unknown>,
+) {
+  const { head, next, path } = pin;
+  ok(
+    head === original.head &&
+      [head, next, original.base, original.tree].every((x) => /^[a-f0-9]{40}$/.test(x)) &&
+      /^\.github\/workflows\/[\w.-]+\.ya?ml$/.test(path),
+  );
+  const target = object(await get("/git/commits/" + next));
+  ok(
+    target.sha === next &&
+      Array.isArray(target.parents) &&
+      target.parents.length === 1 &&
+      object(target.parents[0]).sha === original.base,
+  );
+  const prior = object(await get("/git/commits/" + original.base));
+  const before = object(prior.tree).sha,
+    after = object(target.tree).sha;
+  ok(
+    prior.sha === original.base &&
+      typeof before === "string" &&
+      typeof after === "string" &&
+      /^[a-f0-9]{40}$/.test(before) &&
+      /^[a-f0-9]{40}$/.test(after),
+  );
+  const old = await loadTree(get, before, [path]);
+  const updated = await loadTree(get, after, [path]);
+  const a = old.get(path),
+    b = updated.get(path);
+  ok(a && b && a.mode === "100644" && b.mode === a.mode && a.sha !== b.sha);
+  old.set(path, b);
+  ok(treeHash(old.values()) === after);
+  const candidate = await loadTree(get, original.tree, [path]);
+  const file = candidate.get(path);
+  ok(file?.sha === a.sha && file.mode === a.mode);
+  candidate.set(path, b);
+  return { base: next, tree: treeHash(candidate.values()) };
+}

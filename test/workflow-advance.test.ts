@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { treeHash } from "../src/drafts/tree.ts";
+import { workflowAdvance } from "../src/sources/completion.ts";
+
+test("a pinned workflow-only advance preserves the candidate, and rejects unrelated changes", async () => {
+  const head = "1".repeat(40),
+    base = "2".repeat(40),
+    next = "3".repeat(40),
+    path = ".github/workflows/check.yml";
+  const data = new Map<string, unknown>();
+  function tree(app: string, workflow: string) {
+    const files = [
+      { path: "app.ts", mode: "100644" as const, sha: app.repeat(40), bytes: Buffer.alloc(0) },
+      { path, mode: "100644" as const, sha: workflow.repeat(40), bytes: Buffer.alloc(0) },
+    ];
+    const sha = treeHash(files);
+    data.set("/git/trees/" + sha + "?recursive=1", {
+      sha,
+      truncated: false,
+      tree: [
+        ...[".github", ".github/workflows"].map((path) => ({
+          path,
+          type: "tree",
+          mode: "040000",
+          sha: head,
+        })),
+        ...files.map((f) => ({ ...f, type: "blob", size: 0 })),
+      ],
+    });
+    return sha;
+  }
+  const old = tree("a", "b"),
+    candidate = tree("c", "b"),
+    updated = tree("a", "d"),
+    expected = tree("c", "d");
+  data.set("/git/commits/" + base, { sha: base, tree: { sha: old } });
+  const change = { sha: next, parents: [{ sha: base }], tree: { sha: updated } };
+  data.set("/git/commits/" + next, change);
+  const check = (sha = candidate) =>
+    workflowAdvance({ head, next, path }, { head, base, tree: sha }, async (p) => data.get(p));
+  assert.deepEqual(await check(), { base: next, tree: expected });
+  await assert.rejects(check(tree("c", "e")));
+  change.tree.sha = tree("e", "d");
+  await assert.rejects(check());
+  change.tree.sha = updated;
+  change.parents = [{ sha: head }];
+  await assert.rejects(check());
+});
+
+import { promotionBase } from "../src/sources/promotion.ts";
+
+test("a historical PR base only qualifies with an independently pinned live target", () => {
+  const pull = { baseRefOid: "old", baseRef: { target: { oid: "new" } } };
+  assert.equal(promotionBase(pull, "new"), false);
+  assert.equal(promotionBase(pull, "new", "old"), true);
+  assert.equal(promotionBase(pull, "new", "other"), false);
+  assert.equal(promotionBase(pull, "old", "old"), false);
+});

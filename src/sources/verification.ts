@@ -94,6 +94,7 @@ type Context = {
   request: typeof fetch;
   authorize: () => Promise<void>;
   requireCaptures?: boolean;
+  verifiedAdvance?: { head: string; previous: string; next: string };
   onEvidence?: (urls: string[]) => void;
   onSkippedDraft?: (sha: string, base: unknown, attempt: string) => void;
   // Read-only reconciliation after the squash parent and tree were confirmed.
@@ -146,9 +147,15 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
     );
     const commit = object(await api.get(`/git/commits/${head.sha}`));
     ok(object(commit.tree).sha === tree);
+    let base = ctx.merged?.base ?? object(pull.base).sha;
+    if (ctx.verifiedAdvance) {
+      const { head: expected, previous, next } = ctx.verifiedAdvance;
+      ok(head.sha === expected && (base === previous || base === next));
+      base = next;
+    }
     return {
       sha: head.sha,
-      base: ctx.merged?.base ?? object(pull.base).sha,
+      base,
       count: pull.changed_files,
     };
   }
@@ -170,6 +177,7 @@ export async function verifyPull(suites: Suite[], ctx: Context) {
       if (!row) {
         if (ctx.merged) return "dispatch-uncertain";
         const { branch, head } = await api.identity();
+        if (ctx.verifiedAdvance) ok(head === ctx.verifiedAdvance.next);
         const token = secret(env, "HEXYBOT_ACTIONS_WRITE");
         await authorize();
         ok(digest(await current()) === digest(snapshot));

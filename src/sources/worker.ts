@@ -11,7 +11,13 @@ import { interruptible } from "../github/work.ts";
 import { repairPull, UncertainRepair } from "../inbox-repair.ts";
 import { chat, defaults, route } from "../review.ts";
 import { cancelBinding, cancellations } from "./cancellation.ts";
-import { confirmedMerge, mergeVerified, returnToDraft } from "./completion.ts";
+import {
+  confirmedMerge,
+  mergeVerified,
+  returnToDraft,
+  type WorkflowAdvance,
+  workflowAdvance,
+} from "./completion.ts";
 import { github, type Repository } from "./github.ts";
 import { type Mirror, mirrorClaims } from "./mirrors.ts";
 import { type Coordination, type Decision, guard, revokeMissing, setup } from "./ownership.ts";
@@ -45,6 +51,7 @@ type Scope = {
   regression?: string[];
 };
 export type Policy = Repository & {
+  workflowAdvance?: WorkflowAdvance;
   promoteDrafts?: string[];
   requestReview?: string[];
   repairs?: Record<
@@ -268,9 +275,23 @@ export async function reconcile(
         typeof row.tree === "string" &&
         positiveId(binding.cancelAuthor),
     );
-    const { head, base, tree, receipt } = row;
+    const { head, tree, receipt } = row;
+    const advanced =
+      c.workflowAdvance?.head === head && binding.mergeController === "github"
+        ? await workflowAdvance(c.workflowAdvance, { head, tree, base: row.base }, api.get)
+        : undefined;
+    const base = advanced?.base ?? row.base;
     const merged = await confirmedMerge(
-      { ...c, pr, sha: head, base, tree, branch: repo.branch, key, author: binding.cancelAuthor },
+      {
+        ...c,
+        pr,
+        sha: head,
+        base,
+        tree: advanced?.tree ?? tree,
+        branch: repo.branch,
+        key,
+        author: binding.cancelAuthor,
+      },
       api.get,
       repo.head,
     );
@@ -561,6 +582,7 @@ export async function reconcile(
       ok(!decision && current());
     }
     const rules = c.repairs?.[source];
+    let verifiedAdvance: { head: string; previous: string; next: string } | undefined;
     const bindingHash = () => digest([task, scope, binding, rules, c.provider, c.model]);
     const intentHash = (url: string, head: string, base: string, tree: string) =>
       digest([bindingHash(), url, head, base, tree, c.verification, repo.branch]);
@@ -731,6 +753,7 @@ export async function reconcile(
       };
       let evidence: string[] = [];
       const result = await verifyPull(c.verification, {
+        verifiedAdvance,
         db,
         repo: c,
         api,
@@ -825,7 +848,8 @@ export async function reconcile(
         .prepare("SELECT * FROM repair_sources JOIN published_trees USING(key) WHERE key=?")
         .get(key);
       if (!receipt) return;
-      const { head, base, tree } = receipt;
+      const { head, tree } = receipt;
+      let base = receipt.base;
       const installation = Number(c.installation);
       const pr = Number(url.split("/").at(-1));
       ok(
@@ -850,6 +874,17 @@ export async function reconcile(
           receipt.revision === task.revision &&
           object(pull.head).sha === head,
       );
+      const advance = c.workflowAdvance;
+      if (advance && advance.head === head && binding.mergeController === "github") {
+        ok(
+          typeof base === "string" &&
+            repo.head === advance.next &&
+            (object(pull.base).sha === advance.next || object(pull.base).sha === base),
+        );
+        const next = (await workflowAdvance(advance, { head, base, tree }, api.get)).base;
+        verifiedAdvance = { head, previous: base, next };
+        base = next;
+      }
       const requestReview =
         Array.isArray(c.requestReview) && c.requestReview.includes(source) && reviewers.length > 0;
       const monitorDraft = requestReview || binding.reviewOnReady === true;
@@ -881,7 +916,7 @@ export async function reconcile(
             workflow &&
             c.verification &&
             base === repo.head &&
-            object(pull.base).sha === base,
+            (verifiedAdvance !== undefined || object(pull.base).sha === base),
         );
         promotionSuites(
           c.verification,
@@ -1030,7 +1065,7 @@ export async function reconcile(
             workflow &&
             typeof base === "string" &&
             base === repo.head &&
-            object(pull.base).sha === base,
+            (verifiedAdvance !== undefined || object(pull.base).sha === base),
         );
         const suites = promotionSuites(
           c.verification,
@@ -1044,7 +1079,7 @@ export async function reconcile(
           const fresh = await api.identity();
           ok(current() && fresh.private && fresh.head === base && fresh.branch === branch);
         };
-        const context = { db, repo: c, api, pr, tree, env, request, authorize };
+        const context = { db, repo: c, api, pr, tree, env, request, authorize, verifiedAdvance };
         let skipped: string | undefined;
         const links = await verifiedSuites(suites, {
           ...context,
@@ -1104,6 +1139,7 @@ export async function reconcile(
           },
         );
         await promote({
+          previousBase: verifiedAdvance?.previous,
           beforeReady: binding.mergeController === "github" ? rememberMerge : undefined,
           repo: c.repo,
           repoId,
@@ -1139,7 +1175,7 @@ export async function reconcile(
         return;
       }
       if (step !== "fix-ci" && step !== "changes-requested") return;
-      ok(base === repo.head && object(pull.base).sha === base);
+      ok(base === receipt.base && base === repo.head && object(pull.base).sha === base);
       const signal = AbortSignal.timeout(900000);
       const { paths, image, check, contextPaths, revisions, buildPaths, regression } = scope;
       const budget = () =>
