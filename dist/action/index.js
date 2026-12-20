@@ -420,9 +420,10 @@ function scan(source2, text, ...keys2) {
       rules3.push("instruction");
   }
   const block = rules3.length > 0 && (source2 !== "diff" || rules3.some((rule) => rule !== "instruction"));
-  if (!rules3.length) {
+  if (!incomplete) {
     const signal = advisory(text);
-    if (signal) rules3.push(signal);
+    if (signal && !(signal === "disguised-instruction" && rules3.includes("instruction")))
+      rules3.push(signal);
   }
   const result2 = Object.freeze({
     source: source2,
