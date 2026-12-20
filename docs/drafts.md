@@ -335,7 +335,10 @@ repository and a trusted verifier. Each setting affects the policy revision.
   many additional attempts per run. Reserve enough calls for the initial
   patch and revisions. The default is zero. A trusted candidate check
   reporting regression exit 42 triggers a revision. [Gateway reviewers](gateway.md#review-candidates-before-publication) can also request a revision. The model receives
-  the rejected patch and original inputs. If a revision produces any tree
+  the rejected patch and original inputs. Reviewers look for reachable failures
+  after accounting for guards and requested behavior. Repair instructions ask
+  the author to check concerns against the original, preserve correct edits
+  and avoid inventing missing diagnostics. If a revision produces any tree
   already rejected by checks or reviewers in this run, HexyBot stops before
   repeating the checks or reviews and publishes nothing. This applies even
   when the edit format changes or another attempt intervenes. A restored
@@ -438,6 +441,8 @@ most 32 paths. The worker rejects unapproved reads. Exploration cannot change
 the edit grants or run commands. A read may request up to 120 lines using
 `{"read":{"path":"src/example.ts","start":8,"lines":20}}`. Line numbers
 start at 1, and the result includes the source blob SHA and exact text.
+The author is asked to use supplied evidence first and request only missing
+ranges that could affect the patch.
 If a list or search request repeats, or a read returns evidence already
 provided, the next model call must propose a patch. Distinct list and search
 requests each contribute an observation even when their path lists match.
