@@ -209,6 +209,7 @@ export function chat(
       )(system, data, signal, reserve);
   }
   const cmd = config.provider === "command-code";
+  const hostedFlash = scope === "hosted-review" && extendedHostedReview(config);
   const endpoint = cmd
     ? "https://api.commandcode.ai/provider/v1/chat/completions"
     : "https://api.openai.com/v1/chat/completions";
@@ -228,7 +229,8 @@ export function chat(
           stream: false,
           ...(cmd
             ? {
-                max_tokens: scope === "hosted-review" && extendedHostedReview(config) ? 8192 : 4096,
+                max_tokens: hostedFlash ? 8192 : 4096,
+                ...(hostedFlash && { thinking: { type: "disabled" } }),
               }
             : {
                 max_completion_tokens: 4096,

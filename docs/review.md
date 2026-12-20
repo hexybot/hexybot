@@ -321,10 +321,15 @@ incremental review based on full coverage. Small diffs, fixed routes, and
 reviews with scoped knowledge or applicable compliance policy keep their
 existing review path.
 
-Hosted Command Code reviews using `deepseek/deepseek-v4.1-flash` request up to
-8,192 output tokens per call because this model repeatedly exhausted 4,096
-tokens before returning findings. This can increase usage and cost. The
-initial adaptive solo request and each batch can run for up to 130 seconds
+Hosted Command Code reviews using `deepseek/deepseek-v4.1-flash` ask for
+[thinking mode](https://api-docs.deepseek.com/guides/thinking_mode/) to be
+disabled. This leaves the 8,192-token output budget for the review JSON
+when the provider honors the setting. This model has exhausted even that
+budget with the default settings. If every batch hits the output limit,
+check the workflow pin before retrying. A fresh review uses the same
+model settings unless the workflow or routing has changed.
+
+The initial adaptive solo request and each batch can run for up to 130 seconds
 on this route. The solo recovery call retains its 90-second limit. Batches
 and their retries share 260 seconds within the five-minute job. Call limits
 stay unchanged.
