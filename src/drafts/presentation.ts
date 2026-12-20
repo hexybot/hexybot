@@ -44,6 +44,7 @@ type Draft = {
   issueTitle?: string;
   parent?: number;
   checks: number;
+  hookTooling?: string[];
   sparse?: boolean;
   repair?: boolean;
   probe?: boolean;
@@ -175,6 +176,9 @@ export function draftText(d: Draft) {
       ? "Acceptance checks passed on this draft for " +
         d.criteria.map((id) => `\`${id}\``).join(", ") +
         "."
+      : "",
+    d.hookTooling?.length
+      ? `Detected ${d.hookTooling.join(", ")} on the base revision. Publishing through GitHub bypasses local Git hooks. Confirm that the verifier or CI covers their checks.`
       : "",
     d.sparse ? "Verification covered only the selected files." : "",
   ]
