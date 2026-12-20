@@ -166,7 +166,7 @@ staging workflows. If the report needs more investigation, use the existing
 
 GitHub Issues works without tracker settings. In a **private repository**, add
 only the providers you use to the Actions variable `HEXYBOT_TRACKERS`. Each
-entry selects one private team, project or board and the state IDs eligible for
+entry selects one team, project or board and the state IDs eligible for
 work. Replace these placeholders with your own IDs and adapter URL.
 
 ```json
@@ -231,7 +231,19 @@ are independent across trackers. Remove the old entry and secrets after cutover.
 
 Set `project` in the Linear entry to an exact project UUID to narrow team
 access further. Moving a ticket to another project, including no project,
-blocks the read. Use a private team for draft intake.
+blocks the read. The default requires a private team. To accept a team
+visible to the whole workspace, explicitly set `"teamVisibility": "public"`
+in the Linear entry. Visibility must match exactly, including on rechecks.
+The GitHub repository must still be private. Review who can edit the ticket
+and what the model may receive. The [local operator command](company-hosting.md#draft-from-one-linear-issue)
+uses the same checks.
+
+Before setting `teamVisibility` to `public`, upgrade every reader of that
+configuration, including pinned Actions and gateways. Test both visibility
+values with synthetic tickets. Older readers ignore the setting and can
+still accept private tickets. Before rolling any reader back, disable
+that Linear entry or isolate it from the older reader. Removing the
+setting alone selects private teams.
 
 To check a synthetic ticket using the authenticated Linear CLI, supply a
 private JSON file with tenant (workspace UUID), scope (team UUID), project,

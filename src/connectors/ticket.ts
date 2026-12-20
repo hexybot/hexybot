@@ -39,7 +39,10 @@ export async function ticket(
       if (config.project !== undefined) same(record(issue.project).id, id(config.project));
       same(issue.id === requested ? issue.id : issue.identifier, requested);
       if (gate) {
-        same(record(issue.team).visibility, "private");
+        const visibility = config.teamVisibility === undefined ? "private" : config.teamVisibility;
+        if (visibility !== "private" && visibility !== "public")
+          throw new Error("Invalid Linear team visibility");
+        same(record(issue.team).visibility, visibility);
         const state = record(issue.state);
         if (
           issue.archivedAt !== null ||

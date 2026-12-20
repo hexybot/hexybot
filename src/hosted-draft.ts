@@ -6,6 +6,7 @@ import type { draftSource } from "./connectors/source.ts";
 import { digest, instructionOverride, riskyText, unsafeChar } from "./core.ts";
 import { draft } from "./drafts/index.ts";
 import type { Recovery } from "./drafts/recovery.ts";
+import { safePath, secretPath } from "./drafts/tree.ts";
 import { freshApprovalComment } from "./github/approval-comment.ts";
 import { verifyCodeOwner } from "./github/codeowners.ts";
 import { issueGuard, markWatch } from "./github/ownership.ts";
@@ -16,6 +17,7 @@ import type { Engine } from "./review.ts";
 import type { Plan } from "./teams.ts";
 
 type Request = {
+  operator?: { id: number; selectedFilesOnly: boolean };
   compliance?: boolean;
   repo: string;
   repoId: number;
@@ -60,6 +62,18 @@ export async function hostedDraft(input: Request) {
   const contextPaths = config.workflow?.documents.length
     ? [...new Set([...config.workflow.documents, ...(config.contextPaths ?? [])])]
     : config.contextPaths;
+  const operator = input.operator;
+  if (operator) ok(external && positiveId(operator.id) && config.owners.includes(operator.id));
+  const buildPaths = operator?.selectedFilesOnly
+    ? [...new Set([...config.paths, ...(contextPaths ?? [])])]
+    : undefined;
+  if (buildPaths) {
+    ok(!config.createPaths && !config.deletePaths);
+    for (const path of buildPaths) {
+      safePath(path);
+      ok(!secretPath(path));
+    }
+  }
   const gateway = input.gateway;
   ok(!config.deletePaths || (!input.repair && !input.decision));
   ok(
@@ -156,7 +170,7 @@ export async function hostedDraft(input: Request) {
       gatewayCommand = comment.body;
       await verifyActor(approver, user.id);
       if (triggeringActor !== actor) await verifyActor(triggeringActor);
-    } else if (!input.repair) await verifyActor();
+    } else if (!input.repair) await verifyActor(actor, operator?.id);
     const repository = await get("");
     if (external || evidence)
       ok(repository.private === true && repository.visibility === "private");
@@ -237,12 +251,13 @@ export async function hostedDraft(input: Request) {
       ok(trusted);
       goal = trusted;
     }
-    const approval = digest([
+    const task = digest([
       quorum > 1
         ? ["quorum-v1", quorum]
         : input.decision
           ? "hexybot-comment-draft-v1"
           : "hexybot-hosted-draft-v1",
+      ...(operator ? [["local-draft-v1", buildPaths ?? null]] : []),
       config.tenant,
       config.revision,
       ...(input.team ? [input.team] : []),
@@ -254,6 +269,7 @@ export async function hostedDraft(input: Request) {
       ...(spec ? [spec.authorId, digest(issue.body)] : []),
       ...(evidence ? [["qa-evidence-v1", digest(evidence)]] : []),
     ]);
+    const approval = operator ? digest(["local-operator-v2", operator.id, task]) : task;
     if (gateway) ok(base === gateway.base && gatewayCommand === `@hexybot approve ${approval}`);
     if (quorum > 1 && (input.decision || gateway)) {
       if (gateway) command = gatewayCommand;
@@ -286,6 +302,7 @@ export async function hostedDraft(input: Request) {
           raw: "raw" in issue ? issue.raw : undefined,
           goal,
           approval,
+          task,
           waiting: true,
         };
       for (const [id, login] of [...votes].slice(0, quorum)) {
@@ -304,16 +321,20 @@ export async function hostedDraft(input: Request) {
       raw: "raw" in issue ? issue.raw : undefined,
       goal,
       approval,
+      task,
       waiting: false,
     };
   };
   const approved = await live();
+  const taskId = approved.task.slice(0, 32);
   const preview = {
+    ...(operator ? { recoveryBranch: `hexybot/draft-${taskId}` } : {}),
     approval: approved.approval,
     base: approved.base,
     issue: label,
     ...(evidence ? { qaEvidenceIncluded: true } : {}),
     paths: config.paths,
+    ...(buildPaths ? { buildPaths } : {}),
     verifier: config.image,
     verificationSuites: 1 + (config.workflow?.checks?.length ?? 0),
     acceptanceCriteria: config.workflow?.criteria?.map(({ id }) => id) ?? [],
@@ -326,7 +347,6 @@ export async function hostedDraft(input: Request) {
   if (approved.waiting || (!input.approval && !input.decision && !input.repair && !gateway))
     return { ...preview, url: undefined };
   if (!input.decision && !input.repair && !gateway) ok(input.approval === approved.approval);
-  const taskId = approved.approval.slice(0, 32);
   const ownership = issueGuard(
     config,
     input.readToken,
@@ -373,6 +393,7 @@ export async function hostedDraft(input: Request) {
     recordCommit: ownership.receipt,
     goal: approved.goal,
     paths: config.paths,
+    buildPaths,
     image: config.image,
     check: config.check,
     repairBaseline: config.repairBaseline,

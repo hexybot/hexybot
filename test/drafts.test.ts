@@ -1126,6 +1126,7 @@ test("verified edits can replace a unique snippet without rewriting the entire f
     const f = fixture();
     const original = f.options.engine;
     f.options.engine = async (...args) => {
+      assert.match(args[0], /"hunks":\[\{"find":/);
       const { edits } = JSON.parse(await original(...args));
       const { path, before } = edits[0];
       return JSON.stringify({ edits: [{ path, before, hunks: [{ find, replace: "after" }] }] });
