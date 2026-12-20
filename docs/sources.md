@@ -663,7 +663,13 @@ the bot draft, then posts the fixed comment `/review` once per PR head.
 A new commit needs fresh approval. The command and `reviewMention` are
 mutually exclusive and share a durable receipt. A lost response leaves
 `review-uncertain` for inspection and never triggers an automatic resend.
-Remove `planReviewCommand` to resume silent waiting.
+For a reviewer that verifies the Plan API issue ID and commit, also set
+`"planReviewMarker": true`. This appends a hidden
+`<!-- hexybot-plan:ISSUE_ID:HEAD_SHA -->` line to the same comment. The
+ID remains visible in the comment source. Only use this on repositories
+where readers may see that identifier. The reviewer must independently
+verify the GitHub App, repository, draft owner, branch and current head.
+Remove both settings to resume silent waiting.
 
 For a specific recipient in draft review mode, set `reviewMention` on the
 repair rule to a configured reviewer bot or owner’s numeric GitHub ID.

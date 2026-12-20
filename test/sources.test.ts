@@ -1809,6 +1809,7 @@ for (const outcome of [
   "offline-github",
   "plan-github",
   "plan-command-github",
+  "plan-command-marker-github",
   "plan-command-timeout-github",
   "plan-passive-github",
   "plan-lost-handoff-github",
@@ -2081,11 +2082,14 @@ for (const outcome of [
       if (path.endsWith("/issues/8/comments") && init?.method === "POST") {
         requests++;
         assert.deepEqual(JSON.parse(String(init.body)), {
-          body: command
-            ? "/review"
-            : outcome === "person"
-              ? "@peer Please review this draft."
-              : "@review-bot[bot] Please review this draft.",
+          body:
+            outcome === "plan-command-marker-github"
+              ? `/review\n\n<!-- hexybot-plan:5:${sha} -->`
+              : command
+                ? "/review"
+                : outcome === "person"
+                  ? "@peer Please review this draft."
+                  : "@review-bot[bot] Please review this draft.",
         });
         if (timeout) throw Error("lost response");
         return Response.json({ id: 33 }, { status: 201 });
@@ -2195,6 +2199,7 @@ for (const outcome of [
               }
             : {}),
           installation: "9",
+          ...(outcome === "plan-command-marker-github" ? { planReviewMarker: true as const } : {}),
           ...(command ? { planReviewCommand: "qa" } : {}),
           requestReview: outcome === "disabled" || passive ? [] : ["qa"],
           ...(promotion
@@ -3147,6 +3152,7 @@ test("completion rejects incomplete merge and verification policies before readi
   for (const patch of [
     { planReviewCommand: "qa" },
     { planReviewCommand: "unknown" },
+    { planReviewMarker: true },
     { repairs: { qa: { ...rule, workflow: undefined } } },
     { repairs: { qa: { ...rule, workflow: 12 } } },
     { repairs: { qa: { ...rule, reviewers: [7] } } },
