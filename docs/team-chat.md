@@ -112,9 +112,9 @@ per-channel `signingEnv` and `tokenEnv`) in the process environment.
   [app mentions](https://docs.slack.dev/reference/events/app_mention/) with
   `app_mentions:read`, allow `chat:write` and invite the bot. For plain `hexy`
   commands and screenshot attachments (`file_share`), subscribe to channel
-  message events. Subscribe to `app_home_opened` to publish a personalized
-  role dashboard via `views.publish`, and grant `reactions:write` when
-  `"reactions": true`. Forward signed events to `POST /slack`, interactive
+  message events. Turn on the **Home Tab** toggle under **App Home > Show Tabs**,
+  then subscribe to `app_home_opened` to publish a personalized role dashboard
+  via `views.publish`, and grant `reactions:write` when `"reactions": true`. Forward signed events to `POST /slack`, interactive
   Block Kit button callbacks to `POST /slack/actions` and `/hexy` slash
   commands to `POST /slack/commands`. Or set `"socketMode": true` with an
   app-level token in `CHAT_SLACK_APP_TOKEN` (`appTokenEnv`). External shared

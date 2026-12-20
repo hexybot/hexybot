@@ -48,6 +48,7 @@ test("It's a Plan tracker desk supports create, attach, edit, authorize, QA comm
   const request: typeof fetch = async (url, init) => {
     const parsed = new URL(String(url));
     if (parsed.origin === "https://plan.example.test") {
+      assert.equal(new Headers(init?.headers).get("x-api-key"), "plan-secret");
       if (parsed.pathname === "/projects/eng") {
         return Response.json({
           project: { id: 42 },
@@ -56,6 +57,9 @@ test("It's a Plan tracker desk supports create, attach, edit, authorize, QA comm
             { id: 2, name: "Ready for QA", stateType: "started" },
           ],
         });
+      }
+      if (parsed.pathname === "/projects/eng/issues" && (!init?.method || init.method === "GET")) {
+        return Response.json(planIssue ? [planIssue] : []);
       }
       if (parsed.pathname === "/projects/eng/issues" && init?.method === "POST") {
         const body = JSON.parse(String(init.body));
@@ -158,17 +162,24 @@ test("It's a Plan tracker desk supports create, attach, edit, authorize, QA comm
     true,
   );
 
-  // Attach in a second thread by Plan URL
+  // Attach in a second thread by Plan URL, valid slug ENG-17, and reject foreign slug OTHER-17
   send("hexy attach https://plan.example.test/issues/501", "U1", "200.000001");
+  await chat.drain();
+  assert.match(replies.at(-1) ?? "", /ENG-17.*0\/1 criteria/);
+  send("hexy attach OTHER-17", "U1", "201.000001");
+  await chat.drain();
+  assert.match(replies.at(-1) ?? "", /No matching issue/);
+  send("hexy attach ENG-17", "U1", "202.000001");
   await chat.drain();
   assert.match(replies.at(-1) ?? "", /ENG-17.*0\/1 criteria/);
   db.close();
 });
 
-test("GitHub PR inspector reads state, check runs, and changes-requested reviews", async () => {
+test("GitHub PR inspector paginates check runs and counts only latest changes-requested per reviewer", async () => {
   const inspect = createGitHubPRInspector("gh-token", async (url, init) => {
     assert.equal(new Headers(init?.headers).get("authorization"), "Bearer gh-token");
-    const path = new URL(String(url)).pathname;
+    const parsed = new URL(String(url));
+    const path = parsed.pathname;
     if (path === "/repos/org/app/pulls/42") {
       return Response.json({
         state: "open",
@@ -177,24 +188,33 @@ test("GitHub PR inspector reads state, check runs, and changes-requested reviews
       });
     }
     if (path === `/repos/org/app/commits/${"a".repeat(40)}/check-runs`) {
+      const page = Number(parsed.searchParams.get("page") ?? "1");
+      if (page === 1) {
+        return Response.json({
+          total_count: 101,
+          check_runs: Array.from({ length: 100 }, () => ({
+            status: "completed",
+            conclusion: "success",
+          })),
+        });
+      }
       return Response.json({
-        check_runs: [
-          { status: "completed", conclusion: "success" },
-          { status: "completed", conclusion: "failure" },
-        ],
+        total_count: 101,
+        check_runs: [{ status: "completed", conclusion: "failure" }],
       });
     }
     if (path === "/repos/org/app/pulls/42/reviews") {
       return Response.json([
-        { state: "COMMENTED" },
-        { state: "CHANGES_REQUESTED" },
-        { state: "CHANGES_REQUESTED" },
+        { user: { id: 1 }, state: "CHANGES_REQUESTED" },
+        { user: { id: 1 }, state: "APPROVED" },
+        { user: { id: 2 }, state: "CHANGES_REQUESTED" },
+        { user: { id: 3 }, state: "COMMENTED" },
       ]);
     }
     throw Error(`unexpected ${path}`);
   });
   const res = await inspect("https://github.com/org/app/pull/42");
-  assert.deepEqual(res, { state: "open", checks: "failed", reviewFindings: 2 });
+  assert.deepEqual(res, { state: "open", checks: "failed", reviewFindings: 1 });
   assert.equal(await inspect("https://evil.example/org/app/pull/42"), undefined);
 });
 
@@ -456,4 +476,123 @@ test("startTeamChatServer wires config-driven repos and GitHub PR inspector from
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("failed QA and digest deliveries stay retryable and checkPublication blocks secrets in Home and digests", async () => {
+  const db = new DatabaseSync(":memory:");
+  const clock = Date.UTC(2026, 11, 21, 9, 0, 0);
+  const config = {
+    provider: "slack" as const,
+    app: "A1",
+    workspace: "T1",
+    channel: "C1",
+    bot: "B1",
+    scheduledDigest: { hourUtc: 9, daysOfWeek: [1] },
+    members: { U1: "owner", U2: "qa" } as const,
+    contacts: { qa: "U2" } as const,
+    linear: { organization: "org", team: "team", project: "project", create: false },
+  };
+  const env = { CHAT_SIGNING: "signing", CHAT_TOKEN: "super-secret-tok", CHAT_LINEAR: "lin" };
+  let failOnce = true;
+  let digestFails = true;
+  const issueId = "44444444-4444-4444-8444-444444444444";
+  const desc = "Acceptance criteria\n1. Check retry";
+  const scopeHash = digest(["Safe title", desc]);
+  const qaSha = "e".repeat(40);
+  const published: string[] = [];
+
+  const chat = teamChat(
+    db,
+    config,
+    env,
+    async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      if (path === "/graphql") {
+        const team = { id: "team", visibility: "private" };
+        return Response.json({
+          data: {
+            organization: { id: "org" },
+            team,
+            project: { id: "project" },
+            issues: {
+              nodes: [
+                {
+                  id: issueId,
+                  identifier: "DEV-444",
+                  title: "Safe title",
+                  description: desc,
+                  team,
+                  project: { id: "project" },
+                  state: { name: "In Progress", type: "started" },
+                },
+              ],
+              pageInfo: { hasNextPage: false },
+            },
+          },
+        });
+      }
+      if (path === "/api/chat.postMessage") {
+        const text = String(body.text ?? "");
+        if (/QA requested/.test(text) && failOnce) {
+          failOnce = false;
+          return new Response("down", { status: 503 });
+        }
+        if (/Active channel digest/.test(text) && digestFails) {
+          digestFails = false;
+          return Response.json({ ok: false, error: "channel_not_found" });
+        }
+        published.push(text);
+        return Response.json({ ok: true, channel: "C1", ts: "125.000001" });
+      }
+      if (path === "/api/views.publish") {
+        published.push(`HOME:${JSON.stringify(body.view)}`);
+        return Response.json({ ok: true });
+      }
+      throw Error(`unexpected ${path}`);
+    },
+    (ticket) => (ticket.issue === issueId && ticket.scopeHash === scopeHash ? qaSha : undefined),
+    { now: () => clock },
+  );
+
+  const attachRaw = JSON.stringify({
+    type: "event_callback",
+    api_app_id: "A1",
+    team_id: "T1",
+    event: {
+      type: "message",
+      channel: "C1",
+      user: "U1",
+      text: "hexy attach DEV-444",
+      ts: "100.000001",
+    },
+  });
+  chat.receive(attachRaw, signSlack(attachRaw, "signing", clock));
+  await chat.drain();
+
+  // First poll fails QA delivery (503) and digest (ok:false) -> neither slot/claim stays stuck
+  await chat.poll();
+  assert.equal(published.filter((p) => /QA requested/.test(p)).length, 0);
+  assert.equal(published.filter((p) => /Active channel digest/.test(p)).length, 0);
+
+  // Second poll retries and succeeds for both
+  await chat.poll();
+  assert.equal(published.filter((p) => /QA requested/.test(p)).length, 1);
+  assert.equal(published.filter((p) => /Active channel digest/.test(p)).length, 1);
+
+  // Inject a saved thread title containing the configured token -> Home view must withhold via checkPublication
+  db.prepare("UPDATE team_threads SET data=json_set(data,'$.title',?)").run(
+    "Leaked super-secret-tok",
+  );
+  const homeRaw = JSON.stringify({
+    type: "event_callback",
+    api_app_id: "A1",
+    event_id: "EvHomeSec",
+    team_id: "T1",
+    event: { type: "app_home_opened", user: "U1", tab: "home" },
+  });
+  chat.receive(homeRaw, signSlack(homeRaw, "signing", clock));
+  await chat.drain();
+  assert.equal(published.filter((p) => p.startsWith("HOME:")).length, 0);
+  db.close();
 });

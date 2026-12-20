@@ -209,6 +209,7 @@ type Discussion = {
   proposal?: ScopingProposal;
   cardPostId?: string;
   channelId?: string;
+  trackerKey?: string;
   scopeVersion?: number;
   updatedAt?: number;
   lastNudgeAt?: number;
@@ -239,6 +240,12 @@ export type TeamChatHooks = {
   ) => Promise<{ state?: string; checks?: string; reviewFindings?: number } | undefined>;
   resolveBuild?: (label: string) => string | undefined;
   now?: () => number;
+  homeSections?: (user: string) => {
+    role: string;
+    needsMe: string;
+    blocked: string;
+    active: string;
+  };
 };
 
 const knownVerbs = new Set([
@@ -602,7 +609,7 @@ function initSchema(db: DatabaseSync) {
  CREATE TABLE IF NOT EXISTS team_threads (tenant TEXT, root TEXT, data TEXT, checked INTEGER DEFAULT 0, PRIMARY KEY(tenant,root));
  CREATE TABLE IF NOT EXISTS team_builds (tenant TEXT, label TEXT, sha TEXT, created_at INTEGER, PRIMARY KEY(tenant,label));
  CREATE TABLE IF NOT EXISTS team_digests (tenant TEXT, slot TEXT, sent_at INTEGER, PRIMARY KEY(tenant,slot));
- CREATE TABLE IF NOT EXISTS team_qa_notified (issue TEXT, build TEXT, tenant TEXT, notified_at INTEGER, PRIMARY KEY(issue,build));`);
+ CREATE TABLE IF NOT EXISTS team_qa_notified (tracker_key TEXT, issue TEXT, build TEXT, tenant TEXT, notified_at INTEGER, PRIMARY KEY(tracker_key,issue,build));`);
 }
 
 export function teamChat(
@@ -634,6 +641,7 @@ export function teamChat(
       );
   const planOrigin = c.plan ? https(c.plan.endpoint).origin : undefined;
   const tenant = chatTenant(c);
+  const trackerKey = digest([scope.kind, scope.organization, scope.team, scope.project]);
   const channels = allowedChannels(c);
   const restricted = c.audience === "restricted";
   const now = hooks?.now ?? (() => Date.now());
@@ -658,9 +666,9 @@ export function teamChat(
     return Number(
       db
         .prepare(
-          "SELECT count(*) AS n FROM team_threads WHERE tenant!=? AND json_extract(data,'$.issue')=?",
+          "SELECT count(*) AS n FROM team_threads WHERE tenant!=? AND json_extract(data,'$.issue')=? AND json_extract(data,'$.trackerKey')=?",
         )
-        .get(tenant, issueId)?.n ?? 0,
+        .get(tenant, issueId, trackerKey)?.n ?? 0,
     );
   }
 
@@ -1085,6 +1093,7 @@ export function teamChat(
   }
 
   function save(root: string, d: Discussion) {
+    d.trackerKey = trackerKey;
     d.updatedAt = now();
     db.prepare(
       "INSERT INTO team_threads(tenant,root,data) VALUES(?,?,?) ON CONFLICT(tenant,root) DO UPDATE SET data=excluded.data",
@@ -1419,7 +1428,7 @@ export function teamChat(
       const desc = description(d);
       let issue = await desk.lookup(d.issue);
       if (!issue && c.plan) {
-        const candidates = await desk.search(d.title, 5).catch(() => []);
+        const candidates = await desk.search(d.title, 5);
         issue = candidates.find((cand) => cand.title === d.title && cand.description === desc);
       }
       if (!issue) issue = await desk.create(d.issue, d.title, desc);
@@ -1681,12 +1690,16 @@ export function teamChat(
           }
           if (m.source === "home" && c.provider === "slack") {
             const who = member(m.user);
-            const view = renderSlackHomeView({
-              role: who,
-              needsMe: digestReport(who),
-              blocked: blockedReport(),
-              active: digestReport(),
-            });
+            const sections = hooks?.homeSections
+              ? hooks.homeSections(m.user)
+              : {
+                  role: who,
+                  needsMe: digestReport(who),
+                  blocked: blockedReport(),
+                  active: digestReport(),
+                };
+            const view = renderSlackHomeView(sections);
+            checkPublication(JSON.stringify(view), signing, token, trackerSecret);
             const published = await api("/api/views.publish", { user_id: m.user, view });
             ok(published.ok === true);
             db.prepare("UPDATE team_events SET payload=NULL,response=NULL WHERE seq=?").run(
@@ -1848,24 +1861,31 @@ export function teamChat(
                   save(root, d);
                 }
               } else if (normalized.sha !== d.requested) {
-                // Cross-provider dedup: only the first tenant to claim (issue, sha) pages QA.
+                // Cross-provider dedup scoped to tracker deployment; release claim if delivery fails.
                 const claimed =
                   db
                     .prepare(
-                      "INSERT OR IGNORE INTO team_qa_notified(issue,build,tenant,notified_at) VALUES(?,?,?,?)",
+                      "INSERT OR IGNORE INTO team_qa_notified(tracker_key,issue,build,tenant,notified_at) VALUES(?,?,?,?,?)",
                     )
-                    .run(d.issue, normalized.sha, tenant, lastPollAt).changes === 1;
+                    .run(trackerKey, d.issue, normalized.sha, tenant, lastPollAt).changes === 1;
                 if (claimed) {
-                  if (normalized.buildLabel) registerBuild(normalized.buildLabel, normalized.sha);
-                  const buildHint = normalized.buildLabel
-                    ? `build ${normalized.buildLabel} (${normalized.sha})`
-                    : `merged commit ${normalized.sha}`;
-                  await reply(
-                    root,
-                    `QA requested for ${buildHint}. Confirm an installable build contains it, then use hexy build ${normalized.buildLabel ? `${normalized.buildLabel} ${normalized.sha}` : normalized.sha} and retest each criterion in hexy plan.`,
-                    "qa",
-                    threadChannel,
-                  );
+                  try {
+                    if (normalized.buildLabel) registerBuild(normalized.buildLabel, normalized.sha);
+                    const buildHint = normalized.buildLabel
+                      ? `build ${normalized.buildLabel} (${normalized.sha})`
+                      : `merged commit ${normalized.sha}`;
+                    await reply(
+                      root,
+                      `QA requested for ${buildHint}. Confirm an installable build contains it, then use hexy build ${normalized.buildLabel ? `${normalized.buildLabel} ${normalized.sha}` : normalized.sha} and retest each criterion in hexy plan.`,
+                      "qa",
+                      threadChannel,
+                    );
+                  } catch (err) {
+                    db.prepare(
+                      "DELETE FROM team_qa_notified WHERE tracker_key=? AND issue=? AND build=? AND tenant=?",
+                    ).run(trackerKey, d.issue, normalized.sha, tenant);
+                    throw err;
+                  }
                 }
                 d.requested = normalized.sha;
                 d.requestedPendingBuild = undefined;
@@ -1924,16 +1944,27 @@ export function teamChat(
             if (active.length) {
               const targetChannel = c.scheduledDigest.channel ?? c.channel;
               const text = `${digestReport()}\n\n${blockedReport()}`;
-              if (c.provider === "slack") {
-                await api("/api/chat.postMessage", {
-                  channel: targetChannel,
-                  text,
-                  mrkdwn: false,
-                  unfurl_links: false,
-                  unfurl_media: false,
-                });
-              } else {
-                await api("/api/v4/posts", { channel_id: targetChannel, message: text });
+              try {
+                checkPublication(text, signing, token, trackerSecret);
+                if (c.provider === "slack") {
+                  const res = await api("/api/chat.postMessage", {
+                    channel: targetChannel,
+                    text,
+                    mrkdwn: false,
+                    unfurl_links: false,
+                    unfurl_media: false,
+                  });
+                  ok(res.ok === true && res.channel === targetChannel && timestamp(res.ts));
+                } else {
+                  const res = await api("/api/v4/posts", {
+                    channel_id: targetChannel,
+                    message: text,
+                  });
+                  ok(res.channel_id === targetChannel && id(res.id));
+                }
+              } catch {
+                db.prepare("DELETE FROM team_digests WHERE tenant=? AND slot=?").run(tenant, slot);
+                console.error("Team chat could not deliver scheduled digest.");
               }
             }
           }
@@ -1981,6 +2012,7 @@ export function teamChat(
     drain,
     poll,
     digest: digestReport,
+    blocked: blockedReport,
     health,
     registerBuild,
   };
@@ -1995,7 +2027,45 @@ export function teamChatHub(
   hooks?: TeamChatHooks,
 ) {
   const configs = parseChannelsInput(input);
-  const instances = configs.map((cfg) => teamChat(db, cfg, env, request, requestQA, hooks));
+  const instances: ReturnType<typeof teamChat>[] = [];
+  for (const cfg of configs) {
+    const instHooks: TeamChatHooks = {
+      ...hooks,
+      ...(cfg.provider === "slack"
+        ? {
+            homeSections: (user: string) => {
+              const matching = instances.filter(
+                (other) =>
+                  other.config.provider === "slack" &&
+                  other.config.workspace === cfg.workspace &&
+                  other.config.app === cfg.app &&
+                  Object.hasOwn(other.config.members, user),
+              );
+              const roles = [...new Set(matching.map((m) => m.config.members[user]!))];
+              if (matching.length <= 1) {
+                const single = matching[0]!;
+                const r = single.config.members[user]!;
+                return {
+                  role: r,
+                  needsMe: single.digest(r),
+                  blocked: single.blocked(),
+                  active: single.digest(),
+                };
+              }
+              return {
+                role: roles.join(" / "),
+                needsMe: matching
+                  .map((m) => `#${m.config.channel}: ${m.digest(m.config.members[user]!)}`)
+                  .join("\n"),
+                blocked: matching.map((m) => `#${m.config.channel}: ${m.blocked()}`).join("\n"),
+                active: matching.map((m) => `#${m.config.channel}: ${m.digest()}`).join("\n"),
+              };
+            },
+          }
+        : {}),
+    };
+    instances.push(teamChat(db, cfg, env, request, requestQA, instHooks));
+  }
 
   function byProvider(provider: "slack" | "mattermost") {
     return instances.filter((inst) => inst.config.provider === provider);
@@ -2004,12 +2074,29 @@ export function teamChatHub(
   function receive(provider: "slack" | "mattermost", raw: string, headers: IncomingHttpHeaders) {
     const list = byProvider(provider);
     ok(list.length > 0);
+    let isSlackHome = false;
+    if (provider === "slack") {
+      try {
+        const parsed = JSON.parse(raw) as { event?: { type?: unknown } };
+        isSlackHome = parsed?.event?.type === "app_home_opened";
+      } catch {
+        // Let individual instance validation reject malformed JSON.
+      }
+    }
     let lastError: unknown;
     let matchedAny = false;
+    const homeAppsHandled = new Set<string>();
     for (const inst of list) {
+      if (isSlackHome && inst.config.provider === "slack") {
+        const appKey = `${inst.config.workspace}:${inst.config.app}`;
+        if (homeAppsHandled.has(appKey)) continue;
+      }
       try {
         const res = inst.receive(raw, headers);
         matchedAny = true;
+        if (isSlackHome && inst.config.provider === "slack") {
+          homeAppsHandled.add(`${inst.config.workspace}:${inst.config.app}`);
+        }
         if (res && "challenge" in res) return res;
       } catch (err) {
         lastError = err;

@@ -176,7 +176,9 @@ export async function deliver(
     return sent;
   }
   if (mattermost) {
-    const result = object(await api(`${mmOrigin}/api/v4/channels/${channel}/posts?per_page=15`));
+    const result = object(
+      await api(`${mmOrigin}/api/v4/channels/${channel}/posts?per_page=15&skipFetchThreads=true`),
+    );
     const order = result.order;
     const posts = object(result.posts);
     ok(Array.isArray(order) && order.length <= 15);

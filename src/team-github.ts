@@ -40,14 +40,26 @@ export function createGitHubPRInspector(token: string, request: typeof fetch = f
     const headSha = string(record(pr.head).sha);
     ok(/^[a-f0-9]{40,64}$/.test(headSha));
 
-    const checksData = record(await gh(`/repos/${owner}/${repo}/commits/${headSha}/check-runs`));
-    const runs = Array.isArray(checksData.check_runs) ? checksData.check_runs : [];
+    const maxPages = 10;
+    const runs: Record<string, unknown>[] = [];
+    let checksIncomplete = false;
+    for (let page = 1; page <= maxPages; page++) {
+      const checksData = record(
+        await gh(`/repos/${owner}/${repo}/commits/${headSha}/check-runs?per_page=100&page=${page}`),
+      );
+      const batch = Array.isArray(checksData.check_runs) ? checksData.check_runs : [];
+      for (const raw of batch) runs.push(record(raw));
+      const total =
+        typeof checksData.total_count === "number" ? checksData.total_count : runs.length;
+      if (batch.length < 100 || runs.length >= total) break;
+      if (page === maxPages) checksIncomplete = true;
+    }
+
     let checks: GitHubPRStatus["checks"] = "pending";
     if (runs.length > 0) {
       let anyPending = false;
       let anyFailed = false;
-      for (const raw of runs) {
-        const run = record(raw);
+      for (const run of runs) {
         if (run.status !== "completed") {
           anyPending = true;
         } else if (
@@ -57,20 +69,38 @@ export function createGitHubPRInspector(token: string, request: typeof fetch = f
           anyFailed = true;
         }
       }
-      checks = anyFailed ? "failed" : anyPending ? "pending" : "passed";
+      checks = anyFailed ? "failed" : anyPending || checksIncomplete ? "pending" : "passed";
     }
 
     let reviewFindings = 0;
     try {
-      const reviews = await gh(`/repos/${owner}/${repo}/pulls/${num}/reviews`);
-      if (Array.isArray(reviews)) {
-        reviewFindings = reviews.filter(
-          (r) =>
-            r &&
-            typeof r === "object" &&
-            !Array.isArray(r) &&
-            (r as Record<string, unknown>).state === "CHANGES_REQUESTED",
-        ).length;
+      const latestByReviewer = new Map<string, string>();
+      for (let page = 1; page <= maxPages; page++) {
+        const reviews = await gh(
+          `/repos/${owner}/${repo}/pulls/${num}/reviews?per_page=100&page=${page}`,
+        );
+        if (!Array.isArray(reviews)) break;
+        for (const r of reviews) {
+          if (!r || typeof r !== "object" || Array.isArray(r)) continue;
+          const rev = r as Record<string, unknown>;
+          const revState = typeof rev.state === "string" ? rev.state : "";
+          if (!["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(revState)) continue;
+          const user =
+            rev.user && typeof rev.user === "object" && !Array.isArray(rev.user)
+              ? (rev.user as Record<string, unknown>)
+              : undefined;
+          const reviewerKey =
+            typeof user?.id === "number"
+              ? String(user.id)
+              : typeof user?.login === "string" && user.login
+                ? user.login
+                : `anon_${latestByReviewer.size}`;
+          latestByReviewer.set(reviewerKey, revState);
+        }
+        if (reviews.length < 100) break;
+      }
+      for (const revState of latestByReviewer.values()) {
+        if (revState === "CHANGES_REQUESTED") reviewFindings++;
       }
     } catch {
       // Reviews endpoint is optional; preserve PR and check status.

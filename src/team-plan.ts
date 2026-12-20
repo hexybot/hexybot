@@ -18,11 +18,11 @@ const slugIdentifier = /^([A-Z0-9_]{1,32})-([1-9]\d{0,12})$/;
 export function parsePlanRef(
   input: string,
   expectedOrigin?: string,
-): { id?: string; sequence?: number } | undefined {
+): { id?: string; prefix?: string; sequence?: number } | undefined {
   const trimmed = input.trim();
   if (numericId.test(trimmed)) return { id: trimmed };
   const slug = slugIdentifier.exec(trimmed.toUpperCase());
-  if (slug) return { sequence: Number(slug[2]) };
+  if (slug) return { prefix: slug[1], sequence: Number(slug[2]) };
   try {
     const parsed = https(trimmed);
     if (expectedOrigin && parsed.origin !== expectedOrigin) return undefined;
@@ -44,20 +44,28 @@ export function planDesk(c: PlanDeskConfig, env: NodeJS.ProcessEnv, request: typ
     /^[a-zA-Z0-9_-]{1,128}$/.test(c.tenant) && numericId.test(c.project) && positiveId(projectNum),
   );
 
-  async function call(path: string, body?: object, method?: "GET" | "POST" | "PATCH") {
+  async function rawCall(path: string, body?: object, method?: "GET" | "POST" | "PATCH") {
     const httpMethod = method ?? (body ? "POST" : "GET");
-    return record(
-      await json(
-        await send(request, `${prefix}${path}`, {
-          method: httpMethod,
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json",
-          },
-          body: body ? JSON.stringify(body) : undefined,
-        }),
-      ),
+    return json(
+      await send(request, `${prefix}${path}`, {
+        method: httpMethod,
+        headers: {
+          "x-api-key": token,
+          "Content-Type": "application/json",
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
     );
+  }
+
+  async function call(path: string, body?: object, method?: "GET" | "POST" | "PATCH") {
+    return record(await rawCall(path, body, method));
+  }
+
+  async function callArray(path: string): Promise<unknown[]> {
+    const data = await rawCall(path, undefined, "GET");
+    ok(Array.isArray(data));
+    return data;
   }
 
   async function loadColumns() {
@@ -119,6 +127,7 @@ export function planDesk(c: PlanDeskConfig, env: NodeJS.ProcessEnv, request: typ
   async function lookup(ref: string): Promise<LinearIssueInfo | undefined> {
     const parsed = parsePlanRef(ref, base.origin);
     if (!parsed) return undefined;
+    if (parsed.prefix !== undefined && parsed.prefix !== c.tenant.toUpperCase()) return undefined;
     const columns = await loadColumns();
     if (parsed.id) {
       try {
@@ -129,8 +138,7 @@ export function planDesk(c: PlanDeskConfig, env: NodeJS.ProcessEnv, request: typ
       }
     }
     if (parsed.sequence !== undefined) {
-      const list = await call(`/projects/${c.tenant}/issues?limit=100`);
-      const items = Array.isArray(list.items) ? list.items : [];
+      const items = await callArray(`/projects/${c.tenant}/issues?limit=100`);
       for (const item of items) {
         const row = record(item);
         if (Number(row.sequenceNumber) === parsed.sequence) return inspect(row, columns);
@@ -143,8 +151,7 @@ export function planDesk(c: PlanDeskConfig, env: NodeJS.ProcessEnv, request: typ
     const cleaned = term.trim().toLowerCase().slice(0, 120);
     if (!cleaned) return [];
     const columns = await loadColumns();
-    const list = await call(`/projects/${c.tenant}/issues?limit=100`);
-    const items = Array.isArray(list.items) ? list.items : [];
+    const items = await callArray(`/projects/${c.tenant}/issues?limit=100`);
     const matches: LinearIssueInfo[] = [];
     for (const item of items) {
       try {

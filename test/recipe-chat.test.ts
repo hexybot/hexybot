@@ -189,6 +189,7 @@ test("Mattermost recipe chat reports digests and answers allowlisted status quer
       return Response.json({ id: "reply1", channel_id: channel });
     }
     assert.equal(parsed.pathname, `/api/v4/channels/${channel}/posts`);
+    assert.equal(parsed.searchParams.get("skipFetchThreads"), "true");
     return Response.json({
       order: ["pbot", "pedit", "pvalid"],
       posts: {
