@@ -317,7 +317,7 @@ test("incomplete reviews state the limits, an action and test status even with n
   const partial = renderComment(complete, [], undefined, undefined, undefined, {
     gaps: ["missing-caller", "truncated-diff"],
   });
-  assert.match(partial, /caller or consumer/);
+  assert.match(partial, /could not see how the changed code is called/);
   assert.match(partial, /incomplete/);
   assert.match(partial, /full diff/);
 });
@@ -393,7 +393,7 @@ test("coverage identifies known protected workflows without disclosing other pat
   for (const files of [snapshot.files, []]) {
     const body = renderComment({ ...snapshot, files, skipped }, []);
     assert.match(body, /5 files skipped/);
-    assert.match(body, /HexyBot protects its own workflow.*`\.github\/workflows\/hexybot\.yml`/);
+    assert.match(body, /Skipped protected workflow.*`\.github\/workflows\/hexybot\.yml`/);
     assert.match(body, /2 files had protected paths/);
     assert.match(body, /1 file exceeded the size limit/);
     assert.doesNotMatch(body, /private|\.env|internal\.ts|other\.ts|untrusted/);
@@ -461,8 +461,8 @@ test("GitHub calls out missing coverage without exposing excluded paths or sugge
       github: { ...github, pull: -3 },
     });
     if (files.length) {
-      assert.match(body, /<summary>Coverage details<\/summary>\n\n1 file skipped/);
-      assert.doesNotMatch(body.split("<details>")[0] ?? "", /file skipped|!WARNING/);
+      assert.match(body, /<summary>Coverage details<\/summary>/);
+      assert.doesNotMatch(body.split("<details>")[0] ?? "", /!WARNING/);
     } else assert.match(body, /> \[!WARNING\]\n> 1 file skipped\.\n>\n> \*\*Next step\*\*/);
     assert.doesNotMatch(body, /private|Change walkthrough|\/pull\/|spot a concrete regression/);
   }
@@ -519,4 +519,16 @@ test("only a complete clean GitHub review gets the one-shot greeting", () => {
     renderComment({ ...complete, files: [] }, [], undefined, undefined, undefined, { github }),
   ])
     assert.doesNotMatch(text, /picture|\.gif/);
+});
+
+test("GitHub names the coverage gap once and leaves CI status to Checks", () => {
+  const body = renderComment(complete, [], undefined, undefined, undefined, {
+    github,
+    gaps: ["missing-source", "missing-caller"],
+  });
+  assert.match(body, /^## Partial review · More context needed/);
+  assert.match(body, /Check the implementation and its callers/);
+  assert.doesNotMatch(body, /Tests weren’t run|could not see how|needed more source/);
+  const skipped = renderComment(snapshot, [], undefined, undefined, undefined, { github });
+  assert.match(skipped, /^## Partial review · 1 file skipped/);
 });

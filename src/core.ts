@@ -122,7 +122,7 @@ export function addedRows(patch: string) {
   return rows;
 }
 
-export function snapshot(raw: RawFile[]): Snapshot {
+export function snapshot(raw: RawFile[], mode: "default" | "review" = "default"): Snapshot {
   if (raw.length > 100) throw new Error("Review limit exceeded (100 files).");
   const files: Snapshot["files"] = [],
     skipped: Snapshot["skipped"] = [];
@@ -135,7 +135,16 @@ export function snapshot(raw: RawFile[]): Snapshot {
           unsafeChar.test(path) || riskyText.test(path) || path.length > 500 ? "[hidden]" : path,
         reason,
       });
-    if (protectedPath(path) || (file.previousPath && protectedPath(file.previousPath))) {
+    // Only the exact review workflow can enter the PR diff as inert text.
+    // Never exempt either side of a rename or relax protectedPath for tools.
+    const workflow =
+      mode === "review" &&
+      path === ".github/workflows/hexybot.yml" &&
+      file.previousPath === undefined;
+    if (
+      !workflow &&
+      (protectedPath(path) || (file.previousPath && protectedPath(file.previousPath)))
+    ) {
       omit("protected path");
       continue;
     }
@@ -148,7 +157,8 @@ export function snapshot(raw: RawFile[]): Snapshot {
       omit("patch too large");
       continue;
     }
-    if (scan("diff", patch).decision === "block") {
+    const decision = scan("diff", patch).decision;
+    if (decision === "block" || (workflow && decision === "warn")) {
       omit("sensitive or unsafe text");
       continue;
     }

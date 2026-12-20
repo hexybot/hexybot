@@ -184,7 +184,7 @@ async function execute(task: Action): Promise<string> {
       feedbackHash,
     } = decode(task.packet);
     if (job !== run || !Array.isArray(files)) throw new Error("Stale input.");
-    const input = snapshot(files);
+    const input = snapshot(files, ctx.handle ? "default" : "review");
     if (!task.compliance && (compliance !== undefined || policyHash !== undefined))
       throw Error("Unexpected policy.");
     if (compliance !== undefined) input.compliance = validateScope(compliance, input);
@@ -409,7 +409,7 @@ async function execute(task: Action): Promise<string> {
   }
   const auth = await task.api.authorize(ctx);
   const raw = await task.api.files(ctx, auth);
-  const input = snapshot(raw);
+  const input = snapshot(raw, ctx.handle ? "default" : "review");
   const node =
     ctx.handle && newerNodeTypes(input) ? await task.api.nodeMajor?.(ctx, auth) : undefined;
   if (task.compliance && !task.api.compliance) throw Error("Missing compliance reader.");

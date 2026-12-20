@@ -553,3 +553,57 @@ and restored between checks can go unnoticed. Only drafts published with
 this setting have cancellation receipts. A cancelled job stays terminal
 when retagged. Use a new ticket to restart. Remove the setting to stop
 automatic closure.
+
+## Approve a scope for one tracker ticket
+
+Use `ticketDrafts` in the private worker policy to replace the source's
+default draft scope for one ticket. Key it by source name and the stable API
+issue ID (the numeric ID as a string for It's a Plan, not the board sequence).
+The value is a complete draft scope. For example, set
+`ticketDrafts.plan["5"]` to a scope with the two approved paths, pinned
+verifier image, check and regression commands for that ticket. Keep the
+verifier independent of editable tests. Set `largeTargets: true` in that
+scope only if a target needs up to 48 KiB. The combined input still has a
+96 KiB limit. Other tickets keep their source defaults.
+
+The ticket still needs the configured state, labels and repository route.
+Keep the scope in place through verification and repairs. Remove it after
+handoff. To stop work, remove the trigger or use the ignore label before
+removing an override, since the source default can also authorize drafts.
+
+## Link a Plan copy to its Linear original
+
+Configure both trackers in the same repository worker and database. Use
+`coordination.mode` set to `enforce` for persistent ownership. For a dry
+run use `observe`. Add this to the worker policy before tagging a copy.
+
+```json
+{
+  "mirrors": [{ "plan": "board", "ticket": "5", "linear": "team", "issue": "original-uuid" }]
+}
+```
+
+Use the configured source names, numeric Plan API ID and Linear issue UUID.
+Titles, display numbers and links in issue descriptions cannot establish a
+match. The Linear binding supplies the organization, team, project and read
+credential. For an unprojected original use a dedicated binding with
+`project: "unprojected"` and the exact issue UUID. If coordination mode is
+unset, only mapped tickets are held for configuration.
+The worker checks the original even outside the ready queue. Existing job
+records take precedence. If both sides already have jobs, the worker reports
+`mirror-conflict` for that pair and continues checking other tickets. Pause
+the pair and reconcile both jobs manually. Preserve both receipts. An assigned, delegated, tagged, ignored, started or closed Linear
+issue prevents a new Plan draft. In the other direction, a Plan assignment,
+delegation, active or completed column prevents a new Linear draft. A
+canceled Plan copy releases that initial hold. Linear wins simultaneous
+tags on otherwise idle tickets. An incomplete lookup blocks intake and is
+retried. External activity holds the copy while that activity continues.
+The worker rechecks eligibility and claims the pair in the same SQLite
+transaction as the job and budget. Discovery alone never claims a pair.
+
+A second tag does not transfer work, including after restart or completion.
+With status comments enabled, an eligible duplicate gets one notice and the
+owner keeps its progress comment. The duplicate receives no private links.
+Keep both mappings and the database. For intentional reassignment, stop
+the old route and reconcile outstanding work before changing the mapping.
+This does not coordinate independent workers with separate databases.

@@ -520,7 +520,7 @@ function addedRows(patch) {
   }
   return rows;
 }
-function snapshot(raw) {
+function snapshot(raw, mode = "default") {
   if (raw.length > 100) throw new Error("Review limit exceeded (100 files).");
   const files = [], skipped = [];
   let bytes = 0;
@@ -530,7 +530,8 @@ function snapshot(raw) {
       path: unsafeChar.test(path) || riskyText.test(path) || path.length > 500 ? "[hidden]" : path,
       reason
     });
-    if (protectedPath(path) || file.previousPath && protectedPath(file.previousPath)) {
+    const workflow = mode === "review" && path === ".github/workflows/hexybot.yml" && file.previousPath === void 0;
+    if (!workflow && (protectedPath(path) || file.previousPath && protectedPath(file.previousPath))) {
       omit("protected path");
       continue;
     }
@@ -543,7 +544,8 @@ function snapshot(raw) {
       omit("patch too large");
       continue;
     }
-    if (scan("diff", patch).decision === "block") {
+    const decision = scan("diff", patch).decision;
+    if (decision === "block" || workflow && decision === "warn") {
       omit("sensitive or unsafe text");
       continue;
     }
@@ -2466,14 +2468,16 @@ function reviewLinks({ repo, head, pull }, commitLabel) {
     );
   return links.join(" · ");
 }
-function coverage(snapshot2, display) {
+function coverage(snapshot2, display, rich) {
   const files = snapshot2.files.length;
   const skipped = snapshot2.skipped.length;
   const gaps = display.gaps ?? [];
+  const contextOnly = !skipped && !display.insufficient && !display.failedReviewers && gaps.length > 0 && gaps.every((g) => g === "missing-source" || g === "missing-caller");
+  const partial = rich && !display.runtimeOnly && files ? skipped ? `Partial review · ${count(skipped, "file")} skipped` : contextOnly ? "Partial review · More context needed" : void 0 : void 0;
   const limits = [];
   const steps = [];
   if (skipped) {
-    limits.push(`${count(skipped, "file")} skipped.`);
+    if (!partial) limits.push(`${count(skipped, "file")} skipped.`);
     const workflows = [
       "hexybot",
       "follow",
@@ -2488,7 +2492,7 @@ function coverage(snapshot2, display) {
     );
     if (workflows.length)
       limits.push(
-        `HexyBot protects its own workflow${workflows.length === 1 ? "" : "s"} from model review (${workflows.map((path) => "`" + path + "`").join(", ")}).`
+        `Skipped protected workflow${workflows.length === 1 ? "" : "s"} (${workflows.map((path) => "`" + path + "`").join(", ")}).`
       );
     if (display.workflowComparison === "pins") {
       limits.push(
@@ -2496,7 +2500,6 @@ function coverage(snapshot2, display) {
       );
       steps.push("Verify the pinned code before merging.");
     } else if (display.workflowComparison === "other") {
-      limits.push("The workflow differs from a coordinated pin update.");
       steps.push("Inspect the workflow diff, including permissions and credentials.");
     } else if (display.workflowComparison === "unavailable") {
       limits.push("The base and proposed workflow could not be compared.");
@@ -2515,11 +2518,16 @@ function coverage(snapshot2, display) {
       ).length;
       if (total) limits.push(`${count(total, "file")} ${explanation}.`);
     }
-    steps.push("Check the skipped files separately.");
+    if (!steps.length || skipped > workflows.length)
+      steps.push("Check the skipped files separately.");
   }
-  for (const gap of gaps) limits.push(gapMessages[gap]);
-  if (gaps.includes("missing-source") || gaps.includes("missing-caller"))
-    steps.push("Compare the changed behavior with its definition and callers.");
+  for (const gap of gaps) {
+    if (contextOnly && partial) continue;
+    if (gap === "missing-caller" && gaps.includes("missing-source")) continue;
+    limits.push(gapMessages[gap]);
+  }
+  if (!steps.length && (gaps.includes("missing-source") || gaps.includes("missing-caller")))
+    steps.push("Check the implementation and its callers.");
   if (gaps.includes("batched-review"))
     steps.push("Check how changes in different batches interact.");
   if (gaps.includes("missing-batch")) steps.push("Inspect the unreviewed hunks separately.");
@@ -2539,9 +2547,10 @@ function coverage(snapshot2, display) {
   const lines = snapshot2.files.reduce((total, file) => total + file.lines.length, 0);
   const scope2 = skipped ? `${files} of ${files + skipped} files` : count(files, "file");
   return {
-    incomplete: limits.length > 0,
+    partial,
+    incomplete: limits.length > 0 || steps.length > 0,
     description: `${gaps.includes("missing-batch") ? "Selected" : "Reviewed"} ${count(lines, "added line")} in ${scope2}.`,
-    notice: limits.length ? [limits.join(" "), `**Next step** · ${steps.join(" ")}`].join("\n\n") : ""
+    notice: limits.length || steps.length ? [limits.join(" "), `**Next step** · ${steps.join(" ")}`].filter(Boolean).join("\n\n") : ""
   };
 }
 function renderComment(snapshot2, findings, attribution, inline, history, display = {}) {
@@ -2571,8 +2580,8 @@ function formatReview(snapshot2, findings, attribution, inline, history, display
   const { github, compact, limit: limit4 } = display;
   const revision3 = github && /^[a-z0-9-]+\/(?!\.{1,2}$)[a-z0-9_.-]+$/i.test(github.repo) && shaPattern.test(github.head) ? github : void 0;
   const commit = revision3 ? `Commit \`${revision3.head.slice(0, 12)}\`` : "";
-  const { incomplete, description, notice: limits } = coverage(snapshot2, display);
   const rich = !compact && revision3;
+  const { incomplete, partial, description, notice: limits } = coverage(snapshot2, display, !!rich);
   const fold = !!(rich && limits && snapshot2.files.length && !display.runtimeOnly);
   const notice = fold ? "" : limits && rich ? githubAlert("WARNING", limits) : limits;
   if (!snapshot2.files.length)
@@ -2584,7 +2593,7 @@ function formatReview(snapshot2, findings, attribution, inline, history, display
       rich && reviewLinks(rich, "PR commit")
     ].filter(Boolean).join("\n\n");
   const combined = fold && display.changeSummary && findings.length > 0;
-  const heading = display.runtimeOnly ? "## Runtime check only" : incomplete ? "## Review incomplete" : rich ? `## ${!findings.length && display.motion !== false ? jobPicture("flutter") : "⬡"} HexyBot advisory review` : "## HexyBot advisory review";
+  const heading = display.runtimeOnly ? "## Runtime check only" : incomplete ? `## ${partial ?? "Review incomplete"}` : rich ? `## ${!findings.length && display.motion !== false ? jobPicture("flutter") : "⬡"} HexyBot advisory review` : "## HexyBot advisory review";
   const anchors = /* @__PURE__ */ new Set();
   const key = (f) => JSON.stringify([f.path, f.line]);
   const fingerprint = (f) => digest([f.title, f.severity, f.evidence, f.suggestion, f.replacement ?? null]);
@@ -2695,7 +2704,7 @@ ${f.replacement}
       return n ? [`${n} ${level}`] : [];
     });
     if (inline?.length) breakdown.push(count(inline.length, "inline thread"));
-    if (combined) breakdown.push("**Review incomplete**");
+    if (combined) breakdown.push(`**${partial ?? "Review incomplete"}**`);
     out.unshift(`**${count(visible2.length, "finding")}** · ${breakdown.join(" · ")}`);
   }
   if (!combined || !shown.length) out.unshift(heading);
@@ -2707,7 +2716,7 @@ ${f.replacement}
         details(
           "Coverage details",
           limits,
-          `${commit} · ${description} Tests weren’t run.`,
+          `${commit} · ${description}`,
           ...display.reviewer?.lines ?? []
         )
       );
@@ -2738,8 +2747,8 @@ var init_findings = __esm({
       refused: "A provider declined a request.",
       permission: "A provider denied access.",
       unclassified: "A provider response could not be classified.",
-      "missing-source": "Source required to verify the change was missing.",
-      "missing-caller": "A caller or consumer required to verify the change was missing.",
+      "missing-source": "HexyBot needed more source context to verify this change.",
+      "missing-caller": "HexyBot could not see how the changed code is called.",
       "batched-review": "The diff was reviewed in batches with limited cross-file context.",
       "missing-batch": "Some batches were skipped or failed.",
       "truncated-diff": "The supplied diff appeared incomplete."
@@ -6427,7 +6436,7 @@ async function reviewBatches(input, engine, maxCalls, style, warn, route2) {
     const parts = size([file]) <= reviewBatchBytes ? [file] : file.patch.split(/\n(?=@@ )/).flatMap(
       (patch) => Buffer.byteLength(JSON.stringify(patch)) > 10 * 1024 ? splitHunk(patch) : [patch]
     ).flatMap((patch) => {
-      const scoped = snapshot([{ path: file.path, patch }]);
+      const scoped = snapshot([{ path: file.path, patch }], "review");
       if (!scoped.files.length) skipped = true;
       return scoped.files;
     });
@@ -6847,7 +6856,7 @@ async function execute(task) {
       feedbackHash
     } = decode(task.packet);
     if (job !== run || !Array.isArray(files)) throw new Error("Stale input.");
-    const input2 = snapshot(files);
+    const input2 = snapshot(files, ctx.handle ? "default" : "review");
     if (!task.compliance && (compliance2 !== void 0 || policyHash2 !== void 0))
       throw Error("Unexpected policy.");
     if (compliance2 !== void 0) input2.compliance = validateScope(compliance2, input2);
@@ -7028,7 +7037,7 @@ async function execute(task) {
   }
   const auth = await task.api.authorize(ctx);
   const raw = await task.api.files(ctx, auth);
-  const input = snapshot(raw);
+  const input = snapshot(raw, ctx.handle ? "default" : "review");
   const node = ctx.handle && newerNodeTypes(input) ? await task.api.nodeMajor?.(ctx, auth) : void 0;
   if (task.compliance && !task.api.compliance) throw Error("Missing compliance reader.");
   const settings = task.compliance ? await task.api.compliance?.(ctx, auth) : void 0;

@@ -411,5 +411,64 @@ export function tracker(
     );
     return !labels.nodes.map((x) => id(record(x).id)).includes(c.label);
   }
-  return { list, report, handoff, status, untagged };
+  async function occupied(issue: string) {
+    if (plan) {
+      ok(positiveId(Number(issue)));
+      const row = record(await call(`/issues/${id(issue)}`));
+      ok(
+        row.id === Number(issue) &&
+          row.projectId === Number(c.project) &&
+          row.shareToken === null &&
+          row.archivedAt !== undefined &&
+          row.assigneeUserId !== undefined &&
+          row.delegateUserId !== undefined,
+      );
+      const board = record(await call(`/projects/${c.tenant}`));
+      ok(record(board.project).id === Number(c.project) && Array.isArray(board.columns));
+      const column = record(board.columns.find((x) => record(x).id === row.columnId));
+      const state = string(column.stateType);
+      if (state === "canceled") return false;
+      return (
+        row.archivedAt !== null ||
+        row.assigneeUserId !== null ||
+        row.delegateUserId !== null ||
+        !["backlog", "unstarted", "triage"].includes(state)
+      );
+    }
+    ok(linear);
+    const result = record(
+      await call("", {
+        query: `query Mirror($issue:String!){organization{id} issue(id:$issue){
+        id archivedAt trashed project{id} team{id visibility} state{type} assignee{id} delegate{id}
+        labels(first:50){nodes{id} pageInfo{hasNextPage}}}}`,
+        variables: { issue: id(issue) },
+      }),
+    );
+    const row = record(result.issue),
+      team = record(row.team),
+      labels = record(row.labels);
+    ok(
+      row.id === issue &&
+        bound(row) &&
+        row.archivedAt !== undefined &&
+        row.trashed !== undefined &&
+        row.assignee !== undefined &&
+        row.delegate !== undefined &&
+        team.id === id(c.scope) &&
+        team.visibility === (c.teamVisibility ?? "private") &&
+        record(labels.pageInfo).hasNextPage === false &&
+        Array.isArray(labels.nodes),
+    );
+    const tags = labels.nodes.map((x) => id(record(x).id));
+    return (
+      row.archivedAt !== null ||
+      (row.trashed !== false && row.trashed !== null) ||
+      row.assignee !== null ||
+      row.delegate !== null ||
+      !["backlog", "unstarted", "triage"].includes(string(record(row.state).type)) ||
+      tags.includes(c.label) ||
+      tags.includes(c.ignore)
+    );
+  }
+  return { list, report, handoff, status, untagged, occupied };
 }

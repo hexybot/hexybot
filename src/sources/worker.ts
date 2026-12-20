@@ -12,6 +12,7 @@ import { repairPull, UncertainRepair } from "../inbox-repair.ts";
 import { chat, defaults, route } from "../review.ts";
 import { cancelBinding, cancellations } from "./cancellation.ts";
 import { github, type Repository } from "./github.ts";
+import { type Mirror, mirrorClaims } from "./mirrors.ts";
 import { type Coordination, type Decision, guard, revokeMissing, setup } from "./ownership.ts";
 import type { CiRule, Task } from "./select.ts";
 import { MissingCommentReceipt, type TrackerUpdate, trackerText, updateStatus } from "./status.ts";
@@ -19,6 +20,7 @@ import { type Tracker, tracker } from "./trackers.ts";
 import { type Suite, suiteExecution, verifyPull } from "./verification.ts";
 
 type Scope = {
+  largeTargets?: boolean;
   requireTarget?: boolean;
   buildPaths?: string[];
   contextPaths?: string[];
@@ -50,6 +52,8 @@ export type Policy = Repository & {
   ciWorkflows?: CiRule[];
   pullOwners?: number[];
   drafts?: Record<string, Scope>;
+  mirrors?: Mirror[];
+  ticketDrafts?: Record<string, Record<string, Scope>>;
   provider?: string;
   model?: string;
   notifyEnv?: string;
@@ -102,7 +106,7 @@ export async function reconcile(
     const b = c.trackers?.[source];
     return digest([c.repoId, c.repo, source, b?.tenant, b?.scope, b?.project, b?.endpoint]);
   };
-  const taskKey = (t: Task) => {
+  const taskKey = (t: Pick<Task, "source" | "id" | "revision">) => {
     const b = c.trackers?.[t.source];
     return digest([
       c.repoId,
@@ -176,6 +180,9 @@ export async function reconcile(
     url?: string;
     draftOutcome?: DraftOutcome;
   })[] = [];
+  const claim = mirrorClaims(db, c.trackers ?? {}, c.mirrors ?? [], (source, id) =>
+    taskKey({ source, id, revision: "" }),
+  );
   const tasks: Task[] = [];
   for (const [source, feed] of feeds) {
     try {
@@ -247,6 +254,11 @@ export async function reconcile(
     ok(feed);
     const external = !reserved.includes(source);
     let scope = c.drafts && Object.hasOwn(c.drafts, source) ? c.drafts[source] : undefined;
+    const tickets =
+      external && c.ticketDrafts && Object.hasOwn(c.ticketDrafts, source)
+        ? c.ticketDrafts[source]
+        : undefined;
+    if (tickets && Object.hasOwn(tickets, issue)) scope = tickets[issue];
     if (scope?.requireTarget !== undefined) {
       ok(typeof scope.requireTarget === "boolean" && external);
       if (scope.requireTarget) {
@@ -283,8 +295,60 @@ export async function reconcile(
       ok(matches.length === 1 && digest(matches[0]) === digest(task) && current());
     };
     const assigned = action === "assigned-elsewhere";
+    let reserveMirror: (() => boolean) | undefined;
+    if (external && binding && c.mirrors?.length) {
+      let owns: boolean | "conflict" | (() => boolean);
+      try {
+        owns = await claim(
+          source,
+          issue,
+          async (pair) => {
+            const name = binding.kind === "linear" ? pair.plan : pair.linear;
+            const original = c.trackers?.[name];
+            ok(original);
+            return tracker(name, original, env, request).occupied(
+              binding.kind === "linear" ? pair.ticket : pair.issue,
+            );
+          },
+          current,
+          coordination.mode,
+        );
+      } catch {
+        summary.push({ ...item, action: "ownership-unavailable" });
+        continue;
+      }
+      if (typeof owns === "function") reserveMirror = owns;
+      if (owns === "conflict") {
+        summary.push({ ...item, action: "mirror-conflict" });
+        continue;
+      }
+      if (!owns) {
+        summary.push({ ...item, action: "duplicate" });
+        if (coordination.mode === "enforce" && binding.statusComment && !assigned && goal) {
+          const body =
+            "HexyBot · Linked work is tracked on the other issue. No second draft will start here.";
+          try {
+            await updateStatus(
+              db,
+              digest([key, binding.kind]),
+              body,
+              now(),
+              eligible,
+              async (comment) => {
+                ok(current());
+                return tracker(source, binding, env, request).status(issue, body, comment);
+              },
+            );
+          } catch {
+            summary.push({ ...item, action: "status-unconfirmed" });
+          }
+        }
+        continue;
+      }
+    }
     if (assigned && !scope) continue;
     const regression = scope?.regression;
+    const largeTargets = scope?.largeTargets;
     const owner =
       external && scope && (assigned || (goal && (repo.private || task.publicApproved)))
         ? guard(db, api, coordination, {
@@ -648,6 +712,7 @@ export async function reconcile(
             let publication: DraftOutcome["publication"];
             const saved = await runDraft({
               ...options,
+              largeTargets,
               buildPaths,
               regression,
               signal,
@@ -767,6 +832,14 @@ export async function reconcile(
       });
       continue;
     }
+    if (reserveMirror && !notify) {
+      try {
+        await eligible();
+      } catch {
+        summary.push({ ...item, action: "ownership-unavailable" });
+        continue;
+      }
+    }
     db.exec("BEGIN IMMEDIATE");
     try {
       const budget = db
@@ -780,6 +853,11 @@ export async function reconcile(
  WHERE attempts<? AND state IN ('running','failed') AND until_ms<=? RETURNING attempts`)
             .get(key, now() + 1800000, max, now())?.attempts ?? 0,
         );
+        if (attempt && !notify && reserveMirror && !reserveMirror()) {
+          db.exec("ROLLBACK");
+          summary.push({ ...item, action: "duplicate" });
+          continue;
+        }
         if (attempt && !notify)
           db.prepare(
             "INSERT INTO source_budget VALUES(?,?,1) ON CONFLICT(repo,day) DO UPDATE SET count=count+1",
@@ -877,6 +955,7 @@ export async function reconcile(
         beforePull: watch,
         goal,
         base: task.parent?.sha ?? repo.head,
+        largeTargets,
         paths: scope.paths,
         contextPaths: scope.contextPaths,
         revisions: scope.revisions,
