@@ -1196,9 +1196,11 @@ export async function reconcile(
             ?.count ?? 0,
         );
       if (budget() >= limit) return "budget";
+      let beforePublish = false;
       return repairPull(
         db,
         {
+          failedBeforePublish: () => beforePublish,
           rounds,
           workflow,
           policy: {
@@ -1241,6 +1243,10 @@ export async function reconcile(
               ...options,
               largeTargets,
               buildPaths,
+              progress: (phase) => {
+                if (phase === "baseline") beforePublish = true;
+                if (phase === "publishing") beforePublish = false;
+              },
               // A published fix has already demonstrated red to green. Guard
               // both the published head and the repair against reintroducing it.
               additionalChecks: regression ? [regression] : undefined,
@@ -1252,6 +1258,7 @@ export async function reconcile(
                 publication = r.publication;
               },
             });
+            beforePublish = false;
             ok(
               publication &&
                 publication.url === url &&

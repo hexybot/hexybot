@@ -1790,6 +1790,8 @@ for (const outcome of [
   "mismatch",
   "invalid-handle",
   "disabled",
+  "early-failure",
+  "uncertain-write",
   "passive-github",
   "passive-offline-github",
   "late-github",
@@ -2247,6 +2249,11 @@ for (const outcome of [
             return artifact;
           },
           publish: async (o) => {
+            if (branch && (outcome === "early-failure" || outcome === "uncertain-write")) {
+              await o.progress?.("baseline");
+              if (outcome === "uncertain-write") await o.progress?.("publishing", head);
+              throw Error("interrupted");
+            }
             writes++;
             if (!branch) {
               branch = "hexybot/draft-" + o.taskId;
@@ -2405,6 +2412,14 @@ for (const outcome of [
         "- https://github.com/org/product/actions/runs/20/attempts/1",
         "- https://github.com/org/product/actions/runs/20/artifacts/51",
       ]);
+      return;
+    }
+    if (outcome === "early-failure" || outcome === "uncertain-write") {
+      const early = outcome === "early-failure";
+      assert.equal((await run(8))[0]?.action, early ? "repair-retryable" : "repair-uncertain");
+      if (early) assert.equal((await run(8))[0]?.action, "repair-held");
+      assert.equal((await run(8))[0]?.action, "repair-held");
+      assert.equal(db.prepare("SELECT count FROM source_budget").get()?.count, early ? 3 : 2);
       return;
     }
     if (outcome === "sent") {

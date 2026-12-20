@@ -54,6 +54,7 @@ async function run(scheduled = false) {
           "repair-blocked",
           "repair-ambiguous",
           "repair-held",
+          "repair-retryable",
           "report-failed",
           "report-pending",
           "report-blocked",

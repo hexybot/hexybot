@@ -208,7 +208,11 @@ dependencies, and a trusted offline check. An optional `regression` argument
 array must demonstrate a regression before a fix and pass afterward.
 On a managed follow-up the same command must pass on both the published
 head and the new candidate. A CI repair still has to reproduce the new
-failure in its primary check.
+failure in its primary check. A repair that reaches baseline verification
+and fails before publication may try again once on the same head, subject
+to authorization and budget. Look for `repair-retryable`. A second failure
+holds that head. An interrupted process or an uncertain write retains the
+reservation for inspection.
 
 With Linear label actor checks, a history spanning multiple pages yields
 `history-incomplete` for that issue. The worker preserves its ownership

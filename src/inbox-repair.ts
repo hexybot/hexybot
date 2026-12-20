@@ -11,6 +11,7 @@ export type InboxRepair = {
   rounds: number;
   authorize: (target: Target) => Promise<void>;
   execute: Input["execute"];
+  failedBeforePublish?: () => boolean;
 };
 
 export class UncertainRepair extends Error {
@@ -94,6 +95,21 @@ export async function repairPull(
         status = "executed";
         return url;
       } catch (error) {
+        if (hook.failedBeforePublish?.()) {
+          // Allow one new authorized attempt on this exact head. An interrupted
+          // process or a failure after publication starts keeps the reservation.
+          db.exec(
+            "CREATE TABLE IF NOT EXISTS pull_retries(tenant TEXT,pr INTEGER,head TEXT,PRIMARY KEY(tenant,pr,head))",
+          );
+          if (db.prepare("INSERT OR IGNORE INTO pull_retries VALUES(?,?,?)").run(...key).changes) {
+            ok(
+              db.prepare("DELETE FROM pull_repairs WHERE tenant=? AND pr=? AND head=?").run(...key)
+                .changes,
+            );
+            status = "retryable";
+          } else status = "held";
+          return "";
+        }
         throw new UncertainRepair(head, error);
       }
     },
