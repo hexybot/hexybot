@@ -121,8 +121,12 @@ for (const provider of ["slack", "mattermost"] as const)
     await chat.drain();
     assert.equal(replies.length, 1);
     assert.throws(() => chat.receive("{}", {}));
-    assert.throws(event("create", "U1", "C2"));
-    assert.throws(event("create", "stranger"));
+    assert.deepEqual(event("create", "U1", "C2")(), {});
+    assert.deepEqual(event("create", "stranger")(), {});
+    assert.equal(
+      db.prepare("SELECT count(*) AS n FROM team_events WHERE payload IS NOT NULL").get()?.n,
+      0,
+    );
     event("criterion Account is visible", "U2")();
     await chat.drain();
     event("create", "U3")();
@@ -314,5 +318,189 @@ test("Mattermost rejects wrong tokens and never acts on a mismatched source post
   await chat.drain();
   assert.deepEqual(requests, ["https://chat.test/api/v4/posts/post"]);
   assert.equal(db.prepare("SELECT count(*) AS n FROM team_threads").get()?.n, 0);
+  db.close();
+});
+
+test("Mattermost deleted or edited source post cancels cleanly without wedging channel QA gate", async () => {
+  const db = new DatabaseSync(":memory:");
+  const config = {
+    provider: "mattermost" as const,
+    origin: "https://chat.test",
+    workspace: "T1",
+    channel: "C1",
+    bot: "B1",
+    members: { U1: "owner", U2: "qa", U5: "developer" } as const,
+    linear: { organization: "org", team: "team", project: "project", create: true },
+  };
+  const env = { CHAT_SIGNING: "signing", CHAT_TOKEN: "api", CHAT_LINEAR: "linear" };
+  let issue: Record<string, unknown> | undefined;
+  let scopeHash = "";
+  const posts = new Map<string, Record<string, unknown>>();
+  const chat = teamChat(db, config, env, async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    if (path.startsWith("/api/v4/posts/")) {
+      const id = path.split("/").at(-1) ?? "";
+      return Response.json(posts.get(id) ?? {});
+    }
+    const body = JSON.parse(String(init?.body));
+    if (path === "/graphql") {
+      const team = { id: "team", visibility: "private" };
+      if (body.query.includes("issueCreate")) {
+        const input = body.variables.input;
+        scopeHash = digest([input.title, input.description]);
+        issue = {
+          id: input.id,
+          identifier: "DEV-99",
+          url: "https://linear.app/org/issue/DEV-99",
+          title: input.title,
+          description: input.description,
+          team,
+          project: { id: "project" },
+          state: { name: "Backlog", type: "backlog" },
+        };
+        return Response.json({ data: { issueCreate: { success: true, issue } } });
+      }
+      return Response.json({
+        data: {
+          organization: { id: "org" },
+          team,
+          project: { id: "project" },
+          issues: { nodes: issue ? [issue] : [], pageInfo: { hasNextPage: false } },
+        },
+      });
+    }
+    return Response.json({ id: "reply", channel_id: "C1" });
+  });
+  let seq = 0;
+  const send = (text: string, user = "U1", opts?: { deleted?: boolean; edited?: string }) => {
+    seq++;
+    const post = `p${seq}`;
+    posts.set(post, {
+      id: post,
+      channel_id: "C1",
+      user_id: user,
+      message: opts?.edited ?? text,
+      root_id: seq === 1 ? "" : "p1",
+      delete_at: opts?.deleted ? 1700000000 : 0,
+    });
+    chat.receive(
+      JSON.stringify({
+        team_id: "T1",
+        channel_id: "C1",
+        user_id: user,
+        token: "signing",
+        post_id: post,
+        text,
+      }),
+      {},
+    );
+  };
+  const sha = "a".repeat(40);
+  send("hexy scope Fix header");
+  await chat.drain();
+  send("hexy criterion Header renders");
+  await chat.drain();
+  send("hexy create");
+  await chat.drain();
+  send(`hexy build ${sha}`, "U5");
+  await chat.drain();
+  send(`hexy pass 1 ${sha}`, "U2");
+  await chat.drain();
+  // User sends a command then deletes it before drain
+  send("hexy status", "U1", { deleted: true });
+  await chat.drain();
+  // Must cancel cleanly (not stay pending with payload IS NOT NULL and wedge chatAccepted)
+  assert.equal(
+    chatAccepted(db, config, {
+      organization: "org",
+      team: "team",
+      project: "project",
+      issue: String(issue?.id),
+      build: sha,
+      scopeHash,
+    }),
+    true,
+  );
+  db.close();
+});
+
+test("Slack accepts multiline commands, file_share attachments, and flexible bot mentions", async () => {
+  const db = new DatabaseSync(":memory:");
+  const config = {
+    provider: "slack" as const,
+    workspace: "T1",
+    app: "A1",
+    channel: "C1",
+    bot: "U100",
+    members: { U1: "owner", U2: "qa" } as const,
+    linear: { organization: "org", team: "team", project: "project", create: false },
+  };
+  const env = { CHAT_SIGNING: "signing", CHAT_TOKEN: "api", CHAT_LINEAR: "linear" };
+  const replies: string[] = [];
+  const chat = teamChat(db, config, env, async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    if (path === "/api/chat.postMessage") {
+      const body = JSON.parse(String(init?.body));
+      replies.push(body.text);
+      return Response.json({ ok: true, channel: "C1", ts: "125.000000" });
+    }
+    throw Error(`unexpected ${path}`);
+  });
+  let n = 0;
+  const push = (event: Record<string, unknown>) => {
+    n++;
+    const raw = JSON.stringify({
+      type: "event_callback",
+      api_app_id: "A1",
+      event_id: `E${n}`,
+      team_id: "T1",
+      event: {
+        channel: "C1",
+        ts: `123.${String(n).padStart(6, "0")}`,
+        thread_ts: "123.000001",
+        ...event,
+      },
+    });
+    const stamp = String(Math.floor(Date.now() / 1000));
+    const sig = `v0=${createHmac("sha256", "signing").update(`v0:${stamp}:${raw}`).digest("hex")}`;
+    return chat.receive(raw, { "x-slack-request-timestamp": stamp, "x-slack-signature": sig });
+  };
+  // Flexible mention with display name + colon
+  push({
+    type: "app_mention",
+    user: "U1",
+    text: "  <@U100|hexybot>: scope Fix modal\nwith details",
+  });
+  await chat.drain();
+  assert.match(replies.at(-1) ?? "", /Draft started/);
+  // file_share subtype with screenshot attachment + multiline criterion
+  push({
+    type: "message",
+    subtype: "file_share",
+    user: "U2",
+    text: "<@U100> criterion Modal closes cleanly\ton Escape",
+    files: [
+      { id: "F1", name: "bug.png", mimetype: "image/png", permalink: "https://files.slack.com/F1" },
+      {
+        id: "F2",
+        name: "spoof.png",
+        mimetype: "image/png",
+        permalink: "https://evilslack.com/F2",
+      },
+    ],
+  });
+  await chat.drain();
+  assert.match(replies.at(-1) ?? "", /1 criteria/);
+  const saved = JSON.parse(
+    String(db.prepare("SELECT data FROM team_threads LIMIT 1").get()?.data),
+  ) as { attachments?: { id: string; url?: string }[] };
+  assert.equal(saved.attachments?.find((a) => a.id === "F1")?.url, "https://files.slack.com/F1");
+  assert.equal(saved.attachments?.find((a) => a.id === "F2")?.url, undefined);
+  // Unmapped user with valid signature returns {} (HTTP 200) without enqueuing
+  assert.deepEqual(push({ type: "message", user: "U999", text: "hexy status" }), {});
+  assert.equal(
+    db.prepare("SELECT count(*) AS n FROM team_events WHERE payload IS NOT NULL").get()?.n,
+    0,
+  );
   db.close();
 });

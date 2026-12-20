@@ -313,7 +313,7 @@
         "additionalProperties": false,
         "required": ["type", "events", "id"],
         "properties": {
-          "type": { "enum": ["slack", "webhook", "itsaplan"] },
+          "type": { "enum": ["slack", "mattermost", "webhook", "itsaplan"] },
           "id": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,31}$" },
           "issue": { "$ref": "#/$defs/id" },
           "ticket": { "type": "string" },

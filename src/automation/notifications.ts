@@ -33,7 +33,7 @@ export function destinations(input: unknown, maximum = 8) {
     ok(Object.keys(raw).every((k) => ["id", "type", "events", "issue", "ticket"].includes(k)));
     ok(typeof id === "string" && /^[A-Z][A-Z0-9_]{0,31}$/.test(id) && !seen.has(id));
     seen.add(id);
-    ok(type === "slack" || type === "webhook" || type === "itsaplan");
+    ok(type === "slack" || type === "mattermost" || type === "webhook" || type === "itsaplan");
     ok(
       Array.isArray(filter) &&
         filter.length &&

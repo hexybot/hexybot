@@ -58,6 +58,7 @@ const help = `HexyBot · advisory review
   hexybot connect ticket|webhook|mcp CONFIG.json INPUT.json
   hexybot gateway POLICY.json STATE.sqlite
   hexybot gateway POLICY_DIRECTORY DATA_DIRECTORY
+  hexybot chat CONFIG.json STATE.sqlite
   hexybot admin add-plan|plans|pilot|track|linked|prerequisite|deliveries|health|redact|config|status|cost|pending|cancel|retry|restart|pause|resume|export|rollback|delete POLICY.json STATE.sqlite [ID]
   hexybot orchestration SETTINGS.json [--github]
   hexybot models pi/PROVIDER
@@ -240,6 +241,27 @@ async function main() {
         ...(await shadowResult()),
       }),
     );
+    return 0;
+  }
+  if (command === "chat") {
+    if (args.length !== 3 || !args[1] || !args[2] || args[2] === ":memory:" || !only())
+      return invalid();
+    const port = Number(process.env.CHAT_PORT ?? 8490);
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) return invalid();
+    process.umask(0o077);
+    const { startTeamChatServer } = await import("./team-chat-server.ts");
+    const running = await startTeamChatServer({
+      configPath: args[1],
+      dbPath: args[2],
+      port,
+    });
+    await new Promise<void>((resolve) => {
+      const stop = () => {
+        void running.close().finally(resolve);
+      };
+      process.once("SIGTERM", stop);
+      process.once("SIGINT", stop);
+    });
     return 0;
   }
   if (command === "login" || command === "logout" || command === "status") {
