@@ -11,6 +11,7 @@ import { interruptible } from "../github/work.ts";
 import { repairPull, UncertainRepair } from "../inbox-repair.ts";
 import { chat, defaults, route } from "../review.ts";
 import { cancelBinding, cancellations } from "./cancellation.ts";
+import { confirmedMerge, mergeVerified, returnToDraft } from "./completion.ts";
 import { github, type Repository } from "./github.ts";
 import { type Mirror, mirrorClaims } from "./mirrors.ts";
 import { type Coordination, type Decision, guard, revokeMissing, setup } from "./ownership.ts";
@@ -24,7 +25,13 @@ import {
   verificationEvidence,
 } from "./status.ts";
 import { type Tracker, tracker } from "./trackers.ts";
-import { type Suite, suiteExecution, verifyPull } from "./verification.ts";
+import {
+  type Suite,
+  suiteExecution,
+  validateSuites,
+  verifiedSuites,
+  verifyPull,
+} from "./verification.ts";
 
 type Scope = {
   largeTargets?: boolean;
@@ -71,7 +78,7 @@ export type Policy = Repository & {
   dailyLimit?: number | "unlimited";
 };
 type Feed = {
-  list: () => Promise<Task[]>;
+  list: (issue?: string) => Promise<Task[]>;
   report?: (issue: string, body: string) => Promise<void>;
 };
 type Options = {
@@ -150,9 +157,42 @@ export async function reconcile(
   const limit = daily === "unlimited" ? Number.POSITIVE_INFINITY : daily;
   for (const [name, config] of Object.entries(c.trackers ?? {})) {
     ok(!reserved.includes(id(name)));
+    if (config.doneState !== undefined || config.mergeController !== undefined) {
+      const rule = c.repairs?.[name];
+      ok(
+        config.doneState &&
+          (config.mergeController === "github" || config.mergeController === "worker") &&
+          repo.private &&
+          c.verification?.length &&
+          c.verification.every((s) => s.evidence === true) &&
+          Array.isArray(c.requestReview) &&
+          c.requestReview.includes(name) &&
+          Array.isArray(c.promoteDrafts) &&
+          c.promoteDrafts.includes(name) &&
+          rule &&
+          positiveId(rule.author) &&
+          rule.author === config.cancelAuthor &&
+          Array.isArray(rule.reviewers) &&
+          rule.reviewers.length &&
+          rule.reviewers.every((id) => positiveId(id) && id !== rule.author) &&
+          positiveId(rule.workflow) &&
+          Array.isArray(rule.checks) &&
+          rule.checks.length &&
+          rule.checks.every((check) => positiveId(check.app)) &&
+          positiveId(rule.rounds) &&
+          rule.rounds <= 3,
+      );
+      validateSuites(c.verification);
+      promotionSuites(
+        c.verification,
+        rule.workflow,
+        rule.checks.map((check) => check.name),
+        true,
+      );
+    }
     if (config.qaState !== undefined) ok(c.verification?.length);
     feeds.set(name, {
-      list: () => tracker(name, config, env, request, true).list(),
+      list: (issue) => tracker(name, config, env, request, true).list(issue),
       report: (issue, body) => tracker(name, config, env, request).report(issue, body),
     });
   }
@@ -173,6 +213,8 @@ export async function reconcile(
  CREATE TABLE IF NOT EXISTS incident_receipts(key TEXT PRIMARY KEY, sent INTEGER, generation INTEGER);
  CREATE TABLE IF NOT EXISTS deliveries(key TEXT PRIMARY KEY,tries INTEGER,until_ms INTEGER);
  CREATE TABLE IF NOT EXISTS label_watch(key TEXT PRIMARY KEY,source TEXT,issue TEXT,head TEXT,binding TEXT);
+ CREATE TABLE IF NOT EXISTS merge_intents(key TEXT PRIMARY KEY,receipt TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS completion_writes(key TEXT PRIMARY KEY,proof TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS repair_sources(key TEXT PRIMARY KEY,head TEXT,base TEXT,binding TEXT);
  CREATE TABLE IF NOT EXISTS published_trees(key TEXT PRIMARY KEY, tree TEXT, revision TEXT, reported INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS source_jobs (
@@ -187,6 +229,46 @@ export async function reconcile(
   const claim = mirrorClaims(db, c.trackers ?? {}, c.mirrors ?? [], (source, id) =>
     taskKey({ source, id, revision: "" }),
   );
+  const readMerge = async (key: string, url: string, binding: Tracker) => {
+    const pr = Number(url.split("/").at(-1));
+    ok(positiveId(pr) && url === "https://github.com/" + c.repo + "/pull/" + pr);
+    const row = db
+      .prepare(
+        "SELECT * FROM merge_intents JOIN repair_sources USING(key) JOIN published_trees USING(key) WHERE key=?",
+      )
+      .get(key);
+    ok(
+      row &&
+        typeof row.head === "string" &&
+        typeof row.base === "string" &&
+        typeof row.tree === "string" &&
+        positiveId(binding.cancelAuthor),
+    );
+    const { head, base, tree, receipt } = row;
+    const merged = await confirmedMerge(
+      { ...c, pr, sha: head, base, tree, branch: repo.branch, key, author: binding.cancelAuthor },
+      api.get,
+      repo.head,
+    );
+    return {
+      head,
+      base,
+      tree,
+      receipt,
+      merged,
+      proof: digest([key, binding, url, head, base, tree, receipt, merged]),
+    };
+  };
+  const finishCompletion = (key: string, url: string) => {
+    ok(
+      current() &&
+        db
+          .prepare(
+            "UPDATE source_jobs SET state='completed' WHERE key=? AND state='published' AND url=?",
+          )
+          .run(key, url).changes,
+    );
+  };
   const tasks: Task[] = [];
   for (const [source, feed] of feeds) {
     try {
@@ -196,6 +278,31 @@ export async function reconcile(
         revokeMissing(db, namespace(source), new Set(list.map(taskKey)));
       const binding = c.trackers?.[source];
       if (binding?.cancelAuthor && coordination.mode === "enforce" && repo.private) {
+        const active = new Set(list.map((t) => t.id));
+        // Done removes an issue from intake. Recover a lost handoff response
+        // with read-only evidence, without repeating the Linear mutation.
+        if (binding.doneState) {
+          for (const row of db
+            .prepare(`SELECT w.issue, w.key, s.url, h.proof
+            FROM completion_writes h JOIN label_watch w USING(key) JOIN source_jobs s USING(key)
+            WHERE w.source=? AND s.state='published'`)
+            .all(source)) {
+            const issue = String(row.issue);
+            if (active.has(issue)) continue;
+            active.add(issue);
+            const key = taskKey({ source, id: issue, revision: "" });
+            const url = String(row.url);
+            try {
+              ok(key === row.key && !coordination.tickets?.[source]?.[issue]?.stop);
+              await tracker(source, binding, env, request).confirmDone(issue);
+              ok((await readMerge(key, url, binding)).proof === row.proof);
+              finishCompletion(key, url);
+              summary.push({ source, id: issue, url, action: "completed" });
+            } catch {
+              summary.push({ source, id: issue, action: "completion-blocked" });
+            }
+          }
+        }
         summary.push(
           ...(await cancellations(
             db,
@@ -205,7 +312,7 @@ export async function reconcile(
             repo.branch,
             source,
             binding,
-            new Set(list.map((t) => t.id)),
+            active,
             env,
             request,
             current,
@@ -295,7 +402,7 @@ export async function reconcile(
     let decision: Decision | undefined;
     const eligible = async () => {
       ok(current() && feed);
-      const matches = (await feed.list()).filter((t) => t.id === issue);
+      const matches = (await feed.list(issue)).filter((t) => t.id === issue);
       ok(matches.length === 1 && digest(matches[0]) === digest(task) && current());
     };
     function unconfirmedStatus(error: unknown, qaHeld = false) {
@@ -429,6 +536,64 @@ export async function reconcile(
       }
       ok(!decision && current());
     }
+    const rules = c.repairs?.[source];
+    const bindingHash = () => digest([task, scope, binding, rules, c.provider, c.model]);
+    const intentHash = (url: string, head: string, base: string, tree: string) =>
+      digest([bindingHash(), url, head, base, tree, c.verification, repo.branch]);
+    if (
+      binding?.doneState &&
+      rules &&
+      owner &&
+      previous?.state === "published" &&
+      coordination.mode === "enforce" &&
+      db.prepare("SELECT key FROM merge_intents WHERE key=?").get(key)
+    ) {
+      const url = String(previous.url);
+      try {
+        const pr = Number(url.split("/").at(-1));
+        ok(positiveId(pr) && url === "https://github.com/" + c.repo + "/pull/" + pr);
+        const pull = object(await api.get("/pulls/" + pr));
+        if (pull.merged === true) {
+          const row = await readMerge(key, url, binding);
+          ok(
+            row.receipt === intentHash(url, row.head, row.base, row.tree) &&
+              !coordination.tickets?.[source]?.[issue]?.stop,
+          );
+          const { merged } = row;
+          if (binding.mergeController === "github") {
+            ok(
+              c.verification &&
+                (await verifiedSuites(c.verification, {
+                  db,
+                  repo: c,
+                  api,
+                  pr,
+                  tree: row.tree,
+                  env,
+                  request,
+                  authorize: eligible,
+                  merged: { sha: row.head, base: row.base, commit: merged },
+                })),
+            );
+          }
+          const client = tracker(source, binding, env, request);
+          const body = "HexyBot · Verified and merged " + url + " at " + merged + ".";
+          await updateStatus(db, digest([key, binding.kind]), body, now(), eligible, (comment) =>
+            client.status(issue, body, comment),
+          );
+          await client.handoff(issue, async () => {
+            await eligible();
+            db.prepare("INSERT OR REPLACE INTO completion_writes VALUES(?,?)").run(key, row.proof);
+          });
+          finishCompletion(key, url);
+          summary.push({ ...item, url, action: "completed" });
+          continue;
+        }
+      } catch {
+        summary.push({ ...item, url, action: "completion-blocked" });
+        continue;
+      }
+    }
     if (owner) {
       try {
         await ownership(true);
@@ -536,7 +701,7 @@ export async function reconcile(
         ok(
           feed &&
             current() &&
-            (await feed.list()).some((t) => digest(t) === digest(task)) &&
+            (await feed.list(issue)).some((t) => digest(t) === digest(task)) &&
             current(),
         );
       };
@@ -563,7 +728,8 @@ export async function reconcile(
         action: `verification-${result}`,
         ...(evidence.length ? { evidence } : {}),
       });
-      if (result === "passed") await deliver(url, true, evidence);
+      if (binding?.doneState && result === "passed") await status("merging", url, evidence);
+      else if (result === "passed") await deliver(url, true, evidence);
       else await status(result, url, evidence);
       if (result === "closed" || result === "merged")
         db.prepare("DELETE FROM maintenance_watch WHERE key=?").run(key);
@@ -618,8 +784,6 @@ export async function reconcile(
         await pending;
       }
     };
-    const rules = c.repairs?.[source];
-    const bindingHash = () => digest([task, scope, binding, rules, c.provider, c.model]);
     const day = Math.floor(now() / 86400000);
     async function repair(url: string) {
       if (
@@ -652,7 +816,11 @@ export async function reconcile(
       const { author, owners, reviewers, checks, rounds, workflow } = rules;
       ok(typeof head === "string" && typeof tree === "string");
       const pull = object(await api.get(`/pulls/${pr}`));
-      if (pull.state !== "open" || pull.draft !== true) return;
+      if (
+        pull.state !== "open" ||
+        (pull.draft !== true && !(binding.doneState && pull.draft === false))
+      )
+        return;
       ok(
         receipt.binding === bindingHash() &&
           receipt.revision === task.revision &&
@@ -669,6 +837,94 @@ export async function reconcile(
         { repoId, author, sha: head, branch },
       );
       const step = result.draftReview ?? result.step;
+      const rememberMerge = () => {
+        ok(typeof base === "string" && current());
+        db.prepare("INSERT OR REPLACE INTO merge_intents VALUES(?,?)").run(
+          key,
+          intentHash(url, head, base, tree),
+        );
+      };
+      if (binding.doneState && pull.draft === false) {
+        ok(
+          requestReview &&
+            workflow &&
+            c.verification &&
+            base === repo.head &&
+            object(pull.base).sha === base,
+        );
+        promotionSuites(
+          c.verification,
+          workflow,
+          checks.map((check) => check.name),
+          !!binding.doneState,
+        );
+        const authorize = async () => {
+          await ownership();
+          const fresh = await api.identity();
+          ok(fresh.private && fresh.head === base && fresh.branch === branch);
+          await eligible();
+        };
+        if (step === "fix-ci" || step === "changes-requested") {
+          ok(positiveId(pull.commits) && pull.commits <= rounds);
+          await returnToDraft({
+            repo: c.repo,
+            repoId,
+            pr,
+            sha: head,
+            base,
+            branch,
+            key,
+            author,
+            request,
+            token: secret(env, "HEXYBOT_SOURCE_WRITE"),
+            authorize,
+          });
+          await status("repairing", url);
+          return "redrafted" as const;
+        }
+        // An existing repository workflow owns the merge as soon as we promote.
+        if (binding.mergeController === "github" || step !== "ready-for-human") return;
+        ok(binding.mergeController === "worker");
+        if (
+          !(await verifiedSuites(c.verification, {
+            db,
+            repo: c,
+            api,
+            pr,
+            tree,
+            env,
+            request,
+            authorize,
+          }))
+        )
+          return;
+        await mergeVerified({
+          repo: c.repo,
+          repoId,
+          pr,
+          sha: head,
+          base,
+          branch,
+          key,
+          author,
+          request,
+          token: secret(env, "HEXYBOT_SOURCE_WRITE"),
+          authorize: async () => {
+            const latest = await follow(
+              c.repo,
+              pr,
+              readToken,
+              { owners, reviewers, checks, approvals: 0 },
+              request,
+              { repoId, author, sha: head, branch },
+            );
+            ok(latest.step === "ready-for-human");
+            await authorize();
+            rememberMerge();
+          },
+        });
+        return "merged-awaiting-confirmation" as const;
+      }
       if (step === "wait-review" && requestReview) {
         db.exec(
           "CREATE TABLE IF NOT EXISTS draft_reviews (id TEXT PRIMARY KEY, sent INTEGER NOT NULL)",
@@ -734,6 +990,7 @@ export async function reconcile(
           c.verification,
           workflow,
           checks.map((check) => check.name),
+          !!binding.doneState,
         );
         const authorize = async () => {
           await eligible();
@@ -741,8 +998,7 @@ export async function reconcile(
           const fresh = await api.identity();
           ok(current() && fresh.private && fresh.head === base && fresh.branch === branch);
         };
-        let links: string[] = [];
-        const verified = await verifyPull(suites, {
+        const links = await verifiedSuites(suites, {
           db,
           repo: c,
           api,
@@ -751,16 +1007,8 @@ export async function reconcile(
           env,
           request,
           authorize,
-          onEvidence: (urls) => {
-            links = urls;
-          },
         });
-        if (
-          verified !== "passed" ||
-          links.filter((link) => link.includes("/attempts/")).length !== suites.length ||
-          links.filter((link) => link.includes("/artifacts/")).length !==
-            suites.filter((s) => s.capture).length
-        ) {
+        if (!links) {
           summary.push({ ...item, url, action: "promotion-waiting" });
           return;
         }
@@ -788,6 +1036,7 @@ export async function reconcile(
           },
         );
         await promote({
+          beforeReady: binding.mergeController === "github" ? rememberMerge : undefined,
           repo: c.repo,
           repoId,
           pr,
@@ -930,6 +1179,10 @@ export async function reconcile(
         const url = String(previous.url);
         try {
           const result = await repair(url);
+          if (result === "merged-awaiting-confirmation" || result === "redrafted") {
+            summary.push({ ...item, url, action: result });
+            continue;
+          }
           if (result) {
             summary.push({ ...item, url, action: "repair-" + result });
             continue;

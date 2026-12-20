@@ -374,7 +374,7 @@ finish. Inspect the existing branch and PR before recovery.
   successful delivery. Each reminder has a new idempotency key. Without this
   setting the worker sends once per revision. Keep native alerts on.
   Owners verify rotation and revocation.
-  This worker never dismisses alerts, rotates credentials or merges PRs.
+  Maintenance never dismisses alerts, rotates credentials or merges PRs.
 
 Treat incomplete feeds as unavailable. GitHub lists allow ten pages of 100.
 Linear allows ten pages of 50 per binding, with at most 50 labels per issue.
@@ -544,8 +544,8 @@ needs pull request comment access. Inspect GitHub before recovering a
 
 Add a private source to both `requestReview` and `promoteDrafts` only if
 your repository enforces the required checks and approvals on merge.
-The worker can mark a draft ready. It never approves it or calls merge.
-Configure native auto-merge separately if you want it to merge after CI.
+Promotion alone ends when the draft is ready. The optional Linear completion
+policy below can also merge. Use only one merge controller.
 
 The repair workflow ID must match the single pull request verification
 suite. Its jobs must match the configured checks. Every other suite must
@@ -561,6 +561,74 @@ only when every required job was skipped on the matching draft run. A
 missing job, a failed job or a skipped run on a ready PR still fails.
 GitHub's ready mutation has no expected-head argument, so changes can
 race the final check. Require fresh approvals and CI for the merge head.
+
+## Finish a Linear issue after merge
+
+This experimental path is off by default. Use a private repository with
+strict branch protection, squash merges and a writer without bypass rights.
+Require independent current-head reviews, successful CI and up-to-date
+branches. GitHub pins the merge head but cannot atomically pin the base,
+Linear authorization or thread state. A squash can trigger deployments.
+
+Start with a label-only Linear binding, enforced coordination, verified
+draft scope, bounded repairs, review requests and promotion as above.
+Add these fields to the binding using your own IDs.
+
+```json
+{
+  "labelActors": ["trusted-linear-user-id"],
+  "cancelAuthor": 12345,
+  "statusComment": true,
+  "writeEnv": "LINEAR_WRITE",
+  "doneState": "team-completed-state-id",
+  "mergeController": "github"
+}
+```
+
+Use the same bot ID for cancellation and repairs. Set `evidence: true` on
+every verification suite. A single PR suite must pass on the draft itself.
+For a ready-only gate, configure separate dispatched verification as above.
+Before intake, the worker checks the repair workflow ID and check names
+against the PR suite. The Linear writer needs permission to comment and
+update issues. Omit `qaState`. Done means the verified change landed,
+without making a claim about production deployment.
+
+Choose one merge controller per binding. Label attribution alone never
+enables merging.
+
+- Use `github` when repository automation already queues a squash merge on
+  promotion. HexyBot records the verified draft before marking it ready
+  and never calls the merge API. GitHub must enforce your merge rules
+  independently. The repository can merge between polls, even if the
+  ticket later changes. HexyBot rechecks the workflows on the merged PR
+  and uses existing dispatch receipts only. Missing evidence blocks Done.
+- Use `worker` only if no other automation owns the merge. Give the GitHub
+  writer merge permission. HexyBot refuses a direct merge if native
+  auto-merge or a merge queue already owns the PR. It cannot detect a
+  competing workflow that has yet to act.
+
+Route the issue and set its intake state before applying the trigger label.
+The last relevant history entry must show an allowed actor adding that label.
+A later edit to the title, description, team, project, state, assignment,
+delegation, any routing label or the ignore label invalidates it, as does
+archiving or trashing the ticket. Reapply the trigger after such a change.
+Fresh authorization checks read history only for the ticket being checked.
+Incomplete history (over 100 events) blocks the binding. Existing ownership,
+assignment, scope and cancellation checks still apply. Enable this on new
+work only, since policy changes invalidate existing draft receipts.
+
+After promotion the worker returns failed CI or requested changes to draft
+for bounded repair. A clean PR needs a fresh independent review on its
+current head, all verification runs and required artifacts, and no open
+review threads. A skipped check cannot authorize a merge. The next poll
+confirms the squash parent, tested tree and default branch ancestry before
+updating the progress comment and moving the ticket to Done. A lost merge
+response uses the same local receipt. If Linear accepts Done but its
+response is lost, the next poll verifies the completed issue and the
+recorded squash independently of intake without writing to Linear again.
+Investigate `completion-blocked` before changing the ticket. Pause the worker before removing `doneState`
+and `mergeController`. This stops worker merges. It does not cancel
+repository automation. Keep the database for recovery.
 
 ## Cancel by removing the Linear trigger label
 

@@ -1702,7 +1702,16 @@ test("source drafts use the operator's named Codex login without an API key and 
   }
 });
 
-for (const outcome of ["sent", "timeout", "disabled", "promote"])
+for (const outcome of [
+  "sent",
+  "timeout",
+  "disabled",
+  "promote",
+  "complete",
+  "github",
+  "fast-github",
+  "lost-handoff-github",
+])
   test(`only a current tracker receipt can advance a published draft after review (${outcome})`, async (t) => {
     const db = new DatabaseSync(":memory:");
     t.after(() => db.close());
@@ -1712,17 +1721,97 @@ for (const outcome of ["sent", "timeout", "disabled", "promote"])
     let branch = "",
       sha = head,
       writes = 0;
-    const promotion = outcome === "promote";
+    const native = outcome.endsWith("github");
+    const complete = outcome === "complete" || native;
+    let gatePassed = true,
+      dispatches = 0;
+    const promotion = outcome === "promote" || complete;
+    let merged = false,
+      doneState = "done",
+      done = 0,
+      merges = 0;
+    const squash = "d".repeat(40);
     let proof = "",
       ready = false,
       artifact = false;
     let reviewed = false,
       requests = 0;
     const request = fake(row, true, (path, init) => {
+      if (complete && path === "https://api.linear.app/graphql") {
+        const pageInfo = { hasNextPage: false };
+        const ticket = {
+          ...row,
+          description: row.updatedAt,
+          archivedAt: null,
+          trashed: false,
+          team: { id: "t", visibility: "private" },
+          project: { id: "product" },
+          state: { id: "ready", type: "backlog" },
+          labels: { nodes: [{ id: "bot" }], pageInfo },
+        };
+        const note = { success: true, comment: { id: "note", issue: { id: row.id } } };
+        if (String(init?.body).includes("issueUpdate")) {
+          assert.ok(merged);
+          done++;
+          if (outcome === "lost-handoff-github") throw Error("lost Linear response");
+        }
+        return {
+          data: {
+            organization: { id: "workspace" },
+            issues: { nodes: done ? [] : [ticket], pageInfo },
+            issue: {
+              ...ticket,
+              state: done ? { id: doneState, type: "completed" } : ticket.state,
+              history: {
+                nodes: [
+                  { actorId: "owner", createdAt: "2026-01-01T00:00:00Z", addedLabelIds: ["bot"] },
+                ],
+                pageInfo,
+              },
+            },
+            workflowState: { id: "done", team: { id: "t" }, type: "completed" },
+            issueUpdate: { success: true, issue: { id: row.id, state: { id: "done" } } },
+            commentCreate: note,
+            commentUpdate: note,
+          },
+        };
+      }
       if (promotion) {
+        if (path.includes("/compare/"))
+          return { status: "ahead", merge_base_commit: { sha: squash } };
+        if (path.endsWith("/git/commits/" + squash))
+          return { sha: squash, tree: { sha }, parents: [{ sha: head }] };
+        const gate = {
+          id: 21,
+          workflow_id: 11,
+          repository: { id: 1 },
+          event: "pull_request",
+          head_sha: sha,
+          status: "completed",
+          conclusion: gatePassed ? "success" : "failure",
+          run_attempt: 1,
+          run_number: 1,
+          pull_requests: [{ number: 8, base: { sha: head } }],
+        };
+        if (ready && path.includes("/runs?")) return { workflow_runs: [gate] };
+        if (path.endsWith("/runs/21")) return gate;
+        if (path.includes("/runs/21/jobs?"))
+          return {
+            jobs: [
+              { name: "CI", run_id: 21, head_sha: sha, run_attempt: 1, conclusion: "success" },
+            ],
+          };
+        if (String(init?.body).includes("mergePullRequest")) {
+          merges++;
+          merged = true;
+          throw Error("lost response");
+        }
         if (path.includes("/files?")) return [{ filename: "lib.ts" }];
         if (path.includes("/runs?")) return { workflow_runs: [] };
-        if (path.endsWith("/dispatches")) return { workflow_run_id: 20 };
+        if (path.endsWith("/dispatches")) {
+          dispatches++;
+          return { workflow_run_id: 20 };
+        }
         if (path.endsWith("/runs/20"))
           return {
             id: 20,
@@ -1784,7 +1873,11 @@ for (const outcome of ["sent", "timeout", "disabled", "promote"])
                 isPrivate: true,
                 pullRequest: {
                   state: "OPEN",
-                  isDraft: true,
+                  isDraft: !ready,
+                  author: { databaseId: 7 },
+                  autoMergeRequest: native ? { enabledAt: "yesterday" } : null,
+                  isInMergeQueue: false,
+                  mergeStateStatus: "CLEAN",
                   id: "P",
                   headRefOid: sha,
                   baseRefOid: head,
@@ -1809,8 +1902,10 @@ for (const outcome of ["sent", "timeout", "disabled", "promote"])
       if (path.endsWith("/pulls/8"))
         return {
           number: 8,
-          state: "open",
-          draft: true,
+          state: merged ? "closed" : "open",
+          merged,
+          merge_commit_sha: merged ? squash : null,
+          draft: !ready,
           mergeable: true,
           commits: 1,
           changed_files: 1,
@@ -1828,7 +1923,7 @@ for (const outcome of ["sent", "timeout", "disabled", "promote"])
               name: "CI",
               head_sha: sha,
               status: "completed",
-              conclusion: reviewed && !promotion ? "success" : "skipped",
+              conclusion: reviewed && (!promotion || ready) ? "success" : "skipped",
             },
           ],
         };
@@ -1848,13 +1943,30 @@ for (const outcome of ["sent", "timeout", "disabled", "promote"])
       reconcile(
         {
           ...settings,
+          ...(complete
+            ? {
+                trackers: {
+                  qa: {
+                    ...config,
+                    kind: "linear" as const,
+                    scope: "t",
+                    cancelAuthor: 7,
+                    statusComment: true,
+                    writeEnv: "WRITE",
+                    labelActors: ["owner"],
+                    doneState: "done",
+                    mergeController: native ? ("github" as const) : ("worker" as const),
+                  },
+                },
+              }
+            : {}),
           installation: "9",
           requestReview: outcome === "disabled" ? [] : ["qa"],
           ...(promotion
             ? {
                 promoteDrafts: ["qa"],
                 verification: [
-                  { workflow: 11, paths: ["**"], jobs: ["CI"] },
+                  { workflow: 11, evidence: true, paths: ["**"], jobs: ["CI"] },
                   {
                     workflow: 12,
                     paths: ["**"],
@@ -1882,7 +1994,7 @@ for (const outcome of ["sent", "timeout", "disabled", "promote"])
         },
         db,
         {
-          env: { ...env, HEXYBOT_ACTIONS_WRITE: "dispatcher" },
+          env: { ...env, WRITE: "write", HEXYBOT_ACTIONS_WRITE: "dispatcher" },
           request,
           current: () => true,
           publish: async (o) => {
@@ -1935,6 +2047,47 @@ for (const outcome of ["sent", "timeout", "disabled", "promote"])
       artifact = true;
       assert.equal((await run())[0]?.action, "marked-ready");
       assert.ok(ready);
+      if (native) {
+        if (outcome === "github") {
+          await run();
+          assert.equal(merges, 0);
+          assert.equal(done, 0);
+        }
+        merged = true;
+        gatePassed = false;
+        assert.equal((await run())[0]?.action, "completion-blocked");
+        assert.equal(done, 0);
+        gatePassed = true;
+        db.exec("SAVEPOINT missing_receipt; DELETE FROM suite_runs");
+        assert.equal((await run())[0]?.action, "completion-blocked");
+        assert.equal(dispatches, 1);
+        assert.equal(done, 0);
+        db.exec("ROLLBACK TO missing_receipt; RELEASE missing_receipt");
+        if (outcome === "lost-handoff-github") {
+          assert.equal((await run())[0]?.action, "completion-blocked");
+          assert.equal(done, 1);
+          assert.equal(db.prepare("SELECT state FROM source_jobs").get()?.state, "published");
+          doneState = "other";
+          assert.equal((await run())[0]?.action, "completion-blocked");
+          doneState = "done";
+          merged = false;
+          assert.equal((await run())[0]?.action, "completion-blocked");
+          merged = true;
+        }
+        assert.equal((await run())[0]?.action, "completed");
+        assert.equal(db.prepare("SELECT state FROM source_jobs").get()?.state, "completed");
+        await run();
+        assert.equal(done, 1);
+        assert.equal(merges, 0);
+      } else if (complete) {
+        assert.equal((await run())[0]?.action, "repair-blocked");
+        assert.equal(merges, 1);
+        assert.equal(done, 0);
+        assert.equal((await run())[0]?.action, "completed");
+        await run();
+        assert.equal(done, 1);
+        assert.equal(merges, 1);
+      }
       assert.deepEqual(proof.split("\n"), [
         `HexyBot verified draft commit \`${head}\`.`,
         "",
@@ -2492,4 +2645,178 @@ test("unlimited intake keeps daily receipts and per-ticket deduplication", async
   for (const invalid of [0, -1, 101, "false", true])
     await assert.rejects(run("fourth", invalid as Policy["dailyLimit"]));
   assert.equal(writes, 3);
+});
+
+test("Linear completion rechecks the trigger actor and requires a completed team state", async () => {
+  const pageInfo = { hasNextPage: false };
+  let actorId = "someone",
+    type = "started",
+    writes = 0;
+  const row = {
+    ...item,
+    archivedAt: null,
+    trashed: false,
+    team: { id: "t", visibility: "private" },
+    project: { id: "product" },
+    state: { id: "ready", type: "backlog" },
+    labels: { nodes: [{ id: "bot" }], pageInfo },
+  };
+  const source = tracker(
+    "linear",
+    {
+      ...config,
+      kind: "linear",
+      scope: "t",
+      cancelAuthor: 7,
+      statusComment: true,
+      writeEnv: "WRITE",
+      labelActors: ["owner"],
+      doneState: "done",
+      mergeController: "github",
+    },
+    { ...env, WRITE: "write" },
+    async (_, init) => {
+      const { query } = JSON.parse(String(init?.body));
+      if (query.includes("issueUpdate")) writes++;
+      return Response.json({
+        data: {
+          organization: { id: "workspace" },
+          issues: { nodes: [row], pageInfo },
+          issue: {
+            id: item.id,
+            history: {
+              nodes: [{ actorId, createdAt: "2026-01-01T00:00:00Z", addedLabelIds: ["bot"] }],
+              pageInfo,
+            },
+          },
+          workflowState: { id: "done", team: { id: "t" }, type },
+          issueUpdate: { success: true, issue: { id: item.id, state: { id: "done" } } },
+        },
+      });
+    },
+  );
+  assert.equal((await source.list()).length, 0);
+  actorId = "owner";
+  assert.equal((await source.list()).length, 1);
+  await assert.rejects(source.handoff(item.id, async () => {}));
+  type = "completed";
+  await assert.rejects(
+    source.handoff(item.id, async () => {
+      throw Error("revoked");
+    }),
+  );
+  assert.equal(writes, 0);
+  await source.handoff(item.id, async () => {});
+  assert.equal(writes, 1);
+});
+
+test("completion rejects incomplete merge and verification policies before reading the tracker", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const binding: Tracker = {
+    ...config,
+    kind: "linear",
+    scope: "t",
+    writeEnv: "WRITE",
+    statusComment: true,
+    doneState: "done",
+    cancelAuthor: 7,
+    labelActors: ["owner"],
+    mergeController: "github",
+  };
+  const rule = {
+    author: 7,
+    owners: [12],
+    reviewers: [8],
+    checks: [{ app: 10, name: "CI" }],
+    rounds: 1,
+    workflow: 11,
+  };
+  const policy: Policy = {
+    ...settings,
+    installation: "9",
+    coordination: { mode: "enforce" },
+    trackers: { qa: binding },
+    requestReview: ["qa"],
+    promoteDrafts: ["qa"],
+    repairs: { qa: rule },
+    verification: [{ workflow: 11, evidence: true, paths: ["**"], jobs: ["CI"] }],
+  };
+  let reads = 0;
+  const run = (patch: Partial<Policy>) =>
+    reconcile({ ...policy, ...patch }, db, {
+      env,
+      request: fake(item, true, () => {
+        reads++;
+        throw Error("too early");
+      }),
+      current: () => true,
+    });
+  for (const patch of [
+    { repairs: { qa: { ...rule, workflow: undefined } } },
+    { repairs: { qa: { ...rule, workflow: 12 } } },
+    { repairs: { qa: { ...rule, reviewers: [7] } } },
+    { repairs: { qa: { ...rule, checks: [] } } },
+    { trackers: { qa: { ...binding, mergeController: undefined } } },
+    { verification: [] },
+    { requestReview: [] },
+    { promoteDrafts: [] },
+  ])
+    await assert.rejects(run(patch));
+  assert.equal(reads, 0);
+});
+
+test("a fresh Linear recheck only reads the selected ticket history and rejects changes to any route or opt-out", async () => {
+  const pageInfo = { hasNextPage: false };
+  const row = {
+    ...item,
+    archivedAt: null,
+    trashed: false,
+    team: { id: "team", visibility: "private" },
+    project: { id: "product" },
+    state: { id: "ready", type: "backlog" },
+    labels: { nodes: [{ id: "bot" }, { id: "web" }], pageInfo },
+  };
+  const histories: string[] = [];
+  let removed = "unrelated";
+  const source = tracker(
+    "linear",
+    {
+      ...config,
+      kind: "linear",
+      scope: "team",
+      route: "web",
+      routes: ["web", "app"],
+      labelActors: ["owner"],
+    },
+    env,
+    async (_, init) => {
+      const { query, variables } = JSON.parse(String(init?.body));
+      if (query.includes("history")) histories.push(variables.issue);
+      const nodes = [row, { ...row, id: "qa2" }].filter(
+        (r) => !variables.issue || r.id === variables.issue,
+      );
+      return Response.json({
+        data: {
+          organization: { id: "workspace" },
+          issues: { nodes, pageInfo },
+          issue: {
+            id: variables.issue,
+            history: {
+              pageInfo,
+              nodes: [
+                { actorId: "owner", createdAt: "2026-01-01T00:00:00Z", addedLabelIds: ["bot"] },
+                { actorId: "other", createdAt: "2026-01-02T00:00:00Z", removedLabelIds: [removed] },
+              ],
+            },
+          },
+        },
+      });
+    },
+  );
+  assert.equal((await source.list()).length, 2);
+  histories.length = 0;
+  assert.equal((await source.list(item.id)).length, 1);
+  assert.deepEqual(histories, [item.id]);
+  for (removed of ["app", "skip"]) assert.equal((await source.list(item.id)).length, 0);
 });
