@@ -2,6 +2,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { acceptanceCriteria } from "../automation/workflows.ts";
+import { credentialForms } from "../connectors/http.ts";
 import { controlPath, digest, riskyText, unsafeChar, unsafeGuidance } from "../core.ts";
 import { draftFormat, isDraftMessage } from "../github/repository-style.ts";
 import { hasNext, object, requireValue, sameName } from "../github/rest.ts";
@@ -286,7 +287,7 @@ async function commitTree(api: Api, commit: string, parent?: string, marker?: st
 export function checkCredentials(text: string, token: string) {
   if (
     riskyText.test(text) ||
-    (token.length >= 8 && text.includes(token)) ||
+    (token.length >= 8 && credentialForms(token).some((form) => text.includes(form))) ||
     /-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|AKIA)[A-Za-z0-9_]{16,}/.test(text)
   ) {
     throw new Error("Possible credential in draft target.");

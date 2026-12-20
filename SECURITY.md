@@ -38,3 +38,15 @@ source code can contain legitimate examples. A scan cannot grant permission.
 Review context reports `rejected` when filtering leaves a source without
 usable content, separately from transport failures and lookup limits.
 Other valid results can still be used.
+
+### Advisory signals and credential echoes
+
+Selected confusable letters, split words, role labels, disclosure requests,
+Chinese, French and Spanish overrides and Base64 instruction text produce
+warnings only. Detection uses a temporary view and leaves evidence intact.
+These heuristics miss paraphrases and can flag legitimate examples.
+
+For known credentials, connectors also redact form encoding and, for values
+of at least eight characters, standard Base64 and unpadded Base64url.
+Search and draft checks reject matching echoes. Arbitrary transformations
+and fragments are outside this check. Keep provider credentials isolated.
