@@ -22,6 +22,7 @@ export type Tracker = Rule & {
   doneState?: string;
   offlineDraftCheck?: true;
   reviewOnReady?: true;
+  chatQA?: true;
   mergeController?: "github" | "worker";
   labelActors?: string[];
   publicLabel?: string;
@@ -56,6 +57,15 @@ export function tracker(
         c.labelActors.every((a) => id(a)) &&
         !c.readyOnly &&
         !c.agent,
+    );
+  if (c.chatQA !== undefined)
+    ok(
+      c.chatQA === true &&
+        linear &&
+        c.doneState &&
+        c.scope &&
+        !single &&
+        (c.teamVisibility ?? "private") === "private",
     );
   if (c.reviewOnReady !== undefined) ok(c.reviewOnReady === true && c.mergeController === "github");
   if (c.offlineDraftCheck !== undefined)
@@ -163,6 +173,7 @@ export function tracker(
                     (positiveId(row.sequenceNumber) ? `${c.tenant}-${row.sequenceNumber}` : issue),
                 )
               : issue,
+        ...(c.chatQA ? { scopeHash: digest([row.title, row.description]) } : {}),
         publicApproved: !!c.publicLabel && labels.includes(c.publicLabel),
         priority: 3,
         action: safe ? "draft" : "review-privately",

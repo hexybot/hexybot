@@ -687,6 +687,10 @@ race the final check. Require fresh approvals and CI for the merge head.
 
 ## Finish a Linear issue after merge
 
+For private Linear tickets created in a team chat thread, the optional
+[chat QA gate](team-chat.md#require-qa-before-the-worker-closes-linear)
+can hold the Done transition for human acceptance of the verified merge.
+
 This experimental path is off by default. Use a private repository with
 strict branch protection, squash merges and a writer without bypass rights.
 Require independent current-head reviews, successful CI and up-to-date

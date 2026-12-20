@@ -16,6 +16,7 @@ import { object, requireValue as ok, positiveId, Rest } from "../github/rest.ts"
 import { interruptible } from "../github/work.ts";
 import { repairPull, UncertainRepair } from "../inbox-repair.ts";
 import { chat, defaults, route } from "../review.ts";
+import type { Acceptance } from "../team-chat.ts";
 import { cancelBinding, cancellations } from "./cancellation.ts";
 import {
   confirmedMerge,
@@ -98,6 +99,7 @@ type Feed = {
   report?: (issue: string, body: string) => Promise<void>;
 };
 type Options = {
+  acceptance?: (ticket: Acceptance) => boolean;
   env: NodeJS.ProcessEnv;
   request: typeof fetch;
   current: () => boolean;
@@ -113,6 +115,7 @@ export async function reconcile(
     env,
     request,
     current,
+    acceptance,
     publish = draft,
     probe = targetPasses,
     scheduled,
@@ -318,6 +321,8 @@ export async function reconcile(
       proof: digest([key, binding, url, head, base, tree, receipt, merged]),
     };
   };
+  db.exec(`CREATE TABLE IF NOT EXISTS qa_requests(
+     key TEXT PRIMARY KEY, organization TEXT, team TEXT, project TEXT, issue TEXT, scopeHash TEXT, build TEXT)`);
   const finishCompletion = (key: string, url: string) => {
     ok(
       current() &&
@@ -662,6 +667,34 @@ export async function reconcile(
                 })),
             );
           }
+          const accepted = () => {
+            if (!binding.chatQA) return true;
+            ok(binding.scope && task.scopeHash && repo.private && acceptance);
+            return acceptance({
+              organization: binding.tenant,
+              team: binding.scope,
+              project: binding.project,
+              issue,
+              build: merged,
+              scopeHash: task.scopeHash,
+            });
+          };
+          if (!accepted()) {
+            ok(current() && binding.scope && task.scopeHash);
+            await eligible();
+            db.prepare("INSERT OR REPLACE INTO qa_requests VALUES(?,?,?,?,?,?,?)").run(
+              key,
+              binding.tenant,
+              binding.scope,
+              binding.project,
+              issue,
+              task.scopeHash,
+              merged,
+            );
+
+            summary.push({ ...item, url, action: "awaiting-qa" });
+            continue;
+          }
           const client = tracker(source, binding, env, request);
           const body = "HexyBot · Verified and merged " + url + " at " + merged + ".";
           await updateStatus(db, digest([key, binding.kind]), body, now(), eligible, (comment) =>
@@ -669,6 +702,7 @@ export async function reconcile(
           );
           await client.handoff(issue, async () => {
             await eligible();
+            ok(accepted());
             db.prepare("INSERT OR REPLACE INTO completion_writes VALUES(?,?)").run(key, row.proof);
           });
           finishCompletion(key, url);

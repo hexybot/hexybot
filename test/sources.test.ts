@@ -1795,6 +1795,7 @@ for (const outcome of [
   "passive-github",
   "passive-offline-github",
   "late-github",
+  "qa-github",
   "promote",
   "complete",
   "github",
@@ -1838,6 +1839,7 @@ for (const outcome of [
       doneState = "done",
       done = 0,
       merges = 0;
+    let qaAccepted = false;
     const squash = "d".repeat(40);
     let proof = "",
       ready = false,
@@ -2175,6 +2177,7 @@ for (const outcome of [
                         }
                       : {}),
                     ...(offline ? { offlineDraftCheck: true as const } : {}),
+                    ...(outcome === "qa-github" ? { chatQA: true as const } : {}),
                     ...(passive ? { reviewOnReady: true as const } : {}),
                     mergeController: native ? ("github" as const) : ("worker" as const),
                   },
@@ -2241,6 +2244,14 @@ for (const outcome of [
           env: { ...env, WRITE: "write", HEXYBOT_ACTIONS_WRITE: "dispatcher" },
           request,
           current: () => true,
+          acceptance: (ticket) => {
+            assert.equal(ticket.build, squash);
+            assert.equal(ticket.issue, row.id);
+            assert.equal(ticket.team, "t");
+            assert.equal(ticket.project, "product");
+            assert.equal(ticket.organization, "workspace");
+            return qaAccepted;
+          },
           probe: async (options, command) => {
             assert(offline && reviewed && !ready);
             assert.equal(options.base, sha);
@@ -2396,6 +2407,15 @@ for (const outcome of [
         assert.equal(dispatches, 1);
         assert.equal(done, 0);
         db.exec("ROLLBACK TO missing_receipt; RELEASE missing_receipt");
+        if (outcome === "qa-github") {
+          assert.equal((await run())[0]?.action, "awaiting-qa");
+          assert.equal(
+            db.prepare("SELECT build FROM qa_requests WHERE issue=?").get(row.id)?.build,
+            squash,
+          );
+          assert.equal(done, 0);
+          qaAccepted = true;
+        }
         if (outcome.endsWith("lost-handoff-github")) {
           assert.equal((await run())[0]?.action, "completion-blocked");
           assert.equal(done, 1);
