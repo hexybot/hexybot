@@ -1491,3 +1491,137 @@ test("only a current tracker receipt can advance a published draft after review"
   assert.equal((await run())[0]?.action, "repair-budget");
   assert.equal(writes, 2);
 });
+
+test("Linear untag closes only the recorded bot head and a merge always wins", async (t) => {
+  for (const race of ["open", "merged", "edited", "retag", "incomplete", "racing-merge"]) {
+    const db = new DatabaseSync(":memory:");
+    t.after(() => db.close());
+    const pageInfo = { hasNextPage: false };
+    const row = {
+      ...item,
+      archivedAt: null,
+      trashed: false,
+      team: { id: "team", visibility: "private" },
+      project: { id: "product" },
+      state: { id: "ready", type: "unstarted" },
+      labels: { nodes: [{ id: "bot" }], pageInfo },
+    };
+    let branch = "",
+      writes = 0,
+      reads = 0,
+      closed = race === "merged";
+    const url = "https://github.com/org/product/pull/8";
+    const request = fake(item, true, (path, init) => {
+      if (path.includes("linear.app")) {
+        const single = JSON.parse(String(init?.body)).variables.issue;
+        if (single && ++reads === 2 && race === "retag") row.labels.nodes = [{ id: "bot" }];
+        return {
+          data: {
+            organization: { id: "workspace" },
+            ...(single ? { issue: row } : { issues: { pageInfo, nodes: [row] } }),
+          },
+        };
+      }
+      if (path.endsWith("/pulls/8")) {
+        if (init?.method === "PATCH") {
+          assert.deepEqual(JSON.parse(String(init.body)), { state: "closed" });
+          writes++;
+          closed = true;
+          if (race === "racing-merge") return new Response(null, { status: 422 });
+        }
+        return {
+          number: 8,
+          state: closed ? "closed" : "open",
+          merged: closed && race !== "open",
+          user: { id: 7, type: "Bot" },
+          head: { ref: branch, repo: { id: 1 }, sha: race === "edited" ? "b".repeat(40) : head },
+          base: { repo: { id: 1 }, ref: "main" },
+        };
+      }
+    });
+    const run = () =>
+      reconcile(
+        {
+          ...settings,
+          installation: "9",
+          coordination: { mode: "enforce", graceMinutes: 0 },
+          trackers: { qa: { ...config, kind: "linear", scope: "team", cancelAuthor: 7 } },
+        },
+        db,
+        {
+          env,
+          request,
+          current: () => true,
+          publish: async (o) => {
+            branch = "hexybot/draft-" + o.taskId;
+            o.recordCommit?.(head);
+            await o.outcome?.({
+              result: "published",
+              candidatesChecked: 1,
+              phases: {},
+              publication: { url, tree: head, head },
+            });
+            return { url, tree: head };
+          },
+        },
+      );
+    assert.equal((await run())[0]?.action, "published");
+    row.labels.nodes = [];
+    if (race === "incomplete") row.labels.pageInfo = { hasNextPage: true };
+    const result = await run();
+    if (race === "open") assert.equal(result[0]?.action, "cancelled");
+    if (race.includes("merge")) assert.equal(result[0]?.action, "completed");
+    await run();
+    assert.equal(writes, ["open", "racing-merge"].includes(race) ? 1 : 0, race);
+  }
+});
+
+test("untag interrupts an active verifier even between model calls", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const row = {
+    ...item,
+    archivedAt: null,
+    trashed: false,
+    team: { id: "team", visibility: "private" },
+    project: { id: "product" },
+    state: { id: "ready", type: "unstarted" },
+    labels: { nodes: [{ id: "bot" }], pageInfo: { hasNextPage: false } },
+  };
+  const request = fake(item, true, (path) =>
+    path.includes("linear.app")
+      ? {
+          data: {
+            organization: { id: "workspace" },
+            issue: row,
+            issues: { pageInfo: { hasNextPage: false }, nodes: [row] },
+          },
+        }
+      : undefined,
+  );
+  let aborted = false;
+  const result = await reconcile(
+    {
+      ...settings,
+      installation: "9",
+      coordination: { mode: "enforce", graceMinutes: 0 },
+      trackers: { qa: { ...config, kind: "linear", scope: "team", cancelAuthor: 7 } },
+    },
+    db,
+    {
+      env,
+      request,
+      current: () => true,
+      publish: async (o) => {
+        row.labels.nodes = [];
+        t.mock.timers.tick(30000);
+        await new Promise((resolve) => setImmediate(resolve));
+        aborted = o.signal.aborted;
+        throw Error("end");
+      },
+    },
+  );
+  assert.equal(aborted, true);
+  assert.equal(result[0]?.action, "cancelled");
+});

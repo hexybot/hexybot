@@ -10,6 +10,7 @@ import { object, requireValue as ok, positiveId } from "../github/rest.ts";
 import { interruptible } from "../github/work.ts";
 import { repairPull, UncertainRepair } from "../inbox-repair.ts";
 import { chat, defaults, route } from "../review.ts";
+import { cancelBinding, cancellations } from "./cancellation.ts";
 import { github, type Repository } from "./github.ts";
 import { type Coordination, type Decision, guard, revokeMissing, setup } from "./ownership.ts";
 import type { CiRule, Task } from "./select.ts";
@@ -172,6 +173,7 @@ export async function reconcile(
   db.exec(`CREATE TABLE IF NOT EXISTS maintenance_watch(key TEXT PRIMARY KEY,repo INTEGER,source TEXT,issue TEXT,policy TEXT);
  CREATE TABLE IF NOT EXISTS incident_receipts(key TEXT PRIMARY KEY, sent INTEGER, generation INTEGER);
  CREATE TABLE IF NOT EXISTS deliveries(key TEXT PRIMARY KEY,tries INTEGER,until_ms INTEGER);
+ CREATE TABLE IF NOT EXISTS label_watch(key TEXT PRIMARY KEY,source TEXT,issue TEXT,head TEXT,binding TEXT);
  CREATE TABLE IF NOT EXISTS repair_sources(key TEXT PRIMARY KEY,head TEXT,base TEXT,binding TEXT);
  CREATE TABLE IF NOT EXISTS published_trees(key TEXT PRIMARY KEY, tree TEXT, revision TEXT, reported INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS source_jobs (
@@ -190,6 +192,24 @@ export async function reconcile(
       ok(current());
       if (!reserved.includes(source))
         revokeMissing(db, namespace(source), new Set(list.map(taskKey)));
+      const binding = c.trackers?.[source];
+      if (binding?.cancelAuthor && coordination.mode === "enforce" && repo.private) {
+        summary.push(
+          ...(await cancellations(
+            db,
+            api,
+            c.repo,
+            c.repoId,
+            repo.branch,
+            source,
+            binding,
+            new Set(list.map((t) => t.id)),
+            env,
+            request,
+            current,
+          )),
+        );
+      }
       tasks.push(...list);
     } catch {
       summary.push({ source, action: "unavailable-or-incomplete" });
@@ -261,6 +281,10 @@ export async function reconcile(
       : 0;
     const key = incident ? (generation ? digest([receiptKey, generation]) : receiptKey) : primary;
     const previous = db.prepare("SELECT * FROM source_jobs WHERE key=?").get(key);
+    if (previous?.state === "cancelled" || previous?.state === "completed") {
+      summary.push({ ...item, action: previous.state });
+      continue;
+    }
     let decision: Decision | undefined;
     const eligible = async () => {
       ok(current() && feed);
@@ -511,6 +535,33 @@ export async function reconcile(
             env,
           );
 
+    let untagged = false;
+    const runDraft: typeof publish = async (options) => {
+      if (!binding?.cancelAuthor) return publish(options);
+      const trigger = tracker(source, binding, env, request);
+      const controller = new AbortController();
+      const signal = AbortSignal.any([options.signal, controller.signal]);
+      let pending: Promise<void> | undefined;
+      const timer = setInterval(() => {
+        if (pending || signal.aborted) return;
+        pending = trigger
+          .untagged(issue)
+          .then((removed) => {
+            if (removed) untagged = true;
+            if (removed || !current()) controller.abort();
+          })
+          .catch(() => controller.abort())
+          .finally(() => {
+            pending = undefined;
+          });
+      }, 30000);
+      try {
+        return await publish({ ...options, signal });
+      } finally {
+        clearInterval(timer);
+        await pending;
+      }
+    };
     const rules = c.repairs?.[source];
     const bindingHash = () => digest([task, scope, binding, rules, c.provider, c.model]);
     const day = Math.floor(now() / 86400000);
@@ -610,7 +661,7 @@ export async function reconcile(
             );
             ran = true;
             let publication: DraftOutcome["publication"];
-            const saved = await publish({
+            const saved = await runDraft({
               ...options,
               buildPaths,
               regression,
@@ -632,6 +683,11 @@ export async function reconcile(
             db.exec("BEGIN IMMEDIATE");
             try {
               owner.receipt(publication.head);
+              db.prepare("UPDATE label_watch SET head=? WHERE key=? AND head=?").run(
+                publication.head,
+                key,
+                head,
+              );
               ok(
                 db
                   .prepare("UPDATE repair_sources SET head=? WHERE key=? AND head=?")
@@ -814,7 +870,7 @@ export async function reconcile(
       const engine = makeEngine();
       await status("Started work. Reproducing the issue and checking the fix.");
       if (binding?.statusComment) await authorize();
-      const { url, tree } = await publish({
+      const { url, tree } = await runDraft({
         outcome: (report) => {
           draftOutcome = report;
         },
@@ -851,6 +907,23 @@ export async function reconcile(
           tree,
           task.revision,
         );
+        if (
+          binding?.cancelAuthor &&
+          owner &&
+          draftOutcome?.publication &&
+          repo.private &&
+          coordination.mode === "enforce"
+        ) {
+          const pub = draftOutcome.publication;
+          ok(pub.url === url && pub.tree === tree && /^[a-f0-9]{40}$/.test(pub.head));
+          db.prepare("INSERT INTO label_watch VALUES(?,?,?,?,?)").run(
+            key,
+            source,
+            issue,
+            pub.head,
+            cancelBinding(binding),
+          );
+        }
         if (rules && owner && draftOutcome?.publication) {
           const published = draftOutcome.publication;
           ok(published.url === url && published.tree === tree);
@@ -888,6 +961,10 @@ export async function reconcile(
         });
       }
     } catch (error) {
+      if (untagged && !draftOutcome?.publication && finish("cancelled").changes) {
+        summary.push({ ...item, action: "cancelled", draftOutcome });
+        continue;
+      }
       if (finish("failed").changes && ran && goal && scope)
         await status("Work blocked. No verified draft is available. Review the worker summary.");
       const blocked =

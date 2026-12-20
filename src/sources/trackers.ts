@@ -5,6 +5,7 @@ import { eligible, type Rule, type Task } from "./select.ts";
 
 export type Tracker = Rule & {
   kind: "linear" | "itsaplan" | "qa";
+  cancelAuthor?: number;
   project: string;
   scope?: string;
   teamVisibility?: "public" | "private";
@@ -38,6 +39,8 @@ export function tracker(
     ok((linear || plan) && c.writeEnv && id(c.qaState) !== c.state);
     if (plan) ok(/^[1-9]\d*$/.test(c.qaState) && positiveId(Number(c.qaState)));
   }
+  if (c.cancelAuthor !== undefined)
+    ok(linear && positiveId(c.cancelAuthor) && !c.readyOnly && c.agent === undefined);
   if (c.agent !== undefined) id(c.agent);
   if (c.route !== undefined) id(c.route);
   if (c.routes !== undefined) {
@@ -374,5 +377,27 @@ export function tracker(
     );
     return id(row.id);
   }
-  return { list, report, handoff, status };
+  async function untagged(issue: string) {
+    ok(linear && positiveId(c.cancelAuthor));
+    const data = record(
+      await call("", {
+        query:
+          "query Trigger($issue:String!){organization{id} issue(id:$issue){id team{id visibility} project{id} labels(first:50){nodes{id} pageInfo{hasNextPage}}}}",
+        variables: { issue: id(issue) },
+      }),
+    );
+    const row = record(data.issue),
+      team = record(row.team),
+      labels = record(row.labels);
+    ok(
+      row.id === issue &&
+        team.id === id(c.scope) &&
+        team.visibility === (c.teamVisibility ?? "private") &&
+        record(row.project).id === c.project &&
+        record(labels.pageInfo).hasNextPage === false &&
+        Array.isArray(labels.nodes),
+    );
+    return !labels.nodes.map((x) => id(record(x).id)).includes(c.label);
+  }
+  return { list, report, handoff, status, untagged };
 }
