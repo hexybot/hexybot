@@ -17,6 +17,8 @@ export function githubAlert(kind: "IMPORTANT" | "WARNING" | "CAUTION", body: str
 
 export function noFindings(style: Personality) {
   switch (style) {
+    case "direct":
+      return "No concrete regressions found in the reviewed lines. I did not run tests.";
     case "concise":
       return "No concrete regressions found in the reviewed lines. Tests weren’t run.";
     case "professional":
@@ -33,7 +35,7 @@ export function recommendationText(
   message: string,
   style: Personality = "friendly",
 ) {
-  const short = style === "concise" || style === "professional";
+  const short = style === "direct" || style === "concise" || style === "professional";
   const heading =
     decision === "clarify"
       ? short

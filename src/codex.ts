@@ -23,6 +23,7 @@ import { recordModelUsage } from "./model-usage.ts";
 import { ordered, withQuota } from "./provider-credentials.ts";
 import { providerNetwork } from "./proxy.ts";
 import type { Engine } from "./review.ts";
+import { checkCompletion, providerFailure, ReviewBlocked } from "./review-errors.ts";
 import { checkTransientStatus } from "./transient.ts";
 
 const catalog = builtinModels();
@@ -277,7 +278,7 @@ export function codex(
             async (read, save) => {
               signal.throwIfAborted();
               let login = read();
-              if (login.reauth) throw Error("Reauthentication required.");
+              if (login.reauth) throw new ReviewBlocked("permission");
               if (login.expires <= Date.now() + 60000) {
                 const oauth = models.getProvider(provider)?.auth.oauth;
                 if (!oauth) throw Error("OAuth unavailable.");
@@ -291,7 +292,10 @@ export function codex(
                       : null;
                   const status = Number(match?.[1] ?? 0);
                   checkTransientStatus(status);
-                  if ([400, 401, 403].includes(status)) save({ ...login, reauth: true });
+                  if ([400, 401, 403].includes(status)) {
+                    save({ ...login, reauth: true });
+                    throw new ReviewBlocked("permission", status);
+                  }
                   throw Error(`${subscriptions[kind].title} refresh failed.`);
                 }
                 save(login);
@@ -333,6 +337,8 @@ export function codex(
                 save({ ...updated, reauth: status === 401 });
               signal.throwIfAborted();
               checkTransientStatus(status);
+              if (status >= 300) throw providerFailure(status);
+              checkCompletion(response.stopReason, response.rawStopReason);
               if (response.stopReason !== "stop")
                 throw Error(`Incomplete ${subscriptions[kind].title} response.`);
               const u = response.usage;

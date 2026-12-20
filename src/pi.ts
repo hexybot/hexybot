@@ -5,12 +5,7 @@ const { builtinModels } = await import("@earendil-works/pi-ai/providers/all");
 
 import { recordModelUsage } from "./model-usage.ts";
 import type { Engine } from "./review.ts";
-import {
-  OutputLimitError,
-  providerFailure,
-  ReviewBlocked,
-  ReviewFailure,
-} from "./review-errors.ts";
+import { checkCompletion, providerFailure, ReviewBlocked, ReviewFailure } from "./review-errors.ts";
 import { checkTransientStatus, TransientStatusError } from "./transient.ts";
 
 const models = builtinModels();
@@ -77,8 +72,7 @@ export function piChat(
           if (turn === 0) checkTransientStatus(status);
           throw providerFailure(status, usedTool);
         }
-        if (response.stopReason === "length")
-          throw new OutputLimitError("Model provider reached its output token limit.");
+        checkCompletion(response.stopReason, response.rawStopReason);
         if (gateway && response.stopReason === "toolUse" && turn < 4) {
           const calls = response.content.filter((c) => c.type === "toolCall");
           if (

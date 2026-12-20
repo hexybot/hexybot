@@ -1,5 +1,5 @@
 import type { Engine } from "./review.ts";
-import { checkTransientStatus, TransientRequestError } from "./transient.ts";
+import { ConnectionFailure, checkTransientStatus, TransientRequestError } from "./transient.ts";
 
 export class Exhausted extends Error {
   constructor() {
@@ -122,7 +122,7 @@ export function withQuota(
     } catch (error) {
       signal.throwIfAborted();
       if (exhausted) throw new Exhausted();
-      if (connectionFailed) throw new TransientRequestError("Provider connection unavailable.");
+      if (connectionFailed) throw new ConnectionFailure("Provider connection unavailable.");
       if (status === 429 && retryAt)
         throw new TransientRequestError("Provider throttled.", retryAt);
       checkTransientStatus(status);
