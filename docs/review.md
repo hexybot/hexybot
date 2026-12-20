@@ -31,7 +31,8 @@ by this run. Automatic reviews leave no outcome reaction on the PR. If a new
 push cancels a review before publication, a cleanup job tries to remove that
 run’s 👀 by ID. Forced cancellation can still leave it behind. A successful
 run can report incomplete coverage. Read the report for skipped files and
-findings. Reactions never approve changes. Set `HEXYBOT_REACTIONS=false`
+findings. A 403 when posting the initial reaction produces a warning and
+leaves the review running. Reactions never approve changes. Set `HEXYBOT_REACTIONS=false`
 to disable them.
 
 If a manual review stops in preparation, open the **issue_comment** run in
