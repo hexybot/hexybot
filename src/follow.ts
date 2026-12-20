@@ -320,6 +320,12 @@ export async function follow(
     checks: checks.map(object),
   };
   const step = nextStep(snapshot, rules);
+  const failed =
+    step === "fix-ci"
+      ? matchChecks(snapshot, rules.checks).find((x) => x.app === 15368 && x.state === "failure")
+          ?.run
+      : undefined;
+  const suite = (failed?.check_suite as Signal | undefined)?.id;
   let checkSummary = "";
   if (step === "fix-ci" || step === "wait-ci" || step === "resolve-conflict") {
     try {
@@ -335,6 +341,7 @@ export async function follow(
   }
   return {
     sha,
+    ...(positiveId(suite) ? { failedSuite: suite } : {}),
     ...(coverage ? { coverage } : {}),
     ...(step === "wait-ci"
       ? { missingCheck: matchChecks(snapshot, rules.checks).some((x) => !x.run) }
