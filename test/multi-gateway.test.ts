@@ -531,3 +531,151 @@ test("MCP status reads only the bearer grant's current, active repository", asyn
   one.stop();
   assert.equal((await send("tools/call", jobs)).status, 403);
 });
+
+test("multi-gateway control endpoint enforces grants and supports status, hold, resume, retry, cancel", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "hexy-control-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const secret = "h".repeat(36);
+  const token = "c".repeat(64);
+  const token2 = "e".repeat(64);
+  const expired = "d".repeat(64);
+  const env: NodeJS.ProcessEnv = {
+    HEXYBOT_APP_ID: "22",
+    HEXYBOT_PRIVATE_KEY: "fake",
+    HEXYBOT_WEBHOOK_SECRET: secret,
+    HEXYBOT_CONTROL_GRANTS: JSON.stringify({
+      [createHash("sha256").update(token).digest("hex")]: {
+        installation: 8,
+        repoId: 1,
+        expires: Date.now() + 60000,
+      },
+      [createHash("sha256").update(token2).digest("hex")]: {
+        installation: 8,
+        repoId: 2,
+        expires: Date.now() + 60000,
+      },
+      [createHash("sha256").update(expired).digest("hex")]: {
+        installation: 8,
+        repoId: 1,
+        expires: 1,
+      },
+    }),
+  };
+  policies(dir, env, 2);
+  assert.throws(
+    () => multiGateway(dir, dir, { ...env, HEXYBOT_CONTROL_GRANTS: "{" }),
+    /Invalid HEXYBOT_CONTROL_GRANTS/,
+  );
+
+  let admitted = true;
+  const group = multiGateway(
+    dir,
+    dir,
+    env,
+    fetch,
+    (installation, repoId) => admitted && installation === 8 && (repoId === 1 || repoId === 2),
+  );
+  t.after(() => group.close());
+  const [one, two] = group.queues;
+  assert.ok(one && two);
+  const draftId = one.enqueue(
+    "draft",
+    { number: 42, instruction: "secret-fix-instruction", stage: "verifying" },
+    "draft-1",
+  );
+  const failedId = one.enqueue("draft", { number: 43, stage: "generating" }, "draft-2");
+  one.db.prepare("UPDATE work SET status='failed', attempt=1 WHERE id=?").run(failedId);
+  const triageId = one.enqueue("triage", { number: 44 }, "triage-1");
+  const repo2JobId = two.enqueue("triage", { number: 99 }, "repo2-triage-1");
+  assert.ok(draftId && failedId && triageId && repo2JobId);
+
+  await new Promise<void>((resolve) => group.server.listen(0, "127.0.0.1", resolve));
+  const address = group.server.address();
+  assert.ok(address && typeof address === "object");
+  const url = "http://127.0.0.1:" + address.port + "/control";
+  const post = (body: unknown, headers: Record<string, string> = {}) =>
+    fetch(url, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+        ...headers,
+      },
+      body: JSON.stringify(body),
+    });
+
+  assert.equal(
+    (await fetch(url, { method: "GET", headers: { Authorization: "Bearer " + token } })).status,
+    405,
+  );
+  assert.equal((await post({ action: "status" }, { Authorization: "" })).status, 401);
+  assert.equal(
+    (await post({ action: "status" }, { Authorization: "Bearer " + expired })).status,
+    401,
+  );
+  assert.equal((await post({ action: "status" }, { Origin: "https://evil.example" })).status, 403);
+  assert.equal((await post({ action: "unknown" })).status, 400);
+  assert.equal((await post({ action: "cancel", id: "not-a-hash" })).status, 400);
+  assert.equal((await post({ action: "status", number: 0 })).status, 400);
+  assert.equal((await post({ action: "status", pad: "x".repeat(20000) })).status, 413);
+
+  // Cross-repo tenant isolation: token2 only sees org/r2 and cannot control org/r1 jobs
+  const repo2StatusRes = await post({ action: "status" }, { Authorization: "Bearer " + token2 });
+  assert.equal(repo2StatusRes.status, 200);
+  const repo2StatusJson = await repo2StatusRes.json();
+  assert.equal(repo2StatusJson.repository, "org/r2");
+  assert.equal(repo2StatusJson.jobs.length, 1);
+  assert.equal(repo2StatusJson.jobs[0].id, repo2JobId);
+  assert.equal(
+    (await post({ action: "cancel", id: triageId }, { Authorization: "Bearer " + token2 })).status,
+    404,
+  );
+
+  const statusRes = await post({ action: "status" });
+  assert.equal(statusRes.status, 200);
+  const statusJson = await statusRes.json();
+  assert.equal(statusJson.repository, "org/r1");
+  assert.equal(statusJson.gateway, "active");
+  assert.doesNotMatch(JSON.stringify(statusJson), /secret-fix-instruction/);
+  assert.equal(statusJson.jobs.length, 3);
+
+  const filteredRes = await post({ action: "status", number: 42 });
+  assert.equal(filteredRes.status, 200);
+  const filteredJson = await filteredRes.json();
+  assert.equal(filteredJson.jobs.length, 1);
+  assert.equal(filteredJson.jobs[0].id, draftId);
+  assert.deepEqual(filteredJson.jobs[0].controls, ["hold", "cancel"]);
+
+  // Wrong number mismatch -> 404
+  assert.equal((await post({ action: "hold", id: draftId, number: 99 })).status, 404);
+
+  // Hold -> Resume
+  const holdRes = await post({ action: "hold", id: draftId, number: 42 });
+  assert.equal(holdRes.status, 200);
+  assert.equal((await holdRes.json()).status, "held");
+  // Holding again -> 409
+  assert.equal((await post({ action: "hold", id: draftId })).status, 409);
+
+  const resumeRes = await post({ action: "resume", id: draftId, number: 42 });
+  assert.equal(resumeRes.status, 200);
+  assert.equal((await resumeRes.json()).status, "queued");
+
+  // Retry failed draft
+  const retryRes = await post({ action: "retry", id: failedId, number: 43 });
+  assert.equal(retryRes.status, 200);
+  assert.equal((await retryRes.json()).status, "queued");
+
+  // Cancel triage job
+  const cancelRes = await post({ action: "cancel", id: triageId, number: 44 });
+  assert.equal(cancelRes.status, 200);
+  assert.equal((await cancelRes.json()).status, "cancelled");
+
+  // Admission revoked -> 403
+  admitted = false;
+  assert.equal((await post({ action: "status" })).status, 403);
+  admitted = true;
+
+  // Queue stopped -> 403
+  one.stop();
+  assert.equal((await post({ action: "status" })).status, 403);
+});
