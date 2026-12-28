@@ -537,6 +537,7 @@ test("multi-gateway control endpoint enforces grants and supports status, hold, 
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const secret = "h".repeat(36);
   const token = "c".repeat(64);
+  const token2 = "e".repeat(64);
   const expired = "d".repeat(64);
   const env: NodeJS.ProcessEnv = {
     HEXYBOT_APP_ID: "22",
@@ -546,6 +547,11 @@ test("multi-gateway control endpoint enforces grants and supports status, hold, 
       [createHash("sha256").update(token).digest("hex")]: {
         installation: 8,
         repoId: 1,
+        expires: Date.now() + 60000,
+      },
+      [createHash("sha256").update(token2).digest("hex")]: {
+        installation: 8,
+        repoId: 2,
         expires: Date.now() + 60000,
       },
       [createHash("sha256").update(expired).digest("hex")]: {
@@ -567,11 +573,11 @@ test("multi-gateway control endpoint enforces grants and supports status, hold, 
     dir,
     env,
     fetch,
-    (installation, repoId) => admitted && installation === 8 && repoId === 1,
+    (installation, repoId) => admitted && installation === 8 && (repoId === 1 || repoId === 2),
   );
   t.after(() => group.close());
-  const [one] = group.queues;
-  assert.ok(one);
+  const [one, two] = group.queues;
+  assert.ok(one && two);
   const draftId = one.enqueue(
     "draft",
     { number: 42, instruction: "secret-fix-instruction", stage: "verifying" },
@@ -580,7 +586,8 @@ test("multi-gateway control endpoint enforces grants and supports status, hold, 
   const failedId = one.enqueue("draft", { number: 43, stage: "generating" }, "draft-2");
   one.db.prepare("UPDATE work SET status='failed', attempt=1 WHERE id=?").run(failedId);
   const triageId = one.enqueue("triage", { number: 44 }, "triage-1");
-  assert.ok(draftId && failedId && triageId);
+  const repo2JobId = two.enqueue("triage", { number: 99 }, "repo2-triage-1");
+  assert.ok(draftId && failedId && triageId && repo2JobId);
 
   await new Promise<void>((resolve) => group.server.listen(0, "127.0.0.1", resolve));
   const address = group.server.address();
@@ -610,6 +617,19 @@ test("multi-gateway control endpoint enforces grants and supports status, hold, 
   assert.equal((await post({ action: "unknown" })).status, 400);
   assert.equal((await post({ action: "cancel", id: "not-a-hash" })).status, 400);
   assert.equal((await post({ action: "status", number: 0 })).status, 400);
+  assert.equal((await post({ action: "status", pad: "x".repeat(20000) })).status, 413);
+
+  // Cross-repo tenant isolation: token2 only sees org/r2 and cannot control org/r1 jobs
+  const repo2StatusRes = await post({ action: "status" }, { Authorization: "Bearer " + token2 });
+  assert.equal(repo2StatusRes.status, 200);
+  const repo2StatusJson = await repo2StatusRes.json();
+  assert.equal(repo2StatusJson.repository, "org/r2");
+  assert.equal(repo2StatusJson.jobs.length, 1);
+  assert.equal(repo2StatusJson.jobs[0].id, repo2JobId);
+  assert.equal(
+    (await post({ action: "cancel", id: triageId }, { Authorization: "Bearer " + token2 })).status,
+    404,
+  );
 
   const statusRes = await post({ action: "status" });
   assert.equal(statusRes.status, 200);

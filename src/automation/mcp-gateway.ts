@@ -138,12 +138,17 @@ async function readJsonBody(
 ): Promise<{ ok: true; value: Record<string, unknown> } | { ok: false; status: number }> {
   const chunks: Buffer[] = [];
   let total = 0;
+  let tooLarge = false;
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += buf.length;
-    if (total > maxBytes) return { ok: false, status: 413 };
+    if (total > maxBytes) {
+      tooLarge = true;
+      continue;
+    }
     chunks.push(buf);
   }
+  if (tooLarge) return { ok: false, status: 413 };
   try {
     const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -215,7 +220,10 @@ export function gatewayMcp(
 
 export function gatewayControl(
   raw: string | undefined,
-  records: ReadonlyMap<string, { q: Queue; current: () => boolean }>,
+  records: ReadonlyMap<
+    string,
+    { q: Queue; current: () => boolean; site?: { drain?: () => void; signal?: () => void } }
+  >,
 ) {
   if (!raw) return;
   const grants = parseGrants(raw, "HEXYBOT_CONTROL_GRANTS");
@@ -346,6 +354,10 @@ export function gatewayControl(
       return;
     }
     const updated = q.get(j.id);
+    if (action === "resume" || action === "retry") {
+      record.site?.signal?.();
+      record.site?.drain?.();
+    }
     sendJson(res, 200, {
       ok: true,
       id: j.id,
