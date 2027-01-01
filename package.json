@@ -29,7 +29,7 @@
     "test:actions:live": "node scripts/actions-pilot.ts"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.11",
+    "@biomejs/biome": "2.6.12",
     "@types/node": "24.19.5",
     "esbuild": "0.28.2",
     "markdownlint-cli2": "0.25.0",
